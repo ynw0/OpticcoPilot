@@ -1,0 +1,6 @@
+Evidence: search_lens_cases wired into LensArchitectAgent
+
+- Modified: src/opticcopilot/agents/lens_architect.py
+- Added tool_registry.call('search_lens_cases', ...) in execute_with_llm()
+- Similar cases passed to _build_user_prompt() and included in LLM context
+- py_compile: PASS

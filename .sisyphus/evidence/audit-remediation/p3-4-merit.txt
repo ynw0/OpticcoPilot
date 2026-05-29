@@ -1,0 +1,25 @@
+Evidence: Wire build_intelligent_merit and tune_weights into OptimizationAgent
+Date: 2026-05-27
+File: src/opticcopilot/agents/optimization.py
+Verification: python -m py_compile src/opticcopilot/agents/optimization.py -> PASSED
+
+Changes made:
+1. Added self.tool_registry = registry alias in execute_with_llm() after registry resolution.
+2. Added tune_weights call after the first analyze_lens (optimization analysis) in the iteration loop.
+   - Uses task.context.get("merit_config", {}) and task.context.get("targets", {}).
+   - Wrapped in try/except with logger.warning fallback.
+   - Updates task.context["merit_config"] on success.
+3. Added build_intelligent_merit call before the LLM review prompt in the iteration loop.
+   - Uses specs from task.context.get("specs", {}) and lens_form from task.context.
+   - Wrapped in try/except with logger.warning fallback.
+   - Updates task.context["merit_config"] on success.
+4. Extended _build_review_prompt signature to accept merit_config: dict | None = None.
+   - Includes current merit config in the LLM prompt when available.
+
+Graceful fallback ensured:
+- Both new tool calls check self.tool_registry before invoking.
+- Both are wrapped in try/except blocks so tool failures do not crash the agent.
+- Results are checked with .success before updating context.
+
+No changes to execute_with_llm() signature.
+Existing optimization flow preserved.

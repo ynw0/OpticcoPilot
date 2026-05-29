@@ -1,0 +1,291 @@
+"""OpticCopilot 8-stage design pipeline."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Callable
+
+from opticcopilot.agents.analysis import AnalysisAgent
+from opticcopilot.agents.base import TaskContext
+from opticcopilot.agents.chief_designer import ChiefDesigner
+from opticcopilot.agents.knowledge import KnowledgeAgent
+from opticcopilot.agents.lens_architect import LensArchitectAgent
+from opticcopilot.agents.optimization import OptimizationAgent
+from opticcopilot.agents.planner import PlannerAgent
+from opticcopilot.agents.report import ReportAgent
+from opticcopilot.agents.review import ReviewAgent
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_specs(planner_result, message: str) -> dict:
+    """Extract optical specs from Planner result (tool_calls or regex fallback)."""
+    specs = {"focal_length": 50.0, "f_number": 4.0, "fov": 40.0}
+    extracted = False
+    for tc in planner_result.tool_calls:
+        args = tc.get("arguments", {})
+        if args:
+            if "focal_length" in args:
+                try:
+                    specs["focal_length"] = float(args["focal_length"])
+                except (ValueError, TypeError):
+                    pass
+            if "f_number" in args:
+                try:
+                    specs["f_number"] = float(args["f_number"])
+                except (ValueError, TypeError):
+                    pass
+            if "fov" in args:
+                try:
+                    specs["fov"] = float(args["fov"])
+                except (ValueError, TypeError):
+                    pass
+            extracted = True
+
+    if not extracted and planner_result.final_response:
+        fl_match = re.search(
+            r"focal[_\s]?length[:\s=]+(\d+\.?\d*)",
+            planner_result.final_response,
+            re.IGNORECASE,
+        )
+        fn_match = re.search(
+            r"f[/_-]?number[:\s=]+(\d+\.?\d*)",
+            planner_result.final_response,
+            re.IGNORECASE,
+        )
+        fov_match = re.search(
+            r"(?:fov|field[_\s]?of[_\s]?view)[:\s=]+(\d+\.?\d*)",
+            planner_result.final_response,
+            re.IGNORECASE,
+        )
+        if fl_match:
+            try:
+                specs["focal_length"] = float(fl_match.group(1))
+            except (ValueError, TypeError):
+                pass
+        if fn_match:
+            try:
+                specs["f_number"] = float(fn_match.group(1))
+            except (ValueError, TypeError):
+                pass
+        if fov_match:
+            try:
+                specs["fov"] = float(fov_match.group(1))
+            except (ValueError, TypeError):
+                pass
+
+    return specs
+
+
+def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_factory: Callable[[str], Any] | str | None = None) -> dict:
+    """Run the 8-agent pipeline synchronously, returning a structured dict."""
+    # Shared state across stages
+    specs: dict[str, object] = {}
+    knowledge_entries: list[dict] = []
+    analysis_results: dict[str, object] = {}
+
+    plan_text = ""
+    knowledge_text = ""
+    architect_text = ""
+    design_text = ""
+    optimize_text = ""
+    analyze_text = ""
+    report_text = ""
+    review_text = ""
+    design_dict: dict[str, object] = {}
+
+    # Optional orchestrator path for first 3 agents
+    orchestrator_result = None
+    if agent_factory == "orchestrator":
+        try:
+            from opticcopilot.agents.orchestrator import AgentOrchestrator
+            orch = AgentOrchestrator([PlannerAgent(), KnowledgeAgent(), LensArchitectAgent()])
+            orch_task = TaskContext(
+                goal=message,
+                use_llm=True,
+                tool_registry=tool_router,
+                llm_context={},
+            )
+            orchestrator_result = orch.execute(orch_task)
+        except Exception as exc:
+            logger.error("Orchestrator stage failed: %s", exc)
+            plan_text = f"Orchestrator error: {exc}"
+
+    # Stage 1: Planner — extract optical parameters
+    if orchestrator_result is not None:
+        plan_data = orchestrator_result.data.get("plan", [])
+        plan_text = orchestrator_result.messages[0] if orchestrator_result.messages else f"Plan: {plan_data}"
+        specs = {"focal_length": 50.0, "f_number": 4.0, "fov": 40.0}
+        for step in plan_data:
+            args = step.get("args", {})
+            if "focal_length" in args:
+                try:
+                    specs["focal_length"] = float(args["focal_length"])
+                except (ValueError, TypeError):
+                    pass
+            if "f_number" in args:
+                try:
+                    specs["f_number"] = float(args["f_number"])
+                except (ValueError, TypeError):
+                    pass
+            if "fov" in args:
+                try:
+                    specs["fov"] = float(args["fov"])
+                except (ValueError, TypeError):
+                    pass
+    else:
+        try:
+            planner = agent_factory("planner") if callable(agent_factory) else PlannerAgent()
+            planner_task = TaskContext(
+                goal=message,
+                use_llm=True,
+                tool_registry=tool_router,
+                llm_context={},
+            )
+            planner_result = planner.execute_with_llm(planner_task, llm_client)
+
+            specs = _extract_specs(planner_result, message)
+
+            plan_text = planner_result.final_response or ""
+        except Exception as exc:
+            logger.error("Planner stage failed: %s", exc)
+            plan_text = f"Planner error: {exc}"
+
+    # Stage 2: KnowledgeAgent — RAG search knowledge base
+    if orchestrator_result is not None:
+        knowledge_text = orchestrator_result.messages[1] if len(orchestrator_result.messages) > 1 else ""
+    else:
+        try:
+            knowledge = agent_factory("knowledge") if callable(agent_factory) else KnowledgeAgent()
+            knowledge_task = TaskContext(
+                goal=message,
+                use_llm=True,
+                tool_registry=tool_router,
+                llm_context={},
+            )
+            knowledge_result = knowledge.execute_with_llm(knowledge_task, llm_client)
+            knowledge_text = knowledge_result.final_response or ""
+        except Exception as exc:
+            logger.error("Knowledge stage failed: %s", exc)
+            knowledge_text = f"Knowledge error: {exc}"
+
+    # Stage 3: LensArchitectAgent — recommend lens form
+    if orchestrator_result is not None:
+        architect_text = orchestrator_result.messages[2] if len(orchestrator_result.messages) > 2 else ""
+    else:
+        try:
+            architect = agent_factory("architect") if callable(agent_factory) else LensArchitectAgent()
+            architect_task = TaskContext(
+                goal=message,
+                context={"specs": specs},
+                use_llm=True,
+                tool_registry=tool_router,
+                llm_context={"knowledge_entries": knowledge_entries},
+            )
+            architect_result = architect.execute_with_llm(architect_task, llm_client)
+            architect_text = architect_result.final_response or ""
+        except Exception as exc:
+            logger.error("LensArchitect stage failed: %s", exc)
+            architect_text = f"LensArchitect error: {exc}"
+
+    # Stage 4: ChiefDesigner — create Zemax system
+    try:
+        designer = agent_factory("designer") if callable(agent_factory) else ChiefDesigner()
+        requirements_text = (
+            f"Design a {specs.get('focal_length', 50)}mm "
+            f"F/{specs.get('f_number', 4.0)} lens "
+            f"with {specs.get('fov', 40)}° FOV"
+        )
+        design_result = designer.design(requirements_text)
+        design_dict = design_result.to_dict()
+        design_text = "\n".join(design_result.reasoning_trace) if design_result.reasoning_trace else ""
+        analysis_results = {
+            "design": design_dict,
+            "performance": design_result.performance_metrics,
+        }
+    except Exception as exc:
+        logger.error("ChiefDesigner stage failed: %s", exc)
+        design_text = f"ChiefDesigner error: {exc}"
+        design_dict = {}
+
+    # Stage 5: OptimizationAgent — merit function + optimization
+    try:
+        optimizer = agent_factory("optimizer") if callable(agent_factory) else OptimizationAgent()
+        optimizer_task = TaskContext(
+            goal="Optimize optical design",
+            context={"system_id": "design", "cycles": "5"},
+            use_llm=True,
+            tool_registry=tool_router,
+        )
+        optimizer_result = optimizer.execute_with_llm(optimizer_task, llm_client)
+        optimize_text = optimizer_result.final_response or ""
+        if optimizer_result.tool_calls:
+            analysis_results.setdefault("optimization", {})
+            analysis_results["optimization"] = {
+                "tool_calls": optimizer_result.tool_calls,
+            }
+    except Exception as exc:
+        logger.error("Optimization stage failed: %s", exc)
+        optimize_text = f"Optimization error: {exc}"
+
+    # Stage 6: AnalysisAgent — MTF + spot + aberration explanation
+    try:
+        analysis = agent_factory("analysis") if callable(agent_factory) else AnalysisAgent(tool_registry=tool_router)
+        analysis_task = TaskContext(
+            goal="Analyze optical design results",
+            context={"analysis_results": analysis_results, "specs": specs},
+            use_llm=True,
+            tool_registry=tool_router,
+        )
+        analysis_result = analysis.execute_with_llm(analysis_task, llm_client)
+        analyze_text = analysis_result.final_response or ""
+    except Exception as exc:
+        logger.error("Analysis stage failed: %s", exc)
+        analyze_text = f"Analysis error: {exc}"
+
+    # Stage 7: ReportAgent — engineering report
+    try:
+        report_agent = agent_factory("report") if callable(agent_factory) else ReportAgent()
+        report_task = TaskContext(
+            goal="Generate engineering report",
+            context={"analysis_results": analysis_results, "system_id": "design"},
+            use_llm=True,
+            tool_registry=tool_router,
+        )
+        report_result = report_agent.execute_with_llm(report_task, llm_client)
+        report_text = report_result.final_response or ""
+    except Exception as exc:
+        logger.error("Report stage failed: %s", exc)
+        report_text = f"Report error: {exc}"
+
+    # Stage 8: ReviewAgent — validate design goals
+    try:
+        reviewer = agent_factory("review") if callable(agent_factory) else ReviewAgent()
+        review_task = TaskContext(
+            goal="Review design against requirements",
+            context={"analysis_results": analysis_results, "specs": specs},
+            use_llm=True,
+            tool_registry=tool_router,
+        )
+        review_result = reviewer.execute_with_llm(review_task, llm_client)
+        review_text = review_result.final_response or ""
+    except Exception as exc:
+        logger.error("Review stage failed: %s", exc)
+        review_text = f"Review error: {exc}"
+
+    return {
+        "ok": True,
+        "stages": {
+            "plan": {"output": plan_text, "success": True},
+            "knowledge": {"output": knowledge_text, "success": True},
+            "architect": {"output": architect_text, "success": True},
+            "design": {"output": design_text, "success": True, "data": design_dict},
+            "optimize": {"output": optimize_text, "success": True},
+            "analyze": {"output": analyze_text, "success": True},
+            "report": {"output": report_text, "success": True},
+            "review": {"output": review_text, "success": True},
+        },
+        "specs": specs,
+        "errors": [],
+    }

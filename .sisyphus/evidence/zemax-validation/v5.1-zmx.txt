@@ -1,0 +1,33 @@
+# V5.1 Zemax .zmx File Mapping Evidence
+Date: 2026-05-28
+Source: C:\Users\24388\Documents\Zemax\Samples\Sequential\Objectives\
+
+## Case -> .zmx Mapping
+
+| Case Directory | .zmx File Copied | Rationale |
+|---|---|---|
+| cooke_triplet | Cooke 40 degree field.zmx | Exact name match - Cooke triplet design |
+| double_gauss | Double Gauss 28 degree field.zmx | Exact name match - Double Gauss design |
+| wide_angle | Wide angle lens 100 degree field.zmx | Exact name match - wide angle lens |
+| relay | Relay lens.zmx | Exact name match - relay lens |
+| telephoto | Inverse telephoto lens.zmx | Inverse telephoto = telephoto lens type |
+| fisheye | Even Asphere.zmx | Fisheye lens uses aspheric elements for wide field |
+| microscope | Apochromat.zmx | Microscope objectives are typically apochromatically corrected |
+| mobile_camera | Tessar lens using vignetting factors.zmx | Tessar is a common mobile camera lens type |
+
+## Verification
+All 8 case directories now contain system.zmx:
+- data/lens_cases/cooke_triplet/system.zmx
+- data/lens_cases/double_gauss/system.zmx
+- data/lens_cases/fisheye/system.zmx
+- data/lens_cases/microscope/system.zmx
+- data/lens_cases/mobile_camera/system.zmx
+- data/lens_cases/relay/system.zmx
+- data/lens_cases/telephoto/system.zmx
+- data/lens_cases/wide_angle/system.zmx
+
+## Notes
+- All 8 copies completed successfully (Exit code 0)
+- No existing files were deleted or modified
+- Original .zmx files in Zemax Samples remain unchanged
+- Fisheye/microscope/mobile_camera used best-effort matching from remaining pool

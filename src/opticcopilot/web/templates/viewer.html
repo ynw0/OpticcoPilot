@@ -1,0 +1,1001 @@
+{% extends "base.html" %}
+
+{% block title %}分析查看 — OpticCopilot{% endblock %}
+
+{% block head %}
+<style>
+  /* ── Viewer Page Layout ──────────────────────────────────────────────────── */
+  .viewer-page {
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+
+  .viewer-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: var(--space-8);
+    gap: var(--space-4);
+  }
+
+  .viewer-header-left {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .viewer-title {
+    font-family: var(--font-display);
+    font-size: 2.25rem;
+    color: var(--text-primary);
+    letter-spacing: 0.05em;
+    line-height: 1.1;
+  }
+
+  .viewer-subtitle {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-family: var(--font-zh), var(--font-body);
+  }
+
+  /* ── File Upload Section ────────────────────────────────────────────────── */
+  .upload-section {
+    margin-bottom: var(--space-6);
+  }
+
+  .file-upload-card {
+    background: var(--surface-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-xl);
+    padding: var(--space-6);
+    text-align: center;
+  }
+
+  .file-upload-card.drag-over {
+    border-color: var(--accent-laser);
+    box-shadow: 0 0 20px var(--accent-laser-glow);
+  }
+
+  .file-input-hidden {
+    display: none;
+  }
+
+  .upload-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-6);
+    background: var(--accent-laser);
+    color: var(--text-on-accent);
+    border: none;
+    border-radius: var(--radius-md);
+    font-family: var(--font-zh), var(--font-body);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+  }
+
+  .upload-btn:hover {
+    box-shadow: var(--shadow-glow);
+    filter: brightness(1.1);
+  }
+
+  .upload-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .file-name-display {
+    margin-top: var(--space-3);
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    font-family: var(--font-zh), var(--font-body);
+  }
+
+  .file-name-display strong {
+    color: var(--accent-laser);
+  }
+
+  /* ── Tab Navigation ──────────────────────────────────────────────────────── */
+  .viewer-tabs {
+    display: flex;
+    gap: var(--space-1);
+    margin-bottom: var(--space-6);
+    background: var(--surface-glass-light);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-lg);
+    padding: var(--space-1);
+    position: relative;
+  }
+
+  .tab-btn {
+    flex: 1;
+    padding: var(--space-3) var(--space-4);
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    border-radius: var(--radius-md);
+    font-family: var(--font-zh), var(--font-body);
+    font-size: 0.875rem;
+    font-weight: 500;
+    transition: all var(--transition-fast);
+    position: relative;
+    z-index: 1;
+    text-align: center;
+  }
+
+  .tab-btn:hover {
+    color: var(--text-primary);
+    background: var(--accent-laser-glow);
+  }
+
+  .tab-btn.active {
+    background: var(--accent-laser);
+    color: var(--text-on-accent);
+    border-color: var(--accent-laser);
+    box-shadow: 0 0 16px var(--accent-laser-dim);
+    font-weight: 600;
+  }
+
+  /* ── Main Layout: Chart + Params ─────────────────────────────────────────── */
+  .viewer-layout {
+    display: grid;
+    grid-template-columns: 1fr 300px;
+    gap: var(--space-6);
+    align-items: start;
+  }
+
+  @media (max-width: 1024px) {
+    .viewer-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* ── Chart Card (Glass Panel) ────────────────────────────────────────────── */
+  .chart-card {
+    background: var(--surface-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-xl);
+    padding: var(--space-6);
+    position: relative;
+    overflow: hidden;
+    transition: border-color var(--transition-base), box-shadow var(--transition-base);
+  }
+
+  .chart-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent-laser), var(--accent-coating), var(--highlight-amber));
+    opacity: 0.6;
+  }
+
+  .chart-card:hover {
+    border-color: var(--border-active);
+    box-shadow: var(--shadow-glow), var(--shadow-card);
+  }
+
+  .chart-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--space-4);
+  }
+
+  .chart-card-title {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    color: var(--accent-laser);
+    letter-spacing: 0.04em;
+  }
+
+  .chart-card-badge {
+    font-size: 0.7rem;
+    font-family: var(--font-body);
+    color: var(--text-muted);
+    background: var(--surface-glass-light);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .chart-area {
+    position: relative;
+    min-height: 360px;
+  }
+
+  .chart-area canvas {
+    animation: chartFadeIn 0.5s ease-out;
+  }
+
+  /* ── Tab Content ─────────────────────────────────────────────────────────── */
+  .tab-content {
+    display: none;
+  }
+
+  .tab-content.active {
+    display: block;
+    animation: chartFadeIn 0.4s ease-out;
+  }
+
+  /* ── System Info Panel ───────────────────────────────────────────────────── */
+  .info-panel {
+    background: var(--surface-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-xl);
+    padding: var(--space-6);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .info-panel::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent-coating), var(--accent-laser));
+    opacity: 0.6;
+  }
+
+  .info-title {
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+    color: var(--accent-coating);
+    letter-spacing: 0.04em;
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-glass);
+  }
+
+  .info-group {
+    margin-bottom: var(--space-5);
+  }
+
+  .info-group-label {
+    font-size: 0.7rem;
+    font-family: var(--font-body);
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: var(--space-2);
+  }
+
+  .info-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .info-row:last-child {
+    border-bottom: none;
+  }
+
+  .info-label {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    font-family: var(--font-zh), var(--font-body);
+  }
+
+  .info-value {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-family: var(--font-body);
+  }
+
+  .info-value--highlight {
+    color: var(--accent-laser);
+  }
+
+  .info-value--coating {
+    color: var(--accent-coating);
+  }
+
+  .info-value--amber {
+    color: var(--highlight-amber);
+  }
+
+  /* ── Spinner ─────────────────────────────────────────────────────────────── */
+  .spinner-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 320px;
+  }
+
+  .spinner-ring {
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 3px solid var(--border-glass);
+    border-top-color: var(--accent-laser);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+
+  /* ── Error Banner ────────────────────────────────────────────────────────── */
+  .error-banner {
+    background: rgba(127, 29, 29, 0.5);
+    border: 1px solid rgba(127, 29, 29, 0.6);
+    border-radius: var(--radius-md);
+    padding: var(--space-3) var(--space-4);
+    color: #fca5a5;
+    margin-bottom: var(--space-4);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 0.875rem;
+    font-family: var(--font-zh), var(--font-body);
+  }
+
+  .error-banner button {
+    margin-left: auto;
+    background: none;
+    border: none;
+    color: #fca5a5;
+    cursor: pointer;
+    font-size: 1.25rem;
+    line-height: 1;
+    transition: color var(--transition-fast);
+  }
+
+  .error-banner button:hover {
+    color: #fecaca;
+  }
+
+  /* ── Empty State ─────────────────────────────────────────────────────────── */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 320px;
+    color: var(--text-muted);
+    gap: var(--space-3);
+  }
+
+  .empty-state svg {
+    width: 3rem;
+    height: 3rem;
+    opacity: 0.4;
+  }
+
+  .empty-state-text {
+    font-family: var(--font-zh), var(--font-body);
+    font-size: 0.875rem;
+  }
+
+  /* ── Responsive ──────────────────────────────────────────────────────────── */
+  @media (max-width: 768px) {
+    .viewer-header {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .viewer-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="viewer-page" x-data="viewerApp()">
+    <!-- Error Banner -->
+    <div class="error-banner" x-show="error" x-transition>
+        <span x-text="error"></span>
+        <button @click="error = null" aria-label="关闭">&times;</button>
+    </div>
+
+    <!-- Header -->
+    <div class="viewer-header">
+        <div class="viewer-header-left">
+            <h2 class="viewer-title">分析查看</h2>
+            <span class="viewer-subtitle">光学系统分析 · MTF / 点列图 / 系统信息</span>
+        </div>
+    </div>
+
+    <!-- File Upload Section -->
+    <div class="upload-section">
+        <div class="file-upload-card" :class="{ 'drag-over': isDragOver }"
+             @dragover.prevent="isDragOver = true"
+             @dragleave="isDragOver = false"
+             @drop.prevent="handleDrop($event)">
+            <input type="file" class="file-input-hidden"
+                   x-ref="fileInput"
+                   accept=".zmx,.zos"
+                   @change="fileSelected($event)">
+            <button class="upload-btn"
+                    @click="triggerFileInput()"
+                    :disabled="loading">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span x-text="selectedFileName ? '重新选择文件' : '选择 .zmx 或 .zos 文件'"></span>
+            </button>
+            <div class="file-name-display" x-show="selectedFileName">
+                已选择: <strong x-text="selectedFileName"></strong>
+            </div>
+            <div class="file-name-display" x-show="!selectedFileName">
+                选择文件后自动开始分析
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab Navigation -->
+    <div class="viewer-tabs">
+        <button class="tab-btn" :class="{ 'active': activeTab === 'mtf' }"
+                @click="activeTab = 'mtf'">MTF 曲线</button>
+        <button class="tab-btn" :class="{ 'active': activeTab === 'spot' }"
+                @click="activeTab = 'spot'">点列图</button>
+        <button class="tab-btn" :class="{ 'active': activeTab === 'info' }"
+                @click="activeTab = 'info'">系统信息</button>
+    </div>
+
+    <!-- Main Layout: Chart + Info Panel -->
+    <div class="viewer-layout">
+        <!-- Chart Area -->
+        <div>
+            <!-- MTF Tab -->
+            <div id="mtf-tab" class="tab-content" :class="{ 'active': activeTab === 'mtf' }">
+                <div class="chart-card">
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">MTF 调制传递函数</span>
+                        <span class="chart-card-badge" x-text="hasData ? '已分析' : '待分析'"></span>
+                    </div>
+                    <div class="chart-area">
+                        <div class="empty-state" x-show="!hasData && !loading">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                <path d="M3 12h4l3-9 4 18 3-9h4"/>
+                            </svg>
+                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                        </div>
+                        <div class="spinner-wrap" x-show="loading">
+                            <div class="spinner-ring"></div>
+                        </div>
+                        <canvas x-show="hasData && !loading && chartData.mtf" id="mtfChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Spot Diagram Tab -->
+            <div id="spot-tab" class="tab-content" :class="{ 'active': activeTab === 'spot' }">
+                <div class="chart-card">
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">点列图</span>
+                        <span class="chart-card-badge" x-text="hasData ? '已分析' : '待分析'"></span>
+                    </div>
+                    <div class="chart-area">
+                        <div class="empty-state" x-show="!hasData && !loading">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                <circle cx="12" cy="12" r="3"/>
+                                <circle cx="12" cy="12" r="8" stroke-dasharray="2 2"/>
+                            </svg>
+                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                        </div>
+                        <div class="spinner-wrap" x-show="loading">
+                            <div class="spinner-ring"></div>
+                        </div>
+                        <canvas x-show="hasData && !loading && chartData.spot" id="spotChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- System Info Tab -->
+            <div id="info-tab" class="tab-content" :class="{ 'active': activeTab === 'info' }">
+                <div class="chart-card">
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">系统信息</span>
+                        <span class="chart-card-badge" x-text="hasData ? '已加载' : '待分析'"></span>
+                    </div>
+                    <div class="chart-area">
+                        <div class="empty-state" x-show="!hasData && !loading">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                <circle cx="12" cy="12" r="10"/>
+                                <line x1="12" y1="8" x2="12" y2="12"/>
+                                <line x1="12" y1="16" x2="12.01" y2="16"/>
+                            </svg>
+                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                        </div>
+                        <div class="spinner-wrap" x-show="loading">
+                            <div class="spinner-ring"></div>
+                        </div>
+                        <div x-show="hasData && !loading" class="system-info-content">
+                            <div class="info-group">
+                                <div class="info-group-label">基本参数</div>
+                                <div class="info-row">
+                                    <span class="info-label">系统名称</span>
+                                    <span class="info-value" x-text="systemInfo.name || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">焦距</span>
+                                    <span class="info-value info-value--highlight" x-text="systemInfo.focalLength || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">F 数</span>
+                                    <span class="info-value info-value--coating" x-text="systemInfo.fNumber || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">视场角</span>
+                                    <span class="info-value" x-text="systemInfo.fieldAngle || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">工作波长</span>
+                                    <span class="info-value info-value--amber" x-text="systemInfo.wavelength || '—'">—</span>
+                                </div>
+                            </div>
+                            <div class="info-group">
+                                <div class="info-group-label">像质评价</div>
+                                <div class="info-row">
+                                    <span class="info-label">RMS 点列图</span>
+                                    <span class="info-value" x-text="systemInfo.rmsSpot || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">Strehl 比</span>
+                                    <span class="info-value info-value--highlight" x-text="systemInfo.strehl || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">MTF @ 50 lp/mm</span>
+                                    <span class="info-value info-value--coating" x-text="systemInfo.mtf50 || '—'">—</span>
+                                </div>
+                            </div>
+                            <div class="info-group">
+                                <div class="info-group-label">文件信息</div>
+                                <div class="info-row">
+                                    <span class="info-label">文件名</span>
+                                    <span class="info-value" x-text="selectedFileName || '—'">—</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">分析时间</span>
+                                    <span class="info-value" x-text="analysisTimestamp || '—'">—</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- System Parameters Panel -->
+        <div class="info-panel">
+            <div class="info-title">光学参数</div>
+
+            <div class="info-group">
+                <div class="info-group-label">基本参数</div>
+                <div class="info-row">
+                    <span class="info-label">焦距</span>
+                    <span class="info-value info-value--highlight" x-text="params.focalLength || '—'">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">F 数</span>
+                    <span class="info-value info-value--coating" x-text="params.fNumber || '—'">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">视场角</span>
+                    <span class="info-value" x-text="params.fieldAngle || '—'">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">工作波长</span>
+                    <span class="info-value info-value--amber" x-text="params.wavelength || '—'">—</span>
+                </div>
+            </div>
+
+            <div class="info-group">
+                <div class="info-group-label">像质评价</div>
+                <div class="info-row">
+                    <span class="info-label">RMS 点列图</span>
+                    <span class="info-value" x-text="params.rmsSpot || '—'">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">Strehl 比</span>
+                    <span class="info-value info-value--highlight" x-text="params.strehl || '—'">—</span>
+                </div>
+                <div class="info-row">
+                    <span class="info-label">MTF @50 lp/mm</span>
+                    <span class="info-value info-value--coating" x-text="params.mtf50 || '—'">—</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function viewerApp() {
+    return {
+        activeTab: 'mtf',
+        loading: false,
+        error: null,
+        selectedFile: null,
+        selectedFileName: '',
+        isDragOver: false,
+        hasData: false,
+        chartData: { mtf: null, spot: null },
+        mtfChart: null,
+        spotChart: null,
+        analysisTimestamp: '',
+
+        params: {
+            focalLength: '—',
+            fNumber: '—',
+            fieldAngle: '—',
+            wavelength: '—',
+            rmsSpot: '—',
+            strehl: '—',
+            mtf50: '—',
+        },
+
+        systemInfo: {
+            name: '—',
+            focalLength: '—',
+            fNumber: '—',
+            fieldAngle: '—',
+            wavelength: '—',
+            rmsSpot: '—',
+            strehl: '—',
+            mtf50: '—',
+        },
+
+        triggerFileInput() {
+            this.$refs.fileInput.click();
+        },
+
+        fileSelected(event) {
+            const file = event.target.files && event.target.files[0];
+            if (file) {
+                this.selectedFile = file;
+                this.selectedFileName = file.name;
+                this.startAnalysis();
+            }
+        },
+
+        handleDrop(event) {
+            this.isDragOver = false;
+            const file = event.dataTransfer.files && event.dataTransfer.files[0];
+            if (file) {
+                const ext = file.name.toLowerCase();
+                if (ext.endsWith('.zmx') || ext.endsWith('.zos')) {
+                    this.selectedFile = file;
+                    this.selectedFileName = file.name;
+                    this.startAnalysis();
+                } else {
+                    this.error = '请选择 .zmx 或 .zos 文件';
+                }
+            }
+        },
+
+        async startAnalysis() {
+            if (!this.selectedFile || this.loading) return;
+            this.loading = true;
+            this.error = null;
+            this.hasData = false;
+
+            try {
+                // Step 1: Upload the file
+                const uploadFormData = new FormData();
+                uploadFormData.append('file', this.selectedFile);
+
+                const uploadRes = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: uploadFormData,
+                });
+
+                if (!uploadRes.ok) {
+                    const errBody = await uploadRes.json().catch(() => ({}));
+                    throw new Error(errBody.detail || `上传失败 (${uploadRes.status})`);
+                }
+
+                const uploadData = await uploadRes.json();
+                const filename = uploadData.filename;
+
+                // Step 2: Analyze the file
+                const analyzeRes = await fetch('/api/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        filename: filename,
+                        analysis_type: 'mtf,spot',
+                    }),
+                });
+
+                if (!analyzeRes.ok) {
+                    const errBody = await analyzeRes.json().catch(() => ({}));
+                    throw new Error(errBody.error?.message || `分析失败 (${analyzeRes.status})`);
+                }
+
+                const analyzeData = await analyzeRes.json();
+
+                if (!analyzeData.ok) {
+                    throw new Error(analyzeData.error?.message || '分析返回错误');
+                }
+
+                this.renderResults(analyzeData.data || analyzeData);
+
+            } catch (e) {
+                this.error = e.message;
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        renderResults(data) {
+            const results = data.results || data || {};
+            const params = data.params || {};
+
+            // Update chart data
+            if (results.mtf) {
+                this.chartData.mtf = results.mtf;
+                this.$nextTick(() => this.renderMTF());
+            }
+
+            if (results.spot) {
+                this.chartData.spot = results.spot;
+                this.$nextTick(() => this.renderSpot());
+            }
+
+            // Update parameters
+            this.params = {
+                focalLength: params.focal_length ? `${params.focal_length} mm` : '—',
+                fNumber: params.f_number ? `f/${params.f_number}` : '—',
+                fieldAngle: params.field_angle ? `${params.field_angle}°` : '—',
+                wavelength: params.wavelength ? `${params.wavelength} nm` : '—',
+                rmsSpot: params.rms_spot ? `${params.rms_spot} μm` : '—',
+                strehl: params.strehl != null ? params.strehl.toFixed(4) : '—',
+                mtf50: params.mtf_50 ? params.mtf_50.toFixed(3) : '—',
+            };
+
+            // Update system info
+            this.systemInfo = {
+                name: params.system_name || this.selectedFileName || '—',
+                focalLength: params.focal_length ? `${params.focal_length} mm` : '—',
+                fNumber: params.f_number ? `f/${params.f_number}` : '—',
+                fieldAngle: params.field_angle ? `${params.field_angle}°` : '—',
+                wavelength: params.wavelength ? `${params.wavelength} nm` : '—',
+                rmsSpot: params.rms_spot ? `${params.rms_spot} μm` : '—',
+                strehl: params.strehl != null ? params.strehl.toFixed(4) : '—',
+                mtf50: params.mtf_50 ? params.mtf_50.toFixed(3) : '—',
+            };
+
+            this.analysisTimestamp = new Date().toLocaleString('zh-CN');
+            this.hasData = true;
+        },
+
+        /* ── Chart.js Dark Theme Helpers ─────────────────────────────────────── */
+
+        _darkScales() {
+            return {
+                x: {
+                    grid: { color: 'rgba(100,140,255,0.1)', drawBorder: false },
+                    ticks: { color: '#e0e6f0', font: { size: 11, family: "'Fira Code', monospace" } },
+                },
+                y: {
+                    grid: { color: 'rgba(100,140,255,0.1)', drawBorder: false },
+                    ticks: { color: '#e0e6f0', font: { size: 11, family: "'Fira Code', monospace" } },
+                },
+            };
+        },
+
+        _darkPlugins(titleText) {
+            return {
+                legend: {
+                    labels: {
+                        color: '#e0e6f0',
+                        font: { size: 12, family: "'Fira Code', monospace" },
+                        usePointStyle: true,
+                    },
+                },
+                title: {
+                    display: false,
+                },
+                tooltip: {
+                    backgroundColor: 'rgba(12, 20, 40, 0.95)',
+                    titleColor: '#e0e6f0',
+                    bodyColor: '#8892b0',
+                    borderColor: 'rgba(100,140,255,0.2)',
+                    borderWidth: 1,
+                    cornerRadius: 8,
+                    padding: 12,
+                    titleFont: { family: "'Fira Code', monospace" },
+                    bodyFont: { family: "'Fira Code', monospace" },
+                },
+            };
+        },
+
+        _chartDefaults() {
+            return {
+                responsive: true,
+                maintainAspectRatio: true,
+                animation: {
+                    duration: 800,
+                    easing: 'easeOutQuart',
+                },
+            };
+        },
+
+        /* ── MTF Chart ───────────────────────────────────────────────────────── */
+
+        renderMTF() {
+            const canvas = document.getElementById('mtfChart');
+            if (!canvas) return;
+
+            if (this.mtfChart) {
+                this.mtfChart.destroy();
+                this.mtfChart = null;
+            }
+
+            const mtf = this.chartData.mtf;
+            if (!mtf) return;
+
+            const frequencies = mtf.frequencies || [];
+            const mtfValues = mtf.mtf_values || {};
+
+            const palette = ['#00e5a0', '#7c8aff', '#ffb347', '#f472b6', '#a78bfa', '#fb923c'];
+
+            const datasets = [];
+            let colorIdx = 0;
+
+            if (Array.isArray(mtfValues)) {
+                mtfValues.forEach((fieldEntry, i) => {
+                    const fieldLabel = `视场 ${i}`;
+                    if (fieldEntry.tangential) {
+                        datasets.push({
+                            label: `${fieldLabel} 子午`,
+                            data: fieldEntry.tangential,
+                            borderColor: palette[colorIdx % palette.length],
+                            backgroundColor: palette[colorIdx % palette.length] + '20',
+                            tension: 0.3,
+                            pointRadius: 2,
+                            borderWidth: 2,
+                        });
+                        colorIdx++;
+                    }
+                    if (fieldEntry.sagittal) {
+                        datasets.push({
+                            label: `${fieldLabel} 弧矢`,
+                            data: fieldEntry.sagittal,
+                            borderColor: palette[colorIdx % palette.length],
+                            backgroundColor: palette[colorIdx % palette.length] + '20',
+                            tension: 0.3,
+                            pointRadius: 2,
+                            borderWidth: 2,
+                            borderDash: [6, 3],
+                        });
+                        colorIdx++;
+                    }
+                });
+            } else if (typeof mtfValues === 'object') {
+                for (const [key, values] of Object.entries(mtfValues)) {
+                    const isSagittal = key.toLowerCase().includes('sagittal');
+                    const label = key.replace(/_/g, ' ')
+                        .replace(/field/gi, '视场')
+                        .replace(/tangential/gi, '子午')
+                        .replace(/sagittal/gi, '弧矢')
+                        .replace(/\b\w/g, c => c.toUpperCase());
+                    datasets.push({
+                        label: label,
+                        data: values,
+                        borderColor: palette[colorIdx % palette.length],
+                        backgroundColor: palette[colorIdx % palette.length] + '20',
+                        tension: 0.3,
+                        pointRadius: 2,
+                        borderWidth: 2,
+                        borderDash: isSagittal ? [6, 3] : [],
+                    });
+                    colorIdx++;
+                }
+            }
+
+            if (datasets.length === 0) {
+                datasets.push({
+                    label: '无数据',
+                    data: frequencies.length ? frequencies.map(() => 0) : [0],
+                    borderColor: '#4a5578',
+                });
+            }
+
+            const scales = this._darkScales();
+            scales.x.title = { display: true, text: '空间频率 (lp/mm)', color: '#e0e6f0', font: { family: "'Fira Code', monospace" } };
+            scales.y.title = { display: true, text: 'MTF', color: '#e0e6f0', font: { family: "'Fira Code', monospace" } };
+            scales.y.min = 0;
+            scales.y.max = 1;
+
+            this.mtfChart = new Chart(canvas, {
+                type: 'line',
+                data: {
+                    labels: frequencies.map(f => String(f)),
+                    datasets,
+                },
+                options: {
+                    ...this._chartDefaults(),
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: this._darkPlugins('MTF 调制传递函数'),
+                    scales,
+                },
+            });
+        },
+
+        /* ── Spot Diagram ───────────────────────────────────────────────────── */
+
+        renderSpot() {
+            const canvas = document.getElementById('spotChart');
+            if (!canvas) return;
+
+            if (this.spotChart) {
+                this.spotChart.destroy();
+                this.spotChart = null;
+            }
+
+            const spot = this.chartData.spot;
+            if (!spot) return;
+
+            const coordinates = spot.coordinates || {};
+
+            const spotPalette = ['#00e5a0', '#7c8aff', '#ffb347', '#f472b6', '#a78bfa', '#fb923c'];
+
+            const datasets = [];
+            let colorIdx = 0;
+
+            if (typeof coordinates === 'object') {
+                for (const [fieldKey, points] of Object.entries(coordinates)) {
+                    const color = spotPalette[colorIdx % spotPalette.length];
+                    const scatterData = Array.isArray(points)
+                        ? points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 })
+                        : [];
+
+                    const label = fieldKey.replace(/_/g, ' ')
+                        .replace(/field/gi, '视场')
+                        .replace(/\b\w/g, c => c.toUpperCase());
+                    datasets.push({
+                        label: label,
+                        data: scatterData,
+                        backgroundColor: color + 'cc',
+                        borderColor: color,
+                        pointRadius: 3,
+                        pointHoverRadius: 5,
+                    });
+                    colorIdx++;
+                }
+            }
+
+            if (datasets.length === 0) {
+                datasets.push({
+                    label: '无数据',
+                    data: [{ x: 0, y: 0 }],
+                    backgroundColor: '#4a5578',
+                });
+            }
+
+            const scales = this._darkScales();
+            scales.x.title = { display: true, text: 'X (μm)', color: '#e0e6f0', font: { family: "'Fira Code', monospace" } };
+            scales.y.title = { display: true, text: 'Y (μm)', color: '#e0e6f0', font: { family: "'Fira Code', monospace" } };
+
+            this.spotChart = new Chart(canvas, {
+                type: 'scatter',
+                data: { datasets },
+                options: {
+                    ...this._chartDefaults(),
+                    plugins: this._darkPlugins('点列图'),
+                    scales,
+                },
+            });
+        },
+    };
+}
+</script>
+{% endblock %}

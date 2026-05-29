@@ -1,0 +1,1117 @@
+{% extends "base.html" %}
+
+{% block title %}光学设计 — OpticCopilot{% endblock %}
+
+{% block content %}
+<div class="design-page" x-data="designApp()">
+
+  <!-- Page Header -->
+  <div class="design-header">
+    <div class="design-header-left">
+      <h1 class="design-title">光学设计</h1>
+      <p class="design-subtitle">定义光学参数，生成镜头系统</p>
+    </div>
+  </div>
+
+  <!-- Two-Column Layout -->
+  <div class="design-layout">
+
+    <!-- ═══ LEFT PANEL: Lens Parameters Form ═══ -->
+    <form class="glass-panel design-form-panel" @submit.prevent="submit()" :class="{ 'design-form--loading': loading }">
+
+      <div class="panel-header">
+        <div class="panel-header-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+          </svg>
+        </div>
+        <div>
+          <h2 class="panel-title">镜头参数</h2>
+          <p class="panel-desc">设定系统基本光学参数</p>
+        </div>
+      </div>
+
+      <div class="design-form-grid">
+
+        <!-- ═══ Section: Basic Optical Parameters ═══ -->
+
+        <!-- 系统名称 -->
+        <div class="design-field">
+          <label class="design-label" for="design-name">系统名称</label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-name"
+                   x-model="fields.name"
+                   placeholder="例如：库克三片式"
+                   class="design-input"
+                   required
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 系统类型 -->
+        <div class="design-field">
+          <label class="design-label" for="design-type">系统类型</label>
+          <div class="design-input-wrap">
+            <select id="design-type"
+                    x-model="fields.system_type"
+                    class="design-input"
+                    :disabled="loading">
+              <option value="">请选择类型</option>
+              <option value="photo">摄影物镜</option>
+              <option value="micro">显微物镜</option>
+              <option value="laser">激光聚焦</option>
+              <option value="telephoto">望远物镜</option>
+              <option value="projection">投影物镜</option>
+              <option value="other">其他</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 焦距 -->
+        <div class="design-field">
+          <label class="design-label" for="design-efl">
+            焦距
+            <span class="design-label-unit">mm</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-efl"
+                   x-model="fields.efl"
+                   placeholder="50"
+                   step="any"
+                   min="0.1"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- F数 -->
+        <div class="design-field">
+          <label class="design-label" for="design-fno">F数</label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-fno"
+                   x-model="fields.f_number"
+                   placeholder="2.8"
+                   step="any"
+                   min="0.5"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 视场角 -->
+        <div class="design-field">
+          <label class="design-label" for="design-fov">
+            视场角
+            <span class="design-label-unit">°</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-fov"
+                   x-model="fields.fov"
+                   placeholder="30"
+                   step="any"
+                   min="0.1"
+                   max="180"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 波长 -->
+        <div class="design-field">
+          <label class="design-label" for="design-wavelength">
+            波长
+            <span class="design-label-unit">nm</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-wavelength"
+                   x-model="fields.wavelength"
+                   placeholder="587.6 或 486.1,587.6,656.3"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- ═══ Section Divider: Sensor ═══ -->
+        <div class="design-field design-field--full">
+          <div class="design-section-divider">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="6" width="20" height="12" rx="2"/>
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M2 10h2M20 10h2"/>
+            </svg>
+            <span>传感器参数</span>
+          </div>
+        </div>
+
+        <!-- 传感器预设 -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-preset">传感器预设</label>
+          <div class="design-input-wrap">
+            <select id="design-sensor-preset"
+                    x-model="fields.sensor_preset"
+                    @change="applySensorPreset()"
+                    class="design-input"
+                    :disabled="loading">
+              <option value="">请选择预设</option>
+              <template x-for="s in sensorPresets" :key="s.id">
+                <option :value="s.id" x-text="s.label + (s.id !== 'custom' ? ' (' + s.w + '×' + s.h + 'mm)' : '')"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+
+        <!-- 光学格式 (readonly) -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-format">
+            光学格式
+            <span class="design-label-optional">（自动）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-sensor-format"
+                   x-model="fields.sensor_format"
+                   class="design-input design-input--computed"
+                   readonly
+                   placeholder="—">
+          </div>
+        </div>
+
+        <!-- 传感器宽度 × 高度 -->
+        <div class="design-field">
+          <label class="design-label">
+            传感器尺寸
+            <span class="design-label-unit">mm</span>
+          </label>
+          <div class="design-input-row">
+            <input type="number"
+                   x-model="fields.sensor_width"
+                   placeholder="宽"
+                   step="any"
+                   min="0.1"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading"
+                   :readonly="fields.sensor_preset && fields.sensor_preset !== 'custom'"
+                   @input="recalcSensor()">
+            <span class="design-input-separator">×</span>
+            <input type="number"
+                   x-model="fields.sensor_height"
+                   placeholder="高"
+                   step="any"
+                   min="0.1"
+                   class="design-input design-input--mono"
+                   required
+                   :disabled="loading"
+                   :readonly="fields.sensor_preset && fields.sensor_preset !== 'custom'"
+                   @input="recalcSensor()">
+          </div>
+        </div>
+
+        <!-- 对角线 (auto) -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-diagonal">
+            对角线
+            <span class="design-label-unit">mm</span>
+            <span class="design-label-optional">（自动）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-sensor-diagonal"
+                   x-model="computed.sensor_diagonal"
+                   class="design-input design-input--computed"
+                   readonly
+                   placeholder="—">
+          </div>
+        </div>
+
+        <!-- 像高 (auto) -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-image-height">
+            像高
+            <span class="design-label-unit">mm</span>
+            <span class="design-label-optional">（自动）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-sensor-image-height"
+                   x-model="computed.sensor_image_height"
+                   class="design-input design-input--computed"
+                   readonly
+                   placeholder="—">
+          </div>
+        </div>
+
+        <!-- 长宽比 (auto) -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-aspect">
+            长宽比
+            <span class="design-label-optional">（自动）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-sensor-aspect"
+                   x-model="computed.sensor_aspect_ratio"
+                   class="design-input design-input--computed"
+                   readonly
+                   placeholder="—">
+          </div>
+        </div>
+
+        <!-- 分辨率 -->
+        <div class="design-field">
+          <label class="design-label" for="design-sensor-resolution">
+            分辨率
+            <span class="design-label-optional">（可选）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-sensor-resolution"
+                   x-model="fields.sensor_resolution"
+                   placeholder="4000×3000 或 12MP"
+                   class="design-input"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 像素尺寸 -->
+        <div class="design-field">
+          <label class="design-label" for="design-pixel-size">
+            像素尺寸
+            <span class="design-label-unit">µm</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-pixel-size"
+                   x-model="fields.sensor_pixel_size"
+                   placeholder="1.55"
+                   step="any"
+                   min="0.01"
+                   class="design-input design-input--mono"
+                   :disabled="loading"
+                   @input="recalcSensor()">
+          </div>
+        </div>
+
+        <!-- 奈奎斯特频率 (auto) -->
+        <div class="design-field">
+          <label class="design-label" for="design-nyquist">
+            奈奎斯特频率
+            <span class="design-label-unit">lp/mm</span>
+            <span class="design-label-optional">（自动）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="text"
+                   id="design-nyquist"
+                   x-model="computed.sensor_nyquist"
+                   class="design-input design-input--computed"
+                   readonly
+                   placeholder="—">
+          </div>
+        </div>
+
+        <!-- 最大CRA -->
+        <div class="design-field">
+          <label class="design-label" for="design-cra">
+            最大主光线角 CRA
+            <span class="design-label-unit">°</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-cra"
+                   x-model="fields.sensor_cra_max"
+                   placeholder="25"
+                   step="any"
+                   min="0"
+                   max="90"
+                   class="design-input design-input--mono"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 封装玻璃 toggle -->
+        <div class="design-field">
+          <label class="design-checkbox-toggle">
+            <input type="checkbox" x-model="fields.sensor_cover_glass" :disabled="loading">
+            <span class="design-toggle-track">
+              <span class="design-toggle-thumb"></span>
+            </span>
+            封装玻璃
+          </label>
+        </div>
+
+        <!-- 封装玻璃参数 (conditional) -->
+        <template x-if="fields.sensor_cover_glass">
+          <div class="design-field design-field--full">
+            <div class="design-input-row" style="gap: var(--space-4);">
+              <div style="flex:1; display:flex; flex-direction:column; gap:var(--space-2);">
+                <label class="design-label" for="design-cover-thickness">
+                  封装玻璃厚度
+                  <span class="design-label-unit">mm</span>
+                </label>
+                <input type="number"
+                       id="design-cover-thickness"
+                       x-model="fields.sensor_cover_thickness"
+                       placeholder="0.5"
+                       step="any"
+                       min="0.01"
+                       class="design-input design-input--mono"
+                       :disabled="loading">
+              </div>
+              <div style="flex:1; display:flex; flex-direction:column; gap:var(--space-2);">
+                <label class="design-label" for="design-cover-material">封装玻璃材料</label>
+                <select id="design-cover-material"
+                        x-model="fields.sensor_cover_material"
+                        class="design-input"
+                        :disabled="loading">
+                  <option value="BK7">BK7</option>
+                  <option value="D263T">D263T</option>
+                  <option value="custom">自定义</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- ═══ Section Divider: Optical Constraints ═══ -->
+        <div class="design-field design-field--full">
+          <div class="design-section-divider">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20V10"/>
+              <path d="M18 20V4"/>
+              <path d="M6 20v-4"/>
+            </svg>
+            <span>光学约束</span>
+          </div>
+        </div>
+
+        <!-- 后焦距 -->
+        <div class="design-field">
+          <label class="design-label" for="design-bfl">
+            后焦距
+            <span class="design-label-unit">mm</span>
+            <span class="design-label-optional">（可选）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-bfl"
+                   x-model="fields.back_focal_length"
+                   placeholder="不限"
+                   step="any"
+                   min="0"
+                   class="design-input design-input--mono"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 总长限制 -->
+        <div class="design-field">
+          <label class="design-label" for="design-track">
+            总长限制
+            <span class="design-label-unit">mm</span>
+            <span class="design-label-optional">（可选）</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-track"
+                   x-model="fields.total_track_length"
+                   placeholder="不限"
+                   step="any"
+                   min="0"
+                   class="design-input design-input--mono"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 最小相对照度 -->
+        <div class="design-field">
+          <label class="design-label" for="design-ri">
+            最小相对照度
+            <span class="design-label-unit">%</span>
+          </label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-ri"
+                   x-model="fields.relative_illumination"
+                   placeholder="50"
+                   step="any"
+                   min="0"
+                   max="100"
+                   class="design-input design-input--mono"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- ═══ Section Divider: Glass Catalog ═══ -->
+        <div class="design-field design-field--full">
+          <div class="design-section-divider">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 21h8"/>
+              <path d="M12 15v6"/>
+              <path d="M6 3h12l-3 9H9L6 3z"/>
+            </svg>
+            <span>玻璃库选择</span>
+          </div>
+        </div>
+
+        <!-- Glass Catalog Picker -->
+        <div class="design-field design-field--full">
+          <div class="glass-catalog-picker" x-data="glassPicker()" @click.outside="open = false">
+
+            <!-- Selected chips -->
+            <div class="glass-catalog-chips" x-show="selected.length > 0">
+              <template x-for="cat in selected" :key="cat.name">
+                <span class="glass-catalog-chip">
+                  <span x-text="cat.name"></span>
+                  <template x-if="cat.glass_count">
+                    <span class="glass-catalog-chip-count" x-text="'(' + cat.glass_count + ')'"></span>
+                  </template>
+                  <button type="button" class="glass-catalog-chip-remove" @click="removeCatalog(cat.name)" :disabled="loading" aria-label="移除">×</button>
+                </span>
+              </template>
+            </div>
+
+            <!-- Dropdown trigger -->
+            <div class="glass-catalog-trigger" @click="open = !open" :class="{ 'glass-catalog-trigger--open': open }">
+              <span class="glass-catalog-trigger-text" x-show="selected.length === 0" x-text="loadingCatalogs ? '加载中…' : '点击选择玻璃库'"></span>
+              <span class="glass-catalog-trigger-text" x-show="selected.length > 0" x-text="'已选 ' + selected.length + ' 个玻璃库'"></span>
+              <svg class="glass-catalog-trigger-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </div>
+
+            <!-- Dropdown panel -->
+            <div class="glass-catalog-dropdown" x-show="open" x-transition:enter="glass-dropdown-enter" x-transition:enter-start="glass-dropdown-enter-start" x-transition:enter-end="glass-dropdown-enter-end" x-transition:leave="glass-dropdown-leave" x-transition:leave-start="glass-dropdown-leave-start" x-transition:leave-end="glass-dropdown-leave-end">
+
+              <!-- Search input -->
+              <div class="glass-catalog-search-wrap">
+                <svg class="glass-catalog-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input type="text"
+                       x-model="search"
+                       @click.stop
+                       placeholder="搜索玻璃库…"
+                       class="glass-catalog-search-input"
+                       :disabled="loading">
+              </div>
+
+              <!-- Catalog list -->
+              <div class="glass-catalog-list">
+                <template x-for="cat in filteredCatalogs" :key="cat.name">
+                  <button type="button"
+                          class="glass-catalog-item"
+                          :class="{ 'glass-catalog-item--selected': isSelected(cat.name) }"
+                          @click="toggleCatalog(cat)"
+                          :disabled="loading">
+                    <span class="glass-catalog-item-check" x-show="isSelected(cat.name)">✓</span>
+                    <span class="glass-catalog-item-name" x-text="cat.name"></span>
+                    <span class="glass-catalog-item-count" x-show="cat.glass_count" x-text="cat.glass_count + ' 种玻璃'"></span>
+                  </button>
+                </template>
+                <div class="glass-catalog-empty" x-show="filteredCatalogs.length === 0 && !loadingCatalogs">
+                  <span x-text="search ? '未找到匹配的玻璃库' : '暂无可用玻璃库'"></span>
+                </div>
+                <div class="glass-catalog-loading" x-show="loadingCatalogs">
+                  <span class="spinner-inline"></span>
+                  <span>加载玻璃库列表…</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ═══ Section: Asphere & Notes ═══ -->
+
+        <!-- 允许使用非球面 -->
+        <div class="design-field">
+          <label class="design-checkbox-toggle">
+            <input type="checkbox" x-model="fields.allow_asphere" :disabled="loading">
+            <span class="design-toggle-track">
+              <span class="design-toggle-thumb"></span>
+            </span>
+            允许使用非球面
+          </label>
+        </div>
+
+        <!-- 最大非球面数量 (conditional) -->
+        <div class="design-field" x-show="fields.allow_asphere" x-transition>
+          <label class="design-label" for="design-max-asphere">最大非球面数量</label>
+          <div class="design-input-wrap">
+            <input type="number"
+                   id="design-max-asphere"
+                   x-model="fields.max_asphere"
+                   min="0"
+                   max="10"
+                   class="design-input design-input--mono"
+                   :disabled="loading">
+          </div>
+        </div>
+
+        <!-- 备注 -->
+        <div class="design-field design-field--full">
+          <label class="design-label" for="design-notes">备注 <span class="design-label-optional">（可选）</span></label>
+          <div class="design-input-wrap">
+            <textarea id="design-notes"
+                      x-model="fields.notes"
+                      placeholder="附加要求或说明"
+                      class="design-input design-textarea"
+                      rows="3"
+                      :disabled="loading"></textarea>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Error Display -->
+      <div x-show="error" x-transition class="design-error">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <circle cx="9" cy="9" r="7"></circle>
+          <line x1="9" y1="6" x2="9" y2="9.5"></line>
+          <line x1="9" y1="12" x2="9.01" y2="12"></line>
+        </svg>
+        <span x-text="error"></span>
+        <button class="design-error-dismiss" @click="error = null" aria-label="关闭">&times;</button>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="design-actions">
+        <button type="button" class="btn btn-secondary" @click="reset()" :disabled="loading">重置</button>
+        <button type="submit" class="btn btn-primary design-submit-btn" :disabled="loading || !isValid()">
+          <span x-show="!loading">生成光学系统</span>
+          <span x-show="loading" class="design-submit-loading">
+            <span class="spinner-inline"></span>
+            设计中…
+          </span>
+        </button>
+      </div>
+    </form>
+
+    <!-- ═══ RIGHT PANEL: System Status & Preview ═══ -->
+    <div class="design-right-col">
+
+      <!-- System Status Card -->
+      <div class="glass-panel design-status-panel">
+        <div class="panel-header">
+          <div class="panel-header-icon panel-header-icon--coating">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+          </div>
+          <div>
+            <h2 class="panel-title">系统状态</h2>
+            <p class="panel-desc">当前系统信息与连接状态</p>
+          </div>
+        </div>
+
+        <div class="status-grid">
+          <div class="status-item">
+            <span class="status-label">系统名称</span>
+            <span class="status-value" x-text="fields.name || '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">系统类型</span>
+            <span class="status-value" x-text="systemTypeLabel()">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">焦距</span>
+            <span class="status-value" x-text="fields.efl ? fields.efl + ' mm' : '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">F数</span>
+            <span class="status-value" x-text="fields.f_number || '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">视场角</span>
+            <span class="status-value" x-text="fields.fov ? fields.fov + '°' : '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">波长</span>
+            <span class="status-value" x-text="fields.wavelength ? fields.wavelength + ' nm' : '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">传感器</span>
+            <span class="status-value" x-text="sensorLabel()">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">像高</span>
+            <span class="status-value" x-text="computed.sensor_image_height || '—'">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">玻璃库</span>
+            <span class="status-value" x-text="glassCatalogLabel()">—</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">非球面</span>
+            <span class="status-value" x-text="fields.allow_asphere ? '允许 (最多' + fields.max_asphere + '面)' : '不允许'">不允许</span>
+          </div>
+          <div class="status-item" x-show="fields.back_focal_length">
+            <span class="status-label">后焦距</span>
+            <span class="status-value" x-text="fields.back_focal_length + ' mm'">—</span>
+          </div>
+          <div class="status-item" x-show="fields.total_track_length">
+            <span class="status-label">总长限制</span>
+            <span class="status-value" x-text="fields.total_track_length + ' mm'">—</span>
+          </div>
+        </div>
+
+        <div class="status-divider"></div>
+
+        <div class="status-connection">
+          <div class="status-conn-row">
+            <span class="status-conn-dot status-conn-dot--active"></span>
+            <span class="status-conn-label">Zemax 连接</span>
+            <span class="status-conn-value" id="design-zemax-status">未连接</span>
+          </div>
+          <div class="status-conn-row">
+            <span class="status-conn-dot status-conn-dot--active"></span>
+            <span class="status-conn-label">AI 引擎</span>
+            <span class="status-conn-value">就绪</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Result Card (shown after submission) -->
+      <div x-show="result" x-transition:enter="design-result-enter" x-transition:enter-start="design-result-enter-start" x-transition:enter-end="design-result-enter-end" class="glass-panel design-result-panel">
+        <template x-if="result">
+          <div>
+            <div class="design-result-header">
+              <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#00e5a0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 11l5 5L18 6"></path>
+              </svg>
+              <h2 class="design-result-title">系统已创建</h2>
+            </div>
+
+            <div class="design-result-grid">
+              <div class="design-result-item">
+                <span class="design-result-label">名称</span>
+                <span class="design-result-value" x-text="result.name || result.system_id || '—'"></span>
+              </div>
+              <div class="design-result-item" x-show="result.efl || result.focal_length">
+                <span class="design-result-label">焦距</span>
+                <span class="design-result-value" x-text="(result.efl || result.focal_length) + ' mm'"></span>
+              </div>
+              <div class="design-result-item" x-show="result.f_number">
+                <span class="design-result-label">F数</span>
+                <span class="design-result-value" x-text="result.f_number"></span>
+              </div>
+              <div class="design-result-item" x-show="result.fov">
+                <span class="design-result-label">视场角</span>
+                <span class="design-result-value" x-text="result.fov + '°'"></span>
+              </div>
+              <div class="design-result-item" x-show="result.system_id || result.id">
+                <span class="design-result-label">系统ID</span>
+                <span class="design-result-value design-result-value--mono" x-text="result.system_id || result.id"></span>
+              </div>
+            </div>
+
+            <div class="design-result-actions">
+              <a :href="'/viewer?system=' + encodeURIComponent(result.system_id || result.id || '')" class="btn btn-primary">
+                查看分析
+              </a>
+              <button type="button" class="btn btn-secondary" @click="reset()">继续设计</button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══ Surface Parameter Note ═══ -->
+  <div class="design-surface-note glass-panel">
+    <div class="panel-header">
+      <div class="panel-header-icon panel-header-icon--amber">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+          <path d="M2 17l10 5 10-5"/>
+          <path d="M2 12l10 5 10-5"/>
+        </svg>
+      </div>
+      <div>
+        <h2 class="panel-title">表面参数</h2>
+        <p class="panel-desc">将在 Zemax 中自动生成</p>
+      </div>
+    </div>
+    <p class="design-surface-note-text">表面参数将在 Zemax 中生成。提交设计后，系统将根据上述光学参数自动构建镜头表面数据。</p>
+  </div>
+
+</div>
+
+<script>
+/* ── Sensor Presets ────────────────────────────────────────────────────────── */
+const SENSOR_PRESETS = [
+  { id: '1/2.3', label: '1/2.3"', w: 6.17, h: 4.55 },
+  { id: '1/1.8', label: '1/1.8"', w: 7.18, h: 5.32 },
+  { id: '2/3',   label: '2/3"',   w: 8.8,  h: 6.6 },
+  { id: '1',     label: '1"',     w: 12.8, h: 9.6 },
+  { id: '4/3',   label: '4/3"',   w: 17.3, h: 13 },
+  { id: 'aps-c', label: 'APS-C',  w: 23.6, h: 15.6 },
+  { id: 'aps-h', label: 'APS-H',  w: 27.9, h: 18.6 },
+  { id: 'ff',    label: '全画幅', w: 36,   h: 24 },
+  { id: 'mf',    label: '中画幅', w: 44,   h: 33 },
+  { id: 'custom', label: '自定义', w: 0,   h: 0 },
+];
+
+/* ── Glass Catalog Picker Component ────────────────────────────────────────── */
+function glassPicker() {
+    return {
+        catalogs: [],
+        selected: [],
+        search: '',
+        open: false,
+        loadingCatalogs: false,
+
+        init() {
+            this.fetchCatalogs();
+        },
+
+        async fetchCatalogs() {
+            this.loadingCatalogs = true;
+            try {
+                const res = await fetch('/api/zemax/glasscat');
+                const data = await res.json();
+                if (data.ok && Array.isArray(data.catalogs)) {
+                    this.catalogs = data.catalogs.map(c => ({
+                        name: c.name,
+                        glass_count: c.glass_count || null,
+                        filename: c.filename || '',
+                    }));
+                } else {
+                    this.catalogs = this.fallbackCatalogs();
+                }
+            } catch {
+                this.catalogs = this.fallbackCatalogs();
+            } finally {
+                this.loadingCatalogs = false;
+            }
+            // Pre-select SCHOTT and CDGM
+            if (this.selected.length === 0) {
+                for (const name of ['SCHOTT', 'CDGM']) {
+                    const cat = this.catalogs.find(c => c.name === name);
+                    if (cat) this.selected.push(cat);
+                    else this.selected.push({ name, glass_count: null, filename: '' });
+                }
+                this.syncToParent();
+            }
+        },
+
+        fallbackCatalogs() {
+            return [
+                { name: 'SCHOTT',  glass_count: 122, filename: 'SCHOTT.AGF' },
+                { name: 'CDGM',    glass_count: 241, filename: 'CDGM.AGF' },
+                { name: 'HOYA',    glass_count: 176, filename: 'HOYA.AGF' },
+                { name: 'OHARA',   glass_count: 146, filename: 'OHARA.AGF' },
+                { name: 'HIKARI',  glass_count: 98,  filename: 'HIKARI.AGF' },
+                { name: 'SUMITA',  glass_count: 122, filename: 'SUMITA.AGF' },
+            ];
+        },
+
+        get filteredCatalogs() {
+            if (!this.search.trim()) return this.catalogs;
+            const q = this.search.toLowerCase();
+            return this.catalogs.filter(c => c.name.toLowerCase().includes(q));
+        },
+
+        isSelected(name) {
+            return this.selected.some(c => c.name === name);
+        },
+
+        toggleCatalog(cat) {
+            const idx = this.selected.findIndex(c => c.name === cat.name);
+            if (idx >= 0) {
+                this.selected.splice(idx, 1);
+            } else {
+                this.selected.push({ ...cat });
+            }
+            this.syncToParent();
+        },
+
+        removeCatalog(name) {
+            const idx = this.selected.findIndex(c => c.name === name);
+            if (idx >= 0) {
+                this.selected.splice(idx, 1);
+            }
+            this.syncToParent();
+        },
+
+        syncToParent() {
+            // Sync selected catalog names to the parent designApp
+            const app = document.querySelector('[x-data="designApp()"]');
+            if (app && app.__x) {
+                // Alpine.js will pick this up via the x-model on the hidden field
+            }
+            // Also update the global reference
+            window.__glassPickerSelected = this.selected.map(c => c.name);
+        },
+    };
+}
+
+/* ── Main Design App ───────────────────────────────────────────────────────── */
+function designApp() {
+    return {
+        fields: {
+            name: '',
+            system_type: '',
+            efl: '',
+            f_number: '',
+            fov: '',
+            wavelength: '587.6',
+            sensor_preset: '',
+            sensor_format: '',
+            sensor_width: '',
+            sensor_height: '',
+            sensor_resolution: '',
+            sensor_pixel_size: '',
+            sensor_cra_max: '',
+            sensor_cover_glass: false,
+            sensor_cover_thickness: '',
+            sensor_cover_material: 'BK7',
+            glass_catalogs: ['SCHOTT', 'CDGM'],
+            allow_asphere: false,
+            max_asphere: 2,
+            back_focal_length: '',
+            total_track_length: '',
+            relative_illumination: '50',
+            notes: '',
+        },
+        computed: {
+            sensor_diagonal: '',
+            sensor_image_height: '',
+            sensor_nyquist: '',
+            sensor_aspect_ratio: '',
+        },
+        loading: false,
+        result: null,
+        error: null,
+        sensorPresets: SENSOR_PRESETS,
+
+        init() {
+            // Watch for glass picker changes
+            this.$watch('fields.sensor_width', () => this.recalcSensor());
+            this.$watch('fields.sensor_height', () => this.recalcSensor());
+            this.$watch('fields.sensor_pixel_size', () => this.recalcSensor());
+        },
+
+        applySensorPreset() {
+            const preset = this.sensorPresets.find(s => s.id === this.fields.sensor_preset);
+            if (!preset) {
+                this.fields.sensor_format = '';
+                return;
+            }
+            if (preset.id === 'custom') {
+                this.fields.sensor_format = '自定义';
+                this.fields.sensor_width = '';
+                this.fields.sensor_height = '';
+            } else {
+                this.fields.sensor_format = preset.label;
+                this.fields.sensor_width = String(preset.w);
+                this.fields.sensor_height = String(preset.h);
+            }
+            this.recalcSensor();
+        },
+
+        recalcSensor() {
+            const w = parseFloat(this.fields.sensor_width);
+            const h = parseFloat(this.fields.sensor_height);
+            const px = parseFloat(this.fields.sensor_pixel_size);
+
+            if (w > 0 && h > 0) {
+                const diag = Math.sqrt(w * w + h * h);
+                this.computed.sensor_diagonal = diag.toFixed(2);
+                this.computed.sensor_image_height = (diag / 2).toFixed(2);
+
+                // Aspect ratio
+                const gcd = this._gcd(Math.round(w * 100), Math.round(h * 100));
+                const rw = Math.round(w * 100) / gcd;
+                const rh = Math.round(h * 100) / gcd;
+                // Simplify common ratios
+                this.computed.sensor_aspect_ratio = this._simplifyRatio(w, h);
+            } else {
+                this.computed.sensor_diagonal = '';
+                this.computed.sensor_image_height = '';
+                this.computed.sensor_aspect_ratio = '';
+            }
+
+            if (px > 0) {
+                this.computed.sensor_nyquist = (1000 / (2 * px)).toFixed(1);
+            } else {
+                this.computed.sensor_nyquist = '';
+            }
+        },
+
+        _gcd(a, b) {
+            a = Math.abs(Math.round(a));
+            b = Math.abs(Math.round(b));
+            while (b) { [a, b] = [b, a % b]; }
+            return a || 1;
+        },
+
+        _simplifyRatio(w, h) {
+            // Common sensor aspect ratios
+            const ratio = w / h;
+            if (Math.abs(ratio - 4/3) < 0.02) return '4:3';
+            if (Math.abs(ratio - 3/2) < 0.02) return '3:2';
+            if (Math.abs(ratio - 16/9) < 0.02) return '16:9';
+            if (Math.abs(ratio - 1) < 0.02) return '1:1';
+            // Compute exact
+            const gw = Math.round(w * 100);
+            const gh = Math.round(h * 100);
+            const g = this._gcd(gw, gh);
+            return (gw / g) + ':' + (gh / g);
+        },
+
+        systemTypeLabel() {
+            const map = {
+                'photo': '摄影物镜',
+                'micro': '显微物镜',
+                'laser': '激光聚焦',
+                'telephoto': '望远物镜',
+                'projection': '投影物镜',
+                'other': '其他'
+            };
+            return map[this.fields.system_type] || '—';
+        },
+
+        sensorLabel() {
+            const w = this.fields.sensor_width;
+            const h = this.fields.sensor_height;
+            const fmt = this.fields.sensor_format;
+            if (fmt && fmt !== '自定义') return fmt;
+            if (w && h) return w + ' × ' + h + ' mm';
+            if (w) return w + ' × ? mm';
+            if (h) return '? × ' + h + ' mm';
+            return '—';
+        },
+
+        glassCatalogLabel() {
+            // Read from the global glass picker state
+            const names = window.__glassPickerSelected || this.fields.glass_catalogs;
+            if (!names || names.length === 0) return '—';
+            return names.join(', ');
+        },
+
+        isValid() {
+            return this.fields.name.trim() !== ''
+                && this.fields.efl !== '' && Number(this.fields.efl) > 0
+                && this.fields.f_number !== '' && Number(this.fields.f_number) >= 0.5
+                && this.fields.fov !== '' && Number(this.fields.fov) > 0
+                && this.fields.wavelength.trim() !== ''
+                && this.fields.sensor_width !== '' && Number(this.fields.sensor_width) > 0
+                && this.fields.sensor_height !== '' && Number(this.fields.sensor_height) > 0;
+        },
+
+        async submit() {
+            if (!this.isValid() || this.loading) return;
+            this.loading = true;
+            this.error = null;
+            this.result = null;
+
+            // Gather glass catalogs from picker
+            const catalogs = window.__glassPickerSelected || this.fields.glass_catalogs;
+
+            const payload = {
+                name: this.fields.name.trim(),
+                efl: Number(this.fields.efl),
+                f_number: Number(this.fields.f_number),
+                fov: Number(this.fields.fov),
+                wavelength: this.fields.wavelength.trim(),
+                sensor_width: Number(this.fields.sensor_width),
+                sensor_height: Number(this.fields.sensor_height),
+                sensor_diagonal: this.computed.sensor_diagonal ? Number(this.computed.sensor_diagonal) : null,
+                sensor_image_height: this.computed.sensor_image_height ? Number(this.computed.sensor_image_height) : null,
+                sensor_format: this.fields.sensor_format || null,
+                sensor_resolution: this.fields.sensor_resolution || null,
+                sensor_pixel_size: this.fields.sensor_pixel_size ? Number(this.fields.sensor_pixel_size) : null,
+                sensor_nyquist: this.computed.sensor_nyquist ? Number(this.computed.sensor_nyquist) : null,
+                sensor_aspect_ratio: this.computed.sensor_aspect_ratio || null,
+                sensor_cra_max: this.fields.sensor_cra_max ? Number(this.fields.sensor_cra_max) : null,
+                sensor_cover_glass: this.fields.sensor_cover_glass,
+                sensor_cover_thickness: this.fields.sensor_cover_glass && this.fields.sensor_cover_thickness
+                    ? Number(this.fields.sensor_cover_thickness) : null,
+                sensor_cover_material: this.fields.sensor_cover_glass ? this.fields.sensor_cover_material : null,
+                glass_catalogs: [...catalogs],
+                allow_asphere: this.fields.allow_asphere,
+                max_asphere: this.fields.allow_asphere ? Number(this.fields.max_asphere) : 0,
+                back_focal_length: this.fields.back_focal_length ? Number(this.fields.back_focal_length) : null,
+                total_track_length: this.fields.total_track_length ? Number(this.fields.total_track_length) : null,
+                relative_illumination: this.fields.relative_illumination ? Number(this.fields.relative_illumination) : null,
+            };
+
+            if (this.fields.system_type) payload.system_type = this.fields.system_type;
+            if (this.fields.notes.trim()) payload.notes = this.fields.notes.trim();
+
+            try {
+                const res = await fetch('/api/design', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+
+                const data = await res.json();
+
+                if (!res.ok || data.ok === false) {
+                    const msg = data.error?.message || data.error?.code || '设计失败 (' + res.status + ')';
+                    throw new Error(msg);
+                }
+
+                this.result = data.data || data;
+            } catch (e) {
+                this.error = e.message || '发生意外错误';
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        reset() {
+            this.fields = {
+                name: '',
+                system_type: '',
+                efl: '',
+                f_number: '',
+                fov: '',
+                wavelength: '587.6',
+                sensor_preset: '',
+                sensor_format: '',
+                sensor_width: '',
+                sensor_height: '',
+                sensor_resolution: '',
+                sensor_pixel_size: '',
+                sensor_cra_max: '',
+                sensor_cover_glass: false,
+                sensor_cover_thickness: '',
+                sensor_cover_material: 'BK7',
+                glass_catalogs: ['SCHOTT', 'CDGM'],
+                allow_asphere: false,
+                max_asphere: 2,
+                back_focal_length: '',
+                total_track_length: '',
+                relative_illumination: '50',
+                notes: '',
+            };
+            this.computed = {
+                sensor_diagonal: '',
+                sensor_image_height: '',
+                sensor_nyquist: '',
+                sensor_aspect_ratio: '',
+            };
+            this.loading = false;
+            this.result = null;
+            this.error = null;
+            // Reset glass picker
+            window.__glassPickerSelected = ['SCHOTT', 'CDGM'];
+        },
+    };
+}
+</script>
+{% endblock %}

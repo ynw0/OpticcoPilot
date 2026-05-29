@@ -1,0 +1,27 @@
+﻿=== Audit Remediation Evidence: p4-5-abc ===
+Date: Wed May 27 2026 17:33:05
+
+1. AnalysisResult ABC with @abstractmethod
+   File: src/opticcopilot/core/types.py
+   
+   class AnalysisResult(ABC, BaseModel):
+       @abstractmethod
+       def summary(self) -> str: ...
+
+   Verified: ABC: frozenset({'summary'})
+
+2. Summary methods added to subclasses:
+   - MTFResult.summary()
+   - SpotDiagramResult.summary()
+   - RayFanResult.summary() [new class added]
+   - FieldCurvatureResult.summary() [new class added]
+   - DistortionResult.summary() [new class added]
+
+3. report.py unification:
+   - Removed direct ReportAgent.execute_with_llm() calls
+   - Removed imports: TaskContext, ReportAgent, LLMClient
+   - Uses tool_router.execute("generate_report", ...) via ToolRouter only
+
+4. Verification:
+   - python -m py_compile: PASSED (both files)
+   - ABC abstractmethods: frozenset({'summary'}) - non-empty set confirmed

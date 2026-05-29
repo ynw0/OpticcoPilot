@@ -1,0 +1,30 @@
+{
+  "name": "Double Gauss",
+  "description": "Double Gauss merit: EFL + F-number + vignetting + MTF",
+  "operands": [
+    {
+      "type": "EFFL",
+      "target": 0,
+      "weight": 1.0,
+      "comment": "Effective focal length"
+    },
+    {
+      "type": "ISFN",
+      "target": 0,
+      "weight": 1.0,
+      "comment": "F-number constraint"
+    },
+    {
+      "type": "VANN",
+      "target": 0,
+      "weight": 0.3,
+      "comment": "Vignetting control"
+    },
+    {
+      "type": "MTFA",
+      "target": 0,
+      "weight": 0.5,
+      "comment": "MTF at specified frequency"
+    }
+  ]
+}

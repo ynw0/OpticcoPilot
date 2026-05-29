@@ -1,0 +1,3698 @@
+{
+  "total_files": 717,
+  "categories": {
+    "root": [
+      {
+        "relative_path": "Default_OpticsViewer.zmx",
+        "category": "root",
+        "type": "general"
+      },
+      {
+        "relative_path": "Default_OpticsViewer.zos",
+        "category": "root",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Illumination Systems/1- Flys Eye Integrators": [
+      {
+        "relative_path": "Design Applications/Illumination Systems/1- Flys Eye Integrators/1- demonstration system.zmx",
+        "category": "Design Applications/Illumination Systems/1- Flys Eye Integrators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/1- Flys Eye Integrators/1- demonstration system.zos",
+        "category": "Design Applications/Illumination Systems/1- Flys Eye Integrators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/1- Flys Eye Integrators/2 - Flyeye Exposure system.zmx",
+        "category": "Design Applications/Illumination Systems/1- Flys Eye Integrators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/1- Flys Eye Integrators/2 - Flyeye Exposure system.zos",
+        "category": "Design Applications/Illumination Systems/1- Flys Eye Integrators",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Illumination Systems/2- LED Collimators": [
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/1- LED_Only.zmx",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/1- LED_Only.zos",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/2- Start.zmx",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/2- Start.zos",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/3- Lens with real source.zmx",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Illumination Systems/2- LED Collimators/3- Lens with real source.zos",
+        "category": "Design Applications/Illumination Systems/2- LED Collimators",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Lasers and Fibers/Laser Lenses": [
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/1- Setup.zmx",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/1- Setup.zos",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/2- Singlet.zmx",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/2- Singlet.zos",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/3- doublet.zmx",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lasers and Fibers/Laser Lenses/3- doublet.zos",
+        "category": "Design Applications/Lasers and Fibers/Laser Lenses",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors": [
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/1- Initial Camera Lens.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/2- Lens Reversed and Used as Projector.zmx",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/2- Lens Reversed and Used as Projector.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/3- Condenser Design.zmx",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/3- Condenser Design.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/4- Condenser Designed.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/5- Projector and Condenser.zmx",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/5- Projector and Condenser.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/5b- Lens Reversed and Used as Projector.zmx",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/5b- Lens Reversed and Used as Projector.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/6- Converted to non-sequential.zmx",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors/6- Converted to non-sequential.zos",
+        "category": "Design Applications/Lens Systems/1- Projection Lenses, Condensers and Projectors",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Lens Systems/2- Biocular and Binocular Lenses": [
+      {
+        "relative_path": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses/1- Biocular Lens.zmx",
+        "category": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses/1- Biocular Lens.zos",
+        "category": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses/2- Binocular Lens.zmx",
+        "category": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses/2- Binocular Lens.zos",
+        "category": "Design Applications/Lens Systems/2- Biocular and Binocular Lenses",
+        "type": "general"
+      }
+    ],
+    "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew": [
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/2-2-2-3_Apodization-and-resolution-enhancement.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/2-2-2-3_Apodization-and-resolution-enhancement.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/2-3-5-1_Axial-nonimaging-property-of-lenses.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/2-3-5-1_Axial-nonimaging-property-of-lenses.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-2_Machine-vision_Fig-3-26.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-2_Machine-vision_Fig-3-26.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-29.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-29.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-35.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-35.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-40.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-40.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-44.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-3-4_Relative-illumination-and-distortion_Fig-3-44.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-57.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-57.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-61.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-61.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-66.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-2-4-4_Apochromatic-machine-vision-lens-with-extended-FOV_Fig-3-66.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-3-4-2_Spectrometer-phone-attachment.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-3-4-2_Spectrometer-phone-attachment.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-4-2_Google-Glass-Fundus-Imager.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-4-2_Google-Glass-Fundus-Imager.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-4-3-1_Autostereoscopic-3d-display-for-mobile-phone.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-4-3-1_Autostereoscopic-3d-display-for-mobile-phone.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-6-2_On-off-switching-GLV-imaging-system.zmx",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      },
+      {
+        "relative_path": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew/3-6-2_On-off-switching-GLV-imaging-system.zos",
+        "category": "Design Applications/Perspectives on Modern Optics and Imaging by Ronian Siew",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Birefringence": [
+      {
+        "relative_path": "Non-sequential/Birefringence/Color Fringes.zos",
+        "category": "Non-sequential/Birefringence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Birefringence/Extraordinary dispersion.zos",
+        "category": "Non-sequential/Birefringence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Birefringence/Imaging through Birefringent Cube.zos",
+        "category": "Non-sequential/Birefringence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Birefringence/Wollaston prism using non-sequential ray-tracing.zmx",
+        "category": "Non-sequential/Birefringence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Birefringence/Wollaston prism using non-sequential ray-tracing.zos",
+        "category": "Non-sequential/Birefringence",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Coherence Interference and Diffraction": [
+      {
+        "relative_path": "Non-sequential/Coherence Interference and Diffraction/Interference Example 1- A Simple Interferometer.zos",
+        "category": "Non-sequential/Coherence Interference and Diffraction",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Coherence Interference and Diffraction/Interference Example 2- A Mach-Zehnder Interferometer.zos",
+        "category": "Non-sequential/Coherence Interference and Diffraction",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Coherence Interference and Diffraction/Interference Example 3- Coherence Length Reduces Fringe Visibility.zos",
+        "category": "Non-sequential/Coherence Interference and Diffraction",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Coherence Interference and Diffraction/Interference Example 4- Diffraction Limited Imaging.zos",
+        "category": "Non-sequential/Coherence Interference and Diffraction",
+        "type": "diffractive"
+      }
+    ],
+    "Non-sequential/Colorimetry": [
+      {
+        "relative_path": "Non-sequential/Colorimetry/Example 1  Two-color mixing gives white.zos",
+        "category": "Non-sequential/Colorimetry",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Colorimetry/Example 2 Black Body and Grating.zos",
+        "category": "Non-sequential/Colorimetry",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Colorimetry/Example 3 Grating Splits up Color.zos",
+        "category": "Non-sequential/Colorimetry",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Colorimetry/Example 4 An Array of White LEDs Illuminates a Wineglass.zos",
+        "category": "Non-sequential/Colorimetry",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Diffractives": [
+      {
+        "relative_path": "Non-sequential/Diffractives/Binary 2.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Binary 2.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating fringes.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating fringes.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating lens with hole.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating lens with hole.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating multiple orders MC model.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating multiple orders MC model.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating multiple orders.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction grating multiple orders.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction Grating.zmx",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Diffractives/Diffraction Grating.zos",
+        "category": "Non-sequential/Diffractives",
+        "type": "diffractive"
+      }
+    ],
+    "Non-sequential/Fibers": [
+      {
+        "relative_path": "Non-sequential/Fibers/Beam delivery system.zmx",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Beam delivery system.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Core clad fiber.zmx",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Core clad fiber.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Fiber with tilted face.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Glass rods.zmx",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Glass rods.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/grating-grin-fiber.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Light pipe.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fibers/Polygonal lightpipes.zos",
+        "category": "Non-sequential/Fibers",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Fresnel Lenses": [
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/A complex Fresnel lens with individually controllable rings.zmx",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/A complex Fresnel lens with individually controllable rings.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens cylinder structure.zmx",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens cylinder structure.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens from table.zmx",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens from table.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens ideal.zmx",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens ideal.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens radial structure.zmx",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens radial structure.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Fresnel Lenses/Fresnel lens unfaceted table.zos",
+        "category": "Non-sequential/Fresnel Lenses",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Geometry Creation": [
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Array Example 1-  a three-dimensional array of lenses.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Array Example 2-  an array of GRIN lenses.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Array Example 3-  an array of Boolean objects.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Boolean Example 1-  basic operations.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Boolean Example 2-  a lens with a hexagonal edge.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Boolean Example 3-  a diffractive scattering Boolean object.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Boolean Example 4-  a lens mount.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Boolean Example 5-  a complex light pipe.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Ring Array Example 1- Fly's Eye Array.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Ring Array Example 2- Spiral of Archimedes.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Ring Array Example 3- Hexapolar Array.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Geometry Creation/Swept Object Example 1-  a ring lens.zos",
+        "category": "Non-sequential/Geometry Creation",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/GRINs": [
+      {
+        "relative_path": "Non-sequential/GRINs/Gradium NSC.zos",
+        "category": "Non-sequential/GRINs",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/GRINs/GRIN prism.zos",
+        "category": "Non-sequential/GRINs",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/LightningTrace": [
+      {
+        "relative_path": "Non-sequential/LightningTrace/Lightning Trace Demonstration 1.zos",
+        "category": "Non-sequential/LightningTrace",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/LightningTrace/Lightning Trace Demonstration 2.zos",
+        "category": "Non-sequential/LightningTrace",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/LightningTrace/Lightning Trace Optimization Demonstration.zos",
+        "category": "Non-sequential/LightningTrace",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Miscellaneous": [
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Cones.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Cones.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Cylinder lens.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Cylinder lens.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Demo 1.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Demo 1.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Demo 2.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Demo 2.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Digital_projector_flys_eye_homogenizer.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Digital_projector_flys_eye_homogenizer.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Embedded objects.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Embedded objects.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Even asphere.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Even asphere.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Freeform optimization.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Freeform optimization.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Integrating Sphere.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Integrating Sphere.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens in lens.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens in lens.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens with hole straddled.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens with hole straddled.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens with hole.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Lens with hole.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/MEMS device.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/MEMS device.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Mirror with hole.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Mirror with hole.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Multiple mirror telescope.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Multiple mirror telescope.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Toroid lens.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Toroid lens.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Torus pipe.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Torus pipe.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/User aperture sample.zmx",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/User aperture sample.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Miscellaneous/Voxel detector for flash lamp pumping.zos",
+        "category": "Non-sequential/Miscellaneous",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Phosphors and Fluorescence": [
+      {
+        "relative_path": "Non-sequential/Phosphors and Fluorescence/Fluorescence Example using Waveshift.zos",
+        "category": "Non-sequential/Phosphors and Fluorescence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Phosphors and Fluorescence/White LED Phosphor.zmx",
+        "category": "Non-sequential/Phosphors and Fluorescence",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Phosphors and Fluorescence/White LED Phosphor.zos",
+        "category": "Non-sequential/Phosphors and Fluorescence",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Prisms": [
+      {
+        "relative_path": "Non-sequential/Prisms/30 60 90 prism.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/30 60 90 prism.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/45 degree apex pair.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general",
+        "fov": 45.0
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/45 degree apex pair.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general",
+        "fov": 45.0
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Abbe reversion.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Abbe reversion.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Abbe roof.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Amici roof with penta prism.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Amici roof with penta prism.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Bauernfeind prism.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Bauernfeind prism.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Corner Cube using POB.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Double dove prism.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Double dove prism.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Half penta prisms and amici roof.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Half penta prisms and amici roof.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Leman roof.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Leman roof.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Pechan prism.zmx",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Pechan prism.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Prisms/Penta prisms.zos",
+        "category": "Non-sequential/Prisms",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Ray splitting": [
+      {
+        "relative_path": "Non-sequential/Ray splitting/A simple brightness enhancement filter.zos",
+        "category": "Non-sequential/Ray splitting",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Ray splitting/Beam splitter.zos",
+        "category": "Non-sequential/Ray splitting",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Ray splitting/Ronchi test.zmx",
+        "category": "Non-sequential/Ray splitting",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Ray splitting/Ronchi test.zos",
+        "category": "Non-sequential/Ray splitting",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Ray splitting/Twyman-Green.zos",
+        "category": "Non-sequential/Ray splitting",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Reflectors": [
+      {
+        "relative_path": "Non-sequential/Reflectors/3 helical lamps with reflectors.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Cylinder faceted reflector.zmx",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Cylinder faceted reflector.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Lamp reflector faceted bell.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Lamp reflector faceted cone.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Lamp reflector hyperhemisphere.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Radial faceted reflector.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Non-sequential/Reflectors/Toroidal faceted reflector.zos",
+        "category": "Non-sequential/Reflectors",
+        "type": "reflective"
+      }
+    ],
+    "Non-sequential/Scattering": [
+      {
+        "relative_path": "Non-sequential/Scattering/ABg scattering surface.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Bubbles in lens.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Bulk scatter.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Importance Sampling Demonstration.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Mixed Lambertian Gaussian Specular Scattering.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Tabular BSDF scattering surface with Importance Sampling.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Scattering/Tabular BSDF scattering surface.zos",
+        "category": "Non-sequential/Scattering",
+        "type": "general"
+      }
+    ],
+    "Non-sequential/Sources": [
+      {
+        "relative_path": "Non-sequential/Sources/Array of diodes.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/Diode sample.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/led_model.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/Projector Modeled Using an IES Data File.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/simple LXHL-BD01 LED model.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/Slide sample.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      },
+      {
+        "relative_path": "Non-sequential/Sources/sobol sampling.zos",
+        "category": "Non-sequential/Sources",
+        "type": "general"
+      }
+    ],
+    "Physical Optics": [
+      {
+        "relative_path": "Physical Optics/Anamorphic Beams.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Aplanatic Lens.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Axicon with ring focus.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Basic Propagation.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Cylinder Lens.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Fiber Coupling.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Fold Mirror Using Coordinate Breaks.zos",
+        "category": "Physical Optics",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Physical Optics/Fold Mirror Using Surface Tilts.zos",
+        "category": "Physical Optics",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Physical Optics/Fresnel Zone Plate Lens.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Gibbs Phenomenon.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Lenslet Array.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Pinhole Aperture.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/POP through a waveplate.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Simple Lens.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Speckle.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Talbot Imaging.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Tangential and Sagittal Focus.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Test Astigmatism.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Test Coma.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Physical Optics/Test Spherical.zos",
+        "category": "Physical Optics",
+        "type": "general"
+      }
+    ],
+    "Sequential/Afocal": [
+      {
+        "relative_path": "Sequential/Afocal/Afocal Riflescope.zos",
+        "category": "Sequential/Afocal",
+        "type": "afocal"
+      },
+      {
+        "relative_path": "Sequential/Afocal/Beam Expander.zos",
+        "category": "Sequential/Afocal",
+        "type": "afocal"
+      },
+      {
+        "relative_path": "Sequential/Afocal/Binocular_System.zos",
+        "category": "Sequential/Afocal",
+        "type": "afocal"
+      }
+    ],
+    "Sequential/Birefringent prisms": [
+      {
+        "relative_path": "Sequential/Birefringent prisms/Birefringent cube.zmx",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Birefringent cube.zos",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Rochon prism.zmx",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Rochon prism.zos",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Senarmont prism.zmx",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Senarmont prism.zos",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Wollaston prism.zmx",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Birefringent prisms/Wollaston prism.zos",
+        "category": "Sequential/Birefringent prisms",
+        "type": "general"
+      }
+    ],
+    "Sequential/Diffractive components": [
+      {
+        "relative_path": "Sequential/Diffractive components/Achromatic singlet.zmx",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Achromatic singlet.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Dual Zone CD-DVD lens.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Grating.zmx",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Grating.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Reflection hologram.zmx",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Reflection hologram.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Sample Spectrometer.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Transmission hologram.zmx",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Diffractive components/Transmission hologram.zos",
+        "category": "Sequential/Diffractive components",
+        "type": "diffractive"
+      }
+    ],
+    "Sequential/GRINs": [
+      {
+        "relative_path": "Sequential/GRINs/Grid GRIN.zos",
+        "category": "Sequential/GRINs",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/GRINs/Selfoc lens.zmx",
+        "category": "Sequential/GRINs",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/GRINs/Selfoc lens.zos",
+        "category": "Sequential/GRINs",
+        "type": "general"
+      }
+    ],
+    "Sequential/Image Simulation": [
+      {
+        "relative_path": "Sequential/Image Simulation/Example 1, A singlet eyepiece.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Image Simulation/Example 2, Double Gauss Experimental Arrangement.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "double_gauss"
+      },
+      {
+        "relative_path": "Sequential/Image Simulation/Example 3, A blue notch filter.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Image Simulation/Example 4, a diffraction limited system.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Sequential/Image Simulation/Example 5, spatially varying resolution.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Image Simulation/Example 6, tilted image plane.zos",
+        "category": "Sequential/Image Simulation",
+        "type": "general"
+      }
+    ],
+    "Sequential/Interconnects": [
+      {
+        "relative_path": "Sequential/Interconnects/2 Ball lens interconnect.zos",
+        "category": "Sequential/Interconnects",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Interconnects/Ball coupling.zos",
+        "category": "Sequential/Interconnects",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Interconnects/Conic interconnect.zos",
+        "category": "Sequential/Interconnects",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Interconnects/GRIN interconnect.zos",
+        "category": "Sequential/Interconnects",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Interconnects/Optical interconnect.zos",
+        "category": "Sequential/Interconnects",
+        "type": "general"
+      }
+    ],
+    "Sequential/Manufacturing": [
+      {
+        "relative_path": "Sequential/Manufacturing/Apochromatic_for_Cost_3_TDE_defaults.zmx",
+        "category": "Sequential/Manufacturing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Manufacturing/Apochromatic_for_Cost_3_TDE_defaults.zos",
+        "category": "Sequential/Manufacturing",
+        "type": "general"
+      }
+    ],
+    "Sequential/Miscellaneous": [
+      {
+        "relative_path": "Sequential/Miscellaneous/Apochromat_prism.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Apochromat_prism.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Axicon model.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Axicon model.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Beam splitter.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Beam splitter.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Bi-ocular lens.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Cylinder.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Cylinder.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Diode source simulation.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Diode source simulation.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Doubly telecentric system.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Doubly telecentric system.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Elliptical reflector 320 degree light cone .zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "reflective",
+        "fov": 320.0
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Elliptical reflector 320 degree light cone .zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "reflective",
+        "fov": 320.0
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Grid Sag Example.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Grid Sag Example.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Grid sag surface.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Grid sag surface.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Irregular surface.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Mangin mirror.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Mangin mirror.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/MEMS DLL Sample.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Optimization demo 1.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Optimization demo 1.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Optimization demo 2.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Optimization demo 2.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Parabolas at 90 degrees.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general",
+        "fov": 90.0
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Parabolas at 90 degrees.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general",
+        "fov": 90.0
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Telecentric system.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Telecentric system.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Toroid.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/Toroid.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/vacuum cell.zmx",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Miscellaneous/vacuum cell.zos",
+        "category": "Sequential/Miscellaneous",
+        "type": "general"
+      }
+    ],
+    "Sequential/Objectives": [
+      {
+        "relative_path": "Sequential/Objectives/Apochromat.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat2.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat2.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat3.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat3.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat4.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Apochromat4.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Cooke 40 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "cooke_triplet",
+        "fov": 40.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Cooke 40 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "cooke_triplet",
+        "fov": 40.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Double Gauss 28 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "double_gauss",
+        "fov": 28.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Double Gauss 28 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "double_gauss",
+        "fov": 28.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Double Gauss 5 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "double_gauss",
+        "fov": 5.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Double Gauss 5 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "double_gauss",
+        "fov": 5.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Doublet using MIL number glasses.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Doublet using MIL number glasses.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Doublet.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Doublet.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Even Asphere.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Even Asphere.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Gaussian Quadrature over Annular Pupils.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Gaussian Quadrature over Annular Pupils.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Gaussian Quadrature Over Wavelength.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Inverse telephoto lens.zmx",
+        "category": "Sequential/Objectives",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Inverse telephoto lens.zos",
+        "category": "Sequential/Objectives",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Petzval.zmx",
+        "category": "Sequential/Objectives",
+        "type": "petzval"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Petzval.zos",
+        "category": "Sequential/Objectives",
+        "type": "petzval"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Relay lens.zmx",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Relay lens.zos",
+        "category": "Sequential/Objectives",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Tessar lens using vignetting factors.zmx",
+        "category": "Sequential/Objectives",
+        "type": "tessar"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Tessar lens using vignetting factors.zos",
+        "category": "Sequential/Objectives",
+        "type": "tessar"
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 100 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 100.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 100 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 100.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 200 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 200.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 200 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 200.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 210 degree field.zmx",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 210.0
+      },
+      {
+        "relative_path": "Sequential/Objectives/Wide angle lens 210 degree field.zos",
+        "category": "Sequential/Objectives",
+        "type": "wide_angle",
+        "fov": 210.0
+      }
+    ],
+    "Sequential/Optical testing": [
+      {
+        "relative_path": "Sequential/Optical testing/Double-pass null test.zmx",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Double-pass null test.zos",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Mach Zender Interferometer.zmx",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Mach Zender Interferometer.zos",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Offner reflecting compensator.zmx",
+        "category": "Sequential/Optical testing",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Offner reflecting compensator.zos",
+        "category": "Sequential/Optical testing",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Offner refracting compensator.zmx",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Offner refracting compensator.zos",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Twyman Green Interferometer.zmx",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Optical testing/Twyman Green Interferometer.zos",
+        "category": "Sequential/Optical testing",
+        "type": "general"
+      }
+    ],
+    "Sequential/Polarization": [
+      {
+        "relative_path": "Sequential/Polarization/Etalon.zos",
+        "category": "Sequential/Polarization",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Polarization/Fabry-Perot.zos",
+        "category": "Sequential/Polarization",
+        "type": "general"
+      }
+    ],
+    "Sequential/Telescopes": [
+      {
+        "relative_path": "Sequential/Telescopes/Cassegrain-type Ritchey Chretien.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Cassegrain-type Ritchey Chretien.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Flat-field Schmidt.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Flat-field Schmidt.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Houghton.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Houghton.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Hubble.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Hubble.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Maksutov offset secondary.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Maksutov offset secondary.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Maksutov.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Maksutov.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Schalcktelescope 10.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Schmidt-Cassegrain spider obscuration.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Schmidt-Cassegrain spider obscuration.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Schmidt-Cassegrain.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Schmidt-Cassegrain.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Unobscured Gregorian.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Unobscured Gregorian.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Yolo.zmx",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Sequential/Telescopes/Yolo.zos",
+        "category": "Sequential/Telescopes",
+        "type": "telephoto"
+      }
+    ],
+    "Sequential/Tilted systems & prisms": [
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Beamsplitter cube.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Beamsplitter cube.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Lens pivoted about a point.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Lens pivoted about a point.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/OAP using Chebyshev Polynomial surface.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/OAP using Chebyshev Polynomial surface.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Offner relay.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Offner relay.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Prism using tilted surface.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Prism using tilted surface.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Prism using total internal reflection.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Prism using total internal reflection.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Prisms using coordinate breaks.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Tilted mirror.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Tilted mirror.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Tilted object.zmx",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      },
+      {
+        "relative_path": "Sequential/Tilted systems & prisms/Tilted object.zos",
+        "category": "Sequential/Tilted systems & prisms",
+        "type": "general"
+      }
+    ],
+    "Sequential/Zoom systems": [
+      {
+        "relative_path": "Sequential/Zoom systems/Mirror zoom.zmx",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Sequential/Zoom systems/Mirror zoom.zos",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Sequential/Zoom systems/Scanning mirror.zmx",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Sequential/Zoom systems/Scanning mirror.zos",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Sequential/Zoom systems/Zoom lens.zmx",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Sequential/Zoom systems/Zoom lens.zos",
+        "category": "Sequential/Zoom systems",
+        "type": "zoom"
+      }
+    ],
+    "Short course/Advanced Optical System Design Using OpticStudio": [
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_4_surf_no_TDE.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_4_surf_no_TDE.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Complex.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Complex.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Simple.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Simple.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Starting_Point.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/Doublet_Starting_Point.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/OAP_OSDUZ.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/OAP_OSDUZ.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_abin.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_asphere1.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_asphere1.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_aspherical_wedge.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_aspherical_wedge.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_asph_convert.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_asph_convert.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_Axicon with ring focus_troubleshoot.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_Axicon with ring focus_troubleshoot.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_Double Gauss 28 degree field.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "double_gauss",
+        "fov": 28.0
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_Double Gauss 28 degree field.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "double_gauss",
+        "fov": 28.0
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_freeform_start.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_freeform_start.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_singlet_end.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_spherical_wedge.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_spherical_wedge.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_temp1.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_temp1.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_TMA_Spherical_Rectangular_Apertures.zmx",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/sc_TMA_Spherical_Rectangular_Apertures.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Advanced Optical System Design Using OpticStudio/SC_ZEBASE_E_001.zos",
+        "category": "Short course/Advanced Optical System Design Using OpticStudio",
+        "type": "general"
+      }
+    ],
+    "Short course/Archive": [
+      {
+        "relative_path": "Short course/Archive/double-pass.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/POP_Coupling.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_abin2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_abin3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array5.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array6.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_array7.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bb1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bb2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bb3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bb4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_beamex3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bs.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_bs2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_CB_Return1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_CB_Return1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_CB_Return2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_CB_Return2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_collimator1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_collimator1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_collimator2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_collimator2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_colormixing1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_coma1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_coma1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_complex1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_complex2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_complex3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_complex4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_condenser1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_condenser1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_condenser2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_condenser2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_cooke1.zos",
+        "category": "Short course/Archive",
+        "type": "cooke_triplet"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_cooke2.zos",
+        "category": "Short course/Archive",
+        "type": "cooke_triplet"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_cpc1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_cpc2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_cpc3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dbga2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dbga2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dbgprojector1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss4.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dblgauss4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_dgrat1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_diffract1.zmx",
+        "category": "Short course/Archive",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_diffract1.zos",
+        "category": "Short course/Archive",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_diffract2.zmx",
+        "category": "Short course/Archive",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_diffract2.zos",
+        "category": "Short course/Archive",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_diffract3.zos",
+        "category": "Short course/Archive",
+        "type": "diffractive"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_doublet1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_doublet1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_endo1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_endo1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fiber3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_freeform_tolerance.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fresnel1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_ftht1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_ftht2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fz1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_fz1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_gabm5.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_ghost2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_ghost2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_grin3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_hamm1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_hamm1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_hamm2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_hamm2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_iman1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_iman1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_int1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_int1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_intsph1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_intsph2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_intsph3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_intsph4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lcd_backlight1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lcd_backlight2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lcd_backlight3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_lightpipe5.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_maksutov1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_maksutov1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_maksutov2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_maksutov2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_newtonian3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscbs1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscbs2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscbs3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscfresnel1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscfresnel2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscgrin1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscgrin2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscopt1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_nscopt1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_NSDE1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_NSDE2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_NSDE3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_null.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_parabolic1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_parabolic2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_parabolic3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_parabolic4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_popbeam1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_popbeam1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_projector4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_pyramid.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector1.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector2.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector3.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector3a.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector4.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector5.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_reflector6.zos",
+        "category": "Short course/Archive",
+        "type": "reflective"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_relay1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_relay1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_replicate1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_replicate2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_replicate3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_replicate4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_rightangle.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_scan1.zos",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_scan2.zos",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_scan3.zos",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_scan4.zos",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_schmidt.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_schmidt2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_schmidt3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_selfoc1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_selfoc1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_sinefilter.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_singlet3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_slider.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_slit.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_sls.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_sources.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial4.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spatial4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spec1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_spec1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_stray1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_stray1a.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_stray2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tele1.zmx",
+        "category": "Short course/Archive",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tele1.zos",
+        "category": "Short course/Archive",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_temp2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_temp2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_temp3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_temp4.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_temp5.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tob.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tole1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tole1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tole2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tole2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass3.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_DblPass3.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_F8 R-C.zmx",
+        "category": "Short course/Archive",
+        "type": "general",
+        "f_number": 8.0
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_F8 R-C.zos",
+        "category": "Short course/Archive",
+        "type": "general",
+        "f_number": 8.0
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_RflScp2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_RflScp2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_scan1.zmx",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tol_scan1.zos",
+        "category": "Short course/Archive",
+        "type": "scanning"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_singlet2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_singlet2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_TMO.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/SC_Tol_TMO.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tpft1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_tpft1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_uds1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_uplot.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_uplot.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_vfac1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_vfac1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_wedge.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_wide1.zmx",
+        "category": "Short course/Archive",
+        "type": "wide_angle"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_wide1.zos",
+        "category": "Short course/Archive",
+        "type": "wide_angle"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zern1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zern1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zern2.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zern2.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom1.zmx",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom1.zos",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom2.zmx",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom2.zos",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom3.zmx",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zoom3.zos",
+        "category": "Short course/Archive",
+        "type": "zoom"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zplm1.zmx",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/sc_zplm1.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Archive/ZEBASE_Photolithography.zos",
+        "category": "Short course/Archive",
+        "type": "general"
+      }
+    ],
+    "Short course/Fundamentals of Optics": [
+      {
+        "relative_path": "Short course/Fundamentals of Optics/fiber optic diagram.zmx",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Fundamentals of Optics/fiber optic diagram.zos",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Fundamentals of Optics/nsc_pinhole_camera.zmx",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Fundamentals of Optics/nsc_pinhole_camera.zos",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Fundamentals of Optics/sc_spectrocell.zmx",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Fundamentals of Optics/sc_spectrocell.zos",
+        "category": "Short course/Fundamentals of Optics",
+        "type": "general"
+      }
+    ],
+    "Short course/Illumination & Stray Light": [
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Double Gauss for Sun Shield.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "double_gauss"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Double Gauss for Sun Shield.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "double_gauss"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Glue Distance troubleshooting.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Glue Distance troubleshooting.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Inside of Flag Example.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Inside of Flag Example.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Mixed mode troubleshooting.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Mixed mode troubleshooting.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_ghost.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_ghost.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_IS.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_parabolic1.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_parabolic4.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_Photoluminescence1.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/sc_Photoluminescence1.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Self Study Troubleshooting.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Self Study Troubleshooting.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/SourceArray.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/SourceArray.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Telescope doublet and eyepiece_optimized.zmx",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "telephoto"
+      },
+      {
+        "relative_path": "Short course/Illumination & Stray Light/Telescope doublet and eyepiece_optimized.zos",
+        "category": "Short course/Illumination & Stray Light",
+        "type": "telephoto"
+      }
+    ],
+    "Short course/Optical System Design Using OpticStudio": [
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/Advanced_SC_doubleGauss_final.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "double_gauss"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/double-pass_all misalignments.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/sc_conservation_of_energy.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/sc_dbga1.zmx",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/sc_dbga1.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_Cooke.zmx",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "cooke_triplet"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_Cooke.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "cooke_triplet"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_RflScp.zmx",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_RflScp.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_singlet.zmx",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      },
+      {
+        "relative_path": "Short course/Optical System Design Using OpticStudio/SC_Tol_singlet.zos",
+        "category": "Short course/Optical System Design Using OpticStudio",
+        "type": "general"
+      }
+    ]
+  }
+}

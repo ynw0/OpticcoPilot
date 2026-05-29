@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpticCopilot — Installation & Usage Guide</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--accent:#60a5fa;--green:#34d399;--amber:#fbbf24;--red:#f87171;--code-bg:#0f172a;--border:#334155}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.7;padding:20px}
+.container{max-width:900px;margin:0 auto}
+h1{font-size:2em;text-align:center;margin:30px 0 10px;background:linear-gradient(135deg,var(--accent),#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.subtitle{text-align:center;color:var(--muted);margin-bottom:40px}
+h2{font-size:1.4em;color:var(--accent);margin:40px 0 15px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+h3{font-size:1.1em;margin:25px 0 10px;color:var(--text)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px;margin:16px 0}
+.card h3{margin-top:0}
+code,pre{font-family:'Consolas','Fira Code',monospace;font-size:0.9em}
+code{background:var(--code-bg);padding:2px 6px;border-radius:4px;color:var(--accent)}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:16px;overflow-x:auto;margin:12px 0;line-height:1.5}
+pre code{background:none;padding:0;color:var(--text)}
+.badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:0.8em;font-weight:600}
+.badge-win{background:rgba(96,165,250,0.15);color:var(--accent)}
+.badge-linux{background:rgba(52,211,153,0.15);color:var(--green)}
+.badge-warn{background:rgba(251,191,36,0.15);color:var(--amber)}
+table{width:100%;border-collapse:collapse;margin:16px 0}
+th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:600;font-size:0.85em}
+td code{font-size:0.85em}
+.step{display:flex;gap:16px;align-items:flex-start;margin:16px 0}
+.step-num{background:var(--accent);color:#0f172a;width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}
+.step-content{flex:1}
+.footer{text-align:center;color:var(--muted);margin:60px 0 30px;font-size:0.9em}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>OpticCopilot</h1>
+<p class="subtitle">AI Optical Engineering Copilot — Installation &amp; Usage Guide</p>
+
+<!-- Requirements -->
+<h2>System Requirements</h2>
+<div class="card">
+<table>
+<tr><th>Component</th><th>Requirement</th></tr>
+<tr><td>Python</td><td>3.11 or 3.12 <span class="badge badge-warn">3.14 not recommended</span></td></tr>
+<tr><td>OS</td><td><span class="badge badge-win">Windows 10/11</span> (required for Zemax)</td></tr>
+<tr><td>Zemax</td><td>ANSYS Zemax OpticStudio 2024 R2 with ZOS-API license</td></tr>
+<tr><td>.NET</td><td>.NET Framework 4.8+ (required by pythonnet)</td></tr>
+<tr><td>Disk</td><td>~2 GB (including all dependencies)</td></tr>
+</table>
+</div>
+
+<!-- Quick Start -->
+<h2>Quick Start</h2>
+
+<h3>Online Installation</h3>
+<div class="step">
+  <div class="step-num">1</div>
+  <div class="step-content">
+    <strong>Extract the package</strong>
+    <pre><code>unzip opticcopilot_offline_YYYYMMDD.zip
+cd OpticCopilot</code></pre>
+  </div>
+</div>
+<div class="step">
+  <div class="step-num">2</div>
+  <div class="step-content">
+    <strong>Run the installer</strong>
+    <pre><code>python install.py</code></pre>
+    The installer will: create virtual environment, install dependencies, launch setup wizard.
+  </div>
+</div>
+<div class="step">
+  <div class="step-num">3</div>
+  <div class="step-content">
+    <strong>Follow the setup wizard</strong>
+    <p>Configure Zemax path, AI model, and server settings interactively.</p>
+  </div>
+</div>
+<div class="step">
+  <div class="step-num">4</div>
+  <div class="step-content">
+    <strong>Start the server</strong>
+    <pre><code>.venv\Scripts\python -m uvicorn opticcopilot.api.server:create_app --factory --host 0.0.0.0 --port 8000</code></pre>
+    Open <code>http://localhost:8000</code> in your browser.
+  </div>
+</div>
+
+<h3>Offline Installation (No Internet)</h3>
+<div class="card">
+  <p>The package includes a <code>wheelhouse/</code> directory with all dependencies.</p>
+  <pre><code>python install.py --offline</code></pre>
+  <p>All packages are installed from the local wheelhouse — no internet required.</p>
+</div>
+
+<!-- Setup Wizard -->
+<h2>Setup Wizard</h2>
+<div class="card">
+  <p>The wizard runs automatically during installation, or manually:</p>
+  <pre><code>python src/opticcopilot/setup_wizard.py</code></pre>
+  <h3>Configuration Steps</h3>
+  <table>
+    <tr><th>Step</th><th>What You Configure</th></tr>
+    <tr><td>Zemax</td><td>Installation path, auto-discover Samples/Glasscat/ZOS-API, connection mode</td></tr>
+    <tr><td>AI Model</td><td>Provider (OpenAI/local/custom), model name, API key, base URL</td></tr>
+    <tr><td>Server</td><td>Host and port for the Web UI</td></tr>
+    <tr><td>Additional</td><td>Debug mode, memory database path, output directories</td></tr>
+  </table>
+</div>
+
+<!-- Usage -->
+<h2>Usage Guide</h2>
+
+<h3>CLI Commands</h3>
+<div class="card">
+<table>
+<tr><th>Command</th><th>Description</th></tr>
+<tr><td><code>python -m opticcopilot check-env</code></td><td>Check Zemax environment (DLL, Samples, Glasscat, license)</td></tr>
+<tr><td><code>python -m opticcopilot connect</code></td><td>Test Zemax connection</td></tr>
+<tr><td><code>python -m opticcopilot connect --mode interactive</code></td><td>Connect to running Zemax GUI</td></tr>
+<tr><td><code>python -m opticcopilot analyze --type mtf --system lens.zmx</code></td><td>Run MTF analysis</td></tr>
+<tr><td><code>python -m opticcopilot optimize --system lens.zmx --template cooke_triplet</code></td><td>Optimize a lens design</td></tr>
+<tr><td><code>python -m opticcopilot report --system lens.zmx</code></td><td>Generate Markdown report</td></tr>
+</table>
+</div>
+
+<h3>Web UI</h3>
+<div class="card">
+  <p>Start the server and access these pages:</p>
+  <table>
+    <tr><th>URL</th><th>Page</th></tr>
+    <tr><td><code>/</code></td><td>Home — overview and navigation</td></tr>
+    <tr><td><code>/design</code></td><td>Lens Design — create new optical systems (EFL, F/#, FOV, sensor)</td></tr>
+    <tr><td><code>/chat</code></td><td>AI Chat — natural language optical design assistant</td></tr>
+    <tr><td><code>/viewer</code></td><td>Analysis Viewer — MTF, spot diagram, field curvature charts</td></tr>
+    <tr><td><code>/projects</code></td><td>Projects — manage .zmx design files</td></tr>
+    <tr><td><code>/report</code></td><td>Reports — generate Markdown/HTML/PDF reports</td></tr>
+  </table>
+</div>
+
+<h3>API Endpoints</h3>
+<div class="card">
+<table>
+<tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+<tr><td>POST</td><td><code>/api/design</code></td><td>Create lens system (name, efl, f_number, fov)</td></tr>
+<tr><td>POST</td><td><code>/api/analyze</code></td><td>Run optical analysis (system_id, analysis_type)</td></tr>
+<tr><td>POST</td><td><code>/api/optimize</code></td><td>Optimize lens system</td></tr>
+<tr><td>POST</td><td><code>/api/report</code></td><td>Generate report (system_id, format: markdown/html/pdf)</td></tr>
+<tr><td>GET</td><td><code>/api/projects</code></td><td>List design projects</td></tr>
+<tr><td>POST</td><td><code>/api/projects</code></td><td>Create project</td></tr>
+<tr><td>POST</td><td><code>/api/upload</code></td><td>Upload .zmx file</td></tr>
+<tr><td>GET</td><td><code>/api/chat/stream</code></td><td>SSE streaming chat (message=...)</td></tr>
+</table>
+</div>
+
+<!-- Python API -->
+<h2>Python API</h2>
+<div class="card">
+  <h3>Chief Designer — Autonomous Lens Design</h3>
+  <pre><code>from opticcopilot.agents.chief_designer import ChiefDesigner
+
+chief = ChiefDesigner()
+result = chief.design("Design a 12mm F1.8 wide-angle lens for 1/2.3 sensor")
+
+print(f"Lens form: {result.design['lens_form']}")
+print(f"Reasoning: {result.reasoning_trace}")
+print(f"Memory ID: {result.memory_id}")</code></pre>
+
+  <h3>Zemax Connection</h3>
+  <pre><code>from opticcopilot.zemax.connection import ZemaxConnection
+from opticcopilot.zemax.analysis import run_mtf
+
+conn = ZemaxConnection()
+conn.connect()
+conn.open_system("my_lens.zmx")
+mtf = run_mtf(conn)
+print(f"Average MTF: {mtf.average_mtf}")
+conn.disconnect()</code></pre>
+
+  <h3>Report Generation</h3>
+  <pre><code>from opticcopilot.reports.generator import generate_report
+
+html = generate_report("My Lens", analyses, format="html")
+pdf_path = generate_report("My Lens", analyses, format="pdf")
+markdown = generate_report("My Lens", analyses, format="markdown")</code></pre>
+</div>
+
+<!-- Troubleshooting -->
+<h2>Troubleshooting</h2>
+<div class="card">
+<table>
+<tr><th>Issue</th><th>Solution</th></tr>
+<tr><td>ZOS-API DLL not found</td><td>Set <code>OPTICCOPILOT_ZEMAX__INSTALLATION_PATH</code> to your Zemax directory, or run <code>setup_wizard.py</code></td></tr>
+<tr><td>HTML pages return 500</td><td>Ensure Python 3.11/3.12 (not 3.14). Jinja2 3.1.6 has compatibility issues with Python 3.14.</td></tr>
+<tr><td>Zemax license error</td><td>Enable "Programming &gt; Interactive Extension" in Zemax OpticStudio GUI.</td></tr>
+<tr><td>litellm botocore warning</td><td>Harmless. Install <code>pip install botocore</code> to suppress.</td></tr>
+<tr><td>Standalone mode timeout</td><td>Increase <code>OPTICCOPILOT_ZEMAX__TIMEOUT_SECONDS</code>. First connection may take 10-30 seconds.</td></tr>
+</table>
+</div>
+
+<!-- Environment Variables -->
+<h2>Environment Variables Reference</h2>
+<div class="card">
+<table>
+<tr><th>Variable</th><th>Default</th><th>Description</th></tr>
+<tr><td><code>OPTICCOPILOT_ZEMAX__INSTALLATION_PATH</code></td><td><em>(auto-detect)</em></td><td>Zemax OpticStudio root directory</td></tr>
+<tr><td><code>OPTICCOPILOT_ZEMAX__MODE</code></td><td>standalone</td><td>standalone or interactive</td></tr>
+<tr><td><code>OPTICCOPILOT_ZEMAX__TIMEOUT_SECONDS</code></td><td>30</td><td>Connection timeout</td></tr>
+<tr><td><code>OPTICCOPILOT_ZEMAX__SAMPLES_DIR</code></td><td><em>(auto-detect)</em></td><td>Zemax sample .zmx files</td></tr>
+<tr><td><code>OPTICCOPILOT_ZEMAX__GLASSCAT_DIR</code></td><td><em>(auto-detect)</em></td><td>Glass catalog .agf files</td></tr>
+<tr><td><code>OPTICCOPILOT_LLM__PROVIDER</code></td><td>openai</td><td>openai, local, or custom</td></tr>
+<tr><td><code>OPTICCOPILOT_LLM__MODEL</code></td><td>gpt-4o</td><td>Model name</td></tr>
+<tr><td><code>OPTICCOPILOT_LLM__API_KEY</code></td><td><em>(required)</em></td><td>API key</td></tr>
+<tr><td><code>OPTICCOPILOT_LLM__API_BASE</code></td><td><em>(optional)</em></td><td>Custom API endpoint URL</td></tr>
+<tr><td><code>OPTICCOPILOT_WEB__HOST</code></td><td>0.0.0.0</td><td>Server host</td></tr>
+<tr><td><code>OPTICCOPILOT_WEB__PORT</code></td><td>8000</td><td>Server port</td></tr>
+</table>
+</div>
+
+<!-- Build Offline Package -->
+<h2>Building the Offline Package</h2>
+<div class="card">
+  <p>Run on the same platform and Python version as your target deployment:</p>
+  <pre><code>python build_offline.py</code></pre>
+  <p>This downloads all dependencies as <code>.whl</code> files into <code>wheelhouse/</code> and creates a zip archive. The resulting package can be deployed without internet access.</p>
+</div>
+
+<div class="footer">
+  <p>OpticCopilot v0.1.0 — AI Optical Engineering Copilot for ANSYS Zemax OpticStudio</p>
+</div>
+
+</div>
+</body>
+</html>

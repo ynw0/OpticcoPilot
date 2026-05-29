@@ -1,0 +1,36 @@
+{
+  "name": "mobile_camera",
+  "description": "Mobile camera lens merit function: CRA control, TTL minimization, and MTF optimization",
+  "operands": [
+    {
+      "operand_type": "CRAO",
+      "target": 28.0,
+      "weight": 1.0,
+      "comment": "Chief ray angle at sensor edge"
+    },
+    {
+      "operand_type": "TTHI",
+      "target": 4.8,
+      "weight": 1.0,
+      "comment": "Total track length < 5mm"
+    },
+    {
+      "operand_type": "EFFL",
+      "target": 4.2,
+      "weight": 0.8,
+      "comment": "Effective focal length"
+    },
+    {
+      "operand_type": "MTFA",
+      "target": 0.5,
+      "weight": 0.9,
+      "comment": "MTF at Nyquist for resolution"
+    },
+    {
+      "operand_type": "DIST",
+      "target": 1.0,
+      "weight": 0.6,
+      "comment": "Distortion control for imaging"
+    }
+  ]
+}

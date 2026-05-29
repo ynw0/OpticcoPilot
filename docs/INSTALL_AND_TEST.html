@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpticCopilot 安装与测试指南</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@300;400;600;800&display=swap');
+
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --card-hover: #263548;
+    --accent: #60a5fa;
+    --accent-dim: #3b82f6;
+    --accent-glow: rgba(96,165,250,0.15);
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --text-bright: #f8fafc;
+    --border: #334155;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --error: #f87171;
+    --code-bg: #0d1117;
+    --code-border: #21262d;
+    --step-num: #60a5fa;
+    --table-stripe: rgba(96,165,250,0.05);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.75;
+    font-size: 15px;
+  }
+
+  .container {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+  }
+
+  /* Header */
+  .header {
+    text-align: center;
+    padding: 3rem 0 2rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 2.5rem;
+  }
+  .header h1 {
+    font-size: 2.4rem;
+    font-weight: 800;
+    color: var(--text-bright);
+    letter-spacing: -0.02em;
+    margin-bottom: 0.5rem;
+  }
+  .header h1 .accent { color: var(--accent); }
+  .header .subtitle {
+    color: var(--text-dim);
+    font-size: 1.05rem;
+    font-weight: 300;
+  }
+  .header .meta {
+    margin-top: 1rem;
+    display: flex;
+    justify-content: center;
+    gap: 1.5rem;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+  }
+  .header .meta span { display: flex; align-items: center; gap: 0.3rem; }
+
+  /* TOC */
+  .toc {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.5rem 2rem;
+    margin-bottom: 2.5rem;
+  }
+  .toc h2 {
+    font-size: 1.1rem;
+    color: var(--accent);
+    margin-bottom: 0.75rem;
+    font-weight: 600;
+  }
+  .toc ol {
+    list-style: none;
+    counter-reset: toc;
+    columns: 2;
+    column-gap: 2rem;
+  }
+  .toc li {
+    counter-increment: toc;
+    margin-bottom: 0.4rem;
+    break-inside: avoid;
+  }
+  .toc li::before {
+    content: counter(toc) ".";
+    color: var(--accent);
+    font-weight: 600;
+    margin-right: 0.5rem;
+    font-size: 0.9rem;
+  }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+    transition: color 0.2s;
+  }
+  .toc a:hover { color: var(--accent); }
+
+  /* Sections */
+  .section {
+    margin-bottom: 3rem;
+    scroll-margin-top: 1rem;
+  }
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 1.55rem;
+    font-weight: 800;
+    color: var(--text-bright);
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 2px solid var(--accent-dim);
+  }
+  .section-title .num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    background: var(--accent);
+    color: var(--bg);
+    border-radius: 50%;
+    font-size: 1rem;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+
+  /* Steps */
+  .step {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1rem;
+    transition: border-color 0.2s;
+  }
+  .step:hover { border-color: var(--accent-dim); }
+  .step-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.75rem;
+  }
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.75rem;
+    height: 1.75rem;
+    background: var(--accent-glow);
+    border: 1px solid var(--accent-dim);
+    border-radius: 50%;
+    color: var(--accent);
+    font-size: 0.85rem;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .step-title {
+    font-weight: 600;
+    color: var(--text-bright);
+    font-size: 1rem;
+  }
+  .step p {
+    color: var(--text-dim);
+    margin-bottom: 0.5rem;
+    font-size: 0.93rem;
+  }
+
+  /* Code blocks */
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+    overflow-x: auto;
+    margin: 0.75rem 0;
+    font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', monospace;
+    font-size: 0.85rem;
+    line-height: 1.6;
+    color: #c9d1d9;
+  }
+  code {
+    font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', monospace;
+    font-size: 0.88em;
+  }
+  p code, li code, td code {
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 4px;
+    padding: 0.15em 0.4em;
+    color: var(--accent);
+  }
+  .cmd-comment { color: #8b949e; }
+  .cmd-string { color: #a5d6ff; }
+  .cmd-flag { color: #ff7b72; }
+  .cmd-var { color: #ffa657; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.9rem;
+  }
+  thead th {
+    background: var(--accent-dim);
+    color: var(--text-bright);
+    padding: 0.6rem 0.8rem;
+    text-align: left;
+    font-weight: 600;
+    font-size: 0.85rem;
+    letter-spacing: 0.02em;
+  }
+  thead th:first-child { border-radius: 6px 0 0 0; }
+  thead th:last-child { border-radius: 0 6px 0 0; }
+  tbody td {
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+  }
+  tbody tr:nth-child(even) { background: var(--table-stripe); }
+  tbody tr:hover { background: var(--card-hover); }
+
+  /* Callouts */
+  .callout {
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+    margin: 1rem 0;
+    font-size: 0.92rem;
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+  }
+  .callout-icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 0.1rem; }
+  .callout-info { background: rgba(96,165,250,0.1); border-left: 3px solid var(--accent); }
+  .callout-warning { background: rgba(251,191,36,0.1); border-left: 3px solid var(--warning); }
+  .callout-error { background: rgba(248,113,113,0.1); border-left: 3px solid var(--error); }
+  .callout-success { background: rgba(52,211,153,0.1); border-left: 3px solid var(--success); }
+
+  /* Checklist */
+  .checklist {
+    list-style: none;
+    padding: 0;
+  }
+  .checklist li {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-size: 0.93rem;
+  }
+  .checklist li:last-child { border-bottom: none; }
+  .check-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.3rem;
+    height: 1.3rem;
+    border: 2px solid var(--border);
+    border-radius: 3px;
+    flex-shrink: 0;
+    color: var(--text-dim);
+    font-size: 0.85rem;
+  }
+
+  /* Env var table */
+  .env-var { color: var(--accent); font-weight: 600; }
+
+  /* Sub-sections */
+  .subsection {
+    margin: 1.5rem 0 0.75rem;
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+
+  /* Print */
+  @media print {
+    body { background: #fff; color: #1a1a1a; font-size: 12pt; }
+    .container { max-width: 100%; padding: 0; }
+    .header { border-bottom: 2px solid #333; }
+    .section-title { border-bottom: 2px solid #333; }
+    .section-title .num { background: #333; color: #fff; }
+    .step { border: 1px solid #ccc; background: #f9f9f9; }
+    pre { background: #f5f5f5; border: 1px solid #ddd; color: #333; }
+    .callout { background: #f0f0f0 !important; }
+    table { font-size: 10pt; }
+    thead th { background: #333; color: #fff; }
+    .toc { background: #f5f5f5; border: 1px solid #ccc; }
+  }
+
+  /* Responsive */
+  @media (max-width: 640px) {
+    .header h1 { font-size: 1.8rem; }
+    .toc ol { columns: 1; }
+    .section-title { font-size: 1.3rem; }
+    pre { font-size: 0.78rem; padding: 0.75rem; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<!-- ═══════════════ HEADER ═══════════════ -->
+<div class="header">
+  <h1><span class="accent">OpticCopilot</span> 安装与测试指南</h1>
+  <p class="subtitle">Windows 环境下安装、配置、运行与测试的完整手册</p>
+  <div class="meta">
+    <span>📋 版本 0.1.0</span>
+    <span>🐍 Python ≥ 3.11</span>
+    <span>🪟 Windows 10/11</span>
+    <span>📡 Zemax 2024 R2</span>
+  </div>
+</div>
+
+<!-- ═══════════════ TOC ═══════════════ -->
+<div class="toc">
+  <h2>目录</h2>
+  <ol>
+    <li><a href="#env-prep">环境准备</a></li>
+    <li><a href="#env-verify">环境验证</a></li>
+    <li><a href="#test-suite">运行测试套件</a></li>
+    <li><a href="#start-server">启动服务</a></li>
+    <li><a href="#e2e-test">端到端测试流程</a></li>
+    <li><a href="#worker-deploy">Windows Worker 部署</a></li>
+    <li><a href="#checklist">测试检查清单</a></li>
+    <li><a href="#cli-ref">CLI 命令参考</a></li>
+    <li><a href="#troubleshoot">故障排除</a></li>
+  </ol>
+</div>
+
+<!-- ═══════════════ 一、环境准备 ═══════════════ -->
+<div class="section" id="env-prep">
+  <h2 class="section-title"><span class="num">1</span>环境准备</h2>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">确认 Python 版本</span></div>
+    <p>OpticCopilot 要求 Python ≥ 3.11。在 PowerShell 中执行：</p>
+    <pre><code>python --version
+<span class="cmd-comment"># 预期输出: Python 3.11.x 或更高</span></code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">克隆仓库并创建虚拟环境</span></div>
+    <pre><code><span class="cmd-comment"># 克隆项目</span>
+git clone &lt;repo-url&gt; ZEMAX-AI
+cd ZEMAX-AI
+
+<span class="cmd-comment"># 创建虚拟环境</span>
+python -m venv .venv
+
+<span class="cmd-comment"># 激活虚拟环境 (PowerShell)</span>
+.venv\Scripts\Activate.ps1
+
+<span class="cmd-comment"># 激活虚拟环境 (CMD)</span>
+.venv\Scripts\activate.bat</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">安装依赖</span></div>
+    <p>项目使用可选依赖组，按需安装：</p>
+    <pre><code><span class="cmd-comment"># 核心 + 开发工具（必须）</span>
+pip install -e <span class="cmd-string">".[dev]"</span>
+
+<span class="cmd-comment"># Web API + 报告生成</span>
+pip install -e <span class="cmd-string">".[web,report]"</span>
+
+<span class="cmd-comment"># 知识库（文档检索与向量搜索）</span>
+pip install -e <span class="cmd-string">".[knowledge]"</span>
+
+<span class="cmd-comment"># LLM 代理（LiteLLM 集成）</span>
+pip install -e <span class="cmd-string">".[llm]"</span>
+
+<span class="cmd-comment"># Zemax 集成（仅 Windows，需要 pythonnet）</span>
+pip install <span class="cmd-string">"pythonnet&gt;=3.0.4"</span></code></pre>
+    <div class="callout callout-info">
+      <span class="callout-icon">ℹ️</span>
+      <div><code>pythonnet</code> 仅在 Windows 上可用（<code>sys_platform == 'win32'</code>）。Linux/macOS 上安装 <code>[zemax]</code> 组会被跳过。</div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">4</span><span class="step-title">配置环境变量</span></div>
+    <p>复制 <code>.env.example</code> 为 <code>.env</code> 并填写关键配置：</p>
+    <pre><code><span class="cmd-comment"># 复制模板</span>
+copy .env.example .env</code></pre>
+    <p>关键环境变量：</p>
+    <table>
+      <thead>
+        <tr><th>变量</th><th>默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>OPTICCOPILOT_ZEMAX__MODE</code></td><td><code>standalone</code></td><td>连接模式：<code>standalone</code> 或 <code>interactive</code></td></tr>
+        <tr><td><code>OPTICCOPILOT_ZEMAX__INSTALLATION_PATH</code></td><td>空</td><td>Zemax 安装路径（留空则自动检测）</td></tr>
+        <tr><td><code>OPTICCOPILOT_ZEMAX__VERSION</code></td><td><code>2024 R2</code></td><td>Zemax 版本号</td></tr>
+        <tr><td><code>OPTICCOPILOT_ZEMAX__TIMEOUT_SECONDS</code></td><td><code>30</code></td><td>连接超时（秒）</td></tr>
+        <tr><td><code>OPTICCOPILOT_WEB__HOST</code></td><td><code>127.0.0.1</code></td><td>Web 服务器监听地址</td></tr>
+        <tr><td><code>OPTICCOPILOT_WEB__PORT</code></td><td><code>8000</code></td><td>Web 服务器端口</td></tr>
+        <tr><td><code>OPTICCOPILOT_LLM__PROVIDER</code></td><td><code>openai</code></td><td>LLM 提供商（openai / anthropic / local）</td></tr>
+        <tr><td><code>OPTICCOPILOT_LLM__MODEL</code></td><td><code>gpt-4o</code></td><td>默认模型名称</td></tr>
+        <tr><td><code>OPTICCOPILOT_LLM__API_KEY</code></td><td>空</td><td>LLM API 密钥</td></tr>
+        <tr><td><code>OPTICCOPILOT_LLM__API_BASE</code></td><td>空</td><td>自定义 API 端点（本地模型用）</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER__HOST</code></td><td><code>localhost</code></td><td>Worker 主机地址</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER__PORT</code></td><td><code>8001</code></td><td>Worker SSE 端口</td></tr>
+        <tr><td><code>OPTICCOPILOT_MCP__TRANSPORT</code></td><td><code>stdio</code></td><td>MCP 传输方式：<code>stdio</code> 或 <code>sse</code></td></tr>
+      </tbody>
+    </table>
+    <div class="callout callout-info">
+      <span class="callout-icon">ℹ️</span>
+      <div>嵌套配置使用双下划线 <code>__</code> 作为分隔符。例如 <code>OPTICCOPILOT_ZEMAX__MODE</code> 对应 <code>settings.zemax.mode</code>。</div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ 二、环境验证 ═══════════════ -->
+<div class="section" id="env-verify">
+  <h2 class="section-title"><span class="num">2</span>环境验证</h2>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">运行环境检测脚本</span></div>
+    <pre><code>python scripts\check_zemax_env.py</code></pre>
+    <p>脚本会检测 Zemax 安装状态、DLL 路径、pythonnet 版本、.NET 版本和 API 兼容性。全部通过时输出 <code>ALL CHECKS PASSED</code>。</p>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">Python 包导入测试</span></div>
+    <pre><code>python -c <span class="cmd-string">"import opticcopilot; print('OK')"</span></code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">Standalone 模式连接测试</span></div>
+    <p>无需启动 OpticStudio，直接创建后台实例。底层调用 <code>ZOSAPI.ZOSAPI_Connection().CreateStandaloneApplication()</code>：</p>
+    <pre><code>python -c <span class="cmd-string">"from opticcopilot.zemax.connection import ZemaxConnection; \
+conn = ZemaxConnection(); \
+conn.connect(mode='standalone'); \
+print('Connected:', conn.is_connected); \
+conn.disconnect()"</span></code></pre>
+    <div class="callout callout-success">
+      <span class="callout-icon">✅</span>
+      <div>预期输出：<code>Connected: True</code></div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">4</span><span class="step-title">Interactive Extension 模式连接测试</span></div>
+    <p>需要先启动 Zemax OpticStudio，然后在 OpticStudio 中启用 Extension 模式：</p>
+    <pre><code><span class="cmd-comment"># 先启动 OpticStudio，然后执行：</span>
+opticcopilot connect --mode interactive</code></pre>
+    <p>或使用 Python：</p>
+    <pre><code>python -c <span class="cmd-string">"from opticcopilot.zemax.connection import ZemaxConnection; \
+conn = ZemaxConnection(); \
+conn.connect(mode='interactive'); \
+print('Connected:', conn.is_connected); \
+conn.disconnect()"</span></code></pre>
+    <div class="callout callout-warning">
+      <span class="callout-icon">⚠️</span>
+      <div>Interactive 模式需要 Zemax OpticStudio 已运行并处于等待 Extension 连接状态。连接名称默认为 <code>OptiCopilot</code>（可通过 <code>OPTICCOPILOT_ZEMAX__EXTENSION_NAME</code> 配置）。底层调用 <code>ZOSAPI.ZOSAPI_Connection().ConnectAsExtension("OptiCopilot")</code>。</div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">5</span><span class="step-title">CLI 环境检测</span></div>
+    <pre><code>opticcopilot check-env</code></pre>
+    <p>输出 Zemax 安装状态、DLL 路径、pythonnet 版本、.NET 版本、许可证状态和 API 兼容性。</p>
+  </div>
+</div>
+
+<!-- ═══════════════ 三、运行测试套件 ═══════════════ -->
+<div class="section" id="test-suite">
+  <h2 class="section-title"><span class="num">3</span>运行测试套件</h2>
+
+  <h3 class="subsection">测试分类</h3>
+  <table>
+    <thead>
+      <tr><th>类别</th><th>标记</th><th>文件数</th><th>测试数</th><th>需要 Zemax</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>单元测试</td><td><code>unit</code></td><td>59</td><td>~903</td><td>☐</td><td>Mock 测试，无需外部依赖</td></tr>
+      <tr><td>集成测试</td><td><code>integration</code></td><td>7</td><td>~84</td><td>☑</td><td>需要 Windows + Zemax</td></tr>
+      <tr><td>LLM 测试</td><td><code>llm</code></td><td>1</td><td>~17</td><td>☐</td><td>需要真实 LLM API 密钥</td></tr>
+      <tr><td>Docker 测试</td><td><code>docker</code></td><td>1</td><td>~5</td><td>☐</td><td>需要 Docker 守护进程</td></tr>
+      <tr><td>Windows 专属</td><td><code>windows_only</code></td><td>—</td><td>—</td><td>☑</td><td>仅 Windows 平台可运行</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-info">
+    <span class="callout-icon">ℹ️</span>
+    <div>默认 <code>pytest</code> 配置排除了集成测试（<code>addopts = -m 'not integration'</code>），运行全部测试需显式指定。</div>
+  </div>
+
+  <h3 class="subsection">常用测试命令</h3>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">单元测试（无需 Zemax）</span></div>
+    <pre><code><span class="cmd-comment"># 运行全部单元测试</span>
+pytest tests\unit\ -v
+
+<span class="cmd-comment"># 运行特定模块的单元测试</span>
+pytest tests\unit\test_connection.py -v
+pytest tests\unit\test_settings.py -v
+pytest tests\unit\test_report_generator.py -v
+pytest tests\unit\test_tool_router.py -v</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">连接测试（需要 Windows + Zemax）</span></div>
+    <pre><code><span class="cmd-comment"># 运行 Zemax 连接集成测试</span>
+pytest tests\integration\test_connection_integration.py -v -m integration</code></pre>
+    <div class="callout callout-warning">
+      <span class="callout-icon">⚠️</span>
+      <div>集成测试需要 Zemax OpticStudio 已安装并可用。在非 Windows 系统上会跳过。</div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">报告生成测试</span></div>
+    <pre><code>pytest tests\unit\test_report_generator.py -v</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">4</span><span class="step-title">工具注册与路由测试</span></div>
+    <pre><code>pytest tests\unit\test_tool_registry.py tests\unit\test_tool_router.py tests\unit\test_tool_schemas.py -v</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">5</span><span class="step-title">全部集成测试</span></div>
+    <pre><code><span class="cmd-comment"># 运行所有集成测试（需要 Zemax）</span>
+pytest tests\integration\ -v -m integration
+
+<span class="cmd-comment"># 运行系统级集成测试</span>
+pytest tests\integration\test_system_integration.py -v -m integration
+
+<span class="cmd-comment"># 运行分析集成测试</span>
+pytest tests\integration\test_analysis_integration.py -v -m integration</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">6</span><span class="step-title">LLM 测试（需要 API 密钥）</span></div>
+    <pre><code><span class="cmd-comment"># 需要设置 OPTICCOPILOT_LLM__API_KEY</span>
+pytest tests\integration\test_phase4_llm.py -v -m llm</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">7</span><span class="step-title">代码质量检查</span></div>
+    <pre><code><span class="cmd-comment"># 类型检查</span>
+mypy src\opticcopilot\ --strict
+
+<span class="cmd-comment"># 代码风格检查</span>
+ruff check src\opticcopilot\</code></pre>
+  </div>
+</div>
+
+<!-- ═══════════════ 四、启动服务 ═══════════════ -->
+<div class="section" id="start-server">
+  <h2 class="section-title"><span class="num">4</span>启动服务</h2>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">使用 Uvicorn 启动 Web 服务</span></div>
+    <pre><code><span class="cmd-comment"># 确保已安装 web 依赖</span>
+pip install -e <span class="cmd-string">".[web,report]"</span>
+
+<span class="cmd-comment"># 启动服务</span>
+python -m uvicorn opticcopilot.api.server:app --host 0.0.0.0 --port 8000</code></pre>
+    <div class="callout callout-success">
+      <span class="callout-icon">✅</span>
+      <div>服务启动后访问 <code>http://localhost:8000</code> 即可看到 WebUI。</div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">开发模式（自动重载）</span></div>
+    <pre><code>python -m uvicorn opticcopilot.api.server:app --host 0.0.0.0 --port 8000 --reload</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">Docker 启动</span></div>
+    <pre><code><span class="cmd-comment"># 构建并启动容器</span>
+docker compose up -d
+
+<span class="cmd-comment"># 验证服务</span>
+curl http://localhost:8000/
+<span class="cmd-comment"># 预期: {"status":"ok"}</span></code></pre>
+  </div>
+
+  <h3 class="subsection">WebUI 页面一览</h3>
+  <table>
+    <thead>
+      <tr><th>路径</th><th>功能</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>/</code></td><td>首页</td><td>项目概览与导航</td></tr>
+      <tr><td><code>/chat</code></td><td>AI 对话</td><td>多代理流水线，支持 SSE 流式输出</td></tr>
+      <tr><td><code>/viewer</code></td><td>分析查看器</td><td>MTF / Spot 图表（Chart.js）</td></tr>
+      <tr><td><code>/design</code></td><td>光学设计</td><td>镜头设计表单与参数编辑</td></tr>
+      <tr><td><code>/projects</code></td><td>项目管理</td><td>项目列表与 .zmx 文件管理</td></tr>
+      <tr><td><code>/report</code></td><td>报告生成</td><td>HTML / PDF / Markdown 报告导出</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ═══════════════ 五、端到端测试流程 ═══════════════ -->
+<div class="section" id="e2e-test">
+  <h2 class="section-title"><span class="num">5</span>端到端测试流程</h2>
+
+  <p>以下命令假设服务已启动在 <code>http://localhost:8000</code>。PowerShell 使用 <code>Invoke-RestMethod</code>，CMD/Git Bash 使用 <code>curl</code>。</p>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">健康检查</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl http://localhost:8000/health
+
+<span class="cmd-comment"># PowerShell</span>
+Invoke-RestMethod -Uri http://localhost:8000/health</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"status":"ok","version":"0.3.0","timestamp":"2025-05-25T10:00:00Z"}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">创建镜头系统</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl -X POST http://localhost:8000/api/design ^
+  -H <span class="cmd-string">"Content-Type: application/json"</span> ^
+  -d <span class="cmd-string">"{\"name\":\"Cooke Triplet\",\"efl\":50,\"f_number\":2.8,\"fov\":20,^
+  \"wavelengths\":[0.486,0.587,0.656],\"fields\":[0,10,14]}"</span>
+
+<span class="cmd-comment"># PowerShell</span>
+$body = @{
+    name = <span class="cmd-string">"Cooke Triplet"</span>
+    efl = 50
+    f_number = 2.8
+    fov = 20
+    wavelengths = @(0.486, 0.587, 0.656)
+    fields = @(0, 10, 14)
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/design ^
+  -ContentType <span class="cmd-string">"application/json"</span> -Body $body</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"ok":true,"data":{"system_id":"cooke_triplet","surfaces":6,"efl":50.0,"f_number":2.8}}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">运行光学分析</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl -X POST http://localhost:8000/api/analyze ^
+  -H <span class="cmd-string">"Content-Type: application/json"</span> ^
+  -d <span class="cmd-string">"{\"system_id\":\"cooke_triplet\",\"analysis_type\":\"mtf\"}"</span>
+
+<span class="cmd-comment"># PowerShell</span>
+$body = @{system_id=<span class="cmd-string">"cooke_triplet"</span>; analysis_type=<span class="cmd-string">"mtf"</span>} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/analyze ^
+  -ContentType <span class="cmd-string">"application/json"</span> -Body $body</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"ok":true,"data":{"mtf":{"tangential":[[0,0.95],[10,0.82],[20,0.65]],"sagittal":[[0,0.96],[10,0.84],[20,0.68]]}}}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">4</span><span class="step-title">运行优化</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl -X POST http://localhost:8000/api/optimize ^
+  -H <span class="cmd-string">"Content-Type: application/json"</span> ^
+  -d <span class="cmd-string">"{\"system_id\":\"cooke_triplet\",\"strategy\":\"local\",\"cycles\":\"10\"}"</span>
+
+<span class="cmd-comment"># PowerShell</span>
+$body = @{system_id=<span class="cmd-string">"cooke_triplet"</span>; strategy=<span class="cmd-string">"local"</span>; cycles=<span class="cmd-string">"10"</span>} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/optimize ^
+  -ContentType <span class="cmd-string">"application/json"</span> -Body $body</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"ok":true,"data":{"merit_value":0.0234,"cycles_run":10,"improved":true}}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">5</span><span class="step-title">生成报告</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl -X POST http://localhost:8000/api/report ^
+  -H <span class="cmd-string">"Content-Type: application/json"</span> ^
+  -d <span class="cmd-string">"{\"system_id\":\"cooke_triplet\",\"format\":\"html\"}"</span>
+
+<span class="cmd-comment"># PowerShell</span>
+$body = @{system_id=<span class="cmd-string">"cooke_triplet"</span>; format=<span class="cmd-string">"html"</span>} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/report ^
+  -ContentType <span class="cmd-string">"application/json"</span> -Body $body</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"ok":true,"data":{"report_text":"&lt;html&gt;...&lt;/html&gt;","path":"/tmp/cooke_triplet_report.html","format":"html"}}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">6</span><span class="step-title">AI 对话</span></div>
+    <pre><code><span class="cmd-comment"># curl</span>
+curl -X POST http://localhost:8000/api/chat ^
+  -H <span class="cmd-string">"Content-Type: application/json"</span> ^
+  -d <span class="cmd-string">"{\"message\":\"Design a 50mm f/1.4 lens\"}"</span>
+
+<span class="cmd-comment"># PowerShell</span>
+$body = @{message=<span class="cmd-string">"Design a 50mm f/1.4 lens"</span>} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/chat ^
+  -ContentType <span class="cmd-string">"application/json"</span> -Body $body</code></pre>
+    <p>预期响应：</p>
+    <pre><code>{"success":true,"data":{"planner":{"plan":[...]},"operator":{"results":{...}},"analysis":{"summary":{...}}},"errors":[],"messages":[],"latency_ms":2450.12}</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">7</span><span class="step-title">SSE 流式对话</span></div>
+    <pre><code><span class="cmd-comment"># curl（流式输出）</span>
+curl <span class="cmd-string">"http://localhost:8000/api/chat/stream?message=Design+a+50mm+f/1.4+lens"</span></code></pre>
+    <p>事件格式：</p>
+    <pre><code>data: {"stage":"planner","status":"started","data":{}}
+data: {"stage":"planner","status":"completed","data":{"plan":[...]}}
+data: {"stage":"operator","status":"started","data":{}}
+data: {"stage":"operator","status":"completed","data":{...}}
+data: {"stage":"analysis","status":"started","data":{}}
+data: {"stage":"analysis","status":"completed","data":{...}}</code></pre>
+  </div>
+</div>
+
+<!-- ═══════════════ 六、Windows Worker 部署 ═══════════════ -->
+<div class="section" id="worker-deploy">
+  <h2 class="section-title"><span class="num">6</span>Windows Worker 部署</h2>
+
+  <p>Worker 是运行在 Windows 上的 MCP SSE 服务器，通过 ZOS-API 连接 Zemax OpticStudio，为 Docker 容器中的主服务提供 19 个工具的远程调用能力。</p>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">手动启动 Worker</span></div>
+    <pre><code><span class="cmd-comment"># 使用批处理脚本启动</span>
+scripts\start_worker.bat</code></pre>
+    <p>脚本会自动激活虚拟环境并启动 Worker，默认监听 <code>0.0.0.0:8001</code>。</p>
+    <p>环境变量（可在脚本中修改）：</p>
+    <table>
+      <thead><tr><th>变量</th><th>默认值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>OPTICCOPILOT_WORKER_HOST</code></td><td><code>0.0.0.0</code></td><td>监听地址</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER_PORT</code></td><td><code>8001</code></td><td>监听端口</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER_TIMEOUT</code></td><td><code>120</code></td><td>请求超时（秒）</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER_ENABLED</code></td><td><code>true</code></td><td>是否启用</td></tr>
+        <tr><td><code>OPTICCOPILOT_WORKER_ZEMAX_MODE</code></td><td><code>standalone</code></td><td>Zemax 连接模式</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">安装为 Windows 服务</span></div>
+    <pre><code><span class="cmd-comment"># 以管理员身份运行 PowerShell</span>
+.\scripts\install_worker_service.ps1
+
+<span class="cmd-comment"># 自定义端口安装</span>
+.\scripts\install_worker_service.ps1 -Port 9000
+
+<span class="cmd-comment"># 卸载服务</span>
+.\scripts\install_worker_service.ps1 -Uninstall</code></pre>
+    <p>服务特性：</p>
+    <ul style="margin-left:1.5rem; color:var(--text-dim); font-size:0.93rem;">
+      <li>开机自启动</li>
+      <li>失败自动重启（最多 3 次，间隔 60 秒）</li>
+      <li>服务名称：<code>OpticCopilotZemaxWorker</code></li>
+      <li>使用 <code>sc.exe</code> 安装，<code>nssm</code> 作为备选</li>
+    </ul>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">Docker → Worker 连通性</span></div>
+    <p>Docker 容器通过 <code>host.docker.internal</code> 访问 Windows Worker：</p>
+    <pre><code><span class="cmd-comment"># docker-compose.yml 中的关键配置</span>
+OPTICCOPILOT_WORKER__HOST=host.docker.internal
+OPTICCOPILOT_WORKER__PORT=8001
+OPTICCOPILOT_WORKER__URL=http://host.docker.internal:8001</code></pre>
+    <div class="callout callout-info">
+      <span class="callout-icon">ℹ️</span>
+      <div>
+        <strong>网络配置提示：</strong><br>
+        • Docker Desktop（Windows/Mac）：<code>host.docker.internal</code> 自动可用<br>
+        • Linux Docker：<code>OPTICCOPILOT_WORKER__URL=http://172.17.0.1:8001</code><br>
+        • 独立 Windows 机器：<code>OPTICCOPILOT_WORKER__URL=http://192.168.1.100:8001</code>
+      </div>
+    </div>
+  </div>
+
+  <h3 class="subsection">Worker 提供的 19 个工具</h3>
+  <table>
+    <thead><tr><th>#</th><th>工具名</th><th>功能</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>create_lens_system</code></td><td>创建镜头系统</td></tr>
+      <tr><td>2</td><td><code>open_lens_file</code></td><td>打开 .zmx 文件</td></tr>
+      <tr><td>3</td><td><code>save_lens_file</code></td><td>保存 .zmx 文件</td></tr>
+      <tr><td>4</td><td><code>analyze_lens</code></td><td>运行光学分析（MTF/Spot）</td></tr>
+      <tr><td>5</td><td><code>optimize_lens</code></td><td>优化镜头系统</td></tr>
+      <tr><td>6</td><td><code>build_merit_function</code></td><td>构建评价函数</td></tr>
+      <tr><td>7</td><td><code>scan_parameter</code></td><td>参数扫描</td></tr>
+      <tr><td>8</td><td><code>compare_versions</code></td><td>版本对比</td></tr>
+      <tr><td>9</td><td><code>generate_report</code></td><td>生成分析报告</td></tr>
+      <tr><td>10</td><td><code>search_optical_knowledge</code></td><td>搜索光学知识库</td></tr>
+      <tr><td>11</td><td><code>recommend_lens_form</code></td><td>推荐镜头形式</td></tr>
+      <tr><td>12</td><td><code>scan_radius</code></td><td>曲率半径扫描</td></tr>
+      <tr><td>13</td><td><code>scan_thickness</code></td><td>厚度扫描</td></tr>
+      <tr><td>14</td><td><code>scan_glass</code></td><td>玻璃材料扫描</td></tr>
+      <tr><td>15</td><td><code>scan_stop</code></td><td>光阑扫描</td></tr>
+      <tr><td>16</td><td><code>scan_asphere</code></td><td>非球面扫描</td></tr>
+      <tr><td>17</td><td><code>save_snapshot</code></td><td>保存版本快照</td></tr>
+      <tr><td>18</td><td><code>list_snapshots</code></td><td>列出快照</td></tr>
+      <tr><td>19</td><td><code>restore_snapshot</code></td><td>恢复快照</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ═══════════════ 七、测试检查清单 ═══════════════ -->
+<div class="section" id="checklist">
+  <h2 class="section-title"><span class="num">7</span>测试检查清单</h2>
+
+  <ul class="checklist">
+    <li><span class="check-box">☐</span> Python ≥ 3.11 已安装</li>
+    <li><span class="check-box">☐</span> 虚拟环境已创建并激活（<code>.venv\Scripts\activate</code>）</li>
+    <li><span class="check-box">☐</span> <code>pip install -e ".[dev]"</code> 安装成功</li>
+    <li><span class="check-box">☐</span> <code>pip install -e ".[web,report]"</code> 安装成功</li>
+    <li><span class="check-box">☐</span> <code>pip install -e ".[knowledge]"</code> 安装成功（可选）</li>
+    <li><span class="check-box">☐</span> <code>pip install -e ".[llm]"</code> 安装成功（可选）</li>
+    <li><span class="check-box">☐</span> <code>pythonnet &gt;= 3.0.4</code> 安装成功（Windows）</li>
+    <li><span class="check-box">☐</span> <code>.env</code> 文件已从 <code>.env.example</code> 复制并配置</li>
+    <li><span class="check-box">☐</span> <code>python scripts\check_zemax_env.py</code> 全部通过</li>
+    <li><span class="check-box">☐</span> <code>opticcopilot check-env</code> 输出正常</li>
+    <li><span class="check-box">☐</span> <code>import opticcopilot</code> 无报错</li>
+    <li><span class="check-box">☐</span> Standalone 模式连接 Zemax 成功</li>
+    <li><span class="check-box">☐</span> Interactive Extension 模式连接成功（需先启动 OpticStudio）</li>
+    <li><span class="check-box">☐</span> <code>pytest tests\unit\ -v</code> 全部通过（~903 测试）</li>
+    <li><span class="check-box">☐</span> <code>pytest tests\integration\ -v -m integration</code> 通过（需 Zemax）</li>
+    <li><span class="check-box">☐</span> Web 服务启动成功（<code>uvicorn</code>）</li>
+    <li><span class="check-box">☐</span> <code>http://localhost:8000/</code> 可访问</li>
+    <li><span class="check-box">☐</span> <code>http://localhost:8000/health</code> 返回 <code>{"status":"ok"}</code></li>
+    <li><span class="check-box">☐</span> Worker 启动成功（<code>scripts\start_worker.bat</code>）</li>
+    <li><span class="check-box">☐</span> Docker → Worker 连通性验证通过</li>
+  </ul>
+</div>
+
+<!-- ═══════════════ 八、CLI 命令参考 ═══════════════ -->
+<div class="section" id="cli-ref">
+  <h2 class="section-title"><span class="num">8</span>CLI 命令参考</h2>
+
+  <p>CLI 入口：<code>opticcopilot</code>（由 <code>pyproject.toml</code> 中的 <code>[project.scripts]</code> 定义）</p>
+
+  <table>
+    <thead>
+      <tr><th>命令</th><th>说明</th><th>示例</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>opticcopilot --version</code></td>
+        <td>显示版本号</td>
+        <td><code>opticcopilot --version</code> → <code>opticcopilot 0.1.0</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot --help</code></td>
+        <td>显示帮助信息</td>
+        <td><code>opticcopilot --help</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot version</code></td>
+        <td>打印版本字符串</td>
+        <td><code>opticcopilot version</code> → <code>0.1.0</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot check-env</code></td>
+        <td>检测 Zemax 环境</td>
+        <td><code>opticcopilot check-env</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot connect</code></td>
+        <td>测试 Zemax 连接</td>
+        <td><code>opticcopilot connect --mode standalone</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot connect --mode interactive</code></td>
+        <td>Interactive Extension 模式连接</td>
+        <td><code>opticcopilot connect --mode interactive</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot analyze</code></td>
+        <td>运行光学分析（开发中）</td>
+        <td><code>opticcopilot analyze --type mtf --system path\to\file.zmx</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot optimize</code></td>
+        <td>优化光学系统（开发中）</td>
+        <td><code>opticcopilot optimize --system file.zmx --template local --cycles 100</code></td>
+      </tr>
+      <tr>
+        <td><code>opticcopilot report</code></td>
+        <td>生成报告（开发中）</td>
+        <td><code>opticcopilot report --system file.zmx</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3 class="subsection">其他启动方式</h3>
+  <table>
+    <thead><tr><th>方式</th><th>命令</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>Uvicorn（Web 服务）</td><td><code>python -m uvicorn opticcopilot.api.server:app --host 0.0.0.0 --port 8000</code></td><td>启动 FastAPI Web 服务</td></tr>
+      <tr><td>MCP 服务器（stdio）</td><td><code>python -m opticcopilot.api.mcp_server</code></td><td>启动 MCP stdio 传输</td></tr>
+      <tr><td>MCP 服务器（SSE）</td><td><code>python -m opticcopilot.api.mcp_server --transport sse --port 8001</code></td><td>启动 MCP SSE 传输</td></tr>
+      <tr><td>Worker</td><td><code>python -m opticcopilot.worker.zemax_worker --host 0.0.0.0 --port 8001</code></td><td>启动 Zemax Worker SSE 服务器</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ═══════════════ 九、故障排除 ═══════════════ -->
+<div class="section" id="troubleshoot">
+  <h2 class="section-title"><span class="num">9</span>故障排除</h2>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">1</span><span class="step-title">pythonnet 安装失败</span></div>
+    <p><strong>症状：</strong><code>pip install pythonnet</code> 报错或 <code>import clr</code> 失败</p>
+    <p><strong>原因：</strong>pythonnet 需要 .NET Framework 和 Windows 平台</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 1. 确认 .NET Framework 已安装</span>
+python -c <span class="cmd-string">"import subprocess; subprocess.run(['dotnet', '--list-runtimes'])"</span>
+
+<span class="cmd-comment"># 2. 确认 Python 架构为 x64（pythonnet 不支持 x86）</span>
+python -c <span class="cmd-string">"import struct; print(struct.calcsize('P') * 8, 'bit')"</span>
+<span class="cmd-comment"># 应输出: 64 bit</span>
+
+<span class="cmd-comment"># 3. 指定版本安装</span>
+pip install <span class="cmd-string">"pythonnet&gt;=3.0.4"</span>
+
+<span class="cmd-comment"># 4. 如果仍然失败，尝试预编译版本</span>
+pip install pythonnet --no-build-isolation</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">2</span><span class="step-title">ZOS-API DLL 找不到</span></div>
+    <p><strong>症状：</strong><code>ZemaxConnectionError: Failed to create Zemax application</code> 或 <code>clr.AddReference</code> 失败</p>
+    <p><strong>原因：</strong>ZOS-API DLL 路径未注册或安装路径未配置</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 方法 1：设置安装路径环境变量</span>
+set OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=E:\ynw\ANSYS\ANSYS Inc\v242\Zemax OpticStudio
+
+<span class="cmd-comment"># 方法 2：在 .env 文件中配置</span>
+<span class="cmd-comment"># OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=E:\ynw\ANSYS\ANSYS Inc\v242\Zemax OpticStudio</span>
+
+<span class="cmd-comment"># 方法 3：确认 DLL 存在</span>
+dir <span class="cmd-string">"E:\ynw\ANSYS\ANSYS Inc\v242\Zemax OpticStudio\ZOSAPI.dll"</span>
+dir <span class="cmd-string">"E:\ynw\ANSYS\ANSYS Inc\v242\Zemax OpticStudio\ZOSAPI_Interfaces.dll"</span></code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">3</span><span class="step-title">Interactive Extension 连接失败</span></div>
+    <p><strong>症状：</strong><code>opticcopilot connect --mode interactive</code> 报错 <code>Connection failed</code></p>
+    <p><strong>原因：</strong>OpticStudio 未启动或未启用 Extension 模式</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 1. 先启动 Zemax OpticStudio</span>
+<span class="cmd-comment">#    路径示例: E:\ynw\ANSYS\ANSYS Inc\v242\Zemax OpticStudio\OpticStudio.exe</span>
+
+<span class="cmd-comment"># 2. 在 OpticStudio 中启用编程扩展：</span>
+<span class="cmd-comment">#    File → Extensions → 确保扩展功能已启用</span>
+
+<span class="cmd-comment"># 3. 然后运行连接命令</span>
+opticcopilot connect --mode interactive
+
+<span class="cmd-comment"># 4. 如果仍然失败，检查扩展名称是否匹配</span>
+<span class="cmd-comment">#    默认名称: OptiCopilot</span>
+<span class="cmd-comment">#    可通过 OPTICCOPILOT_ZEMAX__EXTENSION_NAME 配置</span></code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">4</span><span class="step-title">许可证问题</span></div>
+    <p><strong>症状：</strong>连接成功但操作失败，或 <code>license_status</code> 异常</p>
+    <p><strong>原因：</strong>Zemax 许可证未激活或已过期</p>
+    <p><strong>解决：</strong></p>
+    <ul style="margin-left:1.5rem; color:var(--text-dim); font-size:0.93rem;">
+      <li>确认 Zemax OpticStudio 许可证有效（ANSYS License Manager）</li>
+      <li>Standalone 模式会自动获取许可证，无需手动操作</li>
+      <li>Interactive 模式使用已打开的 OpticStudio 实例的许可证</li>
+      <li>检查许可证服务器连接：<code>opticcopilot check-env</code> 查看 <code>license_status</code></li>
+    </ul>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">5</span><span class="step-title">Web 服务启动失败</span></div>
+    <p><strong>症状：</strong><code>uvicorn</code> 启动报错或端口被占用</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 检查端口占用</span>
+netstat -ano | findstr :8000
+
+<span class="cmd-comment"># 使用其他端口</span>
+python -m uvicorn opticcopilot.api.server:app --host 0.0.0.0 --port 8080
+
+<span class="cmd-comment"># 确认依赖已安装</span>
+pip install -e <span class="cmd-string">".[web,report]"</span></code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">6</span><span class="step-title">Worker 无法连接到 Zemax</span></div>
+    <p><strong>症状：</strong>Worker 启动后日志显示连接错误</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 1. 确认 Zemax 已安装</span>
+python scripts\check_zemax_env.py
+
+<span class="cmd-comment"># 2. 确认 pythonnet 可用</span>
+python -c <span class="cmd-string">"import clr; print('pythonnet OK')"</span>
+
+<span class="cmd-comment"># 3. 尝试 Standalone 模式</span>
+set OPTICCOPILOT_WORKER_ZEMAX_MODE=standalone
+scripts\start_worker.bat
+
+<span class="cmd-comment"># 4. 查看详细日志</span>
+python -m opticcopilot.worker.zemax_worker --host 0.0.0.0 --port 8001</code></pre>
+  </div>
+
+  <div class="step">
+    <div class="step-header"><span class="step-num">7</span><span class="step-title">Docker 容器无法连接 Worker</span></div>
+    <p><strong>症状：</strong>容器日志显示 Worker 连接超时</p>
+    <p><strong>解决：</strong></p>
+    <pre><code><span class="cmd-comment"># 1. 确认 Worker 正在运行</span>
+curl http://localhost:8001/health
+
+<span class="cmd-comment"># 2. 确认 Docker 网络配置</span>
+<span class="cmd-comment">#    docker-compose.yml 中 extra_hosts 确保 host.docker.internal 可解析</span>
+
+<span class="cmd-comment"># 3. 从容器内测试连通性</span>
+docker compose exec opticcopilot curl http://host.docker.internal:8001/health
+
+<span class="cmd-comment"># 4. 检查 Windows 防火墙</span>
+<span class="cmd-comment">#    确保 8001 端口入站规则已添加</span></code></pre>
+  </div>
+</div>
+
+<!-- ═══════════════ FOOTER ═══════════════ -->
+<div style="margin-top:3rem; padding-top:1.5rem; border-top:1px solid var(--border); text-align:center; color:var(--text-dim); font-size:0.85rem;">
+  <p>OpticCopilot 安装与测试指南 · 版本 0.1.0 · 适用于 Windows 10/11 + Zemax OpticStudio 2024 R2</p>
+  <p style="margin-top:0.3rem;">项目地址：<code>src/opticcopilot/</code> · 配置文件：<code>.env</code> · 测试目录：<code>tests/</code></p>
+</div>
+
+</div>
+</body>
+</html>

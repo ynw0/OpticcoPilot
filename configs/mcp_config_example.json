@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "opticcopilot": {
+      "command": "/home/ynw/ZEMAX-AI/.venv/bin/python",
+      "args": ["-m", "opticcopilot.api.mcp_server"],
+      "cwd": "/home/ynw/ZEMAX-AI"
+    }
+  }
+}

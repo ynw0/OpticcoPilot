@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}AI 对话 — OpticCopilot{% endblock %}
+
+{% block head %}
+<style>
+  .workspace { padding: 0; overflow: hidden; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="chat-container" x-data="chatApp()">
+  <!-- Header -->
+  <div class="chat-header">
+    <div class="chat-header-left">
+      <div class="chat-header-icon">🔬</div>
+      <div>
+        <h2>AI 对话</h2>
+        <div class="chat-header-subtitle">光学设计智能助手</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Error Banner -->
+  <template x-if="error">
+    <div class="error-banner" x-text="error"></div>
+  </template>
+
+  <!-- Messages Area -->
+  <div class="chat-messages" id="chat-messages">
+    <div class="chat-welcome" x-show="messages.length === 0 && !loading">
+      <p>💬 向光学设计助手提问</p>
+    </div>
+    <template x-for="msg in messages" :key="msg.id">
+      <div :class="msg.role === 'user' ? 'message-user' : 'message-assistant'">
+        <div class="message-content" x-text="msg.content"></div>
+      </div>
+    </template>
+  </div>
+
+  <!-- Input Area -->
+  <div class="chat-input-area">
+    <form @submit.prevent="sendMessage" class="chat-input-form">
+      <input type="text" x-model="input" :disabled="loading"
+             placeholder="输入光学设计问题…" class="input-field" autocomplete="off">
+      <button type="submit" :disabled="loading" class="btn-send">发送</button>
+    </form>
+  </div>
+</div>
+
+<script>
+function chatApp() {
+  return {
+    messages: [], input: '', loading: false, error: null,
+    msgIdCounter: 0,
+
+    sendMessage() {
+      const text = this.input.trim();
+      if (!text || this.loading) return;
+      this.error = null; this.input = '';
+
+      this.messages.push({id: ++this.msgIdCounter, role: 'user', content: text});
+      this.loading = true;
+
+      this.connectStream(text);
+    },
+
+    connectStream(text) {
+      if (this.es) this.es.close();
+
+      const params = new URLSearchParams({ message: text });
+      this.es = new EventSource('/api/chat/stream?' + params.toString());
+
+      // Create assistant message DOM element directly
+      const msgEl = document.createElement('div');
+      msgEl.className = 'message-assistant';
+      const contentEl = document.createElement('div');
+      contentEl.className = 'message-content';
+      msgEl.appendChild(contentEl);
+      document.getElementById('chat-messages').appendChild(msgEl);
+
+      // Also track in Alpine for history
+      const msgData = {id: ++this.msgIdCounter, role: 'assistant', content: ''};
+      this.messages.push(msgData);
+
+      this.es.onmessage = (event) => {
+        let p;
+        try { p = JSON.parse(event.data); } catch(e) { return; }
+
+        const { stage, status, data } = p;
+
+        if (stage === 'content' && data) {
+          contentEl.textContent += data;
+          msgData.content += data;
+          document.getElementById('chat-messages').scrollTop = document.getElementById('chat-messages').scrollHeight;
+        } else if (stage === 'error' && data) {
+          contentEl.textContent += '\n⚠ ' + data;
+        } else if (stage === 'complete') {
+          this.loading = false;
+          this.es.close(); this.es = null;
+        }
+      };
+
+      this.es.onerror = () => {
+        this.loading = false;
+        if (this.es) { this.es.close(); this.es = null; }
+        if (!contentEl.textContent.trim()) {
+          contentEl.textContent = '⚠ 连接失败，请重试';
+        }
+      };
+
+      this.es.onopen = () => {
+        this.loading = false;
+      };
+    },
+
+    init() {
+      window.addEventListener('beforeunload', () => {
+        if (this.es) this.es.close();
+      });
+    }
+  };
+}
+</script>
+{% endblock %}

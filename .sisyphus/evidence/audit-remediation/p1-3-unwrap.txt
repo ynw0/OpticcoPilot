@@ -1,0 +1,44 @@
+Remediation: Extract _unwrap_system into zemax/utils.py
+=============================================================
+
+1. Created src/opticcopilot/zemax/utils.py with canonical _unwrap_system
+   (copied verbatim from system.py:19)
+
+2. Removed _unwrap_system definitions from 8 files:
+   - analysis.py
+   - fields.py
+   - merit.py
+   - optimizer.py
+   - parsers.py
+   - surfaces.py
+   - system.py
+   - wavelengths.py
+
+3. Added import to those 8 files:
+   from opticcopilot.zemax.utils import _unwrap_system
+
+4. Updated 2 import sites:
+   - materials.py: changed from surfaces import to utils import
+   - scan.py: changed from surfaces import to utils import
+
+5. Updated zemax/__init__.py:
+   - Added import of _unwrap_system
+   - Added "_unwrap_system" to __all__
+
+6. py_compile verification (all passed):
+   - utils.py OK
+   - analysis.py OK
+   - fields.py OK
+   - merit.py OK
+   - optimizer.py OK
+   - parsers.py OK
+   - surfaces.py OK
+   - system.py OK
+   - wavelengths.py OK
+   - materials.py OK
+   - scan.py OK
+   - __init__.py OK
+
+7. Definition scan (only utils.py defines it):
+   Filename   LineNumber  Line
+   utils.py   11          def _unwrap_system(system: ZemaxSystemProtocol) -> Any:

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN" x-data="themeApp()">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}OpticCopilot{% endblock %}</title>
+  <!-- Self-hosted fonts -->
+  <link rel="stylesheet" href="/static/fonts/fonts.css">
+  <!-- Self-hosted vendor JS -->
+  <script src="/static/vendor/htmx.min.js"></script>
+  <script defer src="/static/vendor/alpinejs.min.js"></script>
+  <script src="/static/vendor/chart.js"></script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="dark-theme" :class="{ 'dark-theme': dark, 'light-theme': !dark }">
+  <!-- Optical coating background -->
+  <div class="coating-bg"></div>
+  <div class="grid-bg"></div>
+
+  <div class="app-layout">
+    <!-- Sidebar -->
+    <aside class="sidebar glass-panel">
+      <div class="sidebar-brand">
+        <h1>OpticCopilot</h1>
+        <span class="brand-tag">光学设计助手</span>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="/" class="nav-link {% if request.path == '/' %}active{% endif %}">
+          <span class="nav-icon">🏠</span>
+          <span class="nav-label">首页</span>
+        </a>
+        <a href="/design" class="nav-link {% if request.path == '/design' %}active{% endif %}">
+          <span class="nav-icon">🔬</span>
+          <span class="nav-label">光学设计</span>
+        </a>
+        <a href="/chat" class="nav-link {% if request.path == '/chat' %}active{% endif %}">
+          <span class="nav-icon">💬</span>
+          <span class="nav-label">AI 对话</span>
+        </a>
+        <a href="/viewer" class="nav-link {% if request.path == '/viewer' %}active{% endif %}">
+          <span class="nav-icon">📊</span>
+          <span class="nav-label">分析查看</span>
+        </a>
+        <a href="/report" class="nav-link {% if request.path == '/report' %}active{% endif %}">
+          <span class="nav-icon">📄</span>
+          <span class="nav-label">报告导出</span>
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        <button class="theme-toggle" @click="dark = !dark" title="切换主题">
+          <span x-show="dark">☀️</span>
+          <span x-show="!dark">🌙</span>
+        </button>
+        <span class="version">v0.3.0</span>
+      </div>
+    </aside>
+
+    <!-- Workspace -->
+    <main class="workspace">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- Status Bar -->
+  <div class="status-bar">
+    <div class="status-left">
+      <span class="status-indicator" id="zemax-status">
+        <span class="status-dot"></span>
+        <span class="status-label">Zemax: 未连接</span>
+      </span>
+      <span class="status-indicator" id="llm-status">
+        <span class="status-dot"></span>
+        <span class="status-label">AI: 就绪</span>
+      </span>
+    </div>
+    <div class="status-right">
+      <span id="status-message">系统就绪</span>
+    </div>
+  </div>
+
+  <script>
+    function themeApp() {
+      return {
+        dark: localStorage.getItem('theme') === 'light' ? false : true,
+        init() {
+          this.$watch('dark', val => {
+            localStorage.setItem('theme', val ? 'dark' : 'light');
+            document.documentElement.classList.toggle('dark-theme', val);
+            document.documentElement.classList.toggle('light-theme', !val);
+          });
+          // Initialize theme on load
+          document.documentElement.classList.toggle('dark-theme', this.dark);
+          document.documentElement.classList.toggle('light-theme', !this.dark);
+        }
+      }
+    }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

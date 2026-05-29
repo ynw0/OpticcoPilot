@@ -1,0 +1,11 @@
+V5.2 Prescription Extraction Evidence
+Timestamp: 2026-05-28T07:49:01Z
+
+cooke_triplet: 8 surfaces -> C:\OpticCopilot\data\lens_cases\cooke_triplet\prescription.csv
+double_gauss: 13 surfaces -> C:\OpticCopilot\data\lens_cases\double_gauss\prescription.csv
+wide_angle: 23 surfaces -> C:\OpticCopilot\data\lens_cases\wide_angle\prescription.csv
+relay: 9 surfaces -> C:\OpticCopilot\data\lens_cases\relay\prescription.csv
+telephoto: 16 surfaces -> C:\OpticCopilot\data\lens_cases\telephoto\prescription.csv
+fisheye: 5 surfaces -> C:\OpticCopilot\data\lens_cases\fisheye\prescription.csv
+microscope: 7 surfaces -> C:\OpticCopilot\data\lens_cases\microscope\prescription.csv
+mobile_camera: 10 surfaces -> C:\OpticCopilot\data\lens_cases\mobile_camera\prescription.csv

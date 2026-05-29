@@ -1,0 +1,15 @@
+{
+  "name": "mobile_camera",
+  "description": "Mobile camera lens: ultra-thin multi-element design with strict CRA and TTL constraints",
+  "type": "mobile_camera",
+  "specs": {
+    "EFL": 4.2,
+    "F-number": 1.8,
+    "FOV": 62.0,
+    "TTL": 4.8,
+    "CRA": 28.0,
+    "sensor_format": "1/2.6 inch",
+    "pixel_size": 1.0
+  },
+  "application": "Smartphone cameras, tablet cameras, action cameras, wearable devices"
+}

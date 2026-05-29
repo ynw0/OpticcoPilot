@@ -1,0 +1,71 @@
+## ZemaxConnection Singleton Extraction - Evidence
+
+### Created: 2026-05-27
+
+### Task: Extract ZemaxConnection singleton getter to `zemax/helpers.py` and replace 9 call sites in server.py routes.
+
+---
+
+### 1. Created `src/opticcopilot/zemax/helpers.py`
+
+```python
+"""Zemax helper functions."""
+
+from opticcopilot.zemax.connection import ZemaxConnection
+
+
+def get_zemax_connection() -> ZemaxConnection:
+    """Return the singleton ZemaxConnection instance."""
+    return ZemaxConnection()
+```
+
+---
+
+### 2. Replaced 9 ZemaxConnection() instantiations in server.py
+
+| # | Route | Replacement |
+|---|-------|-------------|
+| 1 | /api/batch-optimize (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 2 | /api/asphere-optimize (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 3 | /api/glass-optimize (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 4 | /api/tolerancing (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 5 | /api/thermal (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 6 | /api/stray-light (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 7 | /api/multi-config (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 8 | /api/zemax/status (GET) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+| 9 | /api/zemax/connect (POST) | `from opticcopilot.zemax.helpers import get_zemax_connection` |
+
+Each replacement changed:
+```python
+# FROM:
+from opticcopilot.zemax.connection import ZemaxConnection
+conn = ZemaxConnection()
+
+# TO:
+from opticcopilot.zemax.helpers import get_zemax_connection
+conn = get_zemax_connection()
+```
+
+Note: The `/api/autonomous-design` route was already using `ChiefDesigner()` and does not directly instantiate `ZemaxConnection()`, so it was not in scope.
+
+---
+
+### 3. Verification
+
+**py_compile check:**
+```
+python -m py_compile src/opticcopilot/api/server.py
+# Exit code: 0 (success, no output)
+```
+
+**Import check:**
+```
+python -c "from opticcopilot.api.server import create_app; print('OK')"
+# Output: OK
+```
+
+---
+
+### 4. Singleton Behavior Preserved
+
+`ZemaxConnection` uses `__new__` to enforce singleton pattern. `get_zemax_connection()` calls `ZemaxConnection()` which returns the same instance per process. No behavioral change to routes or response schemas.

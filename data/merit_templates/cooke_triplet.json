@@ -1,0 +1,89 @@
+{
+  "name": "cooke_triplet",
+  "description": "Merit function template for Cooke triplet lens optimization",
+  "operands": [
+    {
+      "type": "EFFL",
+      "target": 50.0,
+      "weight": 1.0,
+      "params": {
+        "Wave": 1
+      }
+    },
+    {
+      "type": "ISFN",
+      "target": 4.0,
+      "weight": 1.0,
+      "params": {}
+    },
+    {
+      "type": "TOTR",
+      "target": 100.0,
+      "weight": 0.5,
+      "params": {}
+    },
+    {
+      "type": "RSCE",
+      "target": 0.0,
+      "weight": 1.0,
+      "params": {
+        "Wave": 1,
+        "Field": 1
+      }
+    },
+    {
+      "type": "RSCE",
+      "target": 0.0,
+      "weight": 1.0,
+      "params": {
+        "Wave": 1,
+        "Field": 2
+      }
+    },
+    {
+      "type": "RSCE",
+      "target": 0.0,
+      "weight": 1.0,
+      "params": {
+        "Wave": 1,
+        "Field": 3
+      }
+    },
+    {
+      "type": "DIMX",
+      "target": 0.0,
+      "weight": 0.5,
+      "params": {
+        "Wave": 1,
+        "Field": 1
+      }
+    },
+    {
+      "type": "CTGT",
+      "target": 1.0,
+      "weight": 0.1,
+      "params": {
+        "Surf1": 1,
+        "Surf2": 2
+      }
+    },
+    {
+      "type": "CTGT",
+      "target": 1.0,
+      "weight": 0.1,
+      "params": {
+        "Surf1": 3,
+        "Surf2": 4
+      }
+    },
+    {
+      "type": "CTGT",
+      "target": 1.0,
+      "weight": 0.1,
+      "params": {
+        "Surf1": 5,
+        "Surf2": 6
+      }
+    }
+  ]
+}

@@ -1,0 +1,506 @@
+"""OptimizationAgent for OpticCopilot.
+
+LLM-driven iterative lens optimization: analyze merit → adjust weights →
+run optimize → evaluate.  Max 5 iterations.  Falls back to a single
+optimize→evaluate pass when ``use_llm=False``.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import structlog
+
+from opticcopilot.agents.base import AgentResult, LLMExecutionResult, TaskContext
+from opticcopilot.tools.registry import ToolRegistry
+from opticcopilot.tools.tool_router import ToolRouter
+
+logger = structlog.get_logger(__name__)
+
+OPTIMIZATION_SYSTEM_PROMPT = (
+    "You are an expert optical design optimization engineer. "
+    "Your task is to analyze lens analysis and optimization results, "
+    "and suggest adjustments to the merit function weights and constraints "
+    "to improve the optical design. "
+    "Respond with a JSON object containing:\n"
+    "- thought_process: your reasoning\n"
+    "- suggested_changes: dict of constraints/weights to pass to "
+    "build_merit_function (empty if none)\n"
+    "- should_continue: bool, whether to run another optimization cycle\n"
+    "Be concise and technical."
+)
+
+
+class OptimizationAgent:
+    """Agent that performs iterative LLM-driven lens optimization."""
+
+    MAX_ITERATIONS = 5
+
+    def execute(self, task: TaskContext) -> AgentResult:
+        """Rule-based fallback when LLM is unavailable."""
+        if task.use_llm:
+            # Delegate to LLM path
+            from opticcopilot.core.llm import get_llm_client
+            return self.execute_with_llm(task, get_llm_client())
+
+        # Rule-based path
+        system_id = task.context.get("system_id", "")
+        cycles = int(task.context.get("cycles", 5))
+        self.tool_registry = task.tool_registry or task.context.get("tool_registry")
+
+        results = {}
+        errors = []
+
+        try:
+            if self.tool_registry:
+                opt_result = self.tool_registry.call(
+                    "optimize_lens", system_id=system_id, cycles=cycles
+                )
+                results["optimization"] = opt_result.data if opt_result.success else {}
+                if not opt_result.success:
+                    errors.append(f"Optimization failed: {opt_result.error}")
+        except Exception as e:
+            errors.append(str(e))
+
+        return AgentResult(
+            success=len(errors) == 0,
+            data=results,
+            messages=[
+                "FALLBACK MODE: Rule-based optimization completed (use_llm=False). "
+                "No LLM guidance available.",
+            ],
+            errors=errors,
+        )
+
+    def execute_with_llm(
+        self, task: TaskContext, llm_client: Any
+    ) -> LLMExecutionResult:
+        """Execute optimization with LLM guidance.
+
+        The iterative loop (max :attr:`MAX_ITERATIONS`) is:
+
+        1. ``analyze_lens`` – capture current state / merit operands.
+        2. ``optimize_lens`` – run the optimizer.
+        3. ``analyze_lens`` – evaluate post-optimization performance.
+        4. LLM review – analyze results and suggest weight/constraint changes.
+        5. ``build_merit_function`` – apply suggested changes (if any).
+
+        Args:
+            task: TaskContext with ``system_id`` in ``context``,
+                ``tool_registry`` attached, and ``use_llm`` flag.
+            llm_client: Client for LLM calls (e.g. :class:`~opticcopilot.core.llm.LLMClient`).
+
+        Returns:
+            LLMExecutionResult with thought_process, tool_calls, final_response,
+            tokens_used, and cost.
+        """
+        system_id = task.context.get("system_id", "current")
+        registry = task.tool_registry or task.context.get("tool_registry")
+        self.tool_registry = registry
+
+        if not registry or not isinstance(registry, (ToolRegistry, ToolRouter)):
+            return LLMExecutionResult(
+                thought_process="",
+                tool_calls=[],
+                final_response="No valid tool_registry provided",
+                tokens_used=0,
+                cost=0.0,
+            )
+
+        if not task.use_llm:
+            return self._fallback_single_pass(system_id, registry)
+
+        thought_parts: list[str] = []
+        tool_calls_log: list[dict] = []
+        total_tokens = 0
+        total_cost = 0.0
+
+        initial_merit: float | None = None
+        final_merit: float | None = None
+
+        for iteration in range(1, self.MAX_ITERATIONS + 1):
+            logger.info(
+                "optimization_iteration", iteration=iteration, system_id=system_id
+            )
+
+            analysis_result = registry.call(
+                "analyze_lens",
+                system_id=system_id,
+                analysis_types=["mtf", "spot", "wavefront", "seidel"],
+            )
+            tool_calls_log.append(
+                {
+                    "name": "analyze_lens",
+                    "arguments": {
+                        "system_id": system_id,
+                        "analysis_types": ["mtf", "spot", "wavefront", "seidel"],
+                    },
+                    "result": (
+                        analysis_result.model_dump()
+                        if hasattr(analysis_result, "model_dump")
+                        else analysis_result
+                    ),
+                }
+            )
+
+            if self.tool_registry and analysis_result.success and analysis_result.data:
+                merit_config = task.context.get("merit_config", {})
+                targets = task.context.get("targets", {})
+                try:
+                    tune_result = self.tool_registry.call(
+                        "tune_weights",
+                        merit_config=merit_config,
+                        analysis_results=analysis_result.data,
+                        targets=targets,
+                    )
+                    tool_calls_log.append(
+                        {
+                            "name": "tune_weights",
+                            "arguments": {
+                                "merit_config": merit_config,
+                                "analysis_results": analysis_result.data,
+                                "targets": targets,
+                            },
+                            "result": (
+                                tune_result.model_dump()
+                                if hasattr(tune_result, "model_dump")
+                                else tune_result
+                            ),
+                        }
+                    )
+                    if tune_result.success:
+                        task.context["merit_config"] = tune_result.data.get(
+                            "merit_config", {}
+                        )
+                except Exception as exc:
+                    logger.warning("tune_weights failed", error=str(exc))
+
+            optimize_result = registry.call(
+                "optimize_lens",
+                system_id=system_id,
+                cycles=task.context.get("cycles", "5"),
+            )
+            tool_calls_log.append(
+                {
+                    "name": "optimize_lens",
+                    "arguments": {
+                        "system_id": system_id,
+                        "cycles": task.context.get("cycles", "5"),
+                    },
+                    "result": (
+                        optimize_result.model_dump()
+                        if hasattr(optimize_result, "model_dump")
+                        else optimize_result
+                    ),
+                }
+            )
+
+            evaluation_result = registry.call(
+                "analyze_lens",
+                system_id=system_id,
+                analysis_types=["mtf", "spot", "wavefront", "seidel"],
+            )
+            tool_calls_log.append(
+                {
+                    "name": "analyze_lens",
+                    "arguments": {
+                        "system_id": system_id,
+                        "analysis_types": ["mtf", "spot", "wavefront", "seidel"],
+                    },
+                    "result": (
+                        evaluation_result.model_dump()
+                        if hasattr(evaluation_result, "model_dump")
+                        else evaluation_result
+                    ),
+                }
+            )
+
+            if optimize_result.success and optimize_result.data:
+                before = optimize_result.data.get("before")
+                after = optimize_result.data.get("after")
+                if initial_merit is None:
+                    initial_merit = before
+                final_merit = after
+            else:
+                error_msg = (
+                    optimize_result.error.get("message", "unknown")
+                    if optimize_result.error
+                    else "unknown"
+                )
+                thought_parts.append(
+                    f"Iteration {iteration}: optimize_lens failed: {error_msg}"
+                )
+                break
+
+            specs = task.context.get("specs", {})
+            lens_form = task.context.get("lens_form")
+            try:
+                from opticcopilot.tools.merit_intelligence import (
+                    build_intelligent_merit,
+                    select_strategy,
+                )
+                from opticcopilot.core.requirements import DesignRequirements
+
+                req_dict = dict(specs)
+                if "focal_length" in req_dict:
+                    req_dict["efl"] = req_dict.pop("focal_length")
+                valid_keys = set(DesignRequirements.model_fields.keys())
+                req_dict = {
+                    k: v for k, v in req_dict.items() if k in valid_keys and v is not None
+                }
+                requirements = DesignRequirements(**req_dict)
+
+                merit_config = build_intelligent_merit(requirements, lens_form, None)
+                strategy = select_strategy(requirements)
+                task.context["merit_config"] = merit_config
+                task.context["merit_strategy"] = strategy
+
+                tool_calls_log.append(
+                    {
+                        "name": "build_intelligent_merit",
+                        "arguments": {
+                            "requirements": requirements.model_dump(),
+                            "lens_form": lens_form,
+                        },
+                        "result": {
+                            "merit_config": merit_config,
+                            "strategy": strategy,
+                            "success": True,
+                        },
+                    }
+                )
+            except Exception as exc:
+                logger.warning("build_intelligent_merit failed", error=str(exc))
+
+            prompt = self._build_review_prompt(
+                iteration=iteration,
+                analysis=analysis_result.data if analysis_result.success else {},
+                optimize=optimize_result.data if optimize_result.success else {},
+                evaluation=evaluation_result.data if evaluation_result.success else {},
+                previous_changes=task.context.get("previous_changes", {}),
+                merit_config=task.context.get("merit_config"),
+            )
+
+            messages = [
+                {"role": "system", "content": OPTIMIZATION_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ]
+
+            try:
+                llm_response = llm_client.complete(messages=messages)
+            except Exception as exc:
+                thought_parts.append(
+                    f"Iteration {iteration}: LLM call failed: {exc}"
+                )
+                break
+
+            content = llm_response.get("content", "")
+            tokens = llm_response.get("tokens", 0) or 0
+            cost = llm_response.get("cost", 0.0) or 0.0
+            total_tokens += tokens
+            total_cost += cost
+
+            try:
+                parsed = self._extract_json(content)
+                llm_thought = parsed.get("thought_process", "")
+                suggested_changes = parsed.get("suggested_changes", {})
+                should_continue = parsed.get("should_continue", False)
+            except (json.JSONDecodeError, ValueError) as exc:
+                thought_parts.append(
+                    f"Iteration {iteration}: Failed to parse LLM response: {exc}"
+                )
+                break
+
+            thought_parts.append(
+                f"Iteration {iteration} LLM thought: {llm_thought}"
+            )
+            thought_parts.append(
+                f"Iteration {iteration} suggested changes: {json.dumps(suggested_changes)}"
+            )
+
+            if not should_continue or not suggested_changes:
+                thought_parts.append(
+                    f"Iteration {iteration}: LLM decided to stop."
+                )
+                break
+
+            try:
+                build_result = registry.call(
+                    "build_merit_function",
+                    system_id=system_id,
+                    template_name=task.context.get("template_name", "default"),
+                    constraints=suggested_changes,
+                )
+                tool_calls_log.append(
+                    {
+                        "name": "build_merit_function",
+                        "arguments": {
+                            "system_id": system_id,
+                            "template_name": task.context.get(
+                                "template_name", "default"
+                            ),
+                            "constraints": suggested_changes,
+                        },
+                        "result": (
+                            build_result.model_dump()
+                            if hasattr(build_result, "model_dump")
+                            else build_result
+                        ),
+                    }
+                )
+                if not build_result.success:
+                    error_msg = (
+                        build_result.error.get("message", "unknown")
+                        if build_result.error
+                        else "unknown"
+                    )
+                    thought_parts.append(
+                        f"Iteration {iteration}: build_merit_function failed: {error_msg}"
+                    )
+                    break
+            except Exception as exc:
+                thought_parts.append(
+                    f"Iteration {iteration}: build_merit_function exception: {exc}"
+                )
+                break
+
+        final_response = self._build_final_response(
+            initial_merit, final_merit, len(tool_calls_log)
+        )
+
+        return LLMExecutionResult(
+            thought_process="\n".join(thought_parts),
+            tool_calls=tool_calls_log,
+            final_response=final_response,
+            tokens_used=total_tokens,
+            cost=total_cost,
+        )
+
+    def _fallback_single_pass(
+        self, system_id: str, registry: ToolRegistry
+    ) -> LLMExecutionResult:
+        """Run a single optimize→evaluate cycle without LLM."""
+        tool_calls_log: list[dict] = []
+
+        optimize_result = registry.call(
+            "optimize_lens",
+            system_id=system_id,
+            cycles="5",
+        )
+        tool_calls_log.append(
+            {
+                "name": "optimize_lens",
+                "arguments": {"system_id": system_id, "cycles": "5"},
+                "result": (
+                    optimize_result.model_dump()
+                    if hasattr(optimize_result, "model_dump")
+                    else optimize_result
+                ),
+            }
+        )
+
+        evaluation_result = registry.call(
+            "analyze_lens",
+            system_id=system_id,
+            analysis_types=["mtf", "spot"],
+        )
+        tool_calls_log.append(
+            {
+                "name": "analyze_lens",
+                "arguments": {
+                    "system_id": system_id,
+                    "analysis_types": ["mtf", "spot"],
+                },
+                "result": (
+                    evaluation_result.model_dump()
+                    if hasattr(evaluation_result, "model_dump")
+                    else evaluation_result
+                ),
+            }
+        )
+
+        initial_merit = None
+        final_merit = None
+        if optimize_result.success and optimize_result.data:
+            initial_merit = optimize_result.data.get("before")
+            final_merit = optimize_result.data.get("after")
+
+        final_response = self._build_final_response(
+            initial_merit, final_merit, len(tool_calls_log)
+        )
+
+        return LLMExecutionResult(
+            thought_process=(
+                "FALLBACK MODE (use_llm=False): Rule-based single-pass optimization completed. "
+                "No LLM guidance available - used default merit function weights."
+            ),
+            tool_calls=tool_calls_log,
+            final_response=final_response,
+            tokens_used=0,
+            cost=0.0,
+        )
+
+    def _build_review_prompt(
+        self,
+        iteration: int,
+        analysis: dict,
+        optimize: dict,
+        evaluation: dict,
+        previous_changes: dict,
+        merit_config: dict | None = None,
+    ) -> str:
+        """Build the prompt for the LLM review step."""
+        parts = [
+            f"Optimization iteration {iteration}:",
+            f"Pre-optimization analysis: {json.dumps(analysis)}",
+            f"Optimization result: {json.dumps(optimize)}",
+            f"Post-optimization evaluation: {json.dumps(evaluation)}",
+        ]
+        if merit_config:
+            parts.append(f"Current merit config: {json.dumps(merit_config)}")
+        if previous_changes:
+            parts.append(
+                f"Previous constraint changes: {json.dumps(previous_changes)}"
+            )
+        parts.append(
+            "Based on the merit function operand values and optimization results, "
+            "suggest specific weight or constraint changes to improve the design further. "
+            "Return JSON with thought_process, suggested_changes, and should_continue."
+        )
+        return "\n\n".join(parts)
+
+    def _extract_json(self, content: str) -> dict:
+        """Extract JSON object from LLM response content."""
+        content = content.strip()
+        if content.startswith("```"):
+            lines = content.splitlines()
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            content = "\n".join(lines).strip()
+        return json.loads(content)
+
+    def _build_final_response(
+        self,
+        initial_merit: float | None,
+        final_merit: float | None,
+        tool_call_count: int,
+    ) -> str:
+        """Build the final human-readable response."""
+        parts = ["Optimization complete."]
+        if initial_merit is not None and final_merit is not None:
+            parts.append(f"Initial merit: {initial_merit:.6f}")
+            parts.append(f"Final merit: {final_merit:.6f}")
+            if final_merit < initial_merit:
+                improvement = initial_merit - final_merit
+                parts.append(f"Improved by {improvement:.6f}")
+            elif final_merit > initial_merit:
+                parts.append(f"Degraded by {final_merit - initial_merit:.6f}")
+            else:
+                parts.append("No change in merit.")
+        else:
+            parts.append("Merit values not available.")
+        parts.append(f"Total tool calls: {tool_call_count}")
+        return " ".join(parts)

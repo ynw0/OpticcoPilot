@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+
+{% block title %}OpticCopilot — AI 光学设计助手{% endblock %}
+
+{% block content %}
+<div x-data="homeApp()" x-init="init()">
+
+  <!-- Zemax Connection Status Banner -->
+  <div class="home-status-banner"
+       :class="{
+         'status-connected': zemaxStatus === 'connected',
+         'status-error': zemaxStatus === 'error'
+       }"
+       x-show="zemaxStatus === 'connected' || zemaxStatus === 'error'"
+       x-transition>
+    <template x-if="zemaxStatus === 'connected'">
+      <span>
+        <span class="status-conn-dot status-conn-dot--active"></span>
+        Zemax 已连接
+        <template x-if="zemaxVersion">
+          <span class="home-status-version" x-text="'— ' + zemaxVersion"></span>
+        </template>
+      </span>
+    </template>
+    <template x-if="zemaxStatus === 'error'">
+      <span x-text="errorMessage"></span>
+    </template>
+  </div>
+
+  <!-- Hero Section -->
+  <section class="hero hero-home">
+    <div class="hero-content">
+      <h1 class="hero-title">OpticCopilot</h1>
+      <p class="hero-subtitle">AI 驱动光学工程助手</p>
+      <p class="hero-desc">连接 Zemax OpticStudio，开始智能光学设计与分析</p>
+
+      <div class="home-actions">
+        <button class="btn btn-primary btn-connect-zemax"
+                @click="showModal = true"
+                :disabled="zemaxStatus === 'connecting'">
+          <span x-show="zemaxStatus !== 'connecting'">连接 Zemax</span>
+          <span x-show="zemaxStatus === 'connecting'">
+            <span class="spinner-inline"></span>连接中...
+          </span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <div class="section-divider"></div>
+
+  <!-- Feature Entry Cards -->
+  <section class="home-cards">
+    <a href="/design" class="card feature-card feature-card-link">
+      <div class="feature-icon">🔬</div>
+      <h3 class="feature-title">光学设计</h3>
+      <p class="feature-desc">创建并优化光学系统参数</p>
+    </a>
+    <a href="/viewer" class="card feature-card feature-card-link">
+      <div class="feature-icon">📊</div>
+      <h3 class="feature-title">分析查看</h3>
+      <p class="feature-desc">查看 MTF、点列图等分析结果</p>
+    </a>
+  </section>
+
+  <div class="section-divider"></div>
+
+  <!-- AI Chat Quick Input -->
+  <section class="home-chat">
+    <h3 class="home-chat-title">AI 对话</h3>
+    <form class="home-chat-form" action="/chat" method="get">
+      <input type="text"
+             name="message"
+             class="input-field"
+             placeholder="输入光学设计问题..."
+             autocomplete="off" />
+      <button type="submit" class="btn btn-primary">发送</button>
+    </form>
+  </section>
+
+  <!-- Zemax Connect Modal -->
+  <div class="modal-overlay"
+       x-show="showModal"
+       x-cloak
+       @click.self="showModal = false"
+       x-transition:enter="modal-enter"
+       x-transition:enter-start="modal-enter-start"
+       x-transition:enter-end="modal-enter-end"
+       x-transition:leave="modal-leave"
+       x-transition:leave-start="modal-leave-start"
+       x-transition:leave-end="modal-leave-end">
+    <div class="modal" @click.stop>
+      <div class="modal-header">
+        <h2>连接 Zemax OpticStudio</h2>
+        <button class="modal-close" @click="showModal = false">&times;</button>
+      </div>
+
+      <!-- Step: Instructions (disconnected or error) -->
+      <div x-show="zemaxStatus === 'disconnected' || zemaxStatus === 'error'" class="modal-step">
+        <p class="modal-instruction">请先打开 Zemax OpticStudio 的交互扩展（Interactive Extension）</p>
+        <p class="modal-hint">在 Zemax OpticStudio 中：编程 → 交互扩展</p>
+        <div x-show="zemaxStatus === 'error'" class="form-error" x-text="errorMessage"></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" @click="connectZemax()">我已准备好</button>
+          <button class="btn btn-secondary" @click="showModal = false">取消</button>
+        </div>
+      </div>
+
+      <!-- Step: Connecting -->
+      <div x-show="zemaxStatus === 'connecting'" class="modal-step">
+        <div class="spinner-large"></div>
+        <p class="modal-connecting-text">正在连接 Zemax OpticStudio...</p>
+      </div>
+
+      <!-- Step: Connected -->
+      <div x-show="zemaxStatus === 'connected'" class="modal-step">
+        <p class="status-connected-text">&#10003; 已连接</p>
+        <p x-show="zemaxVersion" class="modal-version-info">
+          Zemax 版本：<span x-text="zemaxVersion"></span>
+        </p>
+        <div class="modal-actions">
+          <button class="btn btn-primary" @click="showModal = false">完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function homeApp() {
+  return {
+    zemaxStatus: 'disconnected',
+    showModal: false,
+    zemaxVersion: '',
+    errorMessage: '',
+
+    async init() {
+      await this.checkConnection();
+    },
+
+    async checkConnection() {
+      try {
+        const res = await fetch('/api/zemax/status');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.connected) {
+            this.zemaxStatus = 'connected';
+            this.zemaxVersion = data.version || '';
+          }
+        }
+      } catch {
+        // Endpoint may not exist yet — silently ignore
+      }
+    },
+
+    async connectZemax() {
+      this.zemaxStatus = 'connecting';
+      this.errorMessage = '';
+      try {
+        const res = await fetch('/api/zemax/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'interactive' }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          this.zemaxStatus = 'connected';
+          this.zemaxVersion = data.version || '';
+        } else {
+          this.zemaxStatus = 'error';
+          this.errorMessage = data.error || '连接失败';
+        }
+      } catch (err) {
+        this.zemaxStatus = 'error';
+        this.errorMessage = '无法连接到服务器: ' + err.message;
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

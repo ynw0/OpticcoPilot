@@ -1,0 +1,327 @@
+{% extends "base.html" %}
+
+{% block title %}项目管理 — OpticCopilot{% endblock %}
+
+{% block content %}
+<div class="projects-page" x-data="projectsApp()">
+
+    <!-- 顶部操作栏 -->
+    <div class="projects-header">
+        <div class="projects-header-left">
+            <h1 class="projects-title">项目管理</h1>
+            <p class="projects-subtitle" x-text="projects.length + ' 个光学设计项目'"></p>
+        </div>
+        <div class="projects-toolbar">
+            <div class="projects-search-wrap">
+                <svg class="projects-search-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                    <circle cx="7" cy="7" r="5"></circle>
+                    <line x1="11" y1="11" x2="14" y2="14"></line>
+                </svg>
+                <input type="text"
+                       class="projects-search"
+                       placeholder="搜索项目..."
+                       x-model="searchQuery"
+                       x-on:input="filterProjects()">
+            </div>
+            <button class="btn btn-primary btn-new-project" @click="openModal()">
+                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <line x1="9" y1="3" x2="9" y2="15"></line>
+                    <line x1="3" y1="9" x2="15" y2="9"></line>
+                </svg>
+                新建项目
+            </button>
+        </div>
+    </div>
+
+    <!-- 项目卡片网格 -->
+    <div id="project-list"
+         hx-get="/api/projects"
+         hx-trigger="load"
+         hx-target="#project-list"
+         hx-swap="none"
+         hx-on::after-request="handleHtmxResponse(event)">
+
+        <!-- 加载中 -->
+        <div x-show="loading && projects.length === 0" class="projects-loading">
+            <div class="spinner-large"></div>
+            <p>正在加载项目...</p>
+        </div>
+
+        <!-- 空状态 -->
+        <div x-show="!loading && filteredProjects.length === 0 && projects.length === 0" class="projects-empty">
+            <div class="projects-empty-icon">
+                <svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.4">
+                    <circle cx="32" cy="32" r="28"></circle>
+                    <path d="M32 20v24M20 32h24"></path>
+                </svg>
+            </div>
+            <h3>暂无项目</h3>
+            <p>点击新建项目开始</p>
+            <button class="btn btn-primary" @click="openModal()">新建项目</button>
+        </div>
+
+        <!-- 搜索无结果 -->
+        <div x-show="!loading && filteredProjects.length === 0 && projects.length > 0" class="projects-empty">
+            <div class="projects-empty-icon">
+                <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.4">
+                    <circle cx="20" cy="20" r="14"></circle>
+                    <line x1="30" y1="30" x2="42" y2="42"></line>
+                </svg>
+            </div>
+            <h3>未找到匹配项目</h3>
+            <p>请尝试其他搜索关键词</p>
+        </div>
+
+        <!-- 项目卡片 -->
+        <div x-show="filteredProjects.length > 0" class="project-grid">
+            <template x-for="(project, index) in filteredProjects" :key="project.id">
+                <div class="card project-card"
+                     :style="'animation-delay: ' + (index * 60) + 'ms'"
+                     @click="openProject(project.id)">
+                    <!-- 卡片顶部：状态标签 + 操作 -->
+                    <div class="project-card-top">
+                        <span class="project-status-badge"
+                              :class="'status-' + (project.status || 'draft')"
+                              x-text="statusLabel(project.status)"></span>
+                        <div class="project-card-actions">
+                            <button class="project-action-btn project-action-open"
+                                    @click.stop="openProject(project.id)"
+                                    title="打开项目">
+                                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M5 2L10 7L5 12"></path>
+                                </svg>
+                                打开
+                            </button>
+                            <button class="project-action-btn project-action-delete"
+                                    @click.stop="deleteProject(project.id)"
+                                    title="删除项目">
+                                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                                    <path d="M2 4h10M5 4V2.5A.5.5 0 015.5 2h3a.5.5 0 01.5.5V4M11 4v7.5a1.5 1.5 0 01-1.5 1.5h-5A1.5 1.5 0 013 11.5V4"></path>
+                                </svg>
+                                删除
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 项目名称 -->
+                    <h3 class="project-name" x-text="project.name || project.id"></h3>
+
+                    <!-- 项目信息 -->
+                    <div class="project-card-meta">
+                        <div class="project-meta-row">
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+                                <rect x="2" y="2" width="10" height="10" rx="1.5"></rect>
+                                <path d="M5 6h4M5 8h3"></path>
+                            </svg>
+                            <span x-text="(project.lens_count || 0) + ' 个光学面'"></span>
+                        </div>
+                        <div class="project-meta-row">
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+                                <circle cx="7" cy="7" r="5.5"></circle>
+                                <path d="M7 4v3.5l2.5 1.5"></path>
+                            </svg>
+                            <span x-text="'修改于 ' + formatDate(project.modified)"></span>
+                        </div>
+                        <div class="project-meta-row">
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
+                                <path d="M3 3h8v8H3z"></path>
+                                <path d="M3 7h8"></path>
+                            </svg>
+                            <span x-text="'创建于 ' + formatDate(project.created)"></span>
+                        </div>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        <!-- 错误提示 -->
+        <div x-show="error" class="projects-error">
+            <p x-text="error"></p>
+            <button class="btn btn-secondary" @click="fetchProjects()">重试</button>
+        </div>
+    </div>
+
+    <!-- 新建项目弹窗 -->
+    <div x-show="showModal" x-transition.opacity class="modal-overlay" @click.self="closeModal()">
+        <div x-show="showModal" x-transition class="modal" @click.stop>
+            <div class="modal-header">
+                <h2>新建项目</h2>
+                <button class="modal-close" @click="closeModal()">
+                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                        <line x1="5" y1="5" x2="15" y2="15"></line>
+                        <line x1="15" y1="5" x2="5" y2="15"></line>
+                    </svg>
+                </button>
+            </div>
+            <form @submit.prevent="createProject()">
+                <div class="form-group">
+                    <label for="project-name">项目名称</label>
+                    <input type="text"
+                           id="project-name"
+                           x-model="form.name"
+                           placeholder="例如：库克三片式"
+                           required
+                           :disabled="creating">
+                </div>
+                <div class="form-group">
+                    <label for="project-type">类型</label>
+                    <select id="project-type" x-model="form.type" :disabled="creating">
+                        <option value="zemax">Zemax OpticStudio</option>
+                        <option value="sequential">序列模式</option>
+                        <option value="nonsequential">非序列模式</option>
+                    </select>
+                </div>
+                <div x-show="formError" class="form-error" x-text="formError"></div>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" @click="closeModal()" :disabled="creating">取消</button>
+                    <button type="submit" class="btn btn-primary" :disabled="creating">
+                        <span x-show="!creating">创建</span>
+                        <span x-show="creating" class="spinner-inline"></span>
+                        <span x-show="creating">创建中...</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function projectsApp() {
+    return {
+        projects: [],
+        filteredProjects: [],
+        searchQuery: '',
+        loading: true,
+        error: null,
+        showModal: false,
+        creating: false,
+        formError: null,
+        form: {
+            name: '',
+            type: 'zemax'
+        },
+
+        init() {
+            this.fetchProjects();
+        },
+
+        async fetchProjects() {
+            this.loading = true;
+            this.error = null;
+            try {
+                const res = await fetch('/api/projects');
+                if (!res.ok) throw new Error('加载项目失败');
+                this.projects = await res.json();
+                this.filterProjects();
+            } catch (err) {
+                this.error = err.message || '无法加载项目';
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        filterProjects() {
+            const q = this.searchQuery.trim().toLowerCase();
+            if (!q) {
+                this.filteredProjects = this.projects;
+            } else {
+                this.filteredProjects = this.projects.filter(p =>
+                    (p.name || p.id || '').toLowerCase().includes(q)
+                );
+            }
+        },
+
+        handleHtmxResponse(event) {
+            try {
+                const data = JSON.parse(event.detail.xhr.responseText);
+                if (Array.isArray(data)) {
+                    this.projects = data;
+                    this.filterProjects();
+                    this.loading = false;
+                    this.error = null;
+                }
+            } catch (e) {
+                // Alpine fetch already handled it
+            }
+        },
+
+        openProject(id) {
+            window.location.href = '/viewer?system=' + encodeURIComponent(id);
+        },
+
+        openModal() {
+            this.form.name = '';
+            this.form.type = 'zemax';
+            this.formError = null;
+            this.showModal = true;
+        },
+
+        closeModal() {
+            this.showModal = false;
+            this.formError = null;
+        },
+
+        async createProject() {
+            if (!this.form.name.trim()) return;
+            this.creating = true;
+            this.formError = null;
+            try {
+                const res = await fetch('/api/projects', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: this.form.name, type: this.form.type })
+                });
+                const data = await res.json();
+                if (!data.ok) {
+                    this.formError = data.error?.message || '创建项目失败';
+                    return;
+                }
+                this.closeModal();
+                await this.fetchProjects();
+            } catch (err) {
+                this.formError = err.message || '无法创建项目';
+            } finally {
+                this.creating = false;
+            }
+        },
+
+        async deleteProject(id) {
+            if (!confirm('确认删除项目 "' + id + '"？')) return;
+            try {
+                const res = await fetch('/api/projects/' + encodeURIComponent(id), { method: 'DELETE' });
+                if (!res.ok) throw new Error('删除失败');
+                await this.fetchProjects();
+            } catch (err) {
+                this.error = err.message || '无法删除项目';
+            }
+        },
+
+        statusLabel(status) {
+            const map = {
+                'optimizing': '优化中',
+                'completed': '已完成',
+                'draft': '草稿'
+            };
+            return map[status] || '草稿';
+        },
+
+        formatDate(iso) {
+            if (!iso) return '—';
+            try {
+                const d = new Date(iso);
+                const now = new Date();
+                const diffMs = now - d;
+                const diffDays = Math.floor(diffMs / 86400000);
+                if (diffDays === 0) return '今天';
+                if (diffDays === 1) return '昨天';
+                if (diffDays < 7) return diffDays + ' 天前';
+                return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', year: 'numeric' });
+            } catch {
+                return iso;
+            }
+        }
+    };
+}
+</script>
+{% endblock %}

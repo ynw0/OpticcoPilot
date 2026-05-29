@@ -1,0 +1,24 @@
+{
+  "name": "low_distortion",
+  "description": "Low distortion lens design: optimized for minimal optical distortion across field",
+  "operands": [
+    {
+      "operand_type": "DIST",
+      "target": 0.0,
+      "weight": 1.0,
+      "comment": "Distortion at field center"
+    },
+    {
+      "operand_type": "DIST",
+      "target": 0.5,
+      "weight": 1.0,
+      "comment": "Distortion at 70% field"
+    },
+    {
+      "operand_type": "DIST",
+      "target": 1.0,
+      "weight": 1.0,
+      "comment": "Distortion at full field"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Mobile Lens",
+  "description": "Mobile camera lens merit: CRA < 28\u00b0 + TTL < 5mm + distortion",
+  "operands": [
+    {
+      "type": "CRAO",
+      "target": 0,
+      "weight": 1.0,
+      "comment": "CRA < 28 degrees"
+    },
+    {
+      "type": "TTHI",
+      "target": 0,
+      "weight": 1.0,
+      "comment": "TTL < 5mm"
+    },
+    {
+      "type": "DIMX",
+      "target": 0,
+      "weight": 0.5,
+      "comment": "Distortion control"
+    }
+  ]
+}

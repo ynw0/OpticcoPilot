@@ -1,0 +1,83 @@
+# Audit Remediation: p2-2-scan - Scan Functions Decorator Application
+
+## Task Summary
+Applied `@handle_tool_errors` decorator to 5 scan functions in `src/opticcopilot/zemax/scan.py`:
+- `scan_radius`
+- `scan_thickness`
+- `scan_glass`
+- `scan_stop`
+- `scan_asphere`
+
+Also updated `handle_tool_errors` in `src/opticcopilot/tools/error_handler.py` to handle Zemax-specific exceptions.
+
+## Files Modified
+
+### Updated
+1. `src/opticcopilot/tools/error_handler.py` — Added Zemax exceptions to decorator
+2. `src/opticcopilot/zemax/scan.py` — Applied decorators, removed try/except blocks
+
+## Changes
+
+### error_handler.py — Updated to handle Zemax-specific exceptions
+```python
+# BEFORE
+except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
+    logger.error("%s failed: %s (%s)", tool_name, str(e), type(e).__name__)
+    return ToolResult.fail(ToolError(tool_name=tool_name, message=str(e)))
+
+# AFTER
+except (ZemaxSystemError, ZemaxAnalysisError) as exc:
+    logger.error("%s failed: %s", tool_name, str(exc))
+    error_msg = str(exc)
+    if "ZOS-API" in error_msg or "not available" in error_msg.lower():
+        error_msg = "Zemax not connected. Run on Windows with OpticStudio."
+    return ToolResult.fail(ToolError(tool_name=tool_name, message=error_msg))
+except (ImportError, AttributeError, RuntimeError, TypeError, ValueError, OSError) as e:
+    logger.error("%s failed: %s (%s)", tool_name, str(e), type(e).__name__)
+    return ToolResult.fail(ToolError(tool_name=tool_name, message=str(e)))
+```
+
+### scan.py — Added import
+```python
+from opticcopilot.tools.error_handler import handle_tool_errors
+```
+
+### scan.py — Applied decorator to scan_radius (example)
+```python
+# BEFORE
+def scan_radius(system, surface_idx, range, steps) -> ToolResult[dict[str, Any]]:
+    tool_name = "scan_radius"
+    try:
+        # ... logic ...
+        return ToolResult.ok({...})
+    except (ZemaxSystemError, ZemaxAnalysisError) as exc:
+        # ... error handling ...
+    except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as exc:
+        # ... error handling ...
+
+# AFTER
+@handle_tool_errors("scan_radius")
+def scan_radius(system, surface_idx, range, steps) -> ToolResult[dict[str, Any]]:
+    # ... logic (no try/except) ...
+    return ToolResult.ok({...})
+```
+
+## Verification
+
+### py_compile result
+```
+python -m py_compile src/opticcopilot/zemax/scan.py
+COMPILE OK
+```
+
+### Import verification
+```
+python -c "from opticcopilot.zemax.scan import scan_radius; print('import OK')"
+import OK
+```
+
+## Notes
+- Decorator replaces identical try/except blocks from all 5 scan functions
+- Function signatures unchanged
+- Error handling logic preserved in decorator
+- scan_glass had no `tool_name` variable used in except blocks but same pattern applied

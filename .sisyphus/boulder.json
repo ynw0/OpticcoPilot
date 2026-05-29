@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+"active_work_id": null,
+  "active_plan": null,
+  "plan_name": null,
+  "started_at": null,
+  "status": "completed",
+  "session_ids": [
+    "ses_19cf7dd66ffeV5qnlTb0SzpIjc"
+  ],
+  "agent": "atlas",
+  "updated_at": "2026-05-28T06:28:19.105Z",
+  "session_origins": {
+    "ses_19cf7dd66ffeV5qnlTb0SzpIjc": "direct"
+  },
+  "task_sessions": {}
+}

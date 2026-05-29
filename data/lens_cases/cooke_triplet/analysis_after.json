@@ -1,0 +1,46 @@
+{
+  "case": "cooke_triplet",
+  "phase": "after",
+  "timestamp": "2026-05-28T07:47:51.614654+00:00",
+  "mtf": null,
+  "spot_diagram": {
+    "coordinates": {},
+    "rms_radius": {},
+    "geo_radius": {},
+    "field_positions": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        14.0
+      ],
+      [
+        0.0,
+        20.0
+      ]
+    ]
+  },
+  "system_metrics": {
+    "efl": null,
+    "f_number": null,
+    "ttl": null,
+    "distortion": {},
+    "cra": [
+      0.0,
+      14.0,
+      20.0
+    ],
+    "image_height": 20.0
+  },
+  "errors": [
+    "MTF failed: MTF analysis failed: 'IAR_DataSeries' object has no attribute 'Label'"
+  ],
+  "optimization": {
+    "initial_merit": 0.0,
+    "final_merit": 0.0,
+    "improved": false,
+    "iterations": 5
+  }
+}

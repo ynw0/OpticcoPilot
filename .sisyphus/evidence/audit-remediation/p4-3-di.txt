@@ -1,0 +1,30 @@
+Evidence: P4.3 Dependency Injection in pipeline.py
+=====================================================
+
+1. CHANGE SUMMARY
+-----------------
+Modified src/opticcopilot/core/pipeline.py:
+- Added optional `agent_factory: Callable[[str], Any] | None = None` parameter to `run_design_pipeline()`.
+- Imported `Callable` from `typing`.
+- Updated all 8 agent instantiations to use `agent_factory("<name>")` when provided, falling back to hardcoded constructors when `agent_factory` is None.
+
+2. AGENT INSTANTIATIONS UPDATED
+------------------------------
+- planner    -> agent_factory("planner")    or PlannerAgent()
+- knowledge  -> agent_factory("knowledge")  or KnowledgeAgent()
+- architect  -> agent_factory("architect")  or LensArchitectAgent()
+- designer   -> agent_factory("designer")   or ChiefDesigner()
+- optimizer  -> agent_factory("optimizer")  or OptimizationAgent()
+- analysis   -> agent_factory("analysis")   or AnalysisAgent(tool_registry=tool_router)
+- report     -> agent_factory("report")     or ReportAgent()
+- review     -> agent_factory("review")     or ReviewAgent()
+
+3. VERIFICATION RESULTS
+-----------------------
+- `python -m py_compile src/opticcopilot/core/pipeline.py` -> PASSED (exit 0, no output)
+- Backward compatibility test:
+  `python -c "from opticcopilot.core.pipeline import run_design_pipeline; ..."` -> PASSED (printed "OK")
+
+4. FILES MODIFIED
+-----------------
+src/opticcopilot/core/pipeline.py

@@ -1,0 +1,14 @@
+Audit Remediation p2-4: Consolidate LLMClient instantiation
+
+Changes:
+- src/opticcopilot/core/llm.py: Added lazy singleton factory get_llm_client()
+- src/opticcopilot/api/server.py: Replaced 4 inline LLMClient() calls with get_llm_client()
+  * _chat_sync (line ~71)
+  * api_knowledge (line ~134)
+  * api_review (line ~161)
+  * _chat_stream (line ~507)
+- Updated import in server.py from LLMClient to get_llm_client
+
+Verification:
+- python -m py_compile src/opticcopilot/api/server.py -> OK (no output)
+- python -c "from opticcopilot.api.server import create_app; print('OK')" -> OK

@@ -1,0 +1,27 @@
+Collecting matplotlib
+  Downloading matplotlib-3.7.5-cp38-cp38-manylinux_2_12_x86_64.manylinux2010_x86_64.whl.metadata (5.7 kB)
+Collecting contourpy>=1.0.1 (from matplotlib)
+  Downloading contourpy-1.1.1-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (5.9 kB)
+Collecting cycler>=0.10 (from matplotlib)
+  Downloading cycler-0.12.1-py3-none-any.whl.metadata (3.8 kB)
+Requirement already satisfied: fonttools>=4.22.0 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (4.57.0)
+Collecting kiwisolver>=1.0.1 (from matplotlib)
+  Downloading kiwisolver-1.4.7-cp38-cp38-manylinux_2_5_x86_64.manylinux1_x86_64.whl.metadata (6.3 kB)
+Requirement already satisfied: numpy<2,>=1.20 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (1.24.4)
+Requirement already satisfied: packaging>=20.0 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (26.0)
+Requirement already satisfied: pillow>=6.2.0 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (10.4.0)
+Collecting pyparsing>=2.3.1 (from matplotlib)
+  Downloading pyparsing-3.1.4-py3-none-any.whl.metadata (5.1 kB)
+Requirement already satisfied: python-dateutil>=2.7 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (2.9.0.post0)
+Requirement already satisfied: importlib-resources>=3.2.0 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from matplotlib) (6.4.5)
+Requirement already satisfied: zipp>=3.1.0 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from importlib-resources>=3.2.0->matplotlib) (3.20.2)
+Requirement already satisfied: six>=1.5 in /home/ynw/bandersnatch/lib/python3.8/site-packages (from python-dateutil>=2.7->matplotlib) (1.17.0)
+Downloading matplotlib-3.7.5-cp38-cp38-manylinux_2_12_x86_64.manylinux2010_x86_64.whl (9.2 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 9.2/9.2 MB 22.3 MB/s eta 0:00:00
+Downloading contourpy-1.1.1-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (301 kB)
+Downloading cycler-0.12.1-py3-none-any.whl (8.3 kB)
+Downloading kiwisolver-1.4.7-cp38-cp38-manylinux_2_5_x86_64.manylinux1_x86_64.whl (1.2 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.2/1.2 MB 50.7 MB/s eta 0:00:00
+Downloading pyparsing-3.1.4-py3-none-any.whl (104 kB)
+Installing collected packages: pyparsing, kiwisolver, cycler, contourpy, matplotlib
+Successfully installed contourpy-1.1.1 cycler-0.12.1 kiwisolver-1.4.7 matplotlib-3.7.5 pyparsing-3.1.4

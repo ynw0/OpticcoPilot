@@ -1,0 +1,23 @@
+Evidence: P4-2 Fallback Method Added to OptimizationAgent
+============================================================
+
+File Modified: src/opticcopilot/agents/optimization.py
+
+Changes:
+1. Updated import to include AgentResult from opticcopilot.agents.base
+2. Added execute(self, task: TaskContext) -> AgentResult method to OptimizationAgent
+   - Delegates to execute_with_llm(task, get_llm_client()) when use_llm=True
+   - Performs rule-based optimization via tool_registry.call("optimize_lens", ...) when use_llm=False
+   - Initializes self.tool_registry from task.tool_registry or task.context
+
+Verification:
+- py_compile: PASS (no syntax errors)
+- Runtime test: PASS
+
+Command:
+  python -c "from opticcopilot.agents.optimization import OptimizationAgent; from opticcopilot.agents.base import TaskContext; agent=OptimizationAgent(); result=agent.execute(TaskContext(goal='test',use_llm=False)); print(f'OK: success={result.success}')"
+
+Output:
+  OK: success=True
+
+Date: 2026-05-27

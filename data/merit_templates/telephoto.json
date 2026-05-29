@@ -1,0 +1,9 @@
+{
+  "name": "Telephoto",
+  "description": "Telephoto lens merit: EFL + TTL + secondary spectrum",
+  "operands": [
+    {"type": "EFFL", "target": 0, "weight": 1.0, "comment": "Effective focal length"},
+    {"type": "TTHI", "target": 0, "weight": 0.5, "comment": "Total track length"},
+    {"type": "CESP", "target": 0, "weight": 0.5, "comment": "Secondary spectrum control"}
+  ]
+}

@@ -1,0 +1,253 @@
+"""Filesystem-based project management routes.
+
+Scans configured directories for .zmx files and stores project metadata
+as JSON entries alongside them. No database dependency.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_OUTPUTS_DIR = Path("data/outputs")
+PROJECTS_META_DIR = Path("data/projects")
+
+
+def _get_scan_dirs() -> list[Path]:
+    """Return directories to scan for .zmx files.
+
+    Always includes ``data/outputs``. Additional directories may be
+    configured via the ``OPTICCOPILOT_PROJECT_DIRS`` environment
+    variable as a comma-separated list.
+    """
+    dirs: list[Path] = [DEFAULT_OUTPUTS_DIR]
+    extra = os.environ.get("OPTICCOPILOT_PROJECT_DIRS", "")
+    for p in extra.split(","):
+        p = p.strip()
+        if p:
+            dirs.append(Path(p))
+    return dirs
+
+
+def _ensure_meta_dir() -> None:
+    PROJECTS_META_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _meta_path(project_id: str) -> Path:
+    _ensure_meta_dir()
+    return PROJECTS_META_DIR / f"{project_id}.json"
+
+
+def _load_meta(project_id: str) -> dict[str, Any] | None:
+    path = _meta_path(project_id)
+    if path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("Failed to load project metadata for %s: %s", project_id, exc)
+    return None
+
+
+def _save_meta(project_id: str, meta: dict[str, Any]) -> None:
+    path = _meta_path(project_id)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+
+
+def _iso_mtime(path: Path) -> str:
+    """Return ISO 8601 formatted modification time for a path."""
+    mtime = path.stat().st_mtime
+    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+
+
+def _scan_zmx_files() -> dict[str, Path]:
+    """Scan configured directories for .zmx files.
+
+    Returns a mapping of project_id -> file path. If multiple directories
+    contain the same filename, the first directory wins.
+    """
+    found: dict[str, Path] = {}
+    for directory in _get_scan_dirs():
+        if not directory.exists():
+            continue
+        for zmx_file in directory.glob("*.zmx"):
+            project_id = zmx_file.stem
+            if project_id not in found:
+                found[project_id] = zmx_file
+    return found
+
+
+def list_projects() -> list[dict[str, Any]]:
+    """List all projects discovered from .zmx files and metadata entries.
+
+    Returns a list of project summary dicts with id, type, modified
+    timestamp, and size in bytes. Projects with only metadata (no .zmx
+    file yet) are included with size 0 and metadata updated time.
+    """
+    projects: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for project_id, path in _scan_zmx_files().items():
+        stat = path.stat()
+        modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        projects.append(
+            {
+                "id": project_id,
+                "type": "zemax",
+                "modified": modified,
+                "size": stat.st_size,
+            }
+        )
+        seen.add(project_id)
+
+    if PROJECTS_META_DIR.exists():
+        for meta_file in PROJECTS_META_DIR.glob("*.json"):
+            project_id = meta_file.stem
+            if project_id in seen:
+                continue
+            meta = _load_meta(project_id)
+            if meta:
+                projects.append(
+                    {
+                        "id": project_id,
+                        "type": meta.get("type", "zemax"),
+                        "modified": meta.get("updated", meta.get("created", "")),
+                        "size": 0,
+                    }
+                )
+
+    projects.sort(key=lambda p: p["modified"], reverse=True)
+    return projects
+
+
+def create_project(request: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create a new project metadata entry.
+
+    Accepts a request dict with ``name``, ``type``, and optional ``specs``.
+    If a .zmx file with the same name already exists, the metadata is
+    updated rather than overwritten.
+
+    Args:
+        request: Project creation payload.
+
+    Returns:
+        Dict with the created project id and metadata.
+    """
+    request = request or {}
+    name = request.get("name", "")
+    if not name:
+        return {
+            "ok": False,
+            "error": {"code": "invalid_request", "message": "Project 'name' is required."},
+        }
+
+    project_id = name.strip().replace(" ", "_")
+    project_type = request.get("type", "zemax")
+    specs = request.get("specs", {})
+
+    meta = {
+        "id": project_id,
+        "name": name,
+        "type": project_type,
+        "specs": specs,
+        "created": datetime.now(timezone.utc).isoformat(),
+    }
+
+    existing = _load_meta(project_id)
+    if existing:
+        meta["created"] = existing.get("created", meta["created"])
+        meta["updated"] = datetime.now(timezone.utc).isoformat()
+    else:
+        meta["updated"] = meta["created"]
+
+    _save_meta(project_id, meta)
+
+    zmx_files = _scan_zmx_files()
+    if project_id in zmx_files:
+        path = zmx_files[project_id]
+        stat = path.stat()
+        meta["file_path"] = str(path)
+        meta["modified"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        meta["size"] = stat.st_size
+
+    return {"ok": True, "project": meta}
+
+
+def get_project(project_id: str) -> dict[str, Any]:
+    """Get detailed information for a single project.
+
+    Args:
+        project_id: The project identifier (filename stem of the .zmx file).
+
+    Returns:
+        Project detail dict or an error response if not found.
+    """
+    zmx_files = _scan_zmx_files()
+    meta = _load_meta(project_id)
+
+    if project_id not in zmx_files and meta is None:
+        return {
+            "ok": False,
+            "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
+        }
+
+    result: dict[str, Any] = {
+        "id": project_id,
+        "type": meta.get("type", "zemax") if meta else "zemax",
+        "name": meta.get("name", project_id) if meta else project_id,
+        "specs": meta.get("specs", {}) if meta else {},
+        "created": meta.get("created") if meta else None,
+        "updated": meta.get("updated") if meta else None,
+    }
+
+    if project_id in zmx_files:
+        path = zmx_files[project_id]
+        stat = path.stat()
+        result["modified"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        result["size"] = stat.st_size
+        result["file_path"] = str(path)
+    elif meta:
+        result["modified"] = meta.get("updated", meta.get("created", ""))
+        result["size"] = 0
+
+    return {"ok": True, "project": result}
+
+
+def delete_project(project_id: str) -> dict[str, Any]:
+    """Delete a project's metadata entry.
+
+    Removes the JSON metadata file from ``data/projects/``. Does not
+    delete the associated .zmx file on disk — only the metadata is
+    removed so the project no longer appears in listings.
+
+    Args:
+        project_id: The project identifier to delete.
+
+    Returns:
+        Dict with ``ok`` status and optional error details.
+    """
+    meta_path = _meta_path(project_id)
+    if not meta_path.exists():
+        return {
+            "ok": False,
+            "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
+        }
+
+    try:
+        meta_path.unlink()
+    except OSError as exc:
+        logger.warning("Failed to delete project metadata for %s: %s", project_id, exc)
+        return {
+            "ok": False,
+            "error": {"code": "delete_failed", "message": f"Could not delete project '{project_id}'."},
+        }
+
+    return {"ok": True, "deleted": project_id}

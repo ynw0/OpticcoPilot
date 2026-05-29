@@ -1,0 +1,26 @@
+# p1-1-chat: Eliminate 185-line pipeline duplicate in chat.py
+
+## Verification Commands
+
+### 1. Syntax check: python -m py_compile src/opticcopilot/api/routes/chat.py
+Result: PASSED (exit 0, no output)
+
+### 2. Functional test
+```
+python -c "from opticcopilot.api.routes.chat import chat; r = chat({'message':'test lens'}); assert r.get('ok'); assert 'stages' in r; print('OK: stages=' + str(list(r['stages'].keys())))"
+```
+Output:
+```
+OK: stages=['plan', 'knowledge', 'architect', 'design', 'optimize', 'analyze', 'report', 'review']
+```
+Result: PASSED — 8 stage names present, ok=True, stages key present
+
+## Changes Made
+- File: src/opticcopilot/api/routes/chat.py
+- Before: 293 lines (inline 8-stage pipeline duplicated from core.pipeline)
+- After: 47 lines (delegates to run_design_pipeline from opticcopilot.core.pipeline)
+- Removed dead imports: re, time, structlog, PlannerAgent, KnowledgeAgent, LensArchitectAgent, ChiefDesigner, OptimizationAgent, AnalysisAgent, ReportAgent, ReviewAgent, TaskContext
+- Preserved: empty message guard, same return schema, LLMClient/ToolRegistry/register_all/ToolRouter setup
+
+## Notes
+Some pre-existing agent warnings/errors observed during functional test (ToolRouter.get_tool missing, DesignLoop.fail missing, LiteLLM botocore warnings) — these are unrelated to the refactoring and existed in the original inline pipeline as well.

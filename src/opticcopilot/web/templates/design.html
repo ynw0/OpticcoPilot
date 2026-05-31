@@ -584,6 +584,27 @@
         <button class="design-error-dismiss" @click="error = null" aria-label="关闭">&times;</button>
       </div>
 
+      <!-- Clarification Display -->
+      <div x-show="clarification" x-transition class="design-clarification">
+        <template x-if="clarification">
+          <div>
+            <div class="design-clarification-header">
+              <span class="design-clarification-title">需要确认后继续</span>
+              <button class="design-error-dismiss" @click="clarification = null" aria-label="关闭">&times;</button>
+            </div>
+            <p class="design-clarification-question" x-text="clarification.clarification_question || '请确认补充参数后重新提交设计。'"></p>
+            <div class="design-clarification-options" x-show="clarification.clarification_options && clarification.clarification_options.length">
+              <template x-for="(option, idx) in clarification.clarification_options" :key="idx">
+                <button type="button" class="design-clarification-option" @click="applyClarificationOption(option)">
+                  <span class="design-clarification-option-label" x-text="option.label || ('选项 ' + (idx + 1))"></span>
+                  <span class="design-clarification-option-rationale" x-text="option.rationale || option.description || ''"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+
       <!-- Action Buttons -->
       <div class="design-actions">
         <button type="button" class="btn btn-secondary" @click="reset()" :disabled="loading">重置</button>
@@ -788,10 +809,18 @@ function glassPicker() {
                         filename: c.filename || '',
                     }));
                 } else {
-                    this.catalogs = this.fallbackCatalogs();
+                    const message = data.error || 'Zemax 玻璃库读取失败，不能用内置目录替代。';
+                    this.catalogs = [];
+                    this.selected = [];
+                    this.reportCatalogError(message);
+                    return;
                 }
-            } catch {
-                this.catalogs = this.fallbackCatalogs();
+            } catch (e) {
+                const message = e?.message || 'Zemax 玻璃库读取失败，不能用内置目录替代。';
+                this.catalogs = [];
+                this.selected = [];
+                this.reportCatalogError(message);
+                return;
             } finally {
                 this.loadingCatalogs = false;
             }
@@ -806,15 +835,11 @@ function glassPicker() {
             }
         },
 
-        fallbackCatalogs() {
-            return [
-                { name: 'SCHOTT',  glass_count: 122, filename: 'SCHOTT.AGF' },
-                { name: 'CDGM',    glass_count: 241, filename: 'CDGM.AGF' },
-                { name: 'HOYA',    glass_count: 176, filename: 'HOYA.AGF' },
-                { name: 'OHARA',   glass_count: 146, filename: 'OHARA.AGF' },
-                { name: 'HIKARI',  glass_count: 98,  filename: 'HIKARI.AGF' },
-                { name: 'SUMITA',  glass_count: 122, filename: 'SUMITA.AGF' },
-            ];
+        reportCatalogError(message) {
+            window.__glassPickerSelected = [];
+            window.dispatchEvent(new CustomEvent('glass-catalog-error', {
+                detail: { message }
+            }));
         },
 
         get filteredCatalogs() {
@@ -894,6 +919,8 @@ function designApp() {
         loading: false,
         result: null,
         error: null,
+        clarification: null,
+        catalogError: null,
         sensorPresets: SENSOR_PRESETS,
 
         init() {
@@ -901,6 +928,10 @@ function designApp() {
             this.$watch('fields.sensor_width', () => this.recalcSensor());
             this.$watch('fields.sensor_height', () => this.recalcSensor());
             this.$watch('fields.sensor_pixel_size', () => this.recalcSensor());
+            window.addEventListener('glass-catalog-error', (event) => {
+                this.catalogError = event.detail?.message || '玻璃库读取失败，不能使用内置假目录继续。';
+                this.error = this.catalogError;
+            });
         },
 
         applySensorPreset() {
@@ -1003,6 +1034,7 @@ function designApp() {
 
         isValid() {
             return this.fields.name.trim() !== ''
+                && !this.catalogError
                 && this.fields.efl !== '' && Number(this.fields.efl) > 0
                 && this.fields.f_number !== '' && Number(this.fields.f_number) >= 0.5
                 && this.fields.fov !== '' && Number(this.fields.fov) > 0
@@ -1016,6 +1048,7 @@ function designApp() {
             this.loading = true;
             this.error = null;
             this.result = null;
+            this.clarification = null;
 
             // Gather glass catalogs from picker
             const catalogs = window.__glassPickerSelected || this.fields.glass_catalogs;
@@ -1061,7 +1094,14 @@ function designApp() {
                 const data = await res.json();
 
                 if (!res.ok || data.ok === false) {
-                    const msg = data.error?.message || data.error?.code || '设计失败 (' + res.status + ')';
+                    if (data.data?.clarification_required) {
+                        this.clarification = data.data;
+                        this.error = data.error || data.data.clarification_question || '需要确认后继续。';
+                        return;
+                    }
+                    const msg = (typeof data.error === 'string')
+                        ? data.error
+                        : (data.error?.message || data.error?.code || '设计失败 (' + res.status + ')');
                     throw new Error(msg);
                 }
 
@@ -1108,8 +1148,35 @@ function designApp() {
             this.loading = false;
             this.result = null;
             this.error = null;
+            this.clarification = null;
+            this.catalogError = null;
             // Reset glass picker
             window.__glassPickerSelected = ['SCHOTT', 'CDGM'];
+        },
+
+        applyClarificationOption(option) {
+            const value = option?.value || {};
+            if (typeof value === 'object') {
+                if (value.efl != null) this.fields.efl = String(value.efl);
+                if (value.f_number != null) this.fields.f_number = String(value.f_number);
+                if (value.fov != null) this.fields.fov = String(value.fov);
+                if (Array.isArray(value.wavelengths) && value.wavelengths.length) {
+                    this.fields.wavelength = value.wavelengths.join(', ');
+                }
+                if (Array.isArray(value.fields) && value.fields.length) {
+                    this.fields.fov = String(Math.max(...value.fields.map(Number).filter(Number.isFinite)));
+                }
+                const label = option.label || '用户确认的建议选项';
+                const rationale = option.rationale || option.description || '';
+                const note = [label, rationale].filter(Boolean).join(' - ');
+                if (note) {
+                    this.fields.notes = this.fields.notes ? (this.fields.notes + '\n' + note) : note;
+                }
+            } else if (typeof value === 'string' && value.trim()) {
+                this.fields.notes = this.fields.notes ? (this.fields.notes + '\n' + value.trim()) : value.trim();
+            }
+            this.clarification = null;
+            this.error = null;
         },
     };
 }

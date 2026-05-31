@@ -6,6 +6,7 @@ and adapts weights based on analysis feedback.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from opticcopilot.core.requirements import DesignRequirements
@@ -118,7 +119,8 @@ def tune_weights(
     Returns:
         Updated merit config with adjusted weights.
     """
-    operands = dict(merit_config.get("operands", {}))
+    operands = deepcopy(merit_config.get("operands", {}))
+    default_image_quality = deepcopy(merit_config.get("default_image_quality", {}))
 
     # Map analysis keys to operand names
     metric_to_operand = {
@@ -130,6 +132,20 @@ def tune_weights(
 
     for metric_key, operand_name in metric_to_operand.items():
         if operand_name not in operands:
+            if metric_key == "mtf" and default_image_quality:
+                actual = analysis_results.get(metric_key)
+                target = targets.get(metric_key)
+                if (
+                    isinstance(actual, (int, float))
+                    and isinstance(target, (int, float))
+                    and target > 0
+                    and actual < target
+                ):
+                    current_weight = float(default_image_quality.get("overall_weight", 1.0))
+                    deviation = abs(actual - target) / abs(target)
+                    default_image_quality["overall_weight"] = min(
+                        3.0, current_weight * (1 + deviation)
+                    )
             continue
         if metric_key not in targets or metric_key not in analysis_results:
             continue
@@ -156,8 +172,11 @@ def tune_weights(
             elif actual < target * 0.5:
                 operands[operand_name]["weight"] = max(0.1, current_weight * 0.8)
 
-    merit_config["operands"] = operands
-    return merit_config
+    tuned = dict(merit_config)
+    tuned["operands"] = operands
+    if default_image_quality:
+        tuned["default_image_quality"] = default_image_quality
+    return tuned
 
 
 def _select_optimization_type(req: DesignRequirements) -> str:

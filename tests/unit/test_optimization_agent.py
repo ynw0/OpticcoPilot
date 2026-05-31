@@ -27,11 +27,14 @@ def _make_registry(
     optimize_after: float = 5.0,
     analyze_results: dict | None = None,
     build_success: bool = True,
+    optimize_calls: list[dict[str, Any]] | None = None,
 ) -> ToolRegistry:
     """Create a mock tool registry with canned responses."""
 
     def mock_optimize(**kwargs: Any) -> ToolResult:
         OptimizeLensInput(**kwargs)
+        if optimize_calls is not None:
+            optimize_calls.append(dict(kwargs))
         return ToolResult.ok(
             OptimizeLensOutput(
                 before=optimize_before,
@@ -236,3 +239,31 @@ def test_infer_optimization_intents() -> None:
     assert infer_optimization_intent("Reduce distortion")["type"] == "reduce_distortion"
     assert infer_optimization_intent("Reduce CRA")["type"] == "reduce_cra"
     assert infer_optimization_intent("Reduce field curvature")["type"] == "reduce_field_curvature"
+
+
+def test_optimization_intent_reaches_optimize_lens_requirements() -> None:
+    """Inferred user intent is passed into optimize_lens, not only logged."""
+    optimize_calls: list[dict[str, Any]] = []
+    registry = _make_registry(optimize_calls=optimize_calls)
+    agent = OptimizationAgent()
+    task = TaskContext(
+        goal="Reduce CRA and distortion",
+        context={
+            "system_id": "test_sys",
+            "specs": {"focal_length": 50, "f_number": 4},
+            "lens_form": "wide_angle",
+        },
+        tool_registry=registry,
+        use_llm=True,
+    )
+
+    result = agent.execute_with_llm(task, MockLLMClient(should_continue=False))
+
+    assert result.execution_mode == "llm"
+    assert optimize_calls
+    requirements = optimize_calls[0]["requirements"]
+    assert requirements["efl"] == 50
+    assert requirements["f_number"] == 4
+    assert requirements["distortion_limit"] == 5.0
+    assert requirements["cra_max"] == 30.0
+    assert optimize_calls[0]["lens_form"] == "wide_angle"

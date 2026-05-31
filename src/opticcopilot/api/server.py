@@ -22,6 +22,7 @@ from opticcopilot.config import get_settings
 from opticcopilot.core.llm import get_llm_client
 from opticcopilot.tools.helpers import create_tool_router
 from opticcopilot.core.pipeline import run_design_pipeline
+from opticcopilot.core.text_encoding import repair_mojibake_text
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,31 @@ def create_app() -> FastAPI:
         message = request.get("message", "")
         if not message:
             return {"ok": False, "error": "No message provided"}
+        if chat._looks_like_design_request(str(message)):
+            result = design.design({"requirements": str(message)})
+            data = result.get("data", {}) if isinstance(result, dict) else {}
+            ok = bool(result.get("ok")) if isinstance(result, dict) else False
+            error = result.get("error") if isinstance(result, dict) else "Design did not complete."
+            output = (
+                str(error)
+                if error
+                else "\n".join(data.get("reasoning_trace", [])) if isinstance(data, dict) else ""
+            )
+            return {
+                "ok": ok,
+                "halted": not ok,
+                "halted_stage": None if ok else "design",
+                "stages": {
+                    "design": {
+                        "output": output,
+                        "success": ok,
+                        "data": data if isinstance(data, dict) else {},
+                    }
+                },
+                "specs": data.get("requirements", {}) if isinstance(data, dict) else {},
+                "errors": [] if ok else [error or "Design did not complete."],
+                "warnings": [] if ok else [error or "Design did not complete."],
+            }
         return _chat_sync(message)
 
     @app.post("/api/design")
@@ -162,14 +188,15 @@ def create_app() -> FastAPI:
             )
             result = agent.execute_with_llm(task, llm_client)
             degraded = bool(result.warnings) or result.execution_mode != "llm"
+            answer = repair_mojibake_text(result.final_response)
             return {
                 "ok": not degraded,
-                "answer": result.final_response,
+                "answer": answer,
                 "tokens_used": result.tokens_used,
                 "cost": result.cost,
                 "execution_mode": result.execution_mode,
                 "warnings": result.warnings,
-                "error": result.final_response if degraded else None,
+                "error": answer if degraded else None,
             }
         except Exception as e:
             logger.error("knowledge search failed: %s", e)

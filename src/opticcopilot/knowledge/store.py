@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from opticcopilot.config.settings import get_settings
 from opticcopilot.core.logging_config import get_logger
+from opticcopilot.core.text_encoding import repair_mojibake_text, repair_text_tree
 
 if TYPE_CHECKING:
     from opticcopilot.core.types import KnowledgeEntry, KnowledgeQueryResult
@@ -52,13 +53,17 @@ class ChromaKnowledgeStore:
             for i, entry_id in enumerate(results["ids"][0]):
                 metadata = results["metadatas"][0][i] if results.get("metadatas") else {}
                 document = results["documents"][0][i] if results.get("documents") else ""
+                repaired_document = repair_mojibake_text(document)
+                repaired_metadata = repair_text_tree(metadata)
+                if repaired_document != document and isinstance(repaired_metadata, dict):
+                    repaired_metadata = {**repaired_metadata, "encoding_repaired": True}
                 entries.append(
                     KnowledgeEntry(
                         id=entry_id,
-                        content=document,
-                        metadata=metadata,
-                        source=metadata.get("source", ""),
-                        category=metadata.get("category", ""),
+                        content=repaired_document,
+                        metadata=repaired_metadata,
+                        source=repaired_metadata.get("source", ""),
+                        category=repaired_metadata.get("category", ""),
                     )
                 )
 
@@ -74,9 +79,10 @@ class ChromaKnowledgeStore:
             return 0
 
         ids = [e.id or str(uuid.uuid4()) for e in entries]
-        documents = [e.content for e in entries]
+        documents = [repair_mojibake_text(e.content) for e in entries]
         metadatas = [
-            {**e.metadata, "source": e.source, "category": e.category} for e in entries
+            repair_text_tree({**e.metadata, "source": e.source, "category": e.category})
+            for e in entries
         ]
 
         self._collection.add(ids=ids, documents=documents, metadatas=metadatas)

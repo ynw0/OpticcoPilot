@@ -19,6 +19,7 @@ from opticcopilot.agents.base import (
     LLMExecutionResult,
     TaskContext,
 )
+from opticcopilot.core.text_encoding import repair_mojibake_text
 
 logger = structlog.get_logger(__name__)
 
@@ -425,7 +426,7 @@ class KnowledgeAgent:
             logger.warning("knowledge_synthesis_failed", error=str(exc))
             return _ANSWER_WITHOUT_SEARCH, 0, 0.0
 
-        content = response.get("content", "")
+        content = repair_mojibake_text(response.get("content", ""))
         tokens = response.get("tokens", 0) or 0
         cost = response.get("cost", 0.0) or 0.0
         return content, tokens, cost
@@ -476,7 +477,7 @@ class KnowledgeAgent:
             logger.warning("knowledge_citation_repair_failed", error=str(exc))
             return "", 0, 0.0
         return (
-            response.get("content", ""),
+            repair_mojibake_text(response.get("content", "")),
             response.get("tokens", 0) or 0,
             response.get("cost", 0.0) or 0.0,
         )
@@ -554,7 +555,7 @@ def _build_citation_safe_evidence_summary(
         lines.append("")
     for item in search_results[:3]:
         source_id = str(item.get("id", "")).strip()
-        content = " ".join(str(item.get("content", "")).split())
+        content = " ".join(repair_mojibake_text(str(item.get("content", ""))).split())
         excerpt = content[:360].rstrip()
         if source_id and excerpt:
             lines.append(f"- {excerpt} [source: {source_id}]")

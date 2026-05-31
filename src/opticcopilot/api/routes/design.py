@@ -54,7 +54,30 @@ def design(request: dict | None = None) -> dict:
             ).model_dump(),
         }
 
-    return {"ok": True, "data": result.to_dict()}
+    data = result.to_dict()
+    return {
+        "ok": bool(result.success),
+        "data": data,
+        "error": None if result.success else _chief_design_error(data),
+    }
+
+
+def _chief_design_error(data: dict[str, object]) -> str:
+    """Extract the real visible reason why ChiefDesigner did not complete."""
+    question = data.get("clarification_question")
+    if question:
+        return str(question)
+    loop = data.get("loop")
+    if isinstance(loop, dict):
+        history = loop.get("history")
+        if isinstance(history, list) and history:
+            last = history[-1]
+            if isinstance(last, dict) and last.get("reason"):
+                return str(last["reason"])
+        state = loop.get("state")
+        if state:
+            return f"Design did not complete; loop state is {state}."
+    return "Design did not complete."
 
 
 def _requirements_from_request(request: dict) -> str:

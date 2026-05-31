@@ -15,9 +15,11 @@ class TestBuildIntelligentMerit:
         req = DesignRequirements(efl=50, f_number=4.0)
         m = build_intelligent_merit(req, "cooke_triplet")
         assert "operands" in m
-        assert len(m["operands"]) >= 4  # EFFL, ISFN, DIMX, boundary
+        assert len(m["operands"]) >= 2
         assert "EFFL" in m["operands"]
-        assert m["type"] == "rms_wavefront_centroid"
+        assert "ISFN" in m["operands"]
+        assert m["type"] == "native_default_image_quality"
+        assert m["use_default_image_quality_merit"] is True
 
     def test_wide_angle_adds_fcur(self):
         req = DesignRequirements(efl=12, f_number=2.8, fov=90)
@@ -27,8 +29,8 @@ class TestBuildIntelligentMerit:
     def test_mtf_target_adds_operands(self):
         req = DesignRequirements(efl=50, f_number=4, mtf_target=0.3)
         m = build_intelligent_merit(req)
-        assert "MTFA" in m["operands"]
-        assert "MTFT" in m["operands"]
+        assert m["default_image_quality"]["criterion"] == "contrast"
+        assert "MTFA" not in m["operands"]
 
     def test_cra_constraint(self):
         req = DesignRequirements(efl=50, cra_max=25)
@@ -45,7 +47,10 @@ class TestTuneWeights:
     def test_increase_mtf_weight_when_below_target(self):
         merit = build_intelligent_merit(DesignRequirements(efl=50, mtf_target=0.3))
         tuned = tune_weights(merit, {"mtf": 0.15}, {"mtf": 0.3})
-        assert tuned["operands"]["MTFA"]["weight"] >= merit["operands"]["MTFA"]["weight"]
+        assert (
+            tuned["default_image_quality"]["overall_weight"]
+            >= merit["default_image_quality"]["overall_weight"]
+        )
 
     def test_increase_distortion_weight_when_above_target(self):
         merit = build_intelligent_merit(DesignRequirements(efl=50, distortion_limit=5))

@@ -18,9 +18,15 @@ def chat(request=None):
         result = run_design({"requirements": message})
         latency_ms = int((time.time() - start) * 1000)
         if not result.get("ok"):
+            data = result.get("data")
+            design_payload = (
+                {"design": {"output": "", "success": False, "data": data}}
+                if isinstance(data, dict)
+                else {}
+            )
             return {
                 "success": False,
-                "data": {},
+                "data": design_payload,
                 "errors": [result.get("error", {})],
                 "messages": [],
                 "latency_ms": latency_ms,

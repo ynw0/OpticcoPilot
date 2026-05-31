@@ -108,6 +108,7 @@ class OptimizationAgent:
             targets = dict(task.context.get("targets", {}))
             targets.update(intent["targets"])
             task.context["targets"] = targets
+        optimization_requirements = _optimization_requirements_from_context(task.context)
 
         thought_parts: list[str] = []
         tool_calls_log: list[dict] = []
@@ -197,18 +198,19 @@ class OptimizationAgent:
                         total_cost,
                     )
 
-            optimize_result = registry.call(
-                "optimize_lens",
-                system_id=system_id,
-                cycles=task.context.get("cycles", "5"),
-            )
+            optimize_args = {
+                "system_id": system_id,
+                "cycles": task.context.get("cycles", "5"),
+                "requirements": optimization_requirements,
+            }
+            lens_form = task.context.get("lens_form")
+            if lens_form:
+                optimize_args["lens_form"] = lens_form
+            optimize_result = registry.call("optimize_lens", **optimize_args)
             tool_calls_log.append(
                 {
                     "name": "optimize_lens",
-                    "arguments": {
-                        "system_id": system_id,
-                        "cycles": task.context.get("cycles", "5"),
-                    },
+                    "arguments": dict(optimize_args),
                     "result": (
                         optimize_result.model_dump()
                         if hasattr(optimize_result, "model_dump")
@@ -269,7 +271,6 @@ class OptimizationAgent:
                     total_cost,
                 )
 
-            specs = task.context.get("specs", {})
             lens_form = task.context.get("lens_form")
             try:
                 from opticcopilot.tools.merit_intelligence import (
@@ -278,14 +279,7 @@ class OptimizationAgent:
                 )
                 from opticcopilot.core.requirements import DesignRequirements
 
-                req_dict = dict(specs)
-                if "focal_length" in req_dict:
-                    req_dict["efl"] = req_dict.pop("focal_length")
-                valid_keys = set(DesignRequirements.model_fields.keys())
-                req_dict = {
-                    k: v for k, v in req_dict.items() if k in valid_keys and v is not None
-                }
-                requirements = DesignRequirements(**req_dict)
+                requirements = DesignRequirements(**optimization_requirements)
 
                 merit_config = build_intelligent_merit(requirements, lens_form, None)
                 strategy = select_strategy(requirements)
@@ -308,6 +302,13 @@ class OptimizationAgent:
                 )
             except Exception as exc:
                 logger.warning("build_intelligent_merit failed", error=str(exc))
+                return self._halted_exception(
+                    "build_intelligent_merit",
+                    exc,
+                    tool_calls_log,
+                    total_tokens,
+                    total_cost,
+                )
 
             prompt = self._build_review_prompt(
                 iteration=iteration,
@@ -633,28 +634,76 @@ class OptimizationAgent:
 def infer_optimization_intent(goal: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
     """Map user optimization language to explicit target categories."""
     text = f"{goal or ''} {json.dumps(context or {}, default=str)}".lower()
+    matched: list[str] = []
+    targets: dict[str, Any] = {}
+    preferred_operands: list[str] = []
     if "edge mtf" in text or ("mtf" in text and ("edge" in text or "corner" in text)):
-        return {
-            "type": "improve_edge_mtf",
-            "targets": {"mtf_target": 0.3},
-            "preferred_operands": ["default_image_quality", "RSCE"],
-        }
+        matched.append("improve_edge_mtf")
+        targets["mtf_target"] = 0.3
+        preferred_operands.extend(["default_image_quality", "RSCE"])
     if "distortion" in text or "畸变" in text:
-        return {
-            "type": "reduce_distortion",
-            "targets": {"distortion_limit": 5.0},
-            "preferred_operands": ["DIMX", "DISA"],
-        }
+        matched.append("reduce_distortion")
+        targets["distortion_limit"] = 5.0
+        preferred_operands.extend(["DIMX", "DISA"])
     if "cra" in text or "chief ray angle" in text or "主光线" in text:
-        return {
-            "type": "reduce_cra",
-            "targets": {"cra_max": 30.0},
-            "preferred_operands": ["RAID"],
-        }
+        matched.append("reduce_cra")
+        targets["cra_max"] = 30.0
+        preferred_operands.append("RAID")
     if "field curvature" in text or "场曲" in text:
-        return {
-            "type": "reduce_field_curvature",
-            "targets": {"field_curvature": 0.0},
-            "preferred_operands": ["FCUR"],
+        matched.append("reduce_field_curvature")
+        targets["field_curvature"] = 0.0
+        preferred_operands.append("FCUR")
+    if not matched:
+        return {}
+    return {
+        "type": matched[0] if len(matched) == 1 else "combined",
+        "targets": targets,
+        "preferred_operands": list(dict.fromkeys(preferred_operands)),
+        "intents": matched,
+    }
+
+
+def _optimization_requirements_from_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Merge user specs and inferred optimization targets for optimize_lens."""
+    from opticcopilot.core.requirements import DesignRequirements
+
+    merged: dict[str, Any] = {}
+    specs = context.get("specs")
+    if isinstance(specs, dict):
+        merged.update(specs)
+    for key in (
+        "efl",
+        "focal_length",
+        "f_number",
+        "fov",
+        "wavelengths",
+        "field_points",
+        "mtf_target",
+        "distortion_limit",
+        "cra_max",
+        "ttl_max",
+    ):
+        if key in context and context[key] is not None:
+            merged[key] = context[key]
+
+    if "focal_length" in merged and "efl" not in merged:
+        merged["efl"] = merged.pop("focal_length")
+
+    targets = context.get("targets")
+    if isinstance(targets, dict):
+        target_aliases = {
+            "mtf": "mtf_target",
+            "target_mtf": "mtf_target",
+            "distortion": "distortion_limit",
+            "target_distortion": "distortion_limit",
+            "cra": "cra_max",
+            "target_cra": "cra_max",
+            "ttl": "ttl_max",
         }
-    return {}
+        for key, value in targets.items():
+            target_key = target_aliases.get(key, key)
+            if target_key in DesignRequirements.model_fields and value is not None:
+                merged[target_key] = value
+
+    valid_keys = set(DesignRequirements.model_fields.keys())
+    return {key: value for key, value in merged.items() if key in valid_keys and value is not None}

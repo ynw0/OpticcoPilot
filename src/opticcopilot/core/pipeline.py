@@ -231,7 +231,13 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         design_text = "\n".join(design_result.reasoning_trace) if design_result.reasoning_trace else ""
         if not design_result.success:
             reason = design_result.clarification_question or design_text or "ChiefDesigner did not complete."
-            return _halted_pipeline_result("design", reason, specs, [reason])
+            return _halted_pipeline_result(
+                "design",
+                reason,
+                specs,
+                [reason],
+                stage_data=design_dict,
+            )
         analysis_results = {
             "design": design_dict,
             "performance": design_result.performance_metrics,
@@ -346,6 +352,7 @@ def _halted_pipeline_result(
     message: str,
     specs: dict[str, object],
     warnings: list[str],
+    stage_data: dict | None = None,
 ) -> dict:
     return {
         "ok": False,
@@ -355,7 +362,11 @@ def _halted_pipeline_result(
             "plan": {"output": message if stage == "plan" else "", "success": stage != "plan"},
             "knowledge": {"output": message if stage == "knowledge" else "", "success": False},
             "architect": {"output": message if stage == "architect" else "", "success": stage != "architect"},
-            "design": {"output": message if stage == "design" else "HALTED: fallback/degraded AI path requires user confirmation.", "success": False, "data": {}},
+            "design": {
+                "output": message if stage == "design" else "HALTED: fallback/degraded AI path requires user confirmation.",
+                "success": False,
+                "data": stage_data if stage == "design" and stage_data is not None else {},
+            },
             "optimize": {"output": message if stage == "optimize" else "", "success": False},
             "analyze": {"output": message if stage == "analyze" else "", "success": False},
             "report": {"output": message if stage == "report" else "", "success": False},

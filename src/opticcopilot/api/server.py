@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import asyncio
 from datetime import datetime
 from pathlib import Path
 
@@ -620,25 +621,46 @@ def create_app() -> FastAPI:
 
     async def _chat_stream(message: str):
         """Async generator that runs the 8-agent pipeline and yields SSE events."""
-        llm_client = get_llm_client()
-        tool_router = create_tool_router()
-
-        def _event(stage: str, status: str, data: str) -> str:
+        def _event(stage: str, status: str, data: object) -> str:
             payload = {"stage": stage, "status": status, "data": data}
-            return f"data: {json.dumps(payload)}\n\n"
+            return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
         STAGE_LABELS = {
             "plan": "正在分析光学需求...",
             "knowledge": "正在检索光学知识库...",
             "architect": "正在推荐镜头形式...",
-            "design": "正在创建Zemax光学系统...",
+            "design": "正在创建 Zemax 光学系统...",
             "optimize": "正在优化评价函数...",
             "analyze": "正在分析像质...",
             "report": "正在生成工程报告...",
             "review": "正在评审设计目标...",
         }
 
-        result = run_design_pipeline(message, llm_client, tool_router)
+        if chat._looks_like_design_request(message):
+            yield _event("stage", "design", STAGE_LABELS["design"])
+            result = await asyncio.to_thread(design.design, {"requirements": message})
+            data = result.get("data", {}) if isinstance(result, dict) else {}
+            ok = bool(result.get("ok")) if isinstance(result, dict) else False
+            error = result.get("error") if isinstance(result, dict) else "Design did not complete."
+            text = (
+                str(error)
+                if error
+                else "\n".join(data.get("reasoning_trace", [])) if isinstance(data, dict) else ""
+            )
+            if text:
+                yield _event("content", "token", text)
+            if isinstance(data, dict) and data.get("clarification_required"):
+                yield _event("clarification", "required", data)
+            elif ok:
+                yield _event("design", "completed", data)
+            else:
+                yield _event("error", "error", error or "Design did not complete.")
+            yield _event("complete", "complete", "")
+            return
+
+        llm_client = get_llm_client()
+        tool_router = create_tool_router()
+        result = await asyncio.to_thread(run_design_pipeline, message, llm_client, tool_router)
 
         for stage_name, stage_data in result["stages"].items():
             yield _event("stage", stage_name, STAGE_LABELS.get(stage_name, stage_name))

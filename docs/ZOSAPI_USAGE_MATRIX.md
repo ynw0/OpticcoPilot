@@ -17,6 +17,39 @@ returning fabricated analysis, optimization, or design data.
 | LLM cannot parse or plan | Explicit clarification/error | No silent rule/hardcoded optical fallback. |
 | Required design input is missing | Ask user/AI confirmation | Example: EFL, F/#, fields, wavelengths, or lens-form assumptions. |
 
+## Interface Coverage Policy
+
+OpticCopilot has two levels of ZOS-API access:
+
+1. **Productized wrappers** for common autonomous-design tasks. These are the
+   functions used by ChiefDesigner, tools, CLI, tests, and Web UI.
+2. **Generic ZOS-API bridge** for every installed v242 interface/type/member
+   that does not yet deserve a domain-specific wrapper.
+
+When adding a new Zemax capability, use this rule:
+
+| Need | Required path |
+| --- | --- |
+| User-facing design, analysis, optimization, report, tolerance, scan, or glass workflow | Add or reuse a productized wrapper and an integration test. |
+| One-off expert/debug operation on a real OpticStudio object | Use `/api/zosapi/*` bridge or `zemax.zosapi_bridge`. |
+| Repeated bridge call used by UI/agent/CLI | Promote it to a productized wrapper. |
+| Unknown ZOS-API member | First inspect via `/api/zosapi/inventory` and `/api/zosapi/describe`; then call/get/set through bridge with real object paths. |
+| Missing wrapper and no bridge coverage | Treat as a bug; do not emulate the Zemax result. |
+
+The bridge endpoints are:
+
+| Endpoint | Purpose | Backing module |
+| --- | --- | --- |
+| `POST /api/zosapi/inventory` | Reflect installed v242 ZOS-API namespaces/classes/enums | `zemax.zosapi_bridge.list_zosapi_inventory` |
+| `POST /api/zosapi/describe` | Describe properties, methods, signatures, enum values | `zemax.zosapi_bridge.describe_zosapi_type` |
+| `POST /api/zosapi/get` | Read a real ZOS-API property/object path | `zemax.zosapi_bridge.get_zosapi_value` |
+| `POST /api/zosapi/set` | Write a real ZOS-API property path | `zemax.zosapi_bridge.set_zosapi_value` |
+| `POST /api/zosapi/call` | Call a real ZOS-API method | `zemax.zosapi_bridge.call_zosapi_method` |
+
+Valid bridge roots include the live application and optical system objects
+exposed by the local ZOS-API connection. Bridge calls must still fail loudly
+when OpticStudio or the requested member is unavailable.
+
 ## Connection APIs
 
 | Need | ZOS-API call | Project entry point |
@@ -72,6 +105,22 @@ returning fabricated analysis, optimization, or design data.
 | Paraxial metrics | Paraxial analyses or temporary MFE operands | `zemax.analysis.run_paraxial_analysis` |
 | Tolerancing | `Tools.OpenTolerancing()` | `zemax.tolerancing` |
 | DOE scans | Real LDE/MFE edits plus real analyses per step | `zemax.scan`, `tools.scanning` |
+
+## Coverage Status
+
+| ZOS-API area | Productized wrapper status | Generic bridge status | Next wrapper trigger |
+| --- | --- | --- | --- |
+| Connection/Application | Covered | Covered | New license/mode handling |
+| SystemData aperture/fields/wavelengths/catalogs | Covered | Covered | Additional finite conjugate modes or units |
+| LDE sequential surfaces/solves/variables | Covered for sequential design | Covered | Non-standard solves, pickup operands, coordinate breaks |
+| MFE operands/default merit/wizard | Covered for native default merit and scalar constraints | Covered | Any repeated custom operand workflow |
+| Optimization tools | Covered for local/hammer/global | Covered | DLS settings surfaced in UI/agent |
+| Analyses | Covered for MTF, spot, ray fan, field curvature/distortion, grid distortion, wavefront, Seidel, relative illumination, CRA metrics | Covered | Any new report/agent metric |
+| Tolerancing | Partially covered | Covered | User-facing tolerance workflow |
+| Multi-configuration/thermal | Partially covered | Covered | Multi-state design requests |
+| Non-sequential/stray light | Experimental/partial | Covered where current system supports it | User-facing NSC/ghost/PST workflow |
+| Glass catalogs/material data | Covered | Covered | Melt data or private catalog editing |
+| UI/agent access to arbitrary v242 API | Use bridge first | Covered | Promote once repeated or safety-critical |
 
 ## Starting Point and Screening
 

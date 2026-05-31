@@ -64,6 +64,44 @@ class TestChatStreamEndpoint:
             assert "status" in event
             assert "data" in event
 
+    def test_design_request_stream_preserves_clarification_payload(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Design-looking chat streams expose ChiefDesigner clarification data."""
+        clarification = {
+            "success": False,
+            "clarification_required": True,
+            "clarification_question": "请选择视场和波长。",
+            "clarification_options": [
+                {
+                    "label": "F/d/C",
+                    "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
+                    "rationale": "标准可见光三色波长。",
+                }
+            ],
+            "reasoning_trace": ["DESIGN PAUSED"],
+        }
+
+        monkeypatch.setattr(
+            "opticcopilot.api.server.design.design",
+            lambda request: {
+                "ok": False,
+                "data": clarification,
+                "error": clarification["clarification_question"],
+            },
+        )
+
+        response = client.get("/api/chat/stream?message=Design%20a%2050mm%20F4%20doublet%20lens")
+
+        events = _parse_sse_events(response.text)
+        clarification_events = [e for e in events if e["stage"] == "clarification"]
+        assert clarification_events
+        assert clarification_events[0]["status"] == "required"
+        assert clarification_events[0]["data"]["clarification_required"] is True
+        assert clarification_events[0]["data"]["clarification_options"][0]["label"] == "F/d/C"
+
     @pytest.mark.xfail(reason="pre-existing")
     def test_planner_stage_events(self, client: TestClient) -> None:
         """Planner emits started and completed events."""

@@ -10,7 +10,7 @@ version: 0.3.0
 
 1. All Zemax work must go through ZOS-API. Do not use GUI automation, screenshots, fake results, or random data.
 2. If ZOS-API is unavailable, return a clear failure. Do not pretend that a design was analyzed or optimized.
-3. Use Windows PowerShell/Python directly on the Zemax host. Do not route through Docker or a Windows worker.
+3. Use Windows PowerShell/Python directly on the Zemax host through the local ZOS-API connection.
 4. Prefer standalone mode for automation and tests. Use interactive mode only when a human has opened OpticStudio and enabled Interactive Extension.
 
 ## Purpose

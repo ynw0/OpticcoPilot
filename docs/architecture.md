@@ -22,8 +22,7 @@ pythonnet + ZOSAPI_NetHelper + ZOSAPI.dll
 Zemax OpticStudio
 ```
 
-There is no Docker-to-Windows-worker path. Zemax tools run in the same
-PowerShell/Python process as the application.
+Zemax tools run in the same PowerShell/Python process as the application.
 
 ## ZOS-API Modes
 

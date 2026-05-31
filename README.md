@@ -16,9 +16,9 @@ AI-driven optical engineering copilot for ANSYS Zemax OpticStudio 2024 R2.
 AI -> Tool/CLI -> OpticCopilot -> ZOS-API -> Zemax OpticStudio
 ```
 
-All Zemax operations go through ZOS-API from the local Windows process. The
-Docker/Windows-worker path is retired. If Zemax is unavailable, the system must
-fail clearly instead of returning fake optical results.
+All Zemax operations go through ZOS-API from the local Windows process. If
+Zemax is unavailable, the system must fail clearly instead of returning fake
+optical results.
 
 ## Installation
 
@@ -44,6 +44,8 @@ python -m opticcopilot connect --mode interactive
 
 See [ZOS-API Usage Matrix](docs/ZOSAPI_USAGE_MATRIX.md) for when to use each
 ZOS-API surface.
+See [Single Machine Setup](docs/SINGLE_MACHINE_SETUP.md) for the complete
+Windows workflow.
 
 ## Quick Start
 
@@ -64,6 +66,9 @@ python -m pytest tests\unit\test_lens_ops_error_paths.py -q -o addopts=
 python -m pytest tests\integration -q -m integration
 .\scripts\run_ci.ps1
 ```
+
+To add a reusable real Zemax starting point, follow
+[Adding Starting-Point Templates](docs/添加初始结构模板.md).
 
 Integration tests require Windows, pythonnet, OpticStudio, and a valid ZOS-API
 license. Interactive Extension tests additionally require a running GUI instance

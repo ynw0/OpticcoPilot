@@ -12,7 +12,7 @@ returning fabricated analysis, optimization, or design data.
 | Acceptance tests | Real standalone or interactive ZOS-API | Mock optical results are not accepted. |
 | Integration tests with Zemax | Standalone ZOS-API | Verifies real file/system/analysis/optimization behavior. |
 | Live GUI debugging | Interactive Extension ZOS-API | Attaches to a user-opened OpticStudio GUI. |
-| Any service asks for Zemax work | Local registry direct ZOS-API | Docker/Windows-worker routing is removed. |
+| Any service asks for Zemax work | Local registry direct ZOS-API | Keeps every optical operation on the local ZOS-API object graph. |
 | Zemax unavailable | Fail fast | No fake success, no empty `{}` success, no random metrics. |
 | LLM cannot parse or plan | Explicit clarification/error | No silent rule/hardcoded optical fallback. |
 | Required design input is missing | Ask user/AI confirmation | Example: EFL, F/#, fields, wavelengths, or lens-form assumptions. |

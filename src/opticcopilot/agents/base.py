@@ -94,6 +94,11 @@ class LLMExecutionResult(BaseModel):
     )
     tokens_used: int = Field(default=0, description="Total tokens consumed")
     cost: float = Field(default=0.0, description="Estimated cost in USD")
+    execution_mode: str = Field(default="llm", description="Execution path used")
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Visible warnings such as AI fallback or degraded execution",
+    )
 
 
 @runtime_checkable

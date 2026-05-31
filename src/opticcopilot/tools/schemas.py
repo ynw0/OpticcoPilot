@@ -29,7 +29,6 @@ class StructuredError(BaseModel):
 
 # Standard error codes
 capability_not_supported = "capability_not_supported"
-worker_unavailable = "worker_unavailable"
 validation_error = "validation_error"
 zemax_not_available = "zemax_not_available"
 format_not_supported = "format_not_supported"
@@ -121,7 +120,13 @@ class CreateLensSystemInput(BaseModel):
     fov: float = Field(description="Field of view in degrees")
     wavelengths: list[float] = Field(description="Design wavelengths in microns")
     fields: list[tuple] = Field(description="Field points as (x, y, weight) tuples")
-    aperture: dict = Field(description="Aperture specification")
+    field_type: str = Field(default="Angle", description="Zemax field type")
+    aperture: dict = Field(default_factory=dict, description="Aperture specification")
+    lens_form: str = Field(default="", description="Lens form used for aperture selection")
+    conjugate: str = Field(default="", description="Conjugate mode: infinite or finite")
+    object_na: float | None = Field(default=None, description="Object-space numerical aperture")
+    object_cone_angle: float | None = Field(default=None, description="Object cone angle in degrees")
+    working_f_number: float | None = Field(default=None, description="Paraxial working F-number")
 
 
 class CreateLensSystemOutput(BaseModel):
@@ -132,6 +137,116 @@ class CreateLensSystemOutput(BaseModel):
     system_id: str = Field(description="Unique system identifier")
     prescription: dict = Field(description="Lens prescription data")
     success: bool = Field(description="Whether creation succeeded")
+
+
+# =============================================================================
+# Generic ZOS-API Bridge
+# =============================================================================
+
+class ZOSAPIInventoryInput(BaseModel):
+    """Input for reflecting installed ZOS-API types."""
+
+    model_config = {"extra": "forbid"}
+
+    namespace_prefix: str = Field(default="ZOSAPI")
+    kind: str = Field(default="", description="interfaces, classes, enums, delegates, or blank")
+    limit: int = Field(default=500, ge=1, le=5000)
+
+
+class ZOSAPIInventoryOutput(BaseModel):
+    """Output for reflected ZOS-API inventory."""
+
+    model_config = {"extra": "allow"}
+
+    source: str
+    namespace_prefix: str
+    kind: str
+    limit: int
+    counts: dict
+    namespace_count: int
+    namespaces: dict
+    types: list[dict]
+
+
+class ZOSAPITypeInput(BaseModel):
+    """Input for describing one reflected ZOS-API type."""
+
+    model_config = {"extra": "forbid"}
+
+    type_name: str
+
+
+class ZOSAPITypeOutput(BaseModel):
+    """Output for one reflected ZOS-API type."""
+
+    model_config = {"extra": "allow"}
+
+    name: str
+    namespace: str
+    kind: str
+    properties: list[dict]
+    methods: list[dict]
+    enum_values: list[str]
+
+
+class ZOSAPIGetInput(BaseModel):
+    """Input for reading a ZOS-API object/property path."""
+
+    model_config = {"extra": "forbid"}
+
+    path: list[Any]
+
+
+class ZOSAPIGetOutput(BaseModel):
+    """Output from reading a ZOS-API path."""
+
+    model_config = {"extra": "allow"}
+
+    path: list[Any]
+    value: Any
+    type: str
+
+
+class ZOSAPISetInput(BaseModel):
+    """Input for writing a ZOS-API property path."""
+
+    model_config = {"extra": "forbid"}
+
+    path: list[Any]
+    value: Any
+
+
+class ZOSAPISetOutput(BaseModel):
+    """Output from writing a ZOS-API property path."""
+
+    model_config = {"extra": "allow"}
+
+    path: list[Any]
+    set: bool
+    value: Any
+    type: str
+
+
+class ZOSAPICallInput(BaseModel):
+    """Input for calling a ZOS-API method on a resolved path."""
+
+    model_config = {"extra": "forbid"}
+
+    path: list[Any]
+    method: str
+    args: list[Any] = Field(default_factory=list)
+
+
+class ZOSAPICallOutput(BaseModel):
+    """Output from calling a ZOS-API method."""
+
+    model_config = {"extra": "allow"}
+
+    path: list[Any]
+    method: str
+    args: list[Any]
+    result: Any
+    type: str
 
 
 # =============================================================================
@@ -218,6 +333,11 @@ class OptimizeLensInput(BaseModel):
     system_id: str = Field(description="System identifier")
     template_name: str = Field(default="", description="Merit function template name")
     cycles: str = Field(default="5", description="Number of optimization cycles")
+    requirements: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured design requirements for intelligent native-Zemax merit construction",
+    )
+    lens_form: str = Field(default="", description="Selected lens form")
 
 
 class OptimizeLensOutput(BaseModel):

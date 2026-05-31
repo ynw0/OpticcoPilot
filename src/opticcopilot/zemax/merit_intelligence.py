@@ -33,7 +33,11 @@ def build_intelligent_merit(
 
     # Core operand: Effective Focal Length
     if requirements.efl is not None:
-        operands["EFFL"] = {"target": requirements.efl, "weight": 1.0}
+        operands["EFFL"] = {
+            "target": requirements.efl,
+            "weight": 1.0,
+            "params": {"Wave": 0},
+        }
 
     # F-number constraint
     if requirements.f_number is not None:
@@ -42,18 +46,13 @@ def build_intelligent_merit(
     # Distortion control
     if requirements.distortion_limit is not None:
         operands["DIMX"] = {"target": requirements.distortion_limit, "weight": 0.6}
-    else:
-        operands["DIMX"] = {"target": 3.0, "weight": 0.3}
 
     # Chief Ray Angle constraint
     if requirements.cra_max is not None:
         operands["RAID"] = {"target": requirements.cra_max, "weight": 0.5}
 
-    # MTF targets
-    if requirements.mtf_target is not None:
-        operands["MTFA"] = {"target": requirements.mtf_target, "weight": 0.7}
-        operands["MTFT"] = {"target": requirements.mtf_target, "weight": 0.5}
-        operands["MTFS"] = {"target": requirements.mtf_target, "weight": 0.5}
+    # MTF targets are handled by the native wizard's contrast criterion until
+    # the v242 MTF operand parameterization is proven against real systems.
 
     # TTL constraint
     if requirements.ttl_max is not None:
@@ -65,11 +64,25 @@ def build_intelligent_merit(
     elif lens_form == "telephoto":
         operands["LACL"] = {"target": 0, "weight": 0.4}
 
-    # Glass and boundary constraints (default for all designs)
-    operands["MNCG"] = {"target": 1.5, "min": 1.0, "weight": 0.1}
-    operands["MXCG"] = {"target": 15.0, "max": 50.0, "weight": 0.1}
-    operands["MNEA"] = {"target": 0.1, "min": 0.0, "weight": 0.1}
-    operands["MNCA"] = {"target": 0.05, "min": 0.0, "weight": 0.1}
+    criterion = "contrast" if requirements.mtf_target is not None else "spot"
+    default_image_quality: dict[str, Any] = {
+        "criterion": criterion,
+        "optimization_type": "rms",
+        "reference": "centroid",
+        "rings": 4,
+        "arms": 6,
+        "grid_size": 6,
+        "overall_weight": 1.0,
+        "start_at": 1,
+        "use_air_boundary_values": True,
+        "air_min": 0.05,
+        "air_edge_thickness": 0.05,
+        "use_glass_boundary_values": True,
+        "glass_min": 0.05,
+        "glass_edge_thickness": 0.05,
+    }
+    if requirements.distortion_limit is not None:
+        default_image_quality["max_distortion_pct"] = requirements.distortion_limit
 
     # Incorporate memory-learned patterns if available
     if memory and memory.get("operand_weights"):
@@ -80,7 +93,9 @@ def build_intelligent_merit(
 
     return {
         "operands": operands,
-        "type": "rms_wavefront_centroid",
+        "type": "native_default_image_quality",
+        "use_default_image_quality_merit": True,
+        "default_image_quality": default_image_quality,
         "optimization_type": _select_optimization_type(requirements),
     }
 

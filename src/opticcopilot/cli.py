@@ -57,6 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_version_command(subparsers)
     _add_check_env_command(subparsers)
     _add_connect_command(subparsers)
+    _add_design_command(subparsers)
     _add_analyze_command(subparsers)
     _add_optimize_command(subparsers)
     _add_report_command(subparsers)
@@ -89,6 +90,22 @@ def _add_connect_command(subparsers: argparse._SubParsersAction) -> None:
         help=f"Connection mode (default: {env_mode}, from OPTICCOPILOT_ZEMAX__MODE env)",
     )
     p.set_defaults(func=_handle_connect)
+
+
+def _add_design_command(subparsers: argparse._SubParsersAction) -> None:
+    """Add autonomous design subcommand."""
+    p = subparsers.add_parser("design", help="Run one-sentence autonomous lens design")
+    p.add_argument(
+        "requirements",
+        help="Natural-language optical design request",
+    )
+    p.add_argument(
+        "--max-iterations",
+        type=int,
+        default=1,
+        help="Maximum optimization loop iterations (default: 1)",
+    )
+    p.set_defaults(func=_handle_design)
 
 
 def _add_analyze_command(subparsers: argparse._SubParsersAction) -> None:
@@ -194,6 +211,39 @@ def _handle_connect(args: argparse.Namespace, parser: argparse.ArgumentParser) -
         return 1
 
 
+def _handle_design(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Handle autonomous design command."""
+    from opticcopilot.agents.chief_designer import ChiefDesigner
+
+    designer = ChiefDesigner(max_iterations=args.max_iterations)
+    result = designer.design(args.requirements)
+    data = result.to_dict()
+
+    if result.clarification_required:
+        print("Design paused: clarification required")
+        print(result.clarification_question)
+        for option in result.clarification_options:
+            print(f"- {option.get('label')}: {option.get('rationale')}")
+        return 2
+
+    if not result.success:
+        print("Design failed", file=sys.stderr)
+        for line in result.reasoning_trace[-8:]:
+            print(f"- {line}", file=sys.stderr)
+        return 1
+
+    design_data = data.get("design", {})
+    performance = data.get("performance", {})
+    print("Design complete")
+    print(f"  Lens form: {design_data.get('lens_form')}")
+    print(f"  ZMX:       {design_data.get('zmx_path')}")
+    print(f"  Report:    {design_data.get('report_path')}")
+    print(f"  Merit:     {performance.get('zemax_merit_value')}")
+    print(f"  Avg MTF:   {performance.get('average_mtf')}")
+    print(f"  Avg Spot:  {performance.get('average_rms_spot')}")
+    return 0
+
+
 def _handle_analyze(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Handle analyze command."""
     tool_router = create_tool_router()
@@ -217,19 +267,45 @@ def _handle_analyze(args: argparse.Namespace, parser: argparse.ArgumentParser) -
             mtf_result = result.data.get("results", {}).get("mtf", {})
             avg_mtf = getattr(mtf_result, "average_mtf", None)
             if avg_mtf is None and isinstance(mtf_result, dict):
-                avg_mtf = mtf_result.get("average_mtf", "N/A")
-            print(f"MTF Analysis: average MTF at Nyquist = {avg_mtf or 'N/A'}")
+                avg_mtf = mtf_result.get("average_mtf")
+            if avg_mtf is None and isinstance(mtf_result, dict):
+                avg_mtf = _average_last_mtf_values(mtf_result)
+            if avg_mtf is None:
+                print("Analysis failed: MTF result did not contain computable data", file=sys.stderr)
+                return 1
+            print(f"MTF Analysis: average MTF at Nyquist = {avg_mtf}")
         elif args.type == "spot":
             spot_result = result.data.get("results", {}).get("spot", {})
             rms_radius = getattr(spot_result, "rms_radius", None)
             if rms_radius is None and isinstance(spot_result, dict):
-                rms_radius = spot_result.get("rms_radius", "N/A")
-            print(f"Spot Analysis: RMS radius = {rms_radius or 'N/A'}")
+                rms_radius = spot_result.get("rms_radius")
+            if not rms_radius:
+                print("Analysis failed: Spot result did not contain RMS radius data", file=sys.stderr)
+                return 1
+            print(f"Spot Analysis: RMS radius = {rms_radius}")
 
         return 0
     except Exception as exc:
         print(f"Analysis failed: {exc}", file=sys.stderr)
         return 1
+
+
+def _average_last_mtf_values(mtf_result: dict) -> float | None:
+    """Compute average terminal MTF value from real series data."""
+    mtf_values = mtf_result.get("mtf_values", {})
+    if not isinstance(mtf_values, dict):
+        return None
+    samples: list[float] = []
+    for values in mtf_values.values():
+        if not isinstance(values, (list, tuple)) or not values:
+            continue
+        try:
+            samples.append(float(values[-1]))
+        except (TypeError, ValueError):
+            continue
+    if not samples:
+        return None
+    return sum(samples) / len(samples)
 
 
 def _handle_optimize(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

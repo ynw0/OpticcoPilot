@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from opticcopilot.core.logging_config import get_logger
@@ -40,51 +44,114 @@ _CONSTRAINT_OPERAND_MAP: dict[str, str] = {
 }
 
 
-def _has_explicit_attr(obj: Any, name: str) -> bool:
-    """Check whether *obj* has an explicitly-set attribute *name*.
-
-    MagicMock auto-creates children on access; this helper only returns
-    ``True`` when the attribute has been explicitly assigned (e.g. for
-    mock-friendly test methods).
-    """
-    try:
-        from unittest.mock import Mock
-
-        if isinstance(obj, Mock) and name not in obj.__dict__:
-            return False
-    except Exception:
-        logger.warning("Failed to check Mock type in _has_explicit_attr", exc_info=True)
-    return hasattr(obj, name)
-
-
 def _has_real_mfe(sys: Any) -> bool:
-    """Check whether *sys* has a real (non-auto-created) MFE attribute."""
-    # MagicMock auto-creates attributes on access; only trust explicitly-set ones.
-    if "MFE" in getattr(sys, "__dict__", {}):
-        mfe = sys.MFE
-        return hasattr(mfe, "NumberOfOperands")
-
-    try:
-        from unittest.mock import Mock
-
-        if isinstance(sys, Mock):
-            return False
-    except Exception:
-        logger.warning("Failed to check Mock type in _has_real_mfe", exc_info=True)
-
+    """Check whether *sys* exposes the ZOS-API Merit Function Editor."""
     return hasattr(sys, "MFE") and hasattr(sys.MFE, "NumberOfOperands")
+
+
+def _resolve_operand_type(zosapi: Any, operand_type: str) -> Any:
+    """Resolve a merit operand mnemonic to the ZOS-API enum value."""
+    try:
+        operand_enum = zosapi.Editors.MFE.MeritOperandType
+        return getattr(operand_enum, operand_type)
+    except Exception as exc:
+        raise ZemaxSystemError(f"Unsupported merit operand type: {operand_type}") from exc
+
+
+def _set_operand_param(operand: Any, param_name: str, param_value: Any) -> None:
+    """Set an operand parameter on real ZOS-API or test doubles."""
+    if hasattr(operand, param_name):
+        setattr(operand, param_name, param_value)
+        return
+
+    # Real MFE operands expose parameter columns through cells rather than
+    # Python attributes. Prefer header lookup so v242 localized headers such
+    # as "波", "视场", "频率" still receive real parameter values.
+    normalized = param_name.lower().replace("_", "")
+    cell_index = _find_operand_cell_index(operand, normalized)
+    if cell_index is None:
+        cell_index = _parse_numeric_cell_index(normalized)
+
+    if cell_index is None or not hasattr(operand, "GetCellAt"):
+        return
+
+    cell = operand.GetCellAt(cell_index)
+    if isinstance(param_value, int):
+        cell.IntegerValue = param_value
+    else:
+        cell.DoubleValue = float(param_value)
+
+
+def _parse_numeric_cell_index(normalized: str) -> int | None:
+    """Accept Param1/Par1/P1/1-style names when present."""
+    prefixes = ("param", "par", "p")
+    if normalized.isdigit():
+        return int(normalized)
+    for prefix in prefixes:
+        if normalized.startswith(prefix) and normalized[len(prefix) :].isdigit():
+            return int(normalized[len(prefix) :])
+    return None
+
+
+_PARAM_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "ring": ("ring", "环"),
+    "sampling": ("sampling", "采样"),
+    "sample": ("sampling", "采样"),
+    "wave": ("wave", "波"),
+    "wavelength": ("wave", "波"),
+    "field": ("field", "视场"),
+    "hx": ("hx",),
+    "hy": ("hy",),
+    "frequency": ("frequency", "freq", "频率"),
+    "freq": ("frequency", "freq", "频率"),
+    "grid": ("grid", "网格"),
+    "datatype": ("data type", "datatype", "数据类型"),
+    "data": ("data type", "datatype", "数据类型"),
+    "absolute": ("absolute", "绝对"),
+    "surface": ("surface", "surf", "面"),
+    "surf": ("surface", "surf", "面"),
+    "surf1": ("surface 1", "surf1", "面1"),
+    "surface1": ("surface 1", "surf1", "面1"),
+    "surf2": ("surface 2", "surf2", "面2"),
+    "surface2": ("surface 2", "surf2", "面2"),
+    "area": ("area", "区域"),
+    "mode": ("mode", "模式"),
+    "px": ("px",),
+    "py": ("py",),
+}
+
+
+def _find_operand_cell_index(operand: Any, normalized_param: str) -> int | None:
+    """Find a ZOS-API MFE parameter cell by localized header text."""
+    aliases = _PARAM_HEADER_ALIASES.get(normalized_param)
+    if not aliases or not hasattr(operand, "GetCellAt"):
+        return None
+
+    for idx in range(2, 10):
+        try:
+            cell = operand.GetCellAt(idx)
+            header = str(getattr(cell, "Header", "") or "").strip().lower()
+        except Exception:
+            continue
+        if not header:
+            continue
+        for alias in aliases:
+            if header == alias.lower() or header.replace(" ", "") == alias.lower().replace(" ", ""):
+                return idx
+    return None
 
 
 def build_merit_function(
     system: ZemaxSystemProtocol,
-    template_name: str,
+    template_name: str | dict[str, Any],
     constraints: dict[str, Any] | None = None,
 ) -> MeritFunctionConfig:
     """Load a JSON template and create a ZOS-API merit function.
 
     Args:
         system: Optical system interface (or connection wrapper).
-        template_name: Name of the template file (without ``.json`` extension).
+        template_name: Name of the template file (without ``.json`` extension),
+            or a generated merit configuration dict with an ``operands`` key.
         constraints: Optional dict of constraint overrides.
             Supported keys include ``efl``, ``f_number`` / ``f-number`` / ``fno``,
             ``ttl``, ``bfl``, ``mtf``, ``rms_spot`` / ``rms spot``,
@@ -99,16 +166,32 @@ def build_merit_function(
     """
     constraints = constraints or {}
 
-    try:
-        template = load_merit_template(template_name)
-    except FileNotFoundError as exc:
-        logger.error("Merit template not found", template=template_name, error=str(exc))
-        raise ZemaxSystemError(f"Merit template not found: {template_name}") from exc
-    except Exception as exc:
-        logger.error("Failed to load merit template", template=template_name, error=str(exc))
-        raise ZemaxSystemError(f"Failed to load merit template '{template_name}': {exc}") from exc
+    template_label = (
+        template_name.get("type", "generated_config")
+        if isinstance(template_name, dict)
+        else template_name
+    )
+    use_default_image_quality = False
+    default_image_quality_settings: dict[str, Any] = {}
+    if isinstance(template_name, dict):
+        operands = _normalize_merit_operands(template_name.get("operands", []))
+        use_default_image_quality = bool(
+            template_name.get("use_default_image_quality_merit")
+        )
+        default_image_quality_settings = dict(
+            template_name.get("default_image_quality", {})
+        )
+    else:
+        try:
+            template = load_merit_template(template_name)
+        except FileNotFoundError as exc:
+            logger.error("Merit template not found", template=template_name, error=str(exc))
+            raise ZemaxSystemError(f"Merit template not found: {template_name}") from exc
+        except Exception as exc:
+            logger.error("Failed to load merit template", template=template_name, error=str(exc))
+            raise ZemaxSystemError(f"Failed to load merit template '{template_name}': {exc}") from exc
 
-    operands: list[dict[str, Any]] = [dict(op) for op in template.get("operands", [])]
+        operands = _normalize_merit_operands(template.get("operands", []))
 
     # Apply constraint overrides
     for key, value in constraints.items():
@@ -122,17 +205,39 @@ def build_merit_function(
 
     sys = _unwrap_system(system)
     if _has_real_mfe(sys):
-        logger.info("Applying merit function to ZOS-API system", template=template_name)
+        logger.info("Applying merit function to ZOS-API system", template=template_label)
         try:
             clear_merit_function(system)
-            for op in operands:
-                add_operand(
+            if use_default_image_quality:
+                wizard_count = build_default_image_quality_merit(
                     system,
-                    op["type"],
-                    op.get("target", 0.0),
-                    op.get("weight", 1.0),
-                    **op.get("params", {}),
+                    **default_image_quality_settings,
                 )
+                if wizard_count <= 0:
+                    raise ZemaxSystemError(
+                        "Optimization Wizard returned no image-quality operands"
+                    )
+                # Insert explicit user constraints above the wizard-generated
+                # image quality merit, preserving their declared order.
+                for op in reversed(operands):
+                    add_operand(
+                        system,
+                        op["type"],
+                        op.get("target", 0.0),
+                        op.get("weight", 1.0),
+                        insert_at=1,
+                        **op.get("params", {}),
+                    )
+            else:
+                for index, op in enumerate(operands):
+                    add_operand(
+                        system,
+                        op["type"],
+                        op.get("target", 0.0),
+                        op.get("weight", 1.0),
+                        reuse_blank_row=(index == 0),
+                        **op.get("params", {}),
+                    )
             logger.info("Merit function applied", operand_count=len(operands))
         except Exception as exc:
             logger.error("Failed to apply merit function", error=str(exc))
@@ -140,10 +245,35 @@ def build_merit_function(
     else:
         logger.debug(
             "No ZOS-API MFE detected; returning config only",
-            template=template_name,
+            template=template_label,
         )
 
     return config
+
+
+def _normalize_merit_operands(operands: Any) -> list[dict[str, Any]]:
+    """Normalize template/list/dict operand specifications into MFE rows."""
+    if isinstance(operands, dict):
+        normalized = []
+        for operand_type, spec in operands.items():
+            if isinstance(spec, dict):
+                normalized.append({
+                    "type": str(operand_type),
+                    "target": float(spec.get("target", 0.0)),
+                    "weight": float(spec.get("weight", 1.0)),
+                    "params": dict(spec.get("params", {})),
+                })
+            else:
+                normalized.append({
+                    "type": str(operand_type),
+                    "target": float(spec),
+                    "weight": 1.0,
+                    "params": {},
+                })
+        return normalized
+    if isinstance(operands, list):
+        return [dict(op) for op in operands]
+    raise ZemaxSystemError("Merit configuration must contain list or dict operands")
 
 
 def _apply_constraint(operands: list[dict[str, Any]], key: str, value: Any) -> None:
@@ -180,6 +310,8 @@ def add_operand(
     operand_type: str,
     target: float,
     weight: float,
+    reuse_blank_row: bool = False,
+    insert_at: int | None = None,
     **params: Any,
 ) -> None:
     """Add a single operand to the system's merit function.
@@ -194,31 +326,6 @@ def add_operand(
     Raises:
         ZemaxSystemError: If the operand cannot be added.
     """
-    # Mock-friendly path
-    target_obj: Any = system
-    if not (
-        _has_explicit_attr(target_obj, "add_merit_operand")
-        and callable(getattr(target_obj, "add_merit_operand"))
-    ):
-        target_obj = _unwrap_system(system)
-
-    if _has_explicit_attr(target_obj, "add_merit_operand") and callable(
-        getattr(target_obj, "add_merit_operand")
-    ):
-        try:
-            target_obj.add_merit_operand(
-                operand_type=operand_type,
-                target=target,
-                weight=weight,
-                **params,
-            )
-            logger.debug("Added operand via mock path", type=operand_type, target=target)
-            return
-        except Exception as exc:
-            logger.error("Mock add_merit_operand failed", error=str(exc))
-            raise ZemaxSystemError(f"Failed to add operand {operand_type}: {exc}") from exc
-
-    # ZOS-API path
     sys = _unwrap_system(system)
     try:
         import ZOSAPI  # type: ignore[import-not-found]  # noqa: F401
@@ -227,19 +334,328 @@ def add_operand(
 
     try:
         mfe = sys.MFE
-        operand = mfe.AddOperand()
-        operand.ChangeType(operand_type)
+        operand = None
+        if insert_at is not None and hasattr(mfe, "InsertNewOperandAt"):
+            operand = mfe.InsertNewOperandAt(int(insert_at))
+        elif reuse_blank_row and int(getattr(mfe, "NumberOfOperands", 0)) == 1:
+            candidate = mfe.GetOperandAt(1)
+            type_text = str(getattr(candidate, "Type", "")).upper()
+            if "BLNK" in type_text:
+                operand = candidate
+        if operand is None:
+            operand = mfe.AddOperand()
+        operand.ChangeType(_resolve_operand_type(ZOSAPI, operand_type))
         operand.Target = target
         operand.Weight = weight
 
         for param_name, param_value in params.items():
-            if hasattr(operand, param_name):
-                setattr(operand, param_name, param_value)
+            _set_operand_param(operand, param_name, param_value)
 
         logger.debug("Added operand via ZOS-API", type=operand_type, target=target)
     except Exception as exc:
         logger.error("Failed to add operand", type=operand_type, error=str(exc))
         raise ZemaxSystemError(f"Failed to add operand {operand_type}: {exc}") from exc
+
+
+def build_default_image_quality_merit(
+    system: ZemaxSystemProtocol,
+    criterion: str = "spot",
+    optimization_type: str = "rms",
+    reference: str = "centroid",
+    rings: int = 4,
+    arms: int = 6,
+    grid_size: int = 6,
+    overall_weight: float = 1.0,
+    start_at: int = 1,
+    use_air_boundary_values: bool = True,
+    air_min: float = 0.05,
+    air_max: float = 1000.0,
+    air_edge_thickness: float = 0.05,
+    use_glass_boundary_values: bool = True,
+    glass_min: float = 0.05,
+    glass_max: float = 1000.0,
+    glass_edge_thickness: float = 0.05,
+    max_distortion_pct: float | None = None,
+) -> int:
+    """Build Zemax's real default image-quality merit with SEQOptimizationWizard2.
+
+    This mirrors the professional OpticStudio workflow: let the native wizard
+    generate the many ray/wavefront operands, then add explicit system
+    constraints separately.
+    """
+    sys = _unwrap_system(system)
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise ZemaxSystemError("ZOS-API (pythonnet) is not available") from exc
+
+    try:
+        mfe = sys.MFE
+        wizard = getattr(mfe, "SEQOptimizationWizard2", None)
+        if wizard is None:
+            raise ZemaxSystemError("MFE.SEQOptimizationWizard2 is not available")
+        if hasattr(wizard, "ResetSettings"):
+            wizard.ResetSettings()
+
+        wizard.Criterion = _wizard_enum(
+            ZOSAPI.Wizards.CriterionTypes,
+            criterion,
+            {"spot": "Spot", "wavefront": "Wavefront", "contrast": "Contrast", "angular": "Angular"},
+        )
+        wizard.Type = _wizard_enum(
+            ZOSAPI.Wizards.OptimizationTypes,
+            optimization_type,
+            {"rms": "RMS", "ptv": "PTV"},
+        )
+        wizard.Reference = _wizard_enum(
+            ZOSAPI.Wizards.ReferenceTypes,
+            reference,
+            {"centroid": "Centroid", "chief_ray": "ChiefRay", "chiefray": "ChiefRay", "unreferenced": "Unreferenced"},
+        )
+        wizard.UseGaussianQuadrature = True
+        wizard.UseRectangularArray = False
+        wizard.Rings = int(rings)
+        wizard.Arms = _wizard_enum(
+            ZOSAPI.Wizards.PupilArmsCount,
+            f"arms_{int(arms)}",
+            {"arms_6": "Arms_6", "arms_8": "Arms_8", "arms_10": "Arms_10", "arms_12": "Arms_12"},
+        )
+        wizard.GridSizeNxN = int(grid_size)
+        wizard.StartAt = int(start_at)
+        wizard.OverallWeight = float(overall_weight)
+        wizard.UseAllFields = True
+        wizard.UseAllConfigurations = True
+        wizard.AssumeAxialSymmetry = False
+        wizard.IgnoreLateralColor = False
+        wizard.AddFavoriteOperands = False
+
+        wizard.UseAirBoundaryValues = bool(use_air_boundary_values)
+        wizard.AirMin = float(air_min)
+        wizard.AirMax = float(air_max)
+        wizard.AirEdgeThickness = float(air_edge_thickness)
+        wizard.UseGlassBoundaryValues = bool(use_glass_boundary_values)
+        wizard.GlassMin = float(glass_min)
+        wizard.GlassMax = float(glass_max)
+        wizard.GlassEdgeThickness = float(glass_edge_thickness)
+
+        if max_distortion_pct is not None:
+            wizard.UseMaximumDistortion = True
+            wizard.MaxDistortionPct = float(max_distortion_pct)
+
+        before = int(getattr(mfe, "NumberOfOperands", 0))
+        wizard.Apply()
+        cleanup_report = _cleanup_blank_operands_with_diagnostics(mfe)
+        if _is_bad_numeric(cleanup_report.get("after_blank_cleanup_merit")):
+            invalid_rows = cleanup_report["invalid_after"]
+            diagnostic_path = cleanup_report.get("diagnostic_path")
+            raise ZemaxSystemError(
+                "Optimization Wizard produced a non-finite or saturated total "
+                "merit after BLNK cleanup. Non-BLNK operands with non-finite "
+                f"or saturated value/contribution: {invalid_rows}. "
+                f"MFE diagnostic: {diagnostic_path}"
+            )
+        after = int(getattr(mfe, "NumberOfOperands", 0))
+        added = max(0, after - before)
+        logger.info(
+            "Default image-quality merit built via SEQOptimizationWizard2",
+            criterion=criterion,
+            operands_added=added,
+            total_operands=after,
+        )
+        if after <= 0:
+            raise ZemaxSystemError("Optimization Wizard did not create any MFE operands")
+        return added or after
+    except ZemaxSystemError:
+        raise
+    except Exception as exc:
+        logger.error("Failed to build default image-quality merit", error=str(exc))
+        raise ZemaxSystemError(
+            f"Failed to build default image-quality merit with Optimization Wizard: {exc}"
+        ) from exc
+
+
+def _cleanup_blank_operands_with_diagnostics(mfe: Any) -> dict[str, Any]:
+    """Remove only BLNK rows and dump MFE state before/after cleanup.
+
+    BLNK rows are cleanup only and are not treated as a direct 9e9 root cause.
+    Non-BLNK rows whose value or contribution is nan/inf/huge are reported as
+    high-probability causes of saturated total merit.
+    """
+    if not hasattr(mfe, "GetOperandAt") or not hasattr(mfe, "RemoveOperandAt"):
+        return {}
+
+    before_merit = _calculate_mfe_merit_safely(mfe)
+    before_rows = dump_mfe_operands(mfe)
+    invalid_before = _find_invalid_non_blank_operands(before_rows)
+    removed_blank_rows: list[int] = []
+
+    for index in range(int(getattr(mfe, "NumberOfOperands", 0)), 0, -1):
+        try:
+            operand = mfe.GetOperandAt(index)
+            type_text = str(getattr(operand, "Type", "")).upper()
+        except Exception:
+            continue
+        if "BLNK" not in type_text:
+            continue
+        try:
+            mfe.RemoveOperandAt(index)
+            removed_blank_rows.append(index)
+        except Exception as exc:
+            logger.warning("remove_blank_operand_failed", row=index, error=str(exc))
+
+    after_merit = _calculate_mfe_merit_safely(mfe)
+    after_rows = dump_mfe_operands(mfe)
+    invalid_after = _find_invalid_non_blank_operands(after_rows)
+    diagnostic = {
+        "before_merit": before_merit,
+        "after_blank_cleanup_merit": after_merit,
+        "removed_blank_rows": sorted(removed_blank_rows),
+        "invalid_before": invalid_before,
+        "invalid_after": invalid_after,
+        "before_operands": before_rows,
+        "after_blank_cleanup_operands": after_rows,
+    }
+    diagnostic_path = _write_mfe_diagnostic(diagnostic)
+    diagnostic["diagnostic_path"] = diagnostic_path
+    logger.info(
+        "mfe_blank_cleanup_diagnostic",
+        before_merit=before_merit,
+        after_blank_cleanup_merit=after_merit,
+        removed_blank_rows=sorted(removed_blank_rows),
+        invalid_before=invalid_before,
+        invalid_after=invalid_after,
+        diagnostic_path=diagnostic_path,
+    )
+    return diagnostic
+
+
+def dump_mfe_operands(mfe: Any) -> list[dict[str, Any]]:
+    """Dump every MFE operand row with numeric values used for diagnosis."""
+    rows: list[dict[str, Any]] = []
+    count = int(getattr(mfe, "NumberOfOperands", 0))
+    for index in range(1, count + 1):
+        try:
+            operand = mfe.GetOperandAt(index)
+        except Exception as exc:
+            rows.append({"row": index, "error": str(exc)})
+            continue
+
+        row = {
+            "row": index,
+            "type": str(getattr(operand, "Type", "")),
+            "target": _serialize_numeric(getattr(operand, "Target", None)),
+            "weight": _serialize_numeric(getattr(operand, "Weight", None)),
+            "value": _serialize_numeric(getattr(operand, "Value", None)),
+            "contribution": _first_existing_numeric(
+                operand,
+                ("Contribution", "MeritContribution", "WeightedValue", "DeltaMerit"),
+            ),
+        }
+        rows.append(row)
+    return rows
+
+
+def _find_invalid_non_blank_operands(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    invalid: list[dict[str, Any]] = []
+    for row in rows:
+        operand_type = str(row.get("type", "")).upper()
+        if "BLNK" in operand_type:
+            continue
+        if "DMFS" in operand_type:
+            continue
+        bad_fields = []
+        for field in ("value", "contribution"):
+            if _is_bad_numeric(row.get(field)):
+                bad_fields.append(field)
+        if bad_fields:
+            invalid.append({
+                "row": row.get("row"),
+                "type": row.get("type"),
+                "bad_fields": bad_fields,
+                "target": row.get("target"),
+                "weight": row.get("weight"),
+                "value": row.get("value"),
+                "contribution": row.get("contribution"),
+            })
+    return invalid
+
+
+def _is_bad_numeric(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, dict):
+        if value.get("available") is False:
+            return False
+        value = value.get("value")
+    if isinstance(value, str):
+        if value.lower() in {"nan", "inf", "infinity", "-inf", "-infinity"}:
+            return True
+        try:
+            value = float(value)
+        except ValueError:
+            return False
+    if isinstance(value, (int, float)):
+        return (not math.isfinite(float(value))) or abs(float(value)) >= 9.0e8
+    return False
+
+
+def _serialize_numeric(value: Any) -> Any:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None if value is None else str(value)
+    if math.isnan(number):
+        return "nan"
+    if math.isinf(number):
+        return "inf" if number > 0 else "-inf"
+    return number
+
+
+def _first_existing_numeric(operand: Any, names: tuple[str, ...]) -> Any:
+    for name in names:
+        if not hasattr(operand, name):
+            continue
+        try:
+            return {
+                "source": name,
+                "value": _serialize_numeric(getattr(operand, name)),
+            }
+        except Exception:
+            continue
+    return {"available": False}
+
+
+def _calculate_mfe_merit_safely(mfe: Any) -> Any:
+    try:
+        if hasattr(mfe, "CalculateMeritFunction"):
+            return _serialize_numeric(mfe.CalculateMeritFunction())
+        if hasattr(mfe, "MeritFunctionValue"):
+            return _serialize_numeric(mfe.MeritFunctionValue)
+    except Exception as exc:
+        return {"error": str(exc)}
+    return {"error": "MFE has no merit calculation method"}
+
+
+def _write_mfe_diagnostic(diagnostic: dict[str, Any]) -> str:
+    diagnostics_dir = Path("data/diagnostics")
+    diagnostics_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    path = diagnostics_dir / f"mfe_blank_cleanup_{stamp}.json"
+    path.write_text(
+        json.dumps(diagnostic, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return str(path.resolve())
+
+
+def _wizard_enum(enum_type: Any, value: str, aliases: dict[str, str]) -> Any:
+    """Resolve a Python string to a ZOS-API wizard enum value."""
+    key = str(value).strip().lower().replace("-", "_").replace(" ", "_")
+    enum_name = aliases.get(key, value)
+    try:
+        return getattr(enum_type, enum_name)
+    except Exception as exc:
+        raise ZemaxSystemError(f"Unsupported Optimization Wizard enum value: {value}") from exc
 
 
 def clear_merit_function(system: ZemaxSystemProtocol) -> None:
@@ -251,26 +667,6 @@ def clear_merit_function(system: ZemaxSystemProtocol) -> None:
     Raises:
         ZemaxSystemError: If the merit function cannot be cleared.
     """
-    # Mock-friendly path
-    target_obj: Any = system
-    if not (
-        _has_explicit_attr(target_obj, "clear_merit_function")
-        and callable(getattr(target_obj, "clear_merit_function"))
-    ):
-        target_obj = _unwrap_system(system)
-
-    if _has_explicit_attr(target_obj, "clear_merit_function") and callable(
-        getattr(target_obj, "clear_merit_function")
-    ):
-        try:
-            target_obj.clear_merit_function()
-            logger.debug("Cleared merit function via mock path")
-            return
-        except Exception as exc:
-            logger.error("Mock clear_merit_function failed", error=str(exc))
-            raise ZemaxSystemError(f"Failed to clear merit function: {exc}") from exc
-
-    # ZOS-API path
     sys = _unwrap_system(system)
     try:
         import ZOSAPI  # noqa: F401
@@ -279,8 +675,21 @@ def clear_merit_function(system: ZemaxSystemProtocol) -> None:
 
     try:
         mfe = sys.MFE
-        while mfe.NumberOfOperands > 0:
-            mfe.DeleteOperandAt(mfe.NumberOfOperands)
+        if hasattr(mfe, "DeleteAllRows"):
+            mfe.DeleteAllRows()
+        else:
+            while int(mfe.NumberOfOperands) > 0:
+                index = int(mfe.NumberOfOperands)
+                if hasattr(mfe, "DeleteOperandAt"):
+                    mfe.DeleteOperandAt(index)
+                elif hasattr(mfe, "RemoveOperandAt"):
+                    mfe.RemoveOperandAt(index)
+                elif hasattr(mfe, "DeleteRowAt"):
+                    mfe.DeleteRowAt(index)
+                else:
+                    raise ZemaxSystemError(
+                        "Cannot clear merit function: MFE has no delete method"
+                    )
         logger.debug("Cleared merit function via ZOS-API")
     except Exception as exc:
         logger.error("Failed to clear merit function", error=str(exc))
@@ -299,26 +708,6 @@ def get_merit_function_value(system: ZemaxSystemProtocol) -> float:
     Raises:
         ZemaxSystemError: If the value cannot be evaluated.
     """
-    # Mock-friendly path
-    target_obj: Any = system
-    if not (
-        _has_explicit_attr(target_obj, "get_merit_function_value")
-        and callable(getattr(target_obj, "get_merit_function_value"))
-    ):
-        target_obj = _unwrap_system(system)
-
-    if _has_explicit_attr(target_obj, "get_merit_function_value") and callable(
-        getattr(target_obj, "get_merit_function_value")
-    ):
-        try:
-            value = target_obj.get_merit_function_value()
-            logger.debug("Got merit value via mock path", value=value)
-            return float(value)
-        except Exception as exc:
-            logger.error("Mock get_merit_function_value failed", error=str(exc))
-            raise ZemaxSystemError(f"Failed to get merit function value: {exc}") from exc
-
-    # ZOS-API path
     sys = _unwrap_system(system)
     try:
         import ZOSAPI  # noqa: F401

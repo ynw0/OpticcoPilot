@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         OptimizationResult,
         SpotDiagramResult,
     )
+    from opticcopilot.tools.schemas import ToolResult
 
 
 @runtime_checkable
@@ -170,8 +171,8 @@ class ZemaxOptimizationProtocol(Protocol):
     """Protocol for Zemax optimization operations.
 
     Implementors must provide:
-        - run_local_optimization(system: Any, ...) -> OptimizationResult
-        - run_hammer_optimization(system: Any, ...) -> OptimizationResult
+        - run_local_optimization(system: Any, ...) -> ToolResult[OptimizationResult]
+        - run_hammer_optimization(system: Any, ...) -> ToolResult[OptimizationResult]
     """
 
     def run_local_optimization(
@@ -180,7 +181,7 @@ class ZemaxOptimizationProtocol(Protocol):
         merit_function: MeritFunctionConfig | None = None,
         cycles: str = "5",
         auto_update: bool = True,
-    ) -> OptimizationResult:
+    ) -> ToolResult[OptimizationResult]:
         """Run local (Damped Least Squares) optimization.
 
         Args:
@@ -190,7 +191,7 @@ class ZemaxOptimizationProtocol(Protocol):
             auto_update: Whether to update system after each cycle.
 
         Returns:
-            OptimizationResult with merit function history.
+            ToolResult containing OptimizationResult with merit function history.
         """
         ...
 
@@ -200,7 +201,7 @@ class ZemaxOptimizationProtocol(Protocol):
         merit_function: MeritFunctionConfig | None = None,
         max_time: int = 300,
         target_merit: float | None = None,
-    ) -> OptimizationResult:
+    ) -> ToolResult[OptimizationResult]:
         """Run Hammer (global) optimization.
 
         Args:
@@ -210,7 +211,7 @@ class ZemaxOptimizationProtocol(Protocol):
             target_merit: Stop early if merit falls below this value.
 
         Returns:
-            OptimizationResult with optimization results.
+            ToolResult containing OptimizationResult with optimization results.
         """
         ...
 

@@ -62,7 +62,12 @@ def run_batch_strategies(system: Any, strategies: list[dict] = None) -> dict:
 
             if stype == "local":
                 result = run_local_optimization(system, max_cycles=strategy.get("cycles", 10))
-                final = result.final_merit
+                if not result.success or not result.data:
+                    raise ZemaxSystemError(
+                        result.error.get("message", "local optimization failed")
+                        if result.error else "local optimization failed"
+                    )
+                final = result.data.final_merit
 
             elif stype == "hammer":
                 timeout = strategy.get("timeout", 10)
@@ -77,7 +82,7 @@ def run_batch_strategies(system: Any, strategies: list[dict] = None) -> dict:
                 final = (
                     result2.data.final_merit
                     if result2.success and result2.data
-                    else result1.final_merit
+                    else result1.data.final_merit if result1.success and result1.data else baseline
                 )
 
             else:

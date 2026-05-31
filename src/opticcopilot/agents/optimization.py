@@ -38,39 +38,26 @@ class OptimizationAgent:
     MAX_ITERATIONS = 5
 
     def execute(self, task: TaskContext) -> AgentResult:
-        """Rule-based fallback when LLM is unavailable."""
+        """Run LLM-guided optimization or return an explicit halted state."""
         if task.use_llm:
-            # Delegate to LLM path
             from opticcopilot.core.llm import get_llm_client
             return self.execute_with_llm(task, get_llm_client())
 
-        # Rule-based path
-        system_id = task.context.get("system_id", "")
-        cycles = int(task.context.get("cycles", 5))
-        self.tool_registry = task.tool_registry or task.context.get("tool_registry")
-
-        results = {}
-        errors = []
-
-        try:
-            if self.tool_registry:
-                opt_result = self.tool_registry.call(
-                    "optimize_lens", system_id=system_id, cycles=cycles
-                )
-                results["optimization"] = opt_result.data if opt_result.success else {}
-                if not opt_result.success:
-                    errors.append(f"Optimization failed: {opt_result.error}")
-        except Exception as e:
-            errors.append(str(e))
-
         return AgentResult(
-            success=len(errors) == 0,
-            data=results,
+            success=False,
+            data={
+                "execution_mode": "degraded_llm_required",
+                "warnings": [
+                    "LLM optimization strategy was not executed. No default or "
+                    "rule-based optimization pass was run."
+                ],
+            },
             messages=[
-                "FALLBACK MODE: Rule-based optimization completed (use_llm=False). "
-                "No LLM guidance available.",
+                "Optimization halted: LLM-guided strategy is required before Zemax optimization.",
             ],
-            errors=errors,
+            errors=[
+                "OptimizationAgent requires LLM guidance or an explicitly confirmed strategy."
+            ],
         )
 
     def execute_with_llm(
@@ -103,13 +90,24 @@ class OptimizationAgent:
             return LLMExecutionResult(
                 thought_process="",
                 tool_calls=[],
-                final_response="No valid tool_registry provided",
+                final_response="Optimization halted: no valid local tool registry was provided.",
                 tokens_used=0,
                 cost=0.0,
+                execution_mode="tool_registry_missing",
+                warnings=[
+                    "ERROR: OptimizationAgent cannot run real ZOS-API tools without a local registry."
+                ],
             )
 
         if not task.use_llm:
-            return self._fallback_single_pass(system_id, registry)
+            return self._llm_required_result()
+
+        intent = infer_optimization_intent(task.goal, task.context)
+        if intent:
+            task.context["optimization_intent"] = intent
+            targets = dict(task.context.get("targets", {}))
+            targets.update(intent["targets"])
+            task.context["targets"] = targets
 
         thought_parts: list[str] = []
         tool_calls_log: list[dict] = []
@@ -144,6 +142,15 @@ class OptimizationAgent:
                 }
             )
 
+            if not analysis_result.success or not analysis_result.data:
+                return self._halted_tool_failure(
+                    "analyze_lens",
+                    analysis_result,
+                    tool_calls_log,
+                    total_tokens,
+                    total_cost,
+                )
+
             if self.tool_registry and analysis_result.success and analysis_result.data:
                 merit_config = task.context.get("merit_config", {})
                 targets = task.context.get("targets", {})
@@ -173,8 +180,22 @@ class OptimizationAgent:
                         task.context["merit_config"] = tune_result.data.get(
                             "merit_config", {}
                         )
+                    else:
+                        return self._halted_tool_failure(
+                            "tune_weights",
+                            tune_result,
+                            tool_calls_log,
+                            total_tokens,
+                            total_cost,
+                        )
                 except Exception as exc:
-                    logger.warning("tune_weights failed", error=str(exc))
+                    return self._halted_exception(
+                        "tune_weights",
+                        exc,
+                        tool_calls_log,
+                        total_tokens,
+                        total_cost,
+                    )
 
             optimize_result = registry.call(
                 "optimize_lens",
@@ -231,7 +252,22 @@ class OptimizationAgent:
                 thought_parts.append(
                     f"Iteration {iteration}: optimize_lens failed: {error_msg}"
                 )
-                break
+                return self._halted_tool_failure(
+                    "optimize_lens",
+                    optimize_result,
+                    tool_calls_log,
+                    total_tokens,
+                    total_cost,
+                )
+
+            if not evaluation_result.success or not evaluation_result.data:
+                return self._halted_tool_failure(
+                    "analyze_lens",
+                    evaluation_result,
+                    tool_calls_log,
+                    total_tokens,
+                    total_cost,
+                )
 
             specs = task.context.get("specs", {})
             lens_form = task.context.get("lens_form")
@@ -307,10 +343,22 @@ class OptimizationAgent:
                 suggested_changes = parsed.get("suggested_changes", {})
                 should_continue = parsed.get("should_continue", False)
             except (json.JSONDecodeError, ValueError) as exc:
-                thought_parts.append(
-                    f"Iteration {iteration}: Failed to parse LLM response: {exc}"
+                return LLMExecutionResult(
+                    thought_process="\n".join(
+                        thought_parts
+                        + [f"Iteration {iteration}: Failed to parse LLM response: {exc}"]
+                    ),
+                    tool_calls=tool_calls_log,
+                    final_response=(
+                        "Optimization halted: LLM optimization guidance was not valid JSON."
+                    ),
+                    tokens_used=total_tokens,
+                    cost=total_cost,
+                    execution_mode="llm_response_unparseable_halted",
+                    warnings=[
+                        "ERROR: OptimizationAgent could not parse LLM optimization guidance."
+                    ],
                 )
-                break
 
             thought_parts.append(
                 f"Iteration {iteration} LLM thought: {llm_thought}"
@@ -358,7 +406,13 @@ class OptimizationAgent:
                     thought_parts.append(
                         f"Iteration {iteration}: build_merit_function failed: {error_msg}"
                     )
-                    break
+                    return self._halted_tool_failure(
+                        "build_merit_function",
+                        build_result,
+                        tool_calls_log,
+                        total_tokens,
+                        total_cost,
+                    )
             except Exception as exc:
                 thought_parts.append(
                     f"Iteration {iteration}: build_merit_function exception: {exc}"
@@ -377,10 +431,80 @@ class OptimizationAgent:
             cost=total_cost,
         )
 
+    def _halted_tool_failure(
+        self,
+        tool_name: str,
+        tool_result: Any,
+        tool_calls_log: list[dict],
+        tokens: int,
+        cost: float,
+    ) -> LLMExecutionResult:
+        """Return explicit failure when a required real tool fails."""
+        error = getattr(tool_result, "error", None) or {}
+        if isinstance(error, dict):
+            message = error.get("message", "unknown tool failure")
+        else:
+            message = str(error)
+        return LLMExecutionResult(
+            thought_process=f"{tool_name} failed; optimization halted.",
+            tool_calls=tool_calls_log,
+            final_response=(
+                f"Optimization halted: required tool {tool_name} failed. {message}"
+            ),
+            tokens_used=tokens,
+            cost=cost,
+            execution_mode="tool_failure_halted",
+            warnings=[
+                f"ERROR: OptimizationAgent halted because {tool_name} failed."
+            ],
+        )
+
+    def _halted_exception(
+        self,
+        tool_name: str,
+        exc: Exception,
+        tool_calls_log: list[dict],
+        tokens: int,
+        cost: float,
+    ) -> LLMExecutionResult:
+        """Return explicit failure when a required real tool raises."""
+        return LLMExecutionResult(
+            thought_process=f"{tool_name} raised {exc}; optimization halted.",
+            tool_calls=tool_calls_log,
+            final_response=(
+                f"Optimization halted: required tool {tool_name} raised {exc}."
+            ),
+            tokens_used=tokens,
+            cost=cost,
+            execution_mode="tool_failure_halted",
+            warnings=[
+                f"ERROR: OptimizationAgent halted because {tool_name} raised an exception."
+            ],
+        )
+
+    def _llm_required_result(self) -> LLMExecutionResult:
+        """Return a halted result instead of running unconfirmed optimization."""
+        return LLMExecutionResult(
+            thought_process="LLM disabled; no optimization strategy was selected.",
+            tool_calls=[],
+            final_response=(
+                "Optimization halted: LLM-guided strategy or explicit user-confirmed "
+                "strategy is required. No default optimization pass was run."
+            ),
+            tokens_used=0,
+            cost=0.0,
+            execution_mode="degraded_llm_required",
+            warnings=[
+                "No rule-based or hardcoded optimization fallback was executed."
+            ],
+        )
+
     def _fallback_single_pass(
         self, system_id: str, registry: ToolRegistry
     ) -> LLMExecutionResult:
-        """Run a single optimize→evaluate cycle without LLM."""
+        """Compatibility shim: do not run unconfirmed optimization."""
+        return self._llm_required_result()
+
         tool_calls_log: list[dict] = []
 
         optimize_result = registry.call(
@@ -432,8 +556,8 @@ class OptimizationAgent:
 
         return LLMExecutionResult(
             thought_process=(
-                "FALLBACK MODE (use_llm=False): Rule-based single-pass optimization completed. "
-                "No LLM guidance available - used default merit function weights."
+                "DISABLED COMPATIBILITY PATH: no optimization was executed because "
+                "LLM guidance is required."
             ),
             tool_calls=tool_calls_log,
             final_response=final_response,
@@ -504,3 +628,33 @@ class OptimizationAgent:
             parts.append("Merit values not available.")
         parts.append(f"Total tool calls: {tool_call_count}")
         return " ".join(parts)
+
+
+def infer_optimization_intent(goal: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Map user optimization language to explicit target categories."""
+    text = f"{goal or ''} {json.dumps(context or {}, default=str)}".lower()
+    if "edge mtf" in text or ("mtf" in text and ("edge" in text or "corner" in text)):
+        return {
+            "type": "improve_edge_mtf",
+            "targets": {"mtf_target": 0.3},
+            "preferred_operands": ["default_image_quality", "RSCE"],
+        }
+    if "distortion" in text or "畸变" in text:
+        return {
+            "type": "reduce_distortion",
+            "targets": {"distortion_limit": 5.0},
+            "preferred_operands": ["DIMX", "DISA"],
+        }
+    if "cra" in text or "chief ray angle" in text or "主光线" in text:
+        return {
+            "type": "reduce_cra",
+            "targets": {"cra_max": 30.0},
+            "preferred_operands": ["RAID"],
+        }
+    if "field curvature" in text or "场曲" in text:
+        return {
+            "type": "reduce_field_curvature",
+            "targets": {"field_curvature": 0.0},
+            "preferred_operands": ["FCUR"],
+        }
+    return {}

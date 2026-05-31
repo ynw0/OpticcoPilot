@@ -8,9 +8,10 @@ models.  Pure regex + keyword parsing — no LLM dependency.
 from __future__ import annotations
 
 import re
+import json
 from typing import Pattern
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Known constants
@@ -46,15 +47,18 @@ WAVELENGTH_RANGES: dict[str, str] = {
 }
 
 LENS_TYPE_KEYWORDS: dict[str, list[str]] = {
+    "cemented_doublet": ["cemented doublet", "achromatic doublet", "\u53cc\u80f6\u5408", "\u96d9\u81a0\u5408", "\u80f6\u5408\u53cc", "\u81a0\u5408\u96d9"],
     "wide-angle":  ["wide angle", "wide-angle", "wideangle"],
-    "telephoto":   ["telephoto", "tele-photo"],
+    "telephoto":   ["telephoto", "tele-photo", "\u671b\u8fdc", "\u671b\u9060"],
     "triplet":     ["triplet"],
-    "doublet":     ["doublet"],
+    "doublet":     ["doublet", "\u53cc\u7247", "\u96d9\u7247"],
     "tessar":      ["tessar"],
     "double-gauss":["double gauss", "double-gauss", "doublegauss"],
     "petzval":     ["petzval"],
     "telecentric": ["telecentric"],
     "zoom":        ["zoom"],
+    "microscope":  ["microscope", "microscope objective", "\u663e\u5fae", "\u986f\u5fae"],
+    "relay":       ["relay lens", "relay", "endoscope relay"],
 }
 
 
@@ -71,6 +75,11 @@ _RE_EFL_EXPLICIT: Pattern[str] = re.compile(
 # "f/N.N"  or "F/N.N"  — capture the number
 _RE_F_NUMBER_SLASH: Pattern[str] = re.compile(
     r"[fF]\s*/\s*(\d+\.?\d*)"
+)
+
+_RE_F_NUMBER_WORD: Pattern[str] = re.compile(
+    r"[fF]\s*(?:number|no\.?|#|\u6570|\u865f|\u53f7)\s*[:=\uff1a]?\s*(\d+\.?\d*)",
+    re.IGNORECASE,
 )
 
 # "FN.N" or "fN.N" — bare letter + number (e.g. "F4", "f2.8")
@@ -113,6 +122,60 @@ _RE_WAVELENGTH_NM: Pattern[str] = re.compile(
     r"(\d+-\d+\s*nm)", re.IGNORECASE
 )
 
+_RE_FOV_TEXT: Pattern[str] = re.compile(
+    r"(?:[fF][oO][vV]|\u89c6\u573a|\u8996\u5834|field\s*of\s*view)\s*[=:<\uff1a]?\s*(\d+\.?\d*)\s*(?:deg|degree|degrees|\u00b0|\u5ea6)?",
+    re.IGNORECASE,
+)
+
+_RE_FOV_VALUE_FIRST: Pattern[str] = re.compile(
+    r"(\d+\.?\d*)\s*(?:deg|degree|degrees|\u00b0|\u5ea6)\s*"
+    r"(?:[fF][oO][vV]|\u89c6\u573a|\u8996\u5834|field\s*of\s*view)",
+    re.IGNORECASE,
+)
+
+_RE_WAVELENGTH_VALUES: Pattern[str] = re.compile(
+    r"(\d+\.?\d*)\s*(?:nm|\u7eb3\u7c73|\u5948\u7c73|um|\u00b5m|\u03bcm)",
+    re.IGNORECASE,
+)
+
+_RE_FIELD_VALUES: Pattern[str] = re.compile(
+    r"(?:\u89c6\u573a|\u8996\u5834|fields?|field\s*points?)\s*[=:<\uff1a]?\s*([0-9.,;，、\s]+)\s*(?:deg|degree|degrees|\u00b0|\u5ea6)",
+    re.IGNORECASE,
+)
+
+# Override the legacy field parser here because some older generated copies of
+# the regex contained mojibake in the separator class.
+_RE_FIELD_VALUES = re.compile(
+    r"(?:\u89c6\u573a|\u8996\u5834|field\s*points?|fields?)"
+    r"\s*[=:<\uff1a]?\s*([0-9.,;\uff0c\u3001\s]+)"
+    r"\s*(?:deg|degree|degrees|\u00b0|\u5ea6)?",
+    re.IGNORECASE,
+)
+
+_RE_STARTING_POINT_PATH: Pattern[str] = re.compile(
+    r"(?:starting[_\s-]?point(?:[_\s-]?path)?|start(?:ing)?[_\s-]?file)"
+    r"\s*[=:]\s*(\"[^\"]+\"|'[^']+'|[^,;\n]+)",
+    re.IGNORECASE,
+)
+
+_RE_OBJECT_NA: Pattern[str] = re.compile(
+    r"(?:object(?:ive)?[_\s-]?na|object\s*space\s*na|\bNA\b|numerical\s*aperture)"
+    r"\s*[=:]?\s*(\d*\.?\d+)",
+    re.IGNORECASE,
+)
+
+_RE_OBJECT_CONE_ANGLE: Pattern[str] = re.compile(
+    r"(?:object\s*cone\s*angle|object[_\s-]?cone[_\s-]?angle)"
+    r"\s*[=:]?\s*(\d+\.?\d*)\s*(?:deg|degree|degrees|\u00b0|\u5ea6)?",
+    re.IGNORECASE,
+)
+
+_RE_WORKING_F_NUMBER: Pattern[str] = re.compile(
+    r"(?:working\s*f(?:/?#|number|num)?|paraxial\s*working\s*f(?:/?#|number|num)?)"
+    r"\s*[=:]?\s*(\d+\.?\d*)",
+    re.IGNORECASE,
+)
+
 # Sensor size: match known sizes as whole tokens
 # Build a sorted pattern (longest first so "full frame" beats "35mm")
 _SENSOR_PATTERN: Pattern[str] = re.compile(
@@ -136,6 +199,18 @@ class DesignRequirements(BaseModel):
     f_number: float | None = None
     """F-number (aperture)."""
 
+    object_na: float | None = None
+    """Finite-conjugate object-space numerical aperture."""
+
+    object_cone_angle: float | None = None
+    """Finite-conjugate object cone angle in degrees."""
+
+    working_f_number: float | None = None
+    """Finite-conjugate paraxial working F-number."""
+
+    conjugate: str | None = None
+    """Conjugate mode, e.g. infinite or finite."""
+
     fov: float | None = None
     """Field of view in degrees."""
 
@@ -157,8 +232,23 @@ class DesignRequirements(BaseModel):
     wavelength_range: str | None = None
     """Wavelength range, e.g. 'visible', '400-700nm'."""
 
+    wavelengths: list[float] = Field(default_factory=list)
+    """Explicit design wavelengths in micrometers."""
+
+    field_points: list[float] = Field(default_factory=list)
+    """Explicit Y field angles in degrees."""
+
+    assumptions: list[str] = Field(default_factory=list)
+    """Assumptions introduced by the system when the user omits a required value."""
+
+    fallback_warnings: list[str] = Field(default_factory=list)
+    """Visible warnings when AI extraction degrades to rules or validation fixes."""
+
     lens_type: str | None = None
     """Recognised lens family, e.g. 'wide-angle', 'telephoto', 'triplet'."""
+
+    starting_point_path: str | None = None
+    """Optional user-specified real Zemax .zmx/.zos starting point path."""
 
     raw_text: str = ""
     """The original input description string."""
@@ -183,6 +273,10 @@ def parse_requirements(text: str) -> DesignRequirements:
     """
     efl: float | None = None
     f_number: float | None = None
+    object_na: float | None = None
+    object_cone_angle: float | None = None
+    working_f_number: float | None = None
+    conjugate: str | None = None
     fov: float | None = None
     sensor_size: str | None = None
     cra_max: float | None = None
@@ -190,10 +284,15 @@ def parse_requirements(text: str) -> DesignRequirements:
     distortion_limit: float | None = None
     mtf_target: float | None = None
     wavelength_range: str | None = None
+    wavelengths: list[float] = []
+    field_points: list[float] = []
+    assumptions: list[str] = []
+    fallback_warnings: list[str] = []
     lens_type: str | None = None
+    starting_point_path: str | None = None
 
     # ── 1. F-number ────────────────────────────────────────────────────
-    m = _RE_F_NUMBER_SLASH.search(text)
+    m = _RE_F_NUMBER_SLASH.search(text) or _RE_F_NUMBER_WORD.search(text)
     if m:
         f_number = float(m.group(1))
     else:
@@ -207,6 +306,21 @@ def parse_requirements(text: str) -> DesignRequirements:
             val = float(m.group(1))
             if val <= 64:
                 f_number = val
+
+    m = _RE_OBJECT_NA.search(text)
+    if m:
+        object_na = float(m.group(1))
+        conjugate = "finite"
+
+    m = _RE_OBJECT_CONE_ANGLE.search(text)
+    if m:
+        object_cone_angle = float(m.group(1))
+        conjugate = "finite"
+
+    m = _RE_WORKING_F_NUMBER.search(text)
+    if m:
+        working_f_number = float(m.group(1))
+        conjugate = "finite"
 
     # ── 2. EFL ─────────────────────────────────────────────────────────
     m = _RE_EFL_EXPLICIT.search(text)
@@ -226,9 +340,15 @@ def parse_requirements(text: str) -> DesignRequirements:
             break
 
     # ── 3. FOV ─────────────────────────────────────────────────────────
-    m = _RE_FOV.search(text)
+    m = _RE_FOV_TEXT.search(text) or _RE_FOV_VALUE_FIRST.search(text) or _RE_FOV.search(text)
     if m:
         fov = float(m.group(1))
+    field_match = _RE_FIELD_VALUES.search(text)
+    if field_match:
+        values = re.findall(r"\d+\.?\d*", field_match.group(1))
+        field_points = [float(v) for v in values]
+        if field_points:
+            fov = max(field_points) * 2.0
 
     # ── 4. CRA ─────────────────────────────────────────────────────────
     m = _RE_CRA.search(text)
@@ -260,6 +380,10 @@ def parse_requirements(text: str) -> DesignRequirements:
             if key in low:
                 wavelength_range = wl_range
                 break
+    for match in _RE_WAVELENGTH_VALUES.finditer(text):
+        value = float(match.group(1))
+        unit_text = match.group(0).lower()
+        wavelengths.append(value / 1000.0 if "nm" in unit_text or "\u7c73" in unit_text else value)
 
     # ── 9. Sensor size ─────────────────────────────────────────────────
     m = _SENSOR_PATTERN.search(text)
@@ -272,16 +396,28 @@ def parse_requirements(text: str) -> DesignRequirements:
         if any(kw in low for kw in keywords):
             lens_type = family
             break
+    if any(keyword in low for keyword in ("microscope", "objective lens", "relay lens", "endoscope")):
+        conjugate = "finite"
+
+    m = _RE_STARTING_POINT_PATH.search(text)
+    if m:
+        starting_point_path = m.group(1).strip().strip("\"'")
 
     # ── 11. Keyword-based inference for missing fields ─────────────────
     if lens_type == "wide-angle" and fov is None:
         fov = 45.0  # reasonable default lower bound
-    if lens_type == "telephoto" and efl is None:
-        efl = 85.0
+    if lens_type in ("telephoto", "cemented_doublet") and efl is None:
+        assumptions.append(
+            "EFL is required before Zemax design can continue; no focal length was specified."
+        )
 
     return DesignRequirements(
         efl=efl,
         f_number=f_number,
+        object_na=object_na,
+        object_cone_angle=object_cone_angle,
+        working_f_number=working_f_number,
+        conjugate=conjugate,
         fov=fov,
         sensor_size=sensor_size,
         cra_max=cra_max,
@@ -289,6 +425,234 @@ def parse_requirements(text: str) -> DesignRequirements:
         distortion_limit=distortion_limit,
         mtf_target=mtf_target,
         wavelength_range=wavelength_range,
+        wavelengths=wavelengths,
+        field_points=field_points,
+        assumptions=assumptions,
+        fallback_warnings=fallback_warnings,
         lens_type=lens_type,
+        starting_point_path=starting_point_path,
         raw_text=text,
     )
+
+
+def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> DesignRequirements:
+    """Extract design requirements with the LLM first, then validate with rules.
+
+    The LLM handles semantic interpretation; the regex parser supplies unit
+    normalization, validation, and a truthful fallback when the model is
+    unavailable or returns invalid JSON.
+    """
+    rule_result = parse_requirements(text)
+    try:
+        if llm_client is None:
+            from opticcopilot.core.llm import get_llm_client
+
+            llm_client = get_llm_client()
+
+        schema_keys = list(DesignRequirements.model_fields.keys())
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Extract optical design requirements from the user text. "
+                    "Return JSON only. Use null for unspecified scalar values, "
+                    "[] for unspecified arrays, wavelengths in micrometers, "
+                    "field_points as Y field angles in degrees, and include any "
+                    "assumptions you introduce."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Allowed keys: {schema_keys}\n"
+                    f"User text: {text}"
+                ),
+            },
+        ]
+        parse_errors: list[str] = []
+        parsed: dict = {}
+        content = ""
+        for attempt in range(2):
+            active_messages = messages
+            if attempt == 1:
+                active_messages = [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Repair the previous optical requirement extraction. "
+                            "Return one strict JSON object only, using the allowed "
+                            "DesignRequirements keys. Do not include prose or markdown."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Allowed keys: {schema_keys}\n"
+                            f"Original user text: {text}\n"
+                            f"Previous invalid response: {content}\n"
+                            f"Previous parse errors: {parse_errors}"
+                        ),
+                    },
+                ]
+            response = llm_client.complete(messages=active_messages)
+            content = response.get("content", "") if isinstance(response, dict) else ""
+            try:
+                parsed = _parse_json_object(content)
+            except Exception as exc:
+                parse_errors.append(str(exc))
+                parsed = {}
+            if parsed:
+                break
+        if not parsed:
+            raise ValueError(
+                "LLM did not return a JSON object after repair attempt: "
+                f"{parse_errors}"
+            )
+
+        clean = {
+            key: value
+            for key, value in parsed.items()
+            if key in DesignRequirements.model_fields and value not in (None, "", [])
+        }
+        clean = _normalize_llm_requirement_values(clean)
+        if rule_result.efl is None:
+            clean.pop("efl", None)
+        if rule_result.f_number is None:
+            clean.pop("f_number", None)
+        if rule_result.object_na is None:
+            clean.pop("object_na", None)
+        if rule_result.object_cone_angle is None:
+            clean.pop("object_cone_angle", None)
+        if rule_result.working_f_number is None:
+            clean.pop("working_f_number", None)
+        if rule_result.fov is None:
+            clean.pop("fov", None)
+        if isinstance(clean.get("assumptions"), str):
+            clean["assumptions"] = [clean["assumptions"]]
+        clean["raw_text"] = text
+        merged = DesignRequirements.model_validate(
+            rule_result.model_dump() | clean
+        )
+
+        # Rule extraction is authoritative for exact numeric quantities that
+        # appear explicitly in the text; this prevents LLM unit drift.
+        if rule_result.f_number is not None:
+            merged.f_number = rule_result.f_number
+        if rule_result.object_na is not None:
+            merged.object_na = rule_result.object_na
+        if rule_result.object_cone_angle is not None:
+            merged.object_cone_angle = rule_result.object_cone_angle
+        if rule_result.working_f_number is not None:
+            merged.working_f_number = rule_result.working_f_number
+        if rule_result.conjugate is not None:
+            merged.conjugate = rule_result.conjugate
+        if rule_result.fov is not None:
+            merged.fov = rule_result.fov
+        if rule_result.wavelengths:
+            merged.wavelengths = rule_result.wavelengths
+        if rule_result.field_points:
+            merged.field_points = rule_result.field_points
+        if rule_result.lens_type:
+            merged.lens_type = rule_result.lens_type
+        if rule_result.assumptions and not merged.assumptions:
+            merged.assumptions = rule_result.assumptions
+        return merged
+    except Exception as exc:
+        rule_result.fallback_warnings.append(
+            f"ERROR: AI requirement extraction failed; using rule-based parsed values only after confirmation. Detail: {exc}"
+        )
+        return rule_result
+
+
+def _normalize_llm_requirement_values(data: dict) -> dict:
+    """Normalize common LLM unit variants before Pydantic validation."""
+    normalized = dict(data)
+    if "wavelength_range" in normalized and not isinstance(
+        normalized["wavelength_range"], str
+    ):
+        normalized.pop("wavelength_range", None)
+
+    wavelengths = normalized.get("wavelengths")
+    if isinstance(wavelengths, list):
+        converted: list[float] = []
+        for item in wavelengths:
+            value = _parse_wavelength_micrometers(item)
+            if value is not None:
+                converted.append(value)
+        normalized["wavelengths"] = converted
+
+    field_points = normalized.get("field_points")
+    if isinstance(field_points, list):
+        converted_fields: list[float] = []
+        for item in field_points:
+            try:
+                converted_fields.append(float(item))
+            except (TypeError, ValueError):
+                if isinstance(item, str):
+                    match = re.search(r"\d+\.?\d*", item)
+                    if match:
+                        converted_fields.append(float(match.group(0)))
+        normalized["field_points"] = converted_fields
+
+    fov_value = normalized.get("fov")
+    if isinstance(fov_value, list):
+        converted_fields = []
+        for item in fov_value:
+            try:
+                converted_fields.append(float(item))
+            except (TypeError, ValueError):
+                if isinstance(item, str):
+                    match = re.search(r"\d+\.?\d*", item)
+                    if match:
+                        converted_fields.append(float(match.group(0)))
+        if converted_fields:
+            normalized.setdefault("field_points", converted_fields)
+            normalized["fov"] = max(converted_fields) * 2.0
+        else:
+            normalized.pop("fov", None)
+
+    for key in ("efl", "f_number", "fov", "cra_max", "ttl_max", "distortion_limit", "mtf_target"):
+        if key in normalized and isinstance(normalized[key], str):
+            match = re.search(r"\d+\.?\d*", normalized[key])
+            if match:
+                normalized[key] = float(match.group(0))
+
+    return normalized
+
+
+def _parse_wavelength_micrometers(value: object) -> float | None:
+    """Convert LLM wavelength values to micrometers."""
+    if isinstance(value, (int, float)):
+        numeric = float(value)
+        return numeric / 1000.0 if numeric > 10 else numeric
+    if not isinstance(value, str):
+        return None
+    match = re.search(r"(\d+\.?\d*)\s*(nm|um|µm|μm)?", value, re.IGNORECASE)
+    if not match:
+        return None
+    numeric = float(match.group(1))
+    unit = (match.group(2) or "").lower()
+    if unit == "nm" or numeric > 10:
+        return numeric / 1000.0
+    return numeric
+
+
+def _parse_json_object(content: str) -> dict:
+    stripped = content.strip()
+    if not stripped:
+        return {}
+    if "```" in stripped:
+        parts = stripped.split("```")
+        for part in parts:
+            candidate = part.strip()
+            if candidate.startswith("json"):
+                candidate = candidate[4:].strip()
+            if candidate.startswith("{"):
+                stripped = candidate
+                break
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start >= 0 and end > start:
+        stripped = stripped[start : end + 1]
+    data = json.loads(stripped)
+    return data if isinstance(data, dict) else {}

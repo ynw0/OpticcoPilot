@@ -24,7 +24,6 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.0.0",
-    "pytest-mock>=3.14.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "matplotlib>=3.9.0",
@@ -60,15 +59,14 @@ where = ["src"]
 include = ["opticcopilot*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/integration"]
 asyncio_mode = "auto"
-addopts = "-v --tb=short -m 'not integration'"
+addopts = "-v --tb=short -m integration"
 markers = [
-    "unit: Unit tests (fast, mocked)",
-    "integration: Integration tests (real dependencies)",
+    "unit: Legacy unit tests; not part of real ZOS-API acceptance",
+    "integration: Real dependency tests; Zemax tests must use real ZOS-API",
     "windows_only: Tests requiring Windows/Zemax",
     "llm: Tests requiring real LLM API calls",
-    "docker: Tests requiring Docker daemon",
 ]
 
 [tool.ruff]

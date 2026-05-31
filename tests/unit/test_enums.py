@@ -54,11 +54,12 @@ class TestApertureType:
     def test_all_members_exist(self):
         """All expected ApertureType members should exist."""
         members = list(ApertureType)
-        assert len(members) == 6
+        assert len(members) == 7
         assert ApertureType.FloatByStopSize in members
         assert ApertureType.EntrancePupilDiameter in members
         assert ApertureType.FloatByObjectSpaceNA in members
         assert ApertureType.FloatByImageSpaceFNumber in members
+        assert ApertureType.ParaxialWorkingFNum in members
         assert ApertureType.ObjectConeAngle in members
         assert ApertureType.ObjectSpaceNA in members
 

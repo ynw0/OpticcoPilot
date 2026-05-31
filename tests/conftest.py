@@ -15,14 +15,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 collect_ignore_glob = ["**/zemax_real/**"]
 
 
-def _set_test_env() -> None:
-    """Set environment defaults for tests."""
-    os.environ.setdefault("OPTICCOPILOT_ENVIRONMENT", "test")
-
-
-_set_test_env()
-
-
 _OPTICCOPILOT_PREFIX = "OPTICCOPILOT_"
 
 

@@ -43,8 +43,9 @@ class ReviewAgent:
     def execute(self, task: TaskContext) -> AgentResult:
         """Review design against specs.
 
-        Routes to ``execute_with_llm()`` when ``task.use_llm`` is True,
-        otherwise falls back to rule-based threshold evaluation.
+        Routes to ``execute_with_llm()`` when ``task.use_llm`` is True.
+        When LLM execution is disabled, review halts instead of producing a
+        rule-based substitute.
 
         Args:
             task: TaskContext with analysis_results and specs in context.
@@ -52,9 +53,33 @@ class ReviewAgent:
         Returns:
             AgentResult with pass/fail per requirement and overall assessment.
         """
+        if not task.use_llm:
+            return AgentResult(
+                success=False,
+                data={
+                    "execution_mode": "degraded_llm_required",
+                    "warnings": [
+                        "AI design review requires LLM execution. "
+                        "No rule-based review fallback was produced."
+                    ],
+                },
+                errors=["ReviewAgent requires LLM execution for AI design review."],
+                messages=["Design review halted: LLM is required."],
+            )
+
         if task.use_llm:
             from opticcopilot.core.llm import get_llm_client
             llm_result = self.execute_with_llm(task, get_llm_client())
+            if llm_result.warnings or llm_result.execution_mode != "llm":
+                return AgentResult(
+                    success=False,
+                    data={
+                        "execution_mode": llm_result.execution_mode,
+                        "warnings": llm_result.warnings,
+                    },
+                    errors=llm_result.warnings or [llm_result.final_response],
+                    messages=["Design review halted: degraded AI execution."],
+                )
             return self._llm_result_to_agent_result(llm_result)
 
         analysis_results = task.context.get("analysis_results", {})
@@ -86,7 +111,7 @@ class ReviewAgent:
     ) -> LLMExecutionResult:
         """Execute review with LLM interpretation.
 
-        Falls back to rule-based execute() when task.use_llm is False.
+        Halts with an explicit degraded result when task.use_llm is False.
 
         Args:
             task: TaskContext with analysis_results and specs in context.
@@ -95,6 +120,22 @@ class ReviewAgent:
         Returns:
             LLMExecutionResult with structured review.
         """
+        if not task.use_llm:
+            return LLMExecutionResult(
+                thought_process="LLM disabled; no AI review produced.",
+                tool_calls=[],
+                final_response=(
+                    "Design review halted: LLM execution is required. "
+                    "No rule-based review fallback was produced."
+                ),
+                tokens_used=0,
+                cost=0.0,
+                execution_mode="degraded_llm_required",
+                warnings=[
+                    "ERROR: ReviewAgent use_llm=False; rule-based review fallback is disabled."
+                ],
+            )
+
         if not task.use_llm:
             agent_result = self.execute(task)
             return self._agent_result_to_llm_result(agent_result)

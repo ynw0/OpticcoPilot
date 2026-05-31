@@ -8,6 +8,7 @@ Refuses to answer without search results (answer_without_search safeguard).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,12 @@ _SYNTHESIS_SYSTEM_PROMPT = (
     "4. Keep the answer concise but technically accurate.\n"
     "5. Do not fabricate information or citations.\n"
     "6. If no relevant results are found, state that you cannot answer without "
-    "searching the knowledge base."
+    "searching the knowledge base.\n"
+    "7. Every factual paragraph or bullet must contain at least one citation "
+    "copied exactly from the provided source IDs.\n"
+    "8. If the user asks about CRA, answer specifically about chief ray angle; "
+    "if the retrieved evidence does not directly address chief ray angle, say "
+    "that the knowledge base evidence is indirect or insufficient."
 )
 
 _ANSWER_WITHOUT_SEARCH = (
@@ -59,7 +65,7 @@ class KnowledgeAgent:
     """Agent that searches optical knowledge and synthesizes answers with citations."""
 
     def execute(self, task: TaskContext) -> AgentResult:
-        """Rule-based fallback: search is required but LLM is disabled.
+        """Return explicit degraded state when LLM is disabled.
 
         Args:
             task: TaskContext with the user's question as goal.
@@ -70,7 +76,14 @@ class KnowledgeAgent:
         return AgentResult(
             success=False,
             errors=["KnowledgeAgent requires LLM — use execute_with_llm()"],
-            data={},
+            data={
+                "execution_mode": "degraded_llm_required",
+                "warnings": [
+                    "Knowledge answers must be synthesized from real knowledge search results; "
+                    "no rule-based answer was produced."
+                ],
+            },
+            messages=["Knowledge answer halted: LLM is required."],
         )
 
     def execute_with_llm(
@@ -92,8 +105,8 @@ class KnowledgeAgent:
             LLMExecutionResult with synthesized answer and citation metadata.
         """
         if not task.use_llm:
-            logger.info("knowledge_fallback_rule_based", reason="use_llm=False")
-            return self._fallback_to_rule_based(task)
+            logger.info("knowledge_llm_required", reason="use_llm=False")
+            return self._llm_required_result()
 
         registry = task.tool_registry
         if registry is None:
@@ -104,6 +117,10 @@ class KnowledgeAgent:
                 final_response=_ANSWER_WITHOUT_SEARCH,
                 tokens_used=0,
                 cost=0.0,
+                execution_mode="knowledge_search_unavailable",
+                warnings=[
+                    "ERROR: KnowledgeAgent has no tool registry; real knowledge search cannot run."
+                ],
             )
 
         queries, query_tokens, query_cost = self._formulate_queries(task, llm_client)
@@ -115,6 +132,10 @@ class KnowledgeAgent:
                 final_response=_ANSWER_WITHOUT_SEARCH,
                 tokens_used=query_tokens,
                 cost=query_cost,
+                execution_mode="llm_query_formulation_failed",
+                warnings=[
+                    "ERROR: KnowledgeAgent LLM did not produce usable search queries."
+                ],
             )
 
         search_results: list[dict] = []
@@ -154,11 +175,94 @@ class KnowledgeAgent:
                 final_response=_ANSWER_WITHOUT_SEARCH,
                 tokens_used=query_tokens,
                 cost=query_cost,
+                execution_mode="knowledge_no_results",
+                warnings=[
+                    "ERROR: Real knowledge search returned no usable results."
+                ],
             )
 
         synthesis, synth_tokens, synth_cost = self._synthesize_answer(
             task, llm_client, search_results
         )
+        if synthesis == _ANSWER_WITHOUT_SEARCH:
+            return LLMExecutionResult(
+                thought_process=(
+                    f"Formulated queries: {queries}. Retrieved "
+                    f"{len(search_results)} results. LLM synthesis failed."
+                ),
+                tool_calls=total_tool_calls,
+                final_response=(
+                    "Knowledge answer halted: LLM synthesis failed after real "
+                    "knowledge search. No rule-based or fabricated answer was produced."
+                ),
+                tokens_used=query_tokens + synth_tokens,
+                cost=query_cost + synth_cost,
+                execution_mode="llm_synthesis_failed_halted",
+                warnings=[
+                    "ERROR: KnowledgeAgent LLM synthesis failed after real search."
+                ],
+            )
+        validation_error = _citation_validation_error(synthesis, search_results)
+        if validation_error:
+            repaired, repair_tokens, repair_cost = self._repair_citations(
+                task,
+                llm_client,
+                search_results,
+                synthesis,
+                validation_error,
+            )
+            synth_tokens += repair_tokens
+            synth_cost += repair_cost
+            repair_error = _citation_validation_error(repaired, search_results)
+            if repair_error:
+                warning = (
+                    "ERROR: KnowledgeAgent LLM produced unsupported citations. "
+                    f"{repair_error}"
+                )
+                evidence_summary = _build_citation_safe_evidence_summary(
+                    task.goal,
+                    search_results,
+                    validation_error=repair_error,
+                )
+                return LLMExecutionResult(
+                    thought_process=(
+                        f"Formulated queries: {queries}. Retrieved "
+                        f"{len(search_results)} results. Citation validation failed; "
+                        "returned citation-safe evidence summary."
+                    ),
+                    tool_calls=total_tool_calls,
+                    final_response=evidence_summary,
+                    tokens_used=query_tokens + synth_tokens,
+                    cost=query_cost + synth_cost,
+                    execution_mode="citation_safe_evidence_summary",
+                    warnings=[warning],
+                )
+            synthesis = repaired
+
+        relevance_error = _answer_relevance_error(task.goal, synthesis)
+        if relevance_error:
+            warning = (
+                "ERROR: KnowledgeAgent LLM answer did not address the requested "
+                f"optical concept. {relevance_error}"
+            )
+            evidence_summary = _build_citation_safe_evidence_summary(
+                task.goal,
+                search_results,
+                validation_error=relevance_error,
+            )
+            return LLMExecutionResult(
+                thought_process=(
+                    f"Formulated queries: {queries}. Retrieved "
+                    f"{len(search_results)} results. Answer relevance validation "
+                    "failed; returned citation-safe evidence summary."
+                ),
+                tool_calls=total_tool_calls,
+                final_response=evidence_summary,
+                tokens_used=query_tokens + synth_tokens,
+                cost=query_cost + synth_cost,
+                execution_mode="citation_safe_evidence_summary",
+                warnings=[warning],
+            )
 
         total_tokens = query_tokens + synth_tokens
         total_cost = query_cost + synth_cost
@@ -224,7 +328,7 @@ class KnowledgeAgent:
 
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": task.goal},
+            {"role": "user", "content": _expand_domain_acronyms(task.goal)},
         ]
 
         try:
@@ -297,14 +401,17 @@ class KnowledgeAgent:
             limited_results.append({
                 "id": r.get("id", ""),
                 "category": r.get("category", ""),
-                "content": r.get("content", "")[:max_content_len],
+                "content": f"[source: {r.get('id', '')}] {r.get('content', '')[:max_content_len]}",
             })
+        allowed_ids = [item["id"] for item in limited_results if item.get("id")]
 
         results_text = json.dumps(limited_results, indent=2, ensure_ascii=False)
         user_content = (
-            f"User question: {task.goal}\n\n"
+            f"User question: {_expand_domain_acronyms(task.goal)}\n\n"
+            f"Allowed source IDs: {allowed_ids}\n\n"
             f"Search results:\n{results_text}\n\n"
-            "Please synthesize the above results into a clear answer with citations."
+            "Please synthesize the above results into a clear answer. "
+            "Use only citations copied exactly from Allowed source IDs."
         )
 
         messages = [
@@ -323,13 +430,134 @@ class KnowledgeAgent:
         cost = response.get("cost", 0.0) or 0.0
         return content, tokens, cost
 
-    def _fallback_to_rule_based(self, task: TaskContext) -> LLMExecutionResult:
-        """Fall back to rule-based execute() and wrap the result."""
-        result = self.execute(task)
+    def _repair_citations(
+        self,
+        task: TaskContext,
+        llm_client: Any,
+        search_results: list[dict],
+        draft_answer: str,
+        validation_error: str,
+    ) -> tuple[str, int, float]:
+        """Ask the LLM to rewrite an answer using only retrieved source IDs."""
+        allowed_ids = [str(item.get("id", "")) for item in search_results if item.get("id")]
+        limited_results = [
+            {
+                "id": item.get("id", ""),
+                "category": item.get("category", ""),
+                "content": str(item.get("content", ""))[:1200],
+            }
+            for item in search_results[:5]
+        ]
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    _SYNTHESIS_SYSTEM_PROMPT
+                    + "\n\nCitation repair rule: every citation must use exactly "
+                    f"one of these source IDs: {allowed_ids}. If evidence is "
+                    "insufficient, say so clearly using only citations to the "
+                    "retrieved sources. Every bullet must end with [source: exact_id]."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"User question: {_expand_domain_acronyms(task.goal)}\n\n"
+                    f"Retrieved results:\n{json.dumps(limited_results, ensure_ascii=False, indent=2)}\n\n"
+                    f"Invalid draft answer:\n{draft_answer}\n\n"
+                    f"Validation error: {validation_error}\n\n"
+                    "Rewrite the answer using only the retrieved source IDs."
+                ),
+            },
+        ]
+        try:
+            response = llm_client.complete(messages=messages)
+        except Exception as exc:
+            logger.warning("knowledge_citation_repair_failed", error=str(exc))
+            return "", 0, 0.0
+        return (
+            response.get("content", ""),
+            response.get("tokens", 0) or 0,
+            response.get("cost", 0.0) or 0.0,
+        )
+
+    def _llm_required_result(self) -> LLMExecutionResult:
+        """Return a non-answer that explicitly requires LLM execution."""
         return LLMExecutionResult(
-            thought_process="Rule-based fallback: LLM disabled.",
+            thought_process="LLM disabled; no knowledge answer produced.",
             tool_calls=[],
-            final_response=result.messages[0] if result.messages else _ANSWER_WITHOUT_SEARCH,
+            final_response=(
+                "Knowledge answer halted: LLM query formulation and synthesis are required. "
+                "No rule-based or fabricated answer was produced."
+            ),
             tokens_used=0,
             cost=0.0,
+            execution_mode="degraded_llm_required",
+            warnings=[
+                "ERROR: KnowledgeAgent use_llm=False; rule-based knowledge fallback is disabled."
+            ],
         )
+
+
+def _expand_domain_acronyms(text: str) -> str:
+    """Disambiguate common optical acronyms before query formulation."""
+    if re.search(r"\bCRA\b", text, flags=re.IGNORECASE):
+        return (
+            f"{text}\n\nOptical acronym note: CRA means chief ray angle in "
+            "lens design unless the user explicitly says chromatic aberration."
+        )
+    return text
+
+
+def _citation_validation_error(answer: str, search_results: list[dict]) -> str | None:
+    """Return an error when an answer cites missing or fabricated source IDs."""
+    allowed = {str(item.get("id", "")) for item in search_results if item.get("id")}
+    cited = set(re.findall(r"\[source:\s*([^\]]+)\]", answer or "", flags=re.IGNORECASE))
+    cited = {item.strip() for item in cited if item.strip()}
+    if not cited:
+        return "No [source: <id>] citations were present in the synthesized answer."
+    invalid = sorted(cited - allowed)
+    if invalid:
+        return f"Unsupported citation IDs: {invalid}. Allowed IDs: {sorted(allowed)}."
+    return None
+
+
+def _answer_relevance_error(question: str, answer: str) -> str | None:
+    """Return an error when the answer dodges a required optical term."""
+    if re.search(r"\bCRA\b", question, flags=re.IGNORECASE):
+        if not re.search(r"\bCRA\b|chief ray angle", answer or "", flags=re.IGNORECASE):
+            return (
+                "The user asked about CRA (chief ray angle), but the synthesized "
+                "answer did not mention CRA or chief ray angle."
+            )
+    return None
+
+
+def _build_citation_safe_evidence_summary(
+    question: str,
+    search_results: list[dict],
+    *,
+    validation_error: str,
+) -> str:
+    """Build an explicit degraded answer from real retrieved excerpts only."""
+    lines = [
+        "Knowledge answer degraded: the LLM failed citation validation, so this "
+        "is an evidence-only summary from real knowledge search results.",
+        "",
+    ]
+    if re.search(r"\bCRA\b", question, flags=re.IGNORECASE):
+        lines.append(
+            "The question asks about CRA, interpreted as chief ray angle. "
+            "If the retrieved entries are indirect, treat them as supporting "
+            "lens-design context rather than a complete CRA recipe."
+        )
+        lines.append("")
+    for item in search_results[:3]:
+        source_id = str(item.get("id", "")).strip()
+        content = " ".join(str(item.get("content", "")).split())
+        excerpt = content[:360].rstrip()
+        if source_id and excerpt:
+            lines.append(f"- {excerpt} [source: {source_id}]")
+    lines.append("")
+    lines.append(f"Citation validation note: {validation_error}")
+    return "\n".join(lines)

@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from opticcopilot.agents.base import LLMExecutionResult, TaskContext
-from opticcopilot.agents.optimization import OptimizationAgent
+from opticcopilot.agents.optimization import OptimizationAgent, infer_optimization_intent
 from opticcopilot.tools.registry import ToolRegistry
 from opticcopilot.tools.schemas import (
     AnalyzeLensInput,
@@ -15,6 +15,8 @@ from opticcopilot.tools.schemas import (
     BuildMeritFunctionOutput,
     OptimizeLensInput,
     OptimizeLensOutput,
+    TuneWeightsInput,
+    TuneWeightsOutput,
     ToolError,
     ToolResult,
 )
@@ -58,6 +60,15 @@ def _make_registry(
             ToolError(tool_name="build_merit_function", message="Build failed")
         )
 
+    def mock_tune(**kwargs: Any) -> ToolResult:
+        TuneWeightsInput(**kwargs)
+        return ToolResult.ok(
+            TuneWeightsOutput(
+                merit_config=kwargs.get("merit_config", {}),
+                success=True,
+            ).model_dump()
+        )
+
     registry = ToolRegistry()
     registry.register(
         "optimize_lens", mock_optimize, OptimizeLensInput, OptimizeLensOutput
@@ -70,6 +81,12 @@ def _make_registry(
         mock_build,
         BuildMeritFunctionInput,
         BuildMeritFunctionOutput,
+    )
+    registry.register(
+        "tune_weights",
+        mock_tune,
+        TuneWeightsInput,
+        TuneWeightsOutput,
     )
     return registry
 
@@ -113,7 +130,7 @@ class MockLLMClient:
 
 
 def test_fallback_single_pass() -> None:
-    """Test fallback when use_llm=False."""
+    """Optimization with use_llm=False halts before running tools."""
     registry = _make_registry(optimize_before=12.0, optimize_after=8.0)
     agent = OptimizationAgent()
     task = TaskContext(
@@ -126,11 +143,11 @@ def test_fallback_single_pass() -> None:
     result = agent.execute_with_llm(task, MockLLMClient())
 
     assert isinstance(result, LLMExecutionResult)
-    assert "Initial merit: 12.000000" in result.final_response
-    assert "Final merit: 8.000000" in result.final_response
+    assert result.execution_mode == "degraded_llm_required"
+    assert "Optimization halted" in result.final_response
     assert result.tokens_used == 0
     assert result.cost == 0.0
-    assert len(result.tool_calls) == 2
+    assert len(result.tool_calls) == 0
 
 
 def test_llm_single_cycle() -> None:
@@ -151,7 +168,7 @@ def test_llm_single_cycle() -> None:
     assert "Initial merit: 10.000000" in result.final_response
     assert "Final merit: 4.000000" in result.final_response
     assert llm.call_count == 1
-    assert len(result.tool_calls) == 4
+    assert len(result.tool_calls) == 5
 
 
 def test_llm_max_iterations() -> None:
@@ -172,7 +189,7 @@ def test_llm_max_iterations() -> None:
 
     assert isinstance(result, LLMExecutionResult)
     assert llm.call_count == OptimizationAgent.MAX_ITERATIONS
-    assert len(result.tool_calls) == OptimizationAgent.MAX_ITERATIONS * 5
+    assert len(result.tool_calls) == OptimizationAgent.MAX_ITERATIONS * 6
 
 
 def test_llm_no_registry() -> None:
@@ -187,7 +204,8 @@ def test_llm_no_registry() -> None:
     result = agent.execute_with_llm(task, MockLLMClient())
 
     assert isinstance(result, LLMExecutionResult)
-    assert "No valid tool_registry provided" in result.final_response
+    assert result.execution_mode == "tool_registry_missing"
+    assert "Optimization halted" in result.final_response
 
 
 def test_llm_build_merit_failure() -> None:
@@ -208,4 +226,13 @@ def test_llm_build_merit_failure() -> None:
 
     assert isinstance(result, LLMExecutionResult)
     assert "build_merit_function failed" in result.thought_process
-    assert len(result.tool_calls) == 5
+    assert result.execution_mode == "tool_failure_halted"
+    assert len(result.tool_calls) == 6
+
+
+def test_infer_optimization_intents() -> None:
+    """D1 optimization language maps to explicit target categories."""
+    assert infer_optimization_intent("Improve edge MTF")["type"] == "improve_edge_mtf"
+    assert infer_optimization_intent("Reduce distortion")["type"] == "reduce_distortion"
+    assert infer_optimization_intent("Reduce CRA")["type"] == "reduce_cra"
+    assert infer_optimization_intent("Reduce field curvature")["type"] == "reduce_field_curvature"

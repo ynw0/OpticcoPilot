@@ -1,13 +1,13 @@
 """Lens operations for OpticCopilot.
 
 Core lens system operations that wrap ZOS-API functionality.
-Tools follow the mock-friendly dual-path pattern:
-- If Zemax is available -> use real ZOS-API
-- If not -> return ToolResult.fail() with descriptive error
+Tools use the active local ZOS-API connection. If Zemax is unavailable they
+return ToolResult.fail() with a descriptive error instead of fabricating data.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import logging
@@ -31,24 +31,107 @@ from opticcopilot.tools.error_handler import requires_zemax
 logger = logging.getLogger(__name__)
 
 
+def _looks_like_lens_file(system_id: str) -> bool:
+    """Return True when a system id is actually a lens file path."""
+    path = Path(system_id)
+    return path.suffix.lower() in {".zmx", ".zos"} or "\\" in system_id or "/" in system_id
+
+
+def _load_requested_system(tool_name: str, system_id: str) -> tuple[Any | None, ToolResult | None]:
+    """Load a requested lens file or return the current active ZOS-API system."""
+    from opticcopilot.zemax.connection import ZemaxConnection
+
+    conn = ZemaxConnection()
+    if _looks_like_lens_file(system_id):
+        path = Path(system_id)
+        if not path.exists():
+            return None, ToolResult.fail(
+                ToolError(
+                    tool_name=tool_name,
+                    message=f"Lens file does not exist: {system_id}",
+                )
+            )
+        return conn.open_system(str(path.resolve())), None
+
+    system = conn.primary_system
+    if system is None:
+        return None, ToolResult.fail(
+            ToolError(
+                tool_name=tool_name,
+                message="No active Zemax optical system is loaded.",
+            )
+        )
+    return system, None
+
+
+def _mtf_result_has_data(result: dict[str, Any]) -> bool:
+    values = result.get("mtf_values") or {}
+    return any(bool(series) for series in values.values())
+
+
+def _spot_result_has_data(result: dict[str, Any]) -> bool:
+    coordinates = result.get("coordinates") or {}
+    radii = result.get("rms_radius") or {}
+    if coordinates:
+        return True
+    for value in radii.values():
+        try:
+            if float(value) != 0.0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def _generic_result_has_data(result: dict[str, Any]) -> bool:
+    data = result.get("data") or {}
+    if not isinstance(data, dict):
+        return False
+    if data.get("series") or data.get("grids"):
+        return True
+    if data.get("parsed") or data.get("text"):
+        return True
+    properties = data.get("properties") or {}
+    return bool(properties)
+
+
 @requires_zemax("create_lens_system")
 def create_lens_system(**kwargs: Any) -> ToolResult:
     """Create a new lens system."""
     inp = CreateLensSystemInput(**kwargs)
-    from opticcopilot.zemax.aperture import set_aperture
+    from opticcopilot.zemax.connection import ZemaxConnection
     from opticcopilot.zemax.fields import set_fields
-    from opticcopilot.zemax.system import new_system
+    from opticcopilot.zemax.aperture import resolve_aperture_spec
+    from opticcopilot.zemax.system import set_aperture, set_system_title
     from opticcopilot.zemax.wavelengths import set_wavelengths
 
-    system = new_system()
-    system.Title = inp.name
+    conn = ZemaxConnection()
+    system = conn.new_system()
+    set_system_title(system, inp.name)
     set_wavelengths(system, inp.wavelengths)
-    set_fields(system, inp.fields)
-    set_aperture(system, inp.aperture)
+    set_fields(system, inp.field_type, inp.fields)
+    aperture_spec = resolve_aperture_spec(
+        aperture=inp.aperture or {},
+        focal_length=inp.focal_length,
+        f_number=inp.f_number,
+        lens_form=inp.lens_form,
+        conjugate=inp.conjugate,
+        object_na=inp.object_na,
+        object_cone_angle=inp.object_cone_angle,
+        working_f_number=inp.working_f_number,
+    )
+    set_aperture(system, aperture_spec["type"], float(aperture_spec["value"]))
     return ToolResult.ok(
         CreateLensSystemOutput(
             system_id=str(id(system)),
-            prescription={},
+            prescription={
+                "source": "ZOS-API",
+                "title": inp.name,
+                "aperture": {
+                    **aperture_spec,
+                    "type": aperture_spec["type"].value,
+                },
+            },
             success=True,
         ).model_dump()
     )
@@ -58,9 +141,18 @@ def create_lens_system(**kwargs: Any) -> ToolResult:
 def open_lens_file(**kwargs: Any) -> ToolResult:
     """Open an existing lens file."""
     inp = OpenLensFileInput(**kwargs)
-    from opticcopilot.zemax.system import open_system
+    from opticcopilot.zemax.connection import ZemaxConnection
 
-    system = open_system(inp.file_path)
+    path = Path(inp.file_path)
+    if not path.exists():
+        return ToolResult.fail(
+            ToolError(
+                tool_name="open_lens_file",
+                message=f"Lens file does not exist: {inp.file_path}",
+            )
+        )
+
+    system = ZemaxConnection().open_system(str(path.resolve()))
     return ToolResult.ok(
         OpenLensFileOutput(
             system_id=str(id(system)),
@@ -74,9 +166,9 @@ def open_lens_file(**kwargs: Any) -> ToolResult:
 def save_lens_file(**kwargs: Any) -> ToolResult:
     """Save a lens file."""
     inp = SaveLensFileInput(**kwargs)
-    from opticcopilot.zemax.system import save_system
+    from opticcopilot.zemax.connection import ZemaxConnection
 
-    save_system(inp.output_path)
+    ZemaxConnection().save_system(inp.output_path)
     return ToolResult.ok(
         SaveLensFileOutput(path=inp.output_path, success=True).model_dump()
     )
@@ -98,14 +190,129 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
                 message=f"Unknown analysis types: {invalid}. Valid: {valid_types}",
             )
         )
-    from opticcopilot.zemax.analysis import run_mtf, run_spot_diagram
+    implemented_types = {
+        "mtf", "spot", "ray_fan", "field_curvature",
+        "distortion", "wavefront", "seidel", "relative_illumination", "cra",
+    }
+    unsupported = set(inp.analysis_types) - implemented_types
+    if unsupported:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="analyze_lens",
+                message=(
+                    "Analysis types are recognized but not yet implemented through "
+                    f"real ZOS-API wrappers: {sorted(unsupported)}. "
+                    "No empty analysis result was returned."
+                ),
+            )
+        )
+    from opticcopilot.zemax.analysis import (
+        get_system_metrics,
+        run_field_curvature_distortion,
+        run_grid_distortion,
+        run_mtf,
+        run_ray_fan,
+        run_relative_illumination,
+        run_seidel_coefficients,
+        run_spot_diagram,
+        run_wavefront_map,
+    )
+
+    system, error = _load_requested_system("analyze_lens", inp.system_id)
+    if error:
+        return error
 
     results: dict[str, Any] = {}
     for atype in inp.analysis_types:
         if atype == "mtf":
-            results["mtf"] = run_mtf(None)
+            mtf = run_mtf(system).model_dump(mode="json")
+            if not _mtf_result_has_data(mtf):
+                return ToolResult.fail(
+                    ToolError(
+                        tool_name="analyze_lens",
+                        message="MTF analysis returned no real data from ZOS-API.",
+                    )
+                )
+            results["mtf"] = mtf
         elif atype == "spot":
-            results["spot"] = run_spot_diagram(None)
+            spot = run_spot_diagram(system).model_dump(mode="json")
+            if not _spot_result_has_data(spot):
+                return ToolResult.fail(
+                    ToolError(
+                        tool_name="analyze_lens",
+                        message="Spot analysis returned no real spot data from ZOS-API.",
+                    )
+                )
+            results["spot"] = spot
+        elif atype == "ray_fan":
+            analysis = run_ray_fan(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="Ray fan returned no real ZOS-API data.")
+                )
+            results["ray_fan"] = analysis
+        elif atype == "field_curvature":
+            analysis = run_field_curvature_distortion(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="Field curvature returned no real ZOS-API data.")
+                )
+            results["field_curvature"] = analysis
+        elif atype == "distortion":
+            analysis = run_grid_distortion(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                metrics = get_system_metrics(system)
+                distortion = metrics.get("distortion", {})
+                if not distortion:
+                    return ToolResult.fail(
+                        ToolError(tool_name="analyze_lens", message="Distortion returned no real ZOS-API data.")
+                    )
+                analysis = {"analysis_type": "DistortionMetrics", "data": {"distortion": distortion}}
+            results["distortion"] = analysis
+        elif atype == "wavefront":
+            analysis = run_wavefront_map(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="Wavefront map returned no real ZOS-API data.")
+                )
+            results["wavefront"] = analysis
+        elif atype == "seidel":
+            analysis = run_seidel_coefficients(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="Seidel coefficients returned no real ZOS-API data.")
+                )
+            results["seidel"] = analysis
+        elif atype == "relative_illumination":
+            analysis = run_relative_illumination(system).model_dump(mode="json")
+            if not _generic_result_has_data(analysis):
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="Relative illumination returned no real ZOS-API data.")
+                )
+            results["relative_illumination"] = analysis
+        elif atype == "cra":
+            metrics = get_system_metrics(system)
+            cra = metrics.get("cra", [])
+            if not cra:
+                return ToolResult.fail(
+                    ToolError(tool_name="analyze_lens", message="CRA returned no real ZOS-API data.")
+                )
+            results["cra"] = {"analysis_type": "ChiefRayAngle", "data": {"cra": cra}}
+        else:
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="analyze_lens",
+                    message=f"Analysis type did not produce a result: {atype}",
+                )
+            )
+    if set(results) != set(inp.analysis_types):
+        missing = sorted(set(inp.analysis_types) - set(results))
+        return ToolResult.fail(
+            ToolError(
+                tool_name="analyze_lens",
+                message=f"Analysis did not produce requested results: {missing}",
+            )
+        )
     return ToolResult.ok(
         AnalyzeLensOutput(results=results, success=True).model_dump()
     )
@@ -115,14 +322,59 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
 def optimize_lens(**kwargs: Any) -> ToolResult:
     """Run lens optimization."""
     inp = OptimizeLensInput(**kwargs)
+    from opticcopilot.core.requirements import DesignRequirements
+    from opticcopilot.zemax.merit import build_merit_function
+    from opticcopilot.zemax.merit_intelligence import (
+        build_intelligent_merit,
+        select_strategy,
+    )
     from opticcopilot.zemax.optimizer import run_local_optimization
+    from opticcopilot.zemax.surfaces import configure_optimization_variables
 
-    result = run_local_optimization(None, cycles=inp.cycles)
+    system, error = _load_requested_system("optimize_lens", inp.system_id)
+    if error:
+        return error
+
+    strategy: dict[str, Any] = {}
+    if inp.requirements:
+        requirements = DesignRequirements(**inp.requirements)
+        merit_config = build_intelligent_merit(requirements, inp.lens_form)
+        strategy = select_strategy(requirements)
+        build_merit_function(system, merit_config)
+        configure_optimization_variables(system, inp.lens_form)
+    elif inp.template_name:
+        build_merit_function(system, inp.template_name)
+
+    result = run_local_optimization(system, max_cycles=int(inp.cycles))
+    if not result.success or not result.data:
+        return result
+    data = result.data
+    if data.initial_merit == 0.0 and data.final_merit == 0.0:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="optimize_lens",
+                message=(
+                    "Optimization produced a zero merit function before and after. "
+                    "Treating this as invalid empty ZOS-API optimization output."
+                ),
+            )
+        )
+    if not data.improved:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="optimize_lens",
+                message=(
+                    "Real ZOS-API optimization completed but did not reduce the merit "
+                    f"function (initial={data.initial_merit}, final={data.final_merit})."
+                ),
+                details={"strategy": strategy},
+            )
+        )
     return ToolResult.ok(
         OptimizeLensOutput(
-            before=result.initial_merit,
-            after=result.final_merit,
-            improved=result.improved,
+            before=data.initial_merit,
+            after=data.final_merit,
+            improved=data.improved,
             success=True,
         ).model_dump()
     )

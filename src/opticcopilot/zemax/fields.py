@@ -44,20 +44,21 @@ def set_fields(
     sys = _unwrap_system(system)
     try:
         field_data = sys.SystemData.Fields
-        # Clear existing fields
-        field_data.NumberOfFields = 0
-
-        # Set field type
         resolved_type = _resolve_field_type(field_type)
         field_data.SetFieldType(resolved_type)
+        _clear_fields(field_data)
 
-        # Add new fields
-        field_data.NumberOfFields = len(fields)
-        for i, (x, y, weight) in enumerate(fields):
-            field = field_data.GetField(i)
-            field.X = x
-            field.Y = y
-            field.Weight = weight
+        first = fields[0]
+        if int(field_data.NumberOfFields) == 0:
+            field_data.AddField(float(first[0]), float(first[1]), float(first[2]))
+        else:
+            field = field_data.GetField(1)
+            field.X = float(first[0])
+            field.Y = float(first[1])
+            field.Weight = float(first[2])
+
+        for x, y, weight in fields[1:]:
+            field_data.AddField(float(x), float(y), float(weight))
 
         logger.info("Set fields", count=len(fields), field_type=field_type)
     except ZemaxSystemError:
@@ -111,7 +112,7 @@ def clear_fields(system: ZemaxSystemProtocol) -> None:
     sys = _unwrap_system(system)
     try:
         field_data = sys.SystemData.Fields
-        field_data.NumberOfFields = 0
+        _clear_fields(field_data)
         logger.info("Cleared fields")
     except Exception as exc:
         logger.error("Failed to clear fields", error=str(exc))
@@ -123,13 +124,31 @@ def _resolve_field_type(field_type: str) -> Any:
     try:
         import ZOSAPI  # type: ignore[import-not-found]
 
+        enum_cls = ZOSAPI.SystemData.FieldType
         mapping = {
-            "Angle": ZOSAPI.SystemData.FieldType.Angle,
-            "Object Height": ZOSAPI.SystemData.FieldType.ObjectHeight,
-            "Parallax Image Height": ZOSAPI.SystemData.FieldType.ParallaxImageHeight,
-            "Real Image Height": ZOSAPI.SystemData.FieldType.RealImageHeight,
-            "Theodolite Angle": ZOSAPI.SystemData.FieldType.TheodoliteAngle,
+            "Angle": getattr(enum_cls, "Angle", None),
+            "Object Height": getattr(enum_cls, "ObjectHeight", None),
+            "Parallax Image Height": getattr(enum_cls, "ParallaxImageHeight", None),
+            "Real Image Height": getattr(enum_cls, "RealImageHeight", None),
+            "Theodolite Angle": getattr(enum_cls, "TheodoliteAngle", None),
         }
+        if mapping.get(field_type) is not None:
+            return mapping[field_type]
         return mapping.get(field_type, field_type)
     except Exception:
         return field_type
+
+
+def _clear_fields(field_data: Any) -> None:
+    """Clear fields using the mutable ZOS-API editor methods."""
+    if hasattr(field_data, "DeleteAllFields"):
+        field_data.DeleteAllFields()
+        return
+    while int(field_data.NumberOfFields) > 0:
+        if hasattr(field_data, "DeleteFieldAt"):
+            field_data.DeleteFieldAt(int(field_data.NumberOfFields))
+        elif hasattr(field_data, "RemoveField"):
+            field_data.RemoveField(int(field_data.NumberOfFields))
+        else:
+            field_data.NumberOfFields = 0
+            return

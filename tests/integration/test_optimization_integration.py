@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from opticcopilot.core.types import LensSurface, OptimizationResult
@@ -10,7 +12,7 @@ from opticcopilot.zemax.exceptions import ZemaxSystemError
 from opticcopilot.zemax.fields import set_fields
 from opticcopilot.zemax.merit import add_operand, build_merit_function, clear_merit_function
 from opticcopilot.zemax.optimizer import run_local_optimization
-from opticcopilot.zemax.surfaces import add_surface, set_variable
+from opticcopilot.zemax.surfaces import add_surface, configure_optimization_variables, set_variable
 from opticcopilot.zemax.system import set_aperture
 from opticcopilot.zemax.wavelengths import set_wavelengths
 
@@ -32,6 +34,15 @@ def _build_optimizable_system(system):
     add_surface(system, surface, position=1)
     set_variable(system, position=1, param="radius")
     set_variable(system, position=1, param="thickness")
+
+
+def _load_real_optimizable_case(zemax_connection):
+    """Load a real, image-forming lens case for optimization tests."""
+    lens_path = Path("data/lens_cases/cooke_triplet/system.zmx").resolve()
+    system = zemax_connection.open_system(str(lens_path))
+    configure_optimization_variables(system, "cooke_triplet")
+    build_merit_function(system, "default", constraints={"efl": 50.0})
+    return system
 
 
 class TestMeritFunctionBuilding:
@@ -75,51 +86,66 @@ class TestMeritFunctionBuilding:
 class TestLocalOptimization:
     """Tests for local optimization on real Zemax."""
 
-    def test_run_local_optimization_returns_result(self, optical_system):
+    def test_run_local_optimization_returns_result(self, zemax_connection):
         """Should run local optimization and return an OptimizationResult."""
-        _build_optimizable_system(optical_system)
-        build_merit_function(optical_system, "default")
-        result = run_local_optimization(optical_system, max_cycles=2)
-        assert isinstance(result, OptimizationResult)
+        system = _load_real_optimizable_case(zemax_connection)
+        result = run_local_optimization(system, max_cycles=2)
+        assert result.success
+        assert isinstance(result.data, OptimizationResult)
 
-    def test_optimization_result_has_expected_fields(self, optical_system):
+    def test_optimization_result_has_expected_fields(self, zemax_connection):
         """OptimizationResult should contain all expected fields."""
-        _build_optimizable_system(optical_system)
-        build_merit_function(optical_system, "default")
-        result = run_local_optimization(optical_system, max_cycles=2)
-        assert hasattr(result, "initial_merit")
-        assert hasattr(result, "final_merit")
-        assert hasattr(result, "iterations")
-        assert hasattr(result, "improved")
-        assert isinstance(result.initial_merit, float)
-        assert isinstance(result.final_merit, float)
-        assert isinstance(result.iterations, int)
-        assert isinstance(result.improved, bool)
+        system = _load_real_optimizable_case(zemax_connection)
+        result = run_local_optimization(system, max_cycles=2)
+        assert result.success
+        data = result.data
+        assert isinstance(data, OptimizationResult)
+        assert hasattr(data, "initial_merit")
+        assert hasattr(data, "final_merit")
+        assert hasattr(data, "iterations")
+        assert hasattr(data, "improved")
+        assert isinstance(data.initial_merit, float)
+        assert isinstance(data.final_merit, float)
+        assert isinstance(data.iterations, int)
+        assert isinstance(data.improved, bool)
 
-    def test_optimization_with_damped_least_squares(self, optical_system):
+    def test_optimization_with_damped_least_squares(self, zemax_connection):
         """Should support Damped Least Squares algorithm."""
-        _build_optimizable_system(optical_system)
-        build_merit_function(optical_system, "default")
+        system = _load_real_optimizable_case(zemax_connection)
         result = run_local_optimization(
-            optical_system,
+            system,
             algorithm="damped_least_squares",
             max_cycles=2,
         )
-        assert isinstance(result, OptimizationResult)
+        assert result.success
+        assert isinstance(result.data, OptimizationResult)
 
-    def test_optimization_with_orthogonal_descent(self, optical_system):
+    def test_optimization_with_orthogonal_descent(self, zemax_connection):
         """Should support Orthogonal Descent algorithm."""
-        _build_optimizable_system(optical_system)
-        build_merit_function(optical_system, "default")
+        system = _load_real_optimizable_case(zemax_connection)
         result = run_local_optimization(
-            optical_system,
+            system,
             algorithm="orthogonal_descent",
             max_cycles=2,
         )
-        assert isinstance(result, OptimizationResult)
+        assert result.success
+        assert isinstance(result.data, OptimizationResult)
+
+    def test_invalid_initial_merit_fails_with_operand_evidence(self, optical_system):
+        """A saturated real merit is invalid feedback, not a bad optimization result."""
+        _build_optimizable_system(optical_system)
+        build_merit_function(optical_system, "default")
+
+        result = run_local_optimization(optical_system, max_cycles=2)
+
+        assert not result.success
+        assert "Initial merit function is invalid" in result.error["message"]
+        assert result.error["details"]["merit_value"] >= 9.0e8
+        assert result.error["details"]["operand_count"] > 0
 
     def test_optimization_invalid_algorithm_raises(self, optical_system):
         """Invalid algorithm name should raise ZemaxSystemError."""
         _build_optimizable_system(optical_system)
-        with pytest.raises(ZemaxSystemError, match="Unsupported optimization algorithm"):
-            run_local_optimization(optical_system, algorithm="invalid_algo")
+        result = run_local_optimization(optical_system, algorithm="invalid_algo")
+        assert not result.success
+        assert "Unsupported optimization algorithm" in result.error["message"]

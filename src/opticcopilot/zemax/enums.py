@@ -72,6 +72,7 @@ class ApertureType(StrEnum):
     EntrancePupilDiameter = "EntrancePupilDiameter"
     FloatByObjectSpaceNA = "FloatByObjectSpaceNA"
     FloatByImageSpaceFNumber = "FloatByImageSpaceFNumber"
+    ParaxialWorkingFNum = "ParaxialWorkingFNum"
     ObjectConeAngle = "ObjectConeAngle"
     ObjectSpaceNA = "ObjectSpaceNA"
 

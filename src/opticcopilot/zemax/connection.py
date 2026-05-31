@@ -154,6 +154,8 @@ class ZemaxConnection:
                 "`pip install pythonnet` in the Zemax conda environment."
             ) from exc
 
+        self._register_pythonnet_codecs()
+
         # 1-3) Bootstrap the .NET assemblies via the official NetHelper.
         zosapi = self._bootstrap_zosapi(clr, installation_path)
 
@@ -327,6 +329,19 @@ class ZemaxConnection:
                 return path
         return None
 
+    def _register_pythonnet_codecs(self) -> None:
+        """Register Python.NET conversions before loading ZOS-API assemblies."""
+        try:
+            from opticcopilot.zemax.codecs import register_zosapi_codecs
+
+            register_zosapi_codecs()
+        except Exception as exc:  # noqa: BLE001 - best-effort compatibility
+            self._logger.debug(
+                "Python.NET codec registration skipped",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+
     def _validate_license(self, application: Any, mode: str) -> None:
         """Raise ZemaxConnectionError if the license cannot drive the API."""
         is_valid = getattr(application, "IsValidLicenseForAPI", None)
@@ -342,11 +357,18 @@ class ZemaxConnection:
                     application.CloseApplication()
             except Exception:  # noqa: BLE001
                 pass
+            if mode == "interactive":
+                hint = (
+                    "Interactive mode needs OpticStudio already running with a valid "
+                    "license and Programming > Interactive Extension listening."
+                )
+            else:
+                hint = (
+                    "Standalone/headless mode needs a Premium, Enterprise, or "
+                    "dedicated ZOS-API license."
+                )
             raise ZemaxConnectionError(
-                f"License is not valid for ZOS-API (status: {license_status}). "
-                "Standalone/headless mode needs a Premium, Enterprise, or "
-                "dedicated ZOS-API license. For interactive mode, ensure "
-                "OpticStudio is running with a valid license."
+                f"License is not valid for ZOS-API (status: {license_status}). {hint}"
             )
 
     @staticmethod

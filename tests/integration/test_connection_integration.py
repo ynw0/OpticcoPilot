@@ -19,6 +19,12 @@ class TestZemaxConnectionLifecycle:
     def test_connect_standalone(self, zemax_connection):
         """Should connect to Zemax in standalone mode."""
         assert zemax_connection.is_connected is True
+        assert zemax_connection.connection_mode == "standalone"
+
+    def test_connect_interactive_extension(self, zemax_connection_interactive):
+        """Should connect to a GUI instance in Interactive Extension mode."""
+        assert zemax_connection_interactive.is_connected is True
+        assert zemax_connection_interactive.connection_mode == "interactive"
 
     def test_disconnect_clears_state(self, zemax_connection):
         """disconnect should clear connection state."""

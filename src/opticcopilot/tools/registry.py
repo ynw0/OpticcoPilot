@@ -100,6 +100,7 @@ def register_all(registry: ToolRegistry) -> None:
         reporting,
         scanning,
         versioning,
+        zosapi,
     )
     from opticcopilot.tools.schemas import (
         AnalyzeLensInput,
@@ -148,6 +149,16 @@ def register_all(registry: ToolRegistry) -> None:
         ExplainDecisionOutput,
         TuneWeightsInput,
         TuneWeightsOutput,
+        ZOSAPICallInput,
+        ZOSAPICallOutput,
+        ZOSAPIGetInput,
+        ZOSAPIGetOutput,
+        ZOSAPIInventoryInput,
+        ZOSAPIInventoryOutput,
+        ZOSAPISetInput,
+        ZOSAPISetOutput,
+        ZOSAPITypeInput,
+        ZOSAPITypeOutput,
     )
 
     registry.register(
@@ -287,4 +298,34 @@ def register_all(registry: ToolRegistry) -> None:
         reporting.explain_decision_tool,
         ExplainDecisionInput,
         ExplainDecisionOutput,
+    )
+    registry.register(
+        "zosapi_inventory",
+        zosapi.zosapi_inventory,
+        ZOSAPIInventoryInput,
+        ZOSAPIInventoryOutput,
+    )
+    registry.register(
+        "zosapi_type",
+        zosapi.zosapi_type,
+        ZOSAPITypeInput,
+        ZOSAPITypeOutput,
+    )
+    registry.register(
+        "zosapi_get",
+        zosapi.zosapi_get,
+        ZOSAPIGetInput,
+        ZOSAPIGetOutput,
+    )
+    registry.register(
+        "zosapi_set",
+        zosapi.zosapi_set,
+        ZOSAPISetInput,
+        ZOSAPISetOutput,
+    )
+    registry.register(
+        "zosapi_call",
+        zosapi.zosapi_call,
+        ZOSAPICallInput,
+        ZOSAPICallOutput,
     )

@@ -77,9 +77,10 @@ def get_system_data(system: ZemaxSystemProtocol) -> dict[str, Any]:
         fields = data.Fields
         wavelengths = data.Wavelengths
 
+        aperture_type = getattr(aperture, "ApertureType", getattr(aperture, "Type", ""))
         result = {
             "aperture": {
-                "type": str(aperture.Type),
+                "type": str(aperture_type),
                 "value": float(aperture.ApertureValue),
             },
             "fields": {
@@ -88,7 +89,7 @@ def get_system_data(system: ZemaxSystemProtocol) -> dict[str, Any]:
             },
             "wavelengths": {
                 "number_of_wavelengths": int(wavelengths.NumberOfWavelengths),
-                "primary_wavelength": float(wavelengths.GetWavelength(0).Wavelength)
+                "primary_wavelength": float(wavelengths.GetWavelength(1).Wavelength)
                 if wavelengths.NumberOfWavelengths > 0
                 else 0.0,
             },
@@ -114,7 +115,11 @@ def set_aperture(system: ZemaxSystemProtocol, type: ApertureType, value: float) 
     sys = _unwrap_system(system)
     try:
         aperture = sys.SystemData.Aperture
-        aperture.Type = type.value
+        aperture_enum = _resolve_aperture_type(type.value)
+        if hasattr(aperture, "ApertureType"):
+            aperture.ApertureType = aperture_enum
+        else:
+            aperture.Type = aperture_enum
         aperture.ApertureValue = value
         logger.info("Set aperture", type=type.value, value=value)
     except Exception as exc:
@@ -134,7 +139,11 @@ def set_system_title(system: ZemaxSystemProtocol, title: str) -> None:
     """
     sys = _unwrap_system(system)
     try:
-        sys.SystemData.Title = title
+        data = sys.SystemData
+        if hasattr(data, "TitleNotes"):
+            data.TitleNotes.Title = title
+        else:
+            data.Title = title
         logger.info("Set system title", title=title)
     except Exception as exc:
         logger.error("Failed to set system title", title=title, error=str(exc))
@@ -159,9 +168,12 @@ def set_units(system: ZemaxSystemProtocol, units: str) -> None:
 
     sys = _unwrap_system(system)
     try:
-        # Attempt to map to real ZOS-API enum on Windows; fall back to string.
         zemax_units: Any = _resolve_zemax_units(normalized)
-        sys.SystemData.Units = zemax_units
+        units_data = sys.SystemData.Units
+        if hasattr(units_data, "LensUnits"):
+            units_data.LensUnits = zemax_units
+        else:
+            sys.SystemData.Units = zemax_units
         logger.info("Set units", units=units)
     except Exception as exc:
         logger.error("Failed to set units", units=units, error=str(exc))
@@ -173,12 +185,47 @@ def _resolve_zemax_units(units: str) -> Any:
     try:
         import ZOSAPI  # type: ignore[import-not-found]
 
+        enum_cls = getattr(ZOSAPI.SystemData, "ZemaxUnits", None)
+        if enum_cls is None:
+            system_units = getattr(ZOSAPI.SystemData, "ZemaxSystemUnits", None)
+            if system_units is not None:
+                enum_cls = system_units
+        if enum_cls is None:
+            enum_cls = getattr(ZOSAPI.SystemData, "ZemaxSystemUnits")
         mapping = {
-            "mm": ZOSAPI.SystemData.ZemaxUnits.MM,
-            "cm": ZOSAPI.SystemData.ZemaxUnits.CM,
-            "inches": ZOSAPI.SystemData.ZemaxUnits.Inches,
-            "meters": ZOSAPI.SystemData.ZemaxUnits.Meters,
+            "mm": _enum_member(enum_cls, "MM", "Millimeters", fallback=0),
+            "cm": _enum_member(enum_cls, "CM", "Centimeters", fallback=1),
+            "inches": _enum_member(enum_cls, "Inches", fallback=2),
+            "meters": _enum_member(enum_cls, "Meters", fallback=3),
         }
         return mapping[units]
     except Exception:
         return units.capitalize()
+
+
+def _resolve_aperture_type(aperture_type: str) -> Any:
+    """Return the real ZOS-API aperture enum value if available."""
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+
+        enum_cls = getattr(ZOSAPI.SystemData, "ZemaxApertureType", None) or getattr(
+            ZOSAPI.SystemData, "ApertureType"
+        )
+        name_map = {
+            "FloatByImageSpaceFNumber": "ImageSpaceFNum",
+            "ImageSpaceFNumber": "ImageSpaceFNum",
+            "FloatByObjectSpaceNA": "ObjectSpaceNA",
+            "ParaxialWorkingFNumber": "ParaxialWorkingFNum",
+        }
+        enum_name = name_map.get(aperture_type, aperture_type)
+        return getattr(enum_cls, enum_name)
+    except Exception:
+        return aperture_type
+
+
+def _enum_member(enum_cls: Any, *names: str, fallback: Any) -> Any:
+    """Resolve an enum member by trying known names."""
+    for name in names:
+        if hasattr(enum_cls, name):
+            return getattr(enum_cls, name)
+    return fallback

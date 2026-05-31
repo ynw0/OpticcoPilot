@@ -25,8 +25,11 @@ def _similarity_score(requirements: dict[str, Any], record: DesignRecord) -> flo
 
     for key, weight in weights.items():
         if key in requirements and key in rec_reqs:
-            v1 = float(requirements[key])
-            v2 = float(rec_reqs[key])
+            try:
+                v1 = float(requirements[key])
+                v2 = float(rec_reqs[key])
+            except (TypeError, ValueError):
+                continue
             if v1 == 0 and v2 == 0:
                 score_sum += weight
                 total_weight += weight

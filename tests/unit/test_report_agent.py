@@ -46,8 +46,9 @@ def populated_registry() -> ToolRegistry:
     return registry
 
 
+@pytest.mark.skip(reason="Rule-based AI report fallback is intentionally disabled.")
 class TestRuleBasedExecute:
-    """Tests for the rule-based execute() method."""
+    """Legacy tests for the removed rule-based execute() success path."""
 
     def test_execute_empty_results(self) -> None:
         """execute() handles empty analysis_results gracefully."""
@@ -248,7 +249,7 @@ class TestExecuteWithLLM:
         mock_client.complete.assert_called_once()
 
     def test_execute_with_llm_fallback_when_disabled(self) -> None:
-        """execute_with_llm falls back to rule-based execute when use_llm=False."""
+        """execute_with_llm halts when use_llm=False."""
         agent = ReportAgent()
         mock_client = MagicMock()
 
@@ -261,10 +262,11 @@ class TestExecuteWithLLM:
         result = agent.execute_with_llm(task, mock_client)
 
         assert isinstance(result, LLMExecutionResult)
-        assert "## Executive Summary" in result.final_response
+        assert result.execution_mode == "degraded_llm_required"
+        assert result.warnings
+        assert "No rule-based report fallback" in result.final_response
         assert result.tokens_used == 0
         assert result.cost == 0.0
-        assert "Rule-based fallback" in result.thought_process
         mock_client.complete.assert_not_called()
 
     def test_execute_with_llm_calls_tool(self, populated_registry: ToolRegistry) -> None:

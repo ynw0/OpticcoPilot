@@ -4,109 +4,98 @@ AI-driven optical engineering copilot for ANSYS Zemax OpticStudio 2024 R2.
 
 ## Features
 
-- **Chat UI with SSE** — Real-time streaming chat interface with Server-Sent Events
-- **Chart.js viewer** — Interactive optical data visualization in the browser
-- **Project management** — Organize and manage optical design projects
-- **Report generation** — Export reports in Markdown, HTML, and PDF formats
-- **Dark/light theme** — Toggle between dark and light UI themes
-- **Lens design form** — Structured lens design input and editing
-- **.zmx file upload** — Import Zemax OpticStudio files directly
+- **Real ZOS-API automation**: Local Windows PowerShell/Python direct connection to OpticStudio.
+- **Natural-language lens workflow**: Parse requirements, plan a lens, build it, optimize it, analyze it, and report the result.
+- **Analysis and reports**: MTF, spot, ray fan, DOE scans, Markdown/HTML/PDF reporting.
+- **Knowledge base**: Optical design documents, Zemax samples, glass catalogs, and lens cases.
+- **Web and CLI**: FastAPI/Jinja UI, MCP stdio server, and command-line smoke tests.
 
 ## Architecture
 
-```
-AI → Tool/CLI → OpticCopilot → ZOS-API → Zemax OpticStudio
+```text
+AI -> Tool/CLI -> OpticCopilot -> ZOS-API -> Zemax OpticStudio
 ```
 
-All operations go through ZOS-API. No GUI automation.
+All Zemax operations go through ZOS-API from the local Windows process. The
+Docker/Windows-worker path is retired. If Zemax is unavailable, the system must
+fail clearly instead of returning fake optical results.
 
 ## Installation
 
-**Requires Python >= 3.11**
+Requires Python 3.11+ and a licensed Windows installation of ANSYS Zemax
+OpticStudio. The default tested path is:
 
-```bash
-# Core + dev tools
-pip install -e ".[dev]"
-
-# Knowledge base (Zemax integration)
-pip install -e ".[knowledge]"
-
-# Web API + MCP server
-pip install -e ".[web]"
+```text
+C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio
 ```
-
-## Docker Quick Start
-
-For production deployment with Docker and a Windows Zemax Worker:
-
-```bash
-# Build and start the web API container
-docker compose up -d
-
-# Verify the API is responding
-curl http://localhost:8000/
-# Expected: {"status":"ok"}
-```
-
-Then set up the Windows Worker (requires Windows with Zemax OpticStudio):
 
 ```powershell
-# In PowerShell as Administrator
-.\scripts\install_worker_service.ps1
+pip install -e ".[dev,zemax,knowledge,web,report,llm]"
+python -m opticcopilot check-env
+python -m opticcopilot connect --mode standalone
 ```
 
-See the full [Phase 5 Deployment Guide](docs/phase5_deployment_guide.md) for prerequisites, network configuration, and troubleshooting.
+For live GUI debugging, open OpticStudio, enable Programming > Interactive
+Extension, then run:
+
+```powershell
+python -m opticcopilot connect --mode interactive
+```
+
+See [ZOS-API Usage Matrix](docs/ZOSAPI_USAGE_MATRIX.md) for when to use each
+ZOS-API surface.
 
 ## Quick Start
-
-```bash
-# Install with web and report extras, then start the server
-pip install -e ".[web,report]" && opticcopilot serve
-```
 
 ```python
 from opticcopilot.zemax.connection import ZemaxConnection
 
 conn = ZemaxConnection()
 conn.connect(mode="standalone")
+system = conn.new_system()
+conn.disconnect()
 ```
 
 ## Development
 
-```bash
-# Run unit tests (no Zemax needed)
-pytest tests/unit/ -v
-
-# Run integration tests (requires Windows + Zemax)
-pytest tests/integration/ -m integration -v
-
-# Type checking
-mypy src/opticcopilot/ --strict
-
-# Linting
-ruff check src/opticcopilot/
+```powershell
+python -m compileall src
+python -m pytest tests\unit\test_lens_ops_error_paths.py -q -o addopts=
+python -m pytest tests\integration -q -m integration
+.\scripts\run_ci.ps1
 ```
+
+Integration tests require Windows, pythonnet, OpticStudio, and a valid ZOS-API
+license. Interactive Extension tests additionally require a running GUI instance
+that is already listening for extension connections.
+
+Legacy unit tests are not acceptance evidence for optical behavior. Any design,
+analysis, optimization, or report metric must come from real ZOS-API integration
+tests or from a real user-supplied lens file.
 
 ## Project Structure
 
-```
+```text
 src/opticcopilot/
-  core/          # Domain types and protocols
-  zemax/         # ZOS-API integration
+  agents/        # Planner, designer, operator, analysis, report agents
+  core/          # Domain types, protocols, loops, orchestration
+  zemax/         # ZOS-API connection, system, analysis, optimization wrappers
+  tools/         # Local tool registry and schemas
   reports/       # Report generation
-  config/        # Settings and configuration
+  knowledge/     # Ingestion and retrieval
+  config/        # Settings
 ```
 
 ## Roadmap
 
-**Phase 1 — MVP**: ZOS-API wrapper, system manipulation, MTF/Spot analysis, merit functions, local optimization, Markdown reports, Cooke Triplet example
+**Phase 1 - MVP**: ZOS-API wrapper, system manipulation, MTF/spot analysis, merit functions, local optimization, Markdown reports.
 
-**Phase 2 — Knowledge Base**: Docling PDF ingestion + Markdown, Chroma ONNX vector store, semantic search, 5→8 lens case library, 4→7 skills
+**Phase 2 - Knowledge Base**: PDF ingestion, vector search, Zemax samples, glass catalogs, lens cases, skills.
 
-**Phase 3 — Agents/MCP/WebUI**: 19 tools + ToolRouter, 8 LLM agents with orchestrator, MCP stdio server, FastAPI server with Jinja2+htmx+Alpine.js+Chart.js WebUI
+**Phase 3 - Agents/MCP/WebUI**: ToolRouter, LLM agents, MCP stdio server, FastAPI/Jinja web UI.
 
-**Phase 4 — LLM + DOE**: litellm integration with function calling, all 8 agents LLM-powered with rule-based fallback, DOE parameter scanning (5 types), version control, SSE streaming chat
+**Phase 4 - LLM + DOE**: litellm function calling, explicit LLM failure surfacing, DOE scanning, version control, SSE chat.
 
-**Phase 5 — Docker + Worker**: Multi-stage Docker build, docker-compose, Windows Zemax Worker via MCP SSE request queue
+**Phase 5 - Local ZOS-API Runtime**: Windows PowerShell/Python direct execution, standalone and Interactive Extension validation.
 
-**Phase 6 — Report System**: HTML/PDF via Jinja2+WeasyPrint, 3 embedded matplotlib charts (MTF/spot/field curvature), self-contained output, format routing
+**Phase 6 - Report System**: HTML/PDF reports, charts, self-contained output.

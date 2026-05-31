@@ -1,11 +1,13 @@
 # Quick Start Guide
 
-Get OpticCopilot running in under five minutes.
+Run OpticCopilot directly on the Windows machine that has Zemax OpticStudio.
 
 ## Prerequisites
 
+- Windows
 - Python >= 3.11
-- pip
+- Zemax OpticStudio installed with ZOS-API enabled
+- `pythonnet`
 
 ## Install
 
@@ -27,6 +29,21 @@ pip install -e ".[knowledge]"
 
 ```bash
 pip install -e ".[llm]"
+```
+
+## Verify Zemax
+
+Use PowerShell:
+
+```powershell
+python -m opticcopilot check-env
+python -m opticcopilot connect --mode standalone
+```
+
+For GUI attachment, open OpticStudio, enable Interactive Extension, then run:
+
+```powershell
+python -m opticcopilot connect --mode interactive
 ```
 
 ## Start the Server
@@ -88,18 +105,8 @@ Verify your Zemax environment and dependencies:
 python scripts/check_zemax_env.py
 ```
 
-## Docker Quick Start
-
-If you prefer containers:
-
-```bash
-docker compose up -d
-```
-
-The API will be available at `http://localhost:8000` once the containers are healthy.
-
 ## Next Steps
 
 - Browse the [API Reference](./API_REFERENCE.md) for endpoint details
 - Read [architecture.md](./architecture.md) to understand how the pieces fit together
-- Follow [phase5_deployment_guide.md](./phase5_deployment_guide.md) for production deployment
+- Use [ZOSAPI_USAGE_MATRIX.md](./ZOSAPI_USAGE_MATRIX.md) when deciding which ZOS-API entry point to call

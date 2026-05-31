@@ -15,6 +15,7 @@ from opticcopilot.agents.optimization import OptimizationAgent
 from opticcopilot.agents.planner import PlannerAgent
 from opticcopilot.agents.report import ReportAgent
 from opticcopilot.agents.review import ReviewAgent
+from opticcopilot.core.requirements import parse_requirements
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,21 @@ logger = logging.getLogger(__name__)
 def _extract_specs(planner_result, message: str) -> dict:
     """Extract optical specs from Planner result (tool_calls or regex fallback)."""
     specs = {"focal_length": 50.0, "f_number": 4.0, "fov": 40.0}
+    parsed_requirements = parse_requirements(message)
+    if parsed_requirements.efl is not None:
+        specs["focal_length"] = parsed_requirements.efl
+        specs["efl"] = parsed_requirements.efl
+    if parsed_requirements.f_number is not None:
+        specs["f_number"] = parsed_requirements.f_number
+    if parsed_requirements.fov is not None:
+        specs["fov"] = parsed_requirements.fov
+    if parsed_requirements.lens_type:
+        specs["lens_type"] = parsed_requirements.lens_type
+    if parsed_requirements.wavelengths:
+        specs["wavelengths"] = parsed_requirements.wavelengths
+    if parsed_requirements.field_points:
+        specs["field_points"] = parsed_requirements.field_points
+
     extracted = False
     for tc in planner_result.tool_calls:
         args = tc.get("arguments", {})
@@ -94,6 +110,7 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
     report_text = ""
     review_text = ""
     design_dict: dict[str, object] = {}
+    warnings: list[str] = []
 
     # Optional orchestrator path for first 3 agents
     orchestrator_result = None
@@ -148,6 +165,10 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
             specs = _extract_specs(planner_result, message)
 
             plan_text = planner_result.final_response or ""
+            if planner_result.warnings:
+                warnings.extend(planner_result.warnings)
+                plan_text = "\n".join(planner_result.warnings + [plan_text])
+                return _halted_pipeline_result("plan", plan_text, specs, warnings)
         except Exception as exc:
             logger.error("Planner stage failed: %s", exc)
             plan_text = f"Planner error: {exc}"
@@ -166,9 +187,13 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
             )
             knowledge_result = knowledge.execute_with_llm(knowledge_task, llm_client)
             knowledge_text = knowledge_result.final_response or ""
+            if _llm_stage_requires_halt(knowledge_result):
+                warnings.extend(knowledge_result.warnings)
+                return _halted_pipeline_result("knowledge", knowledge_text, specs, warnings)
         except Exception as exc:
             logger.error("Knowledge stage failed: %s", exc)
             knowledge_text = f"Knowledge error: {exc}"
+            return _halted_pipeline_result("knowledge", knowledge_text, specs, [knowledge_text])
 
     # Stage 3: LensArchitectAgent — recommend lens form
     if orchestrator_result is not None:
@@ -185,6 +210,10 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
             )
             architect_result = architect.execute_with_llm(architect_task, llm_client)
             architect_text = architect_result.final_response or ""
+            if architect_result.warnings:
+                warnings.extend(architect_result.warnings)
+                architect_text = "\n".join(architect_result.warnings + [architect_text])
+                return _halted_pipeline_result("architect", architect_text, specs, warnings)
         except Exception as exc:
             logger.error("LensArchitect stage failed: %s", exc)
             architect_text = f"LensArchitect error: {exc}"
@@ -197,9 +226,12 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
             f"F/{specs.get('f_number', 4.0)} lens "
             f"with {specs.get('fov', 40)}° FOV"
         )
-        design_result = designer.design(requirements_text)
+        design_result = designer.design(message)
         design_dict = design_result.to_dict()
         design_text = "\n".join(design_result.reasoning_trace) if design_result.reasoning_trace else ""
+        if not design_result.success:
+            reason = design_result.clarification_question or design_text or "ChiefDesigner did not complete."
+            return _halted_pipeline_result("design", reason, specs, [reason])
         analysis_results = {
             "design": design_dict,
             "performance": design_result.performance_metrics,
@@ -208,6 +240,7 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         logger.error("ChiefDesigner stage failed: %s", exc)
         design_text = f"ChiefDesigner error: {exc}"
         design_dict = {}
+        return _halted_pipeline_result("design", design_text, specs, [design_text])
 
     # Stage 5: OptimizationAgent — merit function + optimization
     try:
@@ -220,6 +253,9 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         )
         optimizer_result = optimizer.execute_with_llm(optimizer_task, llm_client)
         optimize_text = optimizer_result.final_response or ""
+        if _llm_stage_requires_halt(optimizer_result):
+            warnings.extend(optimizer_result.warnings)
+            return _halted_pipeline_result("optimize", optimize_text, specs, warnings)
         if optimizer_result.tool_calls:
             analysis_results.setdefault("optimization", {})
             analysis_results["optimization"] = {
@@ -228,6 +264,7 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
     except Exception as exc:
         logger.error("Optimization stage failed: %s", exc)
         optimize_text = f"Optimization error: {exc}"
+        return _halted_pipeline_result("optimize", optimize_text, specs, [optimize_text])
 
     # Stage 6: AnalysisAgent — MTF + spot + aberration explanation
     try:
@@ -240,9 +277,13 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         )
         analysis_result = analysis.execute_with_llm(analysis_task, llm_client)
         analyze_text = analysis_result.final_response or ""
+        if _llm_stage_requires_halt(analysis_result):
+            warnings.extend(analysis_result.warnings)
+            return _halted_pipeline_result("analyze", analyze_text, specs, warnings)
     except Exception as exc:
         logger.error("Analysis stage failed: %s", exc)
         analyze_text = f"Analysis error: {exc}"
+        return _halted_pipeline_result("analyze", analyze_text, specs, [analyze_text])
 
     # Stage 7: ReportAgent — engineering report
     try:
@@ -255,9 +296,13 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         )
         report_result = report_agent.execute_with_llm(report_task, llm_client)
         report_text = report_result.final_response or ""
+        if _llm_stage_requires_halt(report_result):
+            warnings.extend(report_result.warnings)
+            return _halted_pipeline_result("report", report_text, specs, warnings)
     except Exception as exc:
         logger.error("Report stage failed: %s", exc)
         report_text = f"Report error: {exc}"
+        return _halted_pipeline_result("report", report_text, specs, [report_text])
 
     # Stage 8: ReviewAgent — validate design goals
     try:
@@ -270,9 +315,13 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         )
         review_result = reviewer.execute_with_llm(review_task, llm_client)
         review_text = review_result.final_response or ""
+        if _llm_stage_requires_halt(review_result):
+            warnings.extend(review_result.warnings)
+            return _halted_pipeline_result("review", review_text, specs, warnings)
     except Exception as exc:
         logger.error("Review stage failed: %s", exc)
         review_text = f"Review error: {exc}"
+        return _halted_pipeline_result("review", review_text, specs, [review_text])
 
     return {
         "ok": True,
@@ -288,4 +337,38 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
         },
         "specs": specs,
         "errors": [],
+        "warnings": warnings,
     }
+
+
+def _halted_pipeline_result(
+    stage: str,
+    message: str,
+    specs: dict[str, object],
+    warnings: list[str],
+) -> dict:
+    return {
+        "ok": False,
+        "halted": True,
+        "halted_stage": stage,
+        "stages": {
+            "plan": {"output": message if stage == "plan" else "", "success": stage != "plan"},
+            "knowledge": {"output": message if stage == "knowledge" else "", "success": False},
+            "architect": {"output": message if stage == "architect" else "", "success": stage != "architect"},
+            "design": {"output": message if stage == "design" else "HALTED: fallback/degraded AI path requires user confirmation.", "success": False, "data": {}},
+            "optimize": {"output": message if stage == "optimize" else "", "success": False},
+            "analyze": {"output": message if stage == "analyze" else "", "success": False},
+            "report": {"output": message if stage == "report" else "", "success": False},
+            "review": {"output": message if stage == "review" else "", "success": False},
+        },
+        "specs": specs,
+        "errors": warnings,
+        "warnings": warnings,
+    }
+
+
+def _llm_stage_requires_halt(result: Any) -> bool:
+    """Return True for degraded LLM stage results that must not look successful."""
+    warnings = getattr(result, "warnings", []) or []
+    execution_mode = getattr(result, "execution_mode", "llm") or "llm"
+    return bool(warnings) or execution_mode != "llm"

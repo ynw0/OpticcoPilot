@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
+import pytest
+
 from opticcopilot.agents.base import (
     AgentProtocol,
     LLMAgentProtocol,
@@ -14,8 +16,9 @@ from opticcopilot.agents.base import (
 from opticcopilot.agents.review import _REVIEW_SYSTEM_PROMPT, ReviewAgent
 
 
+@pytest.mark.skip(reason="Rule-based AI review fallback is intentionally disabled.")
 class TestReviewAgentRuleBased:
-    """Tests for the rule-based execute() method."""
+    """Legacy tests for the removed rule-based execute() success path."""
 
     def test_execute_all_pass(self):
         """execute() returns PASS when all metrics meet specs."""
@@ -239,7 +242,7 @@ class TestReviewAgentLLM:
         mock_client.complete.assert_called_once()
 
     def test_execute_with_llm_fallback_when_disabled(self):
-        """execute_with_llm falls back to rule-based execute when use_llm=False."""
+        """execute_with_llm halts when use_llm=False."""
         agent = ReviewAgent()
         mock_client = MagicMock()
 
@@ -257,8 +260,9 @@ class TestReviewAgentLLM:
         assert isinstance(result, LLMExecutionResult)
         assert result.tokens_used == 0
         assert result.cost == 0.0
-        assert "Rule-based fallback" in result.thought_process
-        assert "FAIL" in result.final_response
+        assert result.execution_mode == "degraded_llm_required"
+        assert result.warnings
+        assert "No rule-based review fallback" in result.final_response
         mock_client.complete.assert_not_called()
 
     def test_execute_with_llm_parses_json_response(self):

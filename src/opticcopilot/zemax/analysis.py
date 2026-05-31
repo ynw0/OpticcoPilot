@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -86,30 +89,6 @@ def run_mtf(
         wavelength=wavelength,
     )
 
-    # Mock-friendly path: if the system object exposes its own run_mtf(), use it.
-    target = system
-    if not (hasattr(target, "run_mtf") and callable(getattr(target, "run_mtf"))):
-        target = _unwrap_system(system)
-
-    if hasattr(target, "run_mtf") and callable(getattr(target, "run_mtf")):
-        logger.debug("Using mock-friendly system.run_mtf() path")
-        try:
-            raw = target.run_mtf(
-                sampling=sampling,
-                max_frequency=max_frequency,
-                field=field,
-                wavelength=wavelength,
-            )
-        except Exception as exc:
-            logger.error("system.run_mtf() raised an exception", error=str(exc))
-            raise ZemaxAnalysisError(f"MTF analysis failed: {exc}") from exc
-
-        result = _parse_mtf_result(raw, target)
-        if output_dir:
-            _save_mtf_outputs(result, output_dir)
-        logger.info("MTF analysis completed (mock path)")
-        return result
-
     # ZOS-API path (lazy import – safe on Linux).
     sys = _unwrap_system(system)
     logger.debug("Using ZOS-API MTF path")
@@ -145,14 +124,21 @@ def _run_mtf_zosapi(
     except ImportError as exc:
         raise ZemaxAnalysisError("ZOS-API (pythonnet) is not available") from exc
 
-    analysis = system.Analyses.New_Analysis(
-        ZOSAPI.Analysis.AnalysisIDM.FftMtf
-    )
+    if hasattr(system.Analyses, "New_FftMtf"):
+        analysis = system.Analyses.New_FftMtf()
+    else:
+        analysis = system.Analyses.New_Analysis(
+            ZOSAPI.Analysis.AnalysisIDM.FftMtf
+        )
 
     settings = analysis.GetSettings()
-    if hasattr(settings, "Sampling"):
+    if hasattr(settings, "SampleSize"):
+        settings.SampleSize = _resolve_sample_size(ZOSAPI, sampling)
+    elif hasattr(settings, "Sampling"):
         settings.Sampling = _SAMPLING_MAP.get(sampling, _SAMPLING_MAP["32x32"])
-    if max_frequency is not None and hasattr(settings, "MaxFrequency"):
+    if max_frequency is not None and hasattr(settings, "MaximumFrequency"):
+        settings.MaximumFrequency = max_frequency
+    elif max_frequency is not None and hasattr(settings, "MaxFrequency"):
         settings.MaxFrequency = max_frequency
     if field is not None and hasattr(settings, "Field"):
         settings.Field = field + 1  # ZOS-API uses 1-based indexing
@@ -162,7 +148,6 @@ def _run_mtf_zosapi(
     analysis.ApplyAndWaitForCompletion()
 
     results = analysis.GetResults()
-    data = results.DataSeries
 
     raw: dict[str, Any] = {
         "frequencies": [],
@@ -170,15 +155,36 @@ def _run_mtf_zosapi(
         "field_data": {},
     }
 
-    for series in data:
-        label = str(series.Label)
-        freqs: list[float] = []
-        vals: list[float] = []
-        for i in range(series.XData.Length):
-            freqs.append(float(series.XData[i]))
-            vals.append(float(series.YData[i]))
-        raw["frequencies"] = freqs
-        raw["mtf_values"][label] = vals
+    if getattr(results, "NumberOfDataSeries", 0):
+        for series_num in range(int(results.NumberOfDataSeries)):
+            series = results.GetDataSeries(series_num)
+            label = str(getattr(series, "Description", "") or getattr(series, "Title", "") or f"series_{series_num + 1}")
+            freqs = _extract_series_x(series)
+            y_rows = _extract_series_y_rows(series)
+            series_labels = _extract_series_labels(series)
+            raw["frequencies"] = freqs
+            if y_rows:
+                for row_idx, vals in enumerate(y_rows):
+                    row_label = (
+                        f"{label} {series_labels[row_idx]}"
+                        if row_idx < len(series_labels)
+                        else (label if len(y_rows) == 1 else f"{label}_{row_idx + 1}")
+                    )
+                    raw["mtf_values"][row_label] = vals
+            else:
+                raw["mtf_values"][label] = []
+    else:
+        data = getattr(results, "DataSeries", None)
+        if data is not None:
+            for series in data:
+                label = str(getattr(series, "Label", "series"))
+                freqs: list[float] = []
+                vals: list[float] = []
+                for i in range(series.XData.Length):
+                    freqs.append(float(series.XData[i]))
+                    vals.append(float(series.YData[i]))
+                raw["frequencies"] = freqs
+                raw["mtf_values"][label] = vals
 
     # Attempt to extract per-field summary from DataGrids if present.
     try:
@@ -193,6 +199,55 @@ def _run_mtf_zosapi(
         logger.warning("Failed to extract MTF field data from DataGrids", exc_info=True)
 
     return raw
+
+
+def _resolve_sample_size(zosapi: Any, sampling: str) -> Any:
+    """Map sampling text to ZOSAPI.Analysis.SampleSizes."""
+    token = sampling if sampling in _SAMPLING_MAP else "32x32"
+    enum_name = "S_" + token.replace("x", "x")
+    try:
+        return getattr(zosapi.Analysis.SampleSizes, enum_name)
+    except Exception:
+        return getattr(zosapi.Analysis.SampleSizes, "S_32x32")
+
+
+def _extract_series_x(series: Any) -> list[float]:
+    try:
+        return [float(v) for v in series.XData.Data]
+    except Exception:
+        try:
+            return [float(series.XData[i]) for i in range(series.XData.Length)]
+        except Exception:
+            return []
+
+
+def _extract_series_y_rows(series: Any) -> list[list[float]]:
+    ydata = series.YData
+    try:
+        rows = int(ydata.Rows)
+        cols = int(ydata.Cols)
+        return [
+            [float(ydata.GetValueAt(row, col)) for row in range(rows)]
+            for col in range(cols)
+        ]
+    except Exception:
+        try:
+            data = ydata.Data
+            rows = int(ydata.Rows)
+            cols = int(ydata.Cols)
+            return [
+                [float(data[row, col]) for row in range(rows)]
+                for col in range(cols)
+            ]
+        except Exception:
+            return []
+
+
+def _extract_series_labels(series: Any) -> list[str]:
+    try:
+        return [str(v) for v in series.SeriesLabels]
+    except Exception:
+        return []
 
 
 def _parse_mtf_result(raw: Any, system: Any) -> MTFResult:
@@ -213,10 +268,7 @@ def _parse_mtf_result(raw: Any, system: Any) -> MTFResult:
         mtf_values = raw.get("mtf_values", {})
         field_data = raw.get("field_data", {})
     else:
-        # Best-effort extraction from arbitrary objects (e.g. mocks).
-        frequencies = getattr(raw, "frequencies", [])
-        mtf_values = getattr(raw, "mtf_values", {})
-        field_data = getattr(raw, "field_data", {})
+        raise ZemaxAnalysisError("MTF parser expected real ZOS-API result data")
 
     return MTFResult(
         analysis_type="MTF",
@@ -276,25 +328,6 @@ def run_ray_fan(
         field=field,
         wavelength=wavelength,
     )
-
-    # Mock-friendly path
-    target = system
-    if not (hasattr(target, "run_ray_fan") and callable(getattr(target, "run_ray_fan"))):
-        target = _unwrap_system(system)
-
-    if hasattr(target, "run_ray_fan") and callable(getattr(target, "run_ray_fan")):
-        logger.debug("Using mock-friendly system.run_ray_fan() path")
-        try:
-            raw = target.run_ray_fan(field=field, wavelength=wavelength)
-        except Exception as exc:
-            logger.error("system.run_ray_fan() raised an exception", error=str(exc))
-            raise ZemaxAnalysisError(f"Ray fan analysis failed: {exc}") from exc
-
-        result = _parse_analysis_result(raw, target, "RayFan")
-        if output_dir:
-            _save_analysis_outputs(result, output_dir)
-        logger.info("Ray fan analysis completed (mock path)")
-        return result
 
     # ZOS-API path
     sys = _unwrap_system(system)
@@ -378,6 +411,242 @@ def _save_analysis_outputs(result: AnalysisResult, output_dir: str) -> None:
     logger.info("Saved analysis raw data", path=str(data_path), analysis_type=result.analysis_type)
 
 
+def run_field_curvature_distortion(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Field Curvature and Distortion analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="FieldCurvatureAndDistortion",
+        analysis_type="FieldCurvatureAndDistortion",
+        output_dir=output_dir,
+    )
+
+
+def run_grid_distortion(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Grid Distortion analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="GridDistortion",
+        analysis_type="GridDistortion",
+        output_dir=output_dir,
+    )
+
+
+def run_wavefront_map(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Wavefront Map analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="WavefrontMap",
+        analysis_type="WavefrontMap",
+        output_dir=output_dir,
+    )
+
+
+def run_seidel_coefficients(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Seidel Coefficients analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="SeidelCoefficients",
+        analysis_type="SeidelCoefficients",
+        output_dir=output_dir,
+    )
+
+
+def run_relative_illumination(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Relative Illumination analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="RelativeIllumination",
+        analysis_type="RelativeIllumination",
+        output_dir=output_dir,
+    )
+
+
+def _run_named_zosapi_analysis(
+    system: Any,
+    *,
+    analysis_id_name: str,
+    analysis_type: str,
+    output_dir: str | None = None,
+) -> AnalysisResult:
+    sys = _unwrap_system(system)
+    try:
+        raw = _run_generic_zosapi_analysis(sys, analysis_id_name)
+    except Exception as exc:
+        raise ZemaxAnalysisError(f"{analysis_type} analysis failed: {exc}") from exc
+    result = _parse_analysis_result(raw, sys, analysis_type)
+    if not _generic_analysis_has_data(result):
+        raise ZemaxAnalysisError(
+            f"{analysis_type} analysis returned no real ZOS-API data"
+        )
+    if output_dir:
+        _save_analysis_outputs(result, output_dir)
+    return result
+
+
+def _run_generic_zosapi_analysis(system: Any, analysis_id_name: str) -> dict[str, Any]:
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise ZemaxAnalysisError("ZOS-API (pythonnet) is not available") from exc
+
+    analysis_id = getattr(ZOSAPI.Analysis.AnalysisIDM, analysis_id_name, None)
+    if analysis_id is None:
+        raise ZemaxAnalysisError(f"AnalysisIDM.{analysis_id_name} is not available")
+
+    analysis = system.Analyses.New_Analysis(analysis_id)
+    analysis.ApplyAndWaitForCompletion()
+    results = analysis.GetResults()
+    raw = _extract_generic_results(results)
+    text = _extract_text_file(results, analysis_id_name)
+    if text:
+        raw["text"] = text
+        if analysis_id_name == "SeidelCoefficients":
+            raw["parsed"] = {"seidel": _parse_seidel_text(text)}
+    try:
+        analysis.Close()
+    except Exception:
+        pass
+    return raw
+
+
+def _extract_generic_results(results: Any) -> dict[str, Any]:
+    raw: dict[str, Any] = {"series": [], "grids": [], "properties": {}}
+    try:
+        count = int(getattr(results, "NumberOfDataSeries", 0) or 0)
+        for index in range(count):
+            raw["series"].append(_extract_data_series(results.GetDataSeries(index)))
+    except Exception:
+        pass
+
+    data_series = getattr(results, "DataSeries", None)
+    if data_series is not None and not raw["series"]:
+        try:
+            for series in data_series:
+                raw["series"].append(_extract_data_series(series))
+        except Exception:
+            pass
+
+    data_grids = getattr(results, "DataGrids", None)
+    if data_grids is not None:
+        try:
+            for grid in data_grids:
+                raw["grids"].append(_extract_data_grid(grid))
+        except Exception:
+            pass
+
+    for name in dir(results):
+        if name.startswith("_") or name in {"DataSeries", "DataGrids"}:
+            continue
+        try:
+            value = getattr(results, name)
+        except Exception:
+            continue
+        if callable(value):
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            raw["properties"][name] = value
+    return raw
+
+
+def _extract_text_file(results: Any, analysis_id_name: str) -> str:
+    get_text_file = getattr(results, "GetTextFile", None)
+    if not callable(get_text_file):
+        return ""
+
+    path = Path(tempfile.gettempdir()) / f"opticcopilot_{analysis_id_name}_{uuid.uuid4().hex}.txt"
+    try:
+        ok = get_text_file(str(path.resolve()))
+        if not ok or not path.exists():
+            return ""
+        for encoding in ("utf-16", "utf-8-sig", "utf-8"):
+            try:
+                return path.read_text(encoding=encoding)
+            except UnicodeDecodeError:
+                continue
+        return path.read_text(errors="replace")
+    except Exception:
+        return ""
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _parse_seidel_text(text: str) -> dict[str, float]:
+    labels = ["SPHA", "COMA", "ASTI", "FCUR", "DIST", "CLA", "CTR"]
+    in_primary_section = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if "Seidel" in stripped or "赛德尔像差系数" in stripped:
+            in_primary_section = True
+            continue
+        if in_primary_section and ("波长" in stripped or "W040" in stripped):
+            break
+        if in_primary_section and (stripped.startswith("Total") or stripped.startswith("累计")):
+            values = [float(item) for item in re.findall(r"[-+]?\d+\.\d+(?:[Ee][-+]?\d+)?", stripped)]
+            if len(values) >= len(labels):
+                return dict(zip(labels, values[: len(labels)], strict=False))
+    return {}
+
+
+def _extract_data_series(series: Any) -> dict[str, Any]:
+    return {
+        "description": str(
+            getattr(series, "Description", "")
+            or getattr(series, "Title", "")
+            or getattr(series, "Label", "")
+        ),
+        "x": _extract_series_x(series),
+        "y": _extract_series_y_rows(series),
+        "labels": _extract_series_labels(series),
+    }
+
+
+def _extract_data_grid(grid: Any) -> dict[str, Any]:
+    values: list[list[float | str | None]] = []
+    rows = int(getattr(grid, "NRows", 0) or 0)
+    cols = int(getattr(grid, "NColumns", 0) or 0)
+    for row in range(rows):
+        current: list[float | str | None] = []
+        for col in range(cols):
+            value = None
+            try:
+                value = grid.Values[row][col]
+            except Exception:
+                try:
+                    value = grid.GetValue(row, col)
+                except Exception:
+                    value = None
+            try:
+                current.append(float(value))
+            except (TypeError, ValueError):
+                current.append(str(value) if value is not None else None)
+        values.append(current)
+    return {
+        "title": str(getattr(grid, "Title", "") or ""),
+        "header": str(getattr(grid, "Header", "") or ""),
+        "footer": str(getattr(grid, "Footer", "") or ""),
+        "rows": rows,
+        "cols": cols,
+        "values": values,
+    }
+
+
+def _generic_analysis_has_data(result: AnalysisResult) -> bool:
+    data = getattr(result, "data", {}) or {}
+    if not isinstance(data, dict):
+        return False
+    if data.get("series") or data.get("grids"):
+        return True
+    if data.get("parsed") or data.get("text"):
+        return True
+    properties = data.get("properties", {})
+    return bool(properties)
+
+
 def run_spot_diagram(
     system: Any,
     field: int | None = None,
@@ -406,38 +675,6 @@ def run_spot_diagram(
         wavelength=wavelength,
         reference=reference,
     )
-
-    # Mock-friendly path
-    target = system
-    if not (
-        hasattr(target, "run_spot_diagram")
-        and callable(getattr(target, "run_spot_diagram"))
-    ):
-        target = _unwrap_system(system)
-
-    if hasattr(target, "run_spot_diagram") and callable(
-        getattr(target, "run_spot_diagram")
-    ):
-        logger.debug("Using mock-friendly system.run_spot_diagram() path")
-        try:
-            raw = target.run_spot_diagram(
-                field=field,
-                wavelength=wavelength,
-                reference=reference,
-            )
-        except Exception as exc:
-            logger.error(
-                "system.run_spot_diagram() raised an exception", error=str(exc)
-            )
-            raise ZemaxAnalysisError(
-                f"Spot diagram analysis failed: {exc}"
-            ) from exc
-
-        result = _parse_spot_diagram_result(raw, target)
-        if output_dir:
-            _save_spot_outputs(result, output_dir)
-        logger.info("Spot diagram analysis completed (mock path)")
-        return result
 
     # ZOS-API path
     sys = _unwrap_system(system)
@@ -481,7 +718,7 @@ def _run_spot_diagram_zosapi(
     except ImportError as exc:
         raise ZemaxAnalysisError("ZOS-API (pythonnet) is not available") from exc
 
-    # Try legacy New_ZRD_Analysis first (used by mock tests), fall back to New_Analysis
+    # Prefer the typed ZOS-API constructor when present, then use generic analysis.
     try:
         analysis = system.Analyses.New_ZRD_Analysis(
             ZOSAPI.Analysis.AnalysisIDM.StandardSpot
@@ -519,37 +756,57 @@ def _run_spot_diagram_zosapi(
     except Exception:
         logger.warning("Failed to extract field positions from system data", exc_info=True)
 
-    # Extract ray intersection data from results DataGrids
-    try:
-        for grid_idx, grid in enumerate(results.DataGrids):
-            field_key = f"field_{grid_idx + 1}"
-            x_coords: list[float] = []
-            y_coords: list[float] = []
+    spot_data = getattr(results, "SpotData", None)
+    if spot_data is not None:
+        try:
+            for field_idx in range(1, int(spot_data.NumberOfFields) + 1):
+                field_key = f"field_{field_idx}"
+                raw["rms_radius"][field_key] = float(
+                    spot_data.GetRMSSpotSizeFor(field_idx, 1)
+                )
+                raw["geo_radius"][field_key] = float(
+                    spot_data.GetGeoSpotSizeFor(field_idx, 1)
+                )
+                raw["coordinates"][field_key] = {
+                    "x": [float(spot_data.GetReferenceCoordinate_X_For(field_idx, 1))],
+                    "y": [float(spot_data.GetReferenceCoordinate_Y_For(field_idx, 1))],
+                }
+        except Exception:
+            logger.warning("Failed to extract spot diagram SpotData", exc_info=True)
 
-            for row_idx in range(grid.NRows):
-                for col_idx in range(grid.NColumns):
-                    val = grid.Values[row_idx][col_idx]
-                    if col_idx == 0:
-                        x_coords.append(float(val))
-                    elif col_idx == 1:
-                        y_coords.append(float(val))
+    # Extract ray intersection data from results DataGrids when OpticStudio returns them.
+    data_grids = getattr(results, "DataGrids", None)
+    if data_grids is not None:
+        try:
+            for grid_idx, grid in enumerate(data_grids):
+                field_key = f"field_{grid_idx + 1}"
+                x_coords: list[float] = []
+                y_coords: list[float] = []
 
-            raw["coordinates"][field_key] = {
-                "x": x_coords,
-                "y": y_coords,
-            }
+                for row_idx in range(grid.NRows):
+                    for col_idx in range(grid.NColumns):
+                        val = grid.Values[row_idx][col_idx]
+                        if col_idx == 0:
+                            x_coords.append(float(val))
+                        elif col_idx == 1:
+                            y_coords.append(float(val))
 
-            try:
-                raw["rms_radius"][field_key] = float(grid.Header or 0.0)
-            except Exception:
-                raw["rms_radius"][field_key] = 0.0
+                raw["coordinates"][field_key] = {
+                    "x": x_coords,
+                    "y": y_coords,
+                }
 
-            try:
-                raw["geo_radius"][field_key] = float(grid.Footer or 0.0)
-            except Exception:
-                raw["geo_radius"][field_key] = 0.0
-    except Exception:
-        logger.warning("Failed to extract spot diagram ray intersection data", exc_info=True)
+                try:
+                    raw["rms_radius"][field_key] = float(grid.Header or 0.0)
+                except Exception:
+                    raw["rms_radius"][field_key] = raw["rms_radius"].get(field_key, 0.0)
+
+                try:
+                    raw["geo_radius"][field_key] = float(grid.Footer or 0.0)
+                except Exception:
+                    raw["geo_radius"][field_key] = raw["geo_radius"].get(field_key, 0.0)
+        except Exception:
+            logger.warning("Failed to extract spot diagram ray intersection data", exc_info=True)
 
     return raw
 

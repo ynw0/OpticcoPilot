@@ -66,25 +66,25 @@ class TestAnalyzeCommand:
     """Tests for opticcopilot analyze command."""
 
     def test_analyze_mtf_stub(self, capsys):
-        """Test analyze with mtf type fails when worker unavailable."""
+        """Test analyze with mtf type fails when ZOS-API is unavailable."""
         result = main(["analyze", "--type", "mtf", "--system", "test.zmx"])
         assert result == 1
         captured = capsys.readouterr()
-        assert "Analysis failed" in captured.err or "Worker unavailable" in captured.err
+        assert "Analysis failed" in captured.err or "Zemax" in captured.err
 
     def test_analyze_spot_stub(self, capsys):
-        """Test analyze with spot type fails when worker unavailable."""
+        """Test analyze with spot type fails when ZOS-API is unavailable."""
         result = main(["analyze", "--type", "spot", "--system", "test.zmx"])
         assert result == 1
         captured = capsys.readouterr()
-        assert "Analysis failed" in captured.err or "Worker unavailable" in captured.err
+        assert "Analysis failed" in captured.err or "Zemax" in captured.err
 
 
 class TestOptimizeCommand:
     """Tests for opticcopilot optimize command."""
 
     def test_optimize_stub(self, capsys):
-        """Test optimize fails when worker unavailable."""
+        """Test optimize fails when ZOS-API is unavailable."""
         result = main([
             "optimize",
             "--system", "test.zmx",
@@ -93,7 +93,7 @@ class TestOptimizeCommand:
         ])
         assert result == 1
         captured = capsys.readouterr()
-        assert "Optimization failed" in captured.err or "Worker unavailable" in captured.err
+        assert "Optimization failed" in captured.err or "Zemax" in captured.err
 
 
 class TestReportCommand:

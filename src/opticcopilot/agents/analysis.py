@@ -1,7 +1,8 @@
 """AnalysisAgent for OpticCopilot.
 
-Interprets optical analysis results using rule-based thresholds
-and LLM-powered optical interpretation.
+Interprets optical analysis results with LLM-powered optical interpretation.
+Deterministic checks may be returned as an explicit degraded draft, but they
+must not be presented as completed AI analysis.
 """
 
 from __future__ import annotations
@@ -52,8 +53,9 @@ class AnalysisAgent:
     def execute(self, task: TaskContext) -> AgentResult:
         """Analyze results and generate recommendations.
 
-        Routes to LLM-powered interpretation when ``use_llm=True``,
-        otherwise uses rule-based fallback checks.
+        Routes to LLM-powered interpretation when ``use_llm=True``. When LLM
+        execution is disabled, return an explicit degraded result instead of
+        silently substituting rule-based optical analysis.
 
         Args:
             task: TaskContext with analysis_results and optional specs.
@@ -80,14 +82,22 @@ class AnalysisAgent:
         summary = self._generate_summary(issues, recommendations)
 
         return AgentResult(
-            success=True,
+            success=False,
             data={
                 "issues": issues,
                 "recommendations": recommendations,
                 "summary": summary,
+                "execution_mode": "degraded_rule_based_requires_confirmation",
+                "warnings": [
+                    "LLM analysis was not executed. Deterministic checks are a draft "
+                    "from provided real analysis data and require user/AI confirmation."
+                ],
             },
-            errors=[],
-            messages=[f"Analysis complete: {len(issues)} issues found"],
+            errors=[
+                "LLM analysis is required for completed AI optical interpretation; "
+                "rule-based fallback cannot be treated as success."
+            ],
+            messages=[f"Analysis halted for confirmation: {len(issues)} draft issues found"],
         )
 
     def execute_with_llm(
@@ -95,7 +105,7 @@ class AnalysisAgent:
     ) -> LLMExecutionResult:
         """Execute analysis with LLM interpretation.
 
-        Falls back to rule-based execute() when task.use_llm is False.
+        Returns an explicit degraded result when task.use_llm is False.
 
         Args:
             task: TaskContext with analysis_results in context.
@@ -243,7 +253,7 @@ class AnalysisAgent:
         final_response = "\n".join(parts)
 
         return LLMExecutionResult(
-            thought_process="Rule-based fallback: LLM disabled.",
+            thought_process="Degraded draft only: LLM analysis disabled.",
             tool_calls=[],
             final_response=final_response,
             tokens_used=0,
@@ -271,6 +281,11 @@ class AnalysisAgent:
         if not summary:
             summary = llm_result.final_response or "LLM analysis completed."
 
+        success = not (
+            llm_result.final_response.startswith("LLM call failed:")
+            or "degraded_rule_based_requires_confirmation" in llm_result.final_response
+        )
+
         data = {
             "issues": issues,
             "recommendations": recommendations,
@@ -281,10 +296,16 @@ class AnalysisAgent:
         }
 
         return AgentResult(
-            success=True,
+            success=success,
             data=data,
-            errors=[],
-            messages=[f"LLM analysis complete. Tokens: {llm_result.tokens_used}"],
+            errors=[] if success else [summary],
+            messages=[
+                (
+                    f"LLM analysis complete. Tokens: {llm_result.tokens_used}"
+                    if success
+                    else "LLM analysis did not complete; confirmation required."
+                )
+            ],
         )
 
     def _check_mtf_fallback(
@@ -299,7 +320,7 @@ class AnalysisAgent:
         if not mtf:
             return
 
-        target_mtf = specs.get("target_mtf", 0.3)
+        target_mtf = specs.get("target_mtf") or specs.get("mtf_target") or 0.3
         mtf_values = mtf.get("mtf_values", {})
 
         for field, values in mtf_values.items():
@@ -347,7 +368,7 @@ class AnalysisAgent:
         recommendations: list[str],
     ) -> None:
         """Check distortion against threshold."""
-        distortion = results.get("distortion", 0)
+        distortion = _max_numeric(results.get("distortion", 0))
         if distortion > 5.0:
             issues.append({
                 "type": "high_distortion",
@@ -366,8 +387,8 @@ class AnalysisAgent:
         recommendations: list[str],
     ) -> None:
         """Check CRA against threshold."""
-        cra = results.get("cra", 0)
-        target_cra = specs.get("target_cra", 30)
+        cra = _max_numeric(results.get("cra", 0))
+        target_cra = specs.get("target_cra") or specs.get("cra_max") or 30
         if cra > target_cra:
             issues.append({
                 "type": "high_cra",
@@ -394,3 +415,21 @@ class AnalysisAgent:
         parts.append(f"and {len(recommendations)} recommendations.")
 
         return " ".join(parts)
+
+
+def _max_numeric(value: Any) -> float:
+    """Extract a representative maximum numeric value from scalars/lists/dicts."""
+    if isinstance(value, dict):
+        candidates = [
+            _max_numeric(item)
+            for item in value.values()
+            if item not in (None, "", [])
+        ]
+        return max(candidates, default=0.0)
+    if isinstance(value, (list, tuple)):
+        candidates = [_max_numeric(item) for item in value if item not in (None, "", [])]
+        return max(candidates, default=0.0)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0

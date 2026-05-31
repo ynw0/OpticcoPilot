@@ -27,7 +27,7 @@ ZOS-API is only available on Windows. Linux and macOS users can still install Op
 Download and install OpticStudio from the ANSYS customer portal or your Zemax license administrator. Note the installation directory; the default is usually:
 
 ```
-C:\Program Files\ANSYS Zemax OpticStudio 2024 R2
+C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio
 ```
 
 Ensure your license is active. You can verify this by opening the OpticStudio GUI and checking the license status in the lower-right corner.
@@ -115,7 +115,7 @@ JSON Report:
 ----------------------------------------
 {
   "zemax_installed": true,
-  "dll_path": "C:\\Program Files\\ANSYS Zemax OpticStudio 2024 R2\\ZOSAPI.dll",
+  "dll_path": "C:\\Program Files\\ANSYS Inc\\v242\\Zemax OpticStudio\\ZOSAPI.dll",
   "pythonnet_version": "3.0.4",
   "dotnet_version": "4.8",
   "license_status": "Active",
@@ -125,7 +125,7 @@ JSON Report:
 Human-Readable Summary:
 ----------------------------------------
   Zemax OpticStudio: INSTALLED
-  DLL Path: C:\Program Files\ANSYS Zemax OpticStudio 2024 R2\ZOSAPI.dll
+  DLL Path: C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio\ZOSAPI.dll
   Python.NET: v3.0.4
   .NET Framework: 4.8
   API Compatible: Yes
@@ -154,7 +154,7 @@ Zemax connection not available: No module named 'clr'
 
 **Causes and solutions:**
 
-1. You are not on Windows. pythonnet only works on Windows. Use a Windows VM or a Windows Zemax worker for live connections.
+1. You are not on Windows. Live ZOS-API connections require local Windows PowerShell/Python on the OpticStudio host.
 2. pythonnet was not installed. Run `pip install pythonnet>=3.0.0` explicitly and confirm the install succeeds.
 3. Your virtual environment is corrupted. Recreate it and reinstall.
 
@@ -238,15 +238,16 @@ Cooke Triplet design complete!
    System: cooke_triplet_50mm_f4.zmx
 ```
 
-### 4. Run unit tests
+### 4. Run real ZOS-API acceptance tests
 
 ```bash
-pytest tests/unit/ -v
+python -m pytest
 ```
 
-All tests should pass even without Zemax installed because they use mocks.
+These tests require Windows, pythonnet, Zemax OpticStudio, and for the
+interactive connection test an open GUI with Interactive Extension enabled.
 
-### 5. Run integration tests (requires Zemax)
+### 5. Run a specific integration file
 
 ```bash
 pytest tests/integration/ -m integration -v

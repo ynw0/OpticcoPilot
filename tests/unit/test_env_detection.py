@@ -63,24 +63,28 @@ class TestDetectZemaxEnvironment:
         assert env.license_status == "unavailable_on_platform"
 
     @patch("sys.platform", "win32")
+    @patch("opticcopilot.zemax.env_detection.find_zemax_install_root")
     @patch("opticcopilot.zemax.env_detection._check_registry_zemax")
-    def test_windows_not_installed(self, mock_registry):
+    def test_windows_not_installed(self, mock_registry, mock_root):
         """Test Windows when Zemax is not installed."""
+        mock_root.return_value = None
         mock_registry.return_value = False
         env = detect_zemax_environment()
         assert env.zemax_installed is False
         assert env.license_status == "not_installed"
 
     @patch("sys.platform", "win32")
+    @patch("opticcopilot.zemax.env_detection.find_zemax_install_root")
     @patch("opticcopilot.zemax.env_detection._check_registry_zemax")
     @patch("opticcopilot.zemax.env_detection._find_zemax_dll_path")
     @patch("opticcopilot.zemax.env_detection._check_pythonnet")
     @patch("opticcopilot.zemax.env_detection._check_dotnet_version")
     @patch("opticcopilot.zemax.env_detection._check_license_status")
     def test_windows_full_detection(
-        self, mock_license, mock_dotnet, mock_pythonnet, mock_dll, mock_registry
+        self, mock_license, mock_dotnet, mock_pythonnet, mock_dll, mock_registry, mock_root
     ):
         """Test full detection on Windows with Zemax installed."""
+        mock_root.return_value = None
         mock_registry.return_value = True
         mock_dll.return_value = r"C:\Program Files\Zemax\ZOSAPI\ZOSAPI_NetHelper.dll"
         mock_pythonnet.return_value = "3.0.5"
@@ -129,7 +133,10 @@ class TestFindDllPath:
     def test_find_dll_path_returns_none_when_not_found(self):
         """Test DLL path returns None when registry keys missing."""
         with patch("builtins.__import__", side_effect=lambda name, *args, **kwargs: __import__(name, *args, **kwargs) if name != "winreg" else (_ for _ in ()).throw(ImportError("No module named 'winreg'"))):
-            result = _find_zemax_dll_path()
+            with patch("opticcopilot.zemax.env_detection.find_zemax_install_root", return_value=None):
+                with patch("opticcopilot.zemax.env_detection._common_install_roots", return_value=[]):
+                    with patch("os.path.isdir", return_value=False):
+                        result = _find_zemax_dll_path()
             assert result is None
 
 

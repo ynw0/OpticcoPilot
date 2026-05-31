@@ -169,7 +169,7 @@ class LLMSettings(BaseSettings):
 
 
 class MCPServerSettings(BaseSettings):
-    """MCP server settings."""
+    """MCP stdio server settings."""
 
     model_config = SettingsConfigDict(
         env_prefix="OPTICCOPILOT_MCP_",
@@ -183,10 +183,6 @@ class MCPServerSettings(BaseSettings):
     version: str = Field(
         default="0.1.0",
         description="MCP server version",
-    )
-    transport: Literal["stdio", "sse"] = Field(
-        default="stdio",
-        description="MCP transport type",
     )
     log_level: str = Field(
         default="info",
@@ -240,40 +236,6 @@ class WebServerSettings(BaseSettings):
         return str(Path(__file__).parents[3] / "data" / "outputs")
 
 
-class WorkerSettings(BaseSettings):
-    """Settings for remote Worker connection."""
-
-    model_config = SettingsConfigDict(
-        env_prefix="OPTICCOPILOT_WORKER_",
-        env_nested_delimiter="__",
-    )
-
-    host: str = Field(
-        default="localhost",
-        description="Worker host address",
-    )
-    port: int = Field(
-        default=8001,
-        ge=1,
-        le=65535,
-        description="Worker SSE server port",
-    )
-    timeout: int = Field(
-        default=120,
-        ge=1,
-        description="Request timeout in seconds",
-    )
-    retry_count: int = Field(
-        default=3,
-        ge=0,
-        description="Connection retry attempts",
-    )
-    enabled: bool = Field(
-        default=True,
-        description="Whether to use remote Worker",
-    )
-
-
 class Settings(BaseSettings):
     """OpticCopilot application settings."""
 
@@ -320,11 +282,6 @@ class Settings(BaseSettings):
         default_factory=WebServerSettings,
         description="Web server settings",
     )
-    worker: WorkerSettings = Field(
-        default_factory=WorkerSettings,
-        description="Remote Worker connection settings",
-    )
-
 
 @lru_cache
 def get_settings() -> Settings:

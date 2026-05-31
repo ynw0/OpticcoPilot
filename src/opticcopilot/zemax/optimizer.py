@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from opticcopilot.core.logging_config import get_logger
@@ -23,21 +27,93 @@ _ALGORITHM_MAP: dict[str, OptimizationAlgorithm] = {
 }
 
 
-def _has_explicit_attr(obj: Any, name: str) -> bool:
-    """Check whether *obj* has an explicitly-set attribute *name*.
+def _invalid_merit_reason(value: float) -> str | None:
+    """Return a reason when a real Zemax merit value is non-optimizable."""
+    if not math.isfinite(value):
+        return f"merit function is not finite ({value})"
+    if abs(value) >= 9.0e8:
+        return (
+            f"merit function is saturated ({value}); this usually means one or "
+            "more real MFE operands cannot be evaluated for the current prescription"
+        )
+    return None
 
-    MagicMock auto-creates children on access; this helper only returns
-    ``True`` when the attribute has been explicitly assigned (e.g. for
-    mock-friendly test methods).
-    """
+
+def _invalid_merit_failure(
+    system: Any,
+    phase: str,
+    merit_value: float,
+    reason: str,
+) -> ToolResult[Any]:
+    """Build a failure result with operand-level evidence for invalid merit."""
+    details = _collect_invalid_merit_evidence(system, phase, merit_value, reason)
+    return ToolResult.fail(StructuredError(
+        code=capability_not_supported,
+        message=(
+            f"{phase} merit function is invalid: {reason}. "
+            "Optimization stopped because this is not a valid feedback signal."
+        ),
+        details=details,
+    ))
+
+
+def _collect_invalid_merit_evidence(
+    system: Any,
+    phase: str,
+    merit_value: float,
+    reason: str,
+) -> dict[str, Any]:
+    details: dict[str, Any] = {
+        "phase": phase,
+        "merit_value": merit_value,
+        "reason": reason,
+        "bad_operands": [],
+        "diagnostic_path": None,
+    }
     try:
-        from unittest.mock import Mock
+        sys = _unwrap_system(system)
+        mfe = sys.MFE
+        from opticcopilot.zemax.merit import (
+            _find_invalid_non_blank_operands,
+            dump_mfe_operands,
+        )
 
-        if isinstance(obj, Mock) and name not in obj.__dict__:
-            return False
-    except Exception:
-        pass
-    return hasattr(obj, name)
+        operands = dump_mfe_operands(mfe)
+        bad_operands = _find_invalid_non_blank_operands(operands)
+        diagnostic = {
+            "phase": phase,
+            "merit_value": _json_safe_number(merit_value),
+            "reason": reason,
+            "bad_operands": bad_operands,
+            "operands": operands,
+        }
+        diagnostic_path = _write_invalid_merit_diagnostic(diagnostic)
+        details["bad_operands"] = bad_operands[:25]
+        details["diagnostic_path"] = diagnostic_path
+        details["operand_count"] = len(operands)
+    except Exception as exc:
+        details["diagnostic_error"] = str(exc)
+    return details
+
+
+def _write_invalid_merit_diagnostic(diagnostic: dict[str, Any]) -> str:
+    diagnostics_dir = Path("data/diagnostics")
+    diagnostics_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    path = diagnostics_dir / f"invalid_merit_{stamp}.json"
+    path.write_text(
+        json.dumps(diagnostic, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return str(path.resolve())
+
+
+def _json_safe_number(value: float) -> float | str:
+    if math.isnan(value):
+        return "nan"
+    if math.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    return value
 
 
 def _parse_optimization_result(
@@ -68,7 +144,7 @@ def run_local_optimization(
     system: ZemaxSystemProtocol,
     algorithm: str = "damped_least_squares",
     max_cycles: int = 10,
-) -> OptimizationResult:
+) -> ToolResult[OptimizationResult]:
     """Run local (Damped Least Squares) optimization on the given system.
 
     Args:
@@ -78,11 +154,7 @@ def run_local_optimization(
         max_cycles: Maximum number of optimization cycles.
 
     Returns:
-        OptimizationResult with initial/final merit values and iteration count.
-
-    Raises:
-        ZemaxSystemError: If the merit function cannot be evaluated or
-            optimization fails.
+        ToolResult containing OptimizationResult on success, or error.
     """
     logger.info(
         "Starting local optimization",
@@ -92,7 +164,10 @@ def run_local_optimization(
 
     algo_enum = _ALGORITHM_MAP.get(algorithm)
     if algo_enum is None:
-        raise ZemaxSystemError(f"Unsupported optimization algorithm: {algorithm}")
+        return ToolResult.fail(StructuredError(
+            code=capability_not_supported,
+            message=f"Unsupported optimization algorithm: {algorithm}",
+        ))
 
     try:
         initial_merit = get_merit_function_value(system)
@@ -102,50 +177,16 @@ def run_local_optimization(
             error=str(exc),
             error_type=type(exc).__name__,
         )
-        raise ZemaxSystemError(
-            f"Failed to evaluate initial merit function: {exc}"
-        ) from exc
+        return ToolResult.fail(StructuredError(
+            code=capability_not_supported,
+            message=f"Failed to evaluate initial merit function: {exc}",
+        ))
 
     logger.debug("Initial merit value", initial_merit=initial_merit)
+    invalid_reason = _invalid_merit_reason(initial_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Initial", initial_merit, invalid_reason)
 
-    # Mock-friendly path
-    target = system
-    if not (
-        _has_explicit_attr(target, "run_local_optimization")
-        and callable(getattr(target, "run_local_optimization"))
-    ):
-        target = _unwrap_system(system)
-
-    if _has_explicit_attr(target, "run_local_optimization") and callable(
-        getattr(target, "run_local_optimization")
-    ):
-        logger.debug("Using mock-friendly system.run_local_optimization() path")
-        try:
-            raw = target.run_local_optimization(
-                algorithm=algorithm,
-                max_cycles=max_cycles,
-            )
-        except (ZemaxSystemError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
-            logger.error(
-                "system.run_local_optimization() raised an exception",
-                error=str(exc),
-                error_type=type(exc).__name__,
-            )
-            raise ZemaxSystemError(
-                f"Local optimization failed: {exc}"
-            ) from exc
-
-        result = _parse_optimization_result(raw, initial_merit)
-        logger.info(
-            "Local optimization completed (mock path)",
-            initial_merit=result.initial_merit,
-            final_merit=result.final_merit,
-            iterations=result.iterations,
-            improved=result.improved,
-        )
-        return result
-
-    # ZOS-API path
     sys = _unwrap_system(system)
     logger.debug("Using ZOS-API local optimization path")
     try:
@@ -160,11 +201,15 @@ def run_local_optimization(
             error=str(exc),
             error_type=type(exc).__name__,
         )
-        raise ZemaxSystemError(
-            f"Local optimization failed: {exc}"
-        ) from exc
+        return ToolResult.fail(StructuredError(
+            code=capability_not_supported,
+            message=f"Local optimization failed: {exc}",
+        ))
 
     improved = final_merit < initial_merit
+    invalid_reason = _invalid_merit_reason(final_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Final", final_merit, invalid_reason)
     result = OptimizationResult(
         initial_merit=initial_merit,
         final_merit=final_merit,
@@ -179,7 +224,7 @@ def run_local_optimization(
         iterations=result.iterations,
         improved=result.improved,
     )
-    return result
+    return ToolResult.ok(result)
 
 
 def _run_local_optimization_zosapi(
@@ -248,8 +293,12 @@ def _run_local_optimization_zosapi(
 
     # Run optimization
     try:
-        # Set algorithm-specific parameters
-        optimizer.Algorithm = ZOSAPI.Tools.Optimization.OptimizationAlgorithm.DampedLeastSquares
+        zosapi_algo = getattr(
+            ZOSAPI.Tools.Optimization.OptimizationAlgorithm,
+            algorithm.name,
+            ZOSAPI.Tools.Optimization.OptimizationAlgorithm.DampedLeastSquares,
+        )
+        optimizer.Algorithm = zosapi_algo
         optimizer.Cycles = ZOSAPI.Tools.Optimization.OptimizationCycles.Automatic
         optimizer.NumberOfCores = 8
         optimizer.RunAndWaitForCompletion()
@@ -262,6 +311,11 @@ def _run_local_optimization_zosapi(
         raise ZemaxSystemError(
             f"Optimization execution failed: {exc}"
         ) from exc
+    finally:
+        try:
+            optimizer.Close()
+        except Exception:
+            pass
 
     # Get final merit value
     try:
@@ -311,6 +365,9 @@ def run_hammer_optimization(
             code=capability_not_supported,
             message=f"Failed to evaluate merit function: {exc}",
         ))
+    invalid_reason = _invalid_merit_reason(initial_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Initial", initial_merit, invalid_reason)
     sys = _unwrap_system(system)
     try:
         hammer = sys.Tools.OpenHammerOptimization()
@@ -323,7 +380,16 @@ def run_hammer_optimization(
             code=capability_not_supported,
             message=f"Hammer optimization failed: {exc}",
         ))
-    final_merit = get_merit_function_value(system)
+    try:
+        final_merit = get_merit_function_value(system)
+    except (ZemaxSystemError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+        return ToolResult.fail(StructuredError(
+            code=capability_not_supported,
+            message=f"Failed to evaluate final merit function: {exc}",
+        ))
+    invalid_reason = _invalid_merit_reason(final_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Final Hammer", final_merit, invalid_reason)
     improved = final_merit < initial_merit
     return ToolResult.ok(OptimizationResult(
         initial_merit=float(initial_merit),
@@ -354,6 +420,9 @@ def run_global_search(
             code=capability_not_supported,
             message=f"Failed to evaluate merit function: {exc}",
         ))
+    invalid_reason = _invalid_merit_reason(initial_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Initial", initial_merit, invalid_reason)
     sys = _unwrap_system(system)
     try:
         global_search = sys.Tools.OpenGlobalSearch()
@@ -366,7 +435,16 @@ def run_global_search(
             code=capability_not_supported,
             message=f"Global search failed: {exc}",
         ))
-    final_merit = get_merit_function_value(system)
+    try:
+        final_merit = get_merit_function_value(system)
+    except (ZemaxSystemError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
+        return ToolResult.fail(StructuredError(
+            code=capability_not_supported,
+            message=f"Failed to evaluate final merit function: {exc}",
+        ))
+    invalid_reason = _invalid_merit_reason(final_merit)
+    if invalid_reason is not None:
+        return _invalid_merit_failure(system, "Final Global Search", final_merit, invalid_reason)
     improved = final_merit < initial_merit
     return ToolResult.ok(OptimizationResult(
         initial_merit=float(initial_merit),

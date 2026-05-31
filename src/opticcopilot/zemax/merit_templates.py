@@ -21,7 +21,8 @@ def load_merit_template(name: str) -> dict[str, Any]:
     Raises:
         FileNotFoundError: If the template file does not exist.
     """
-    path = _DATA_DIR / f"{name}.json"
+    template_name = "high_mtf" if name == "default" else name
+    path = _DATA_DIR / f"{template_name}.json"
     if not path.exists():
         raise FileNotFoundError(f"Merit template not found: {path}")
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))

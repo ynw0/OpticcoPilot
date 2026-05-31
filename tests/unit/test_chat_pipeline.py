@@ -64,8 +64,8 @@ class TestChatPipeline:
             "tool_registry": registry,
         })
 
-        assert "plan" in result["data"]
-        assert "design" in result["data"] or "analyze" in result["data"]
+        assert "design" in result["data"]
+        assert result["data"]["design"]["data"]["clarification_required"] is True
         assert result["latency_ms"] >= 0
 
     def test_structured_response_format(self):
@@ -119,7 +119,8 @@ class TestChatPipelineWithLLM:
         result = chat({"message": "Design a lens"})
 
         assert isinstance(result, dict)
-        assert "plan" in result["data"]
+        assert "design" in result["data"]
+        assert result["data"]["design"]["data"]["clarification_required"] is True
 
     @patch("opticcopilot.api.routes.chat.LLMClient")
     def test_llm_operator_fallback_on_exception(self, mock_llm_cls):

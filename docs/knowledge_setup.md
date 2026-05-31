@@ -158,20 +158,8 @@ Markdown ingestion always works without docling.
 
 ## Testing
 ```bash
-# Unit tests (mock-based, fast)
-pytest tests/unit/test_knowledge_*.py -v
-
 # Integration tests (real ChromaDB, ONNX download required)
 pytest tests/integration/test_knowledge_integration.py -v
-
-# Lens case tests
-pytest tests/unit/test_lens_cases.py -v
-
-# Skills tests
-pytest tests/unit/test_skills.py -v
-
-# Full test suite
-pytest tests/unit/ -v
 ```
 
 ## Version

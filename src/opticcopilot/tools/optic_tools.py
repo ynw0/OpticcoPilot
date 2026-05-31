@@ -1,9 +1,11 @@
 """Tool implementations for OpticCopilot.
 
 All tools wrap existing zemax/, knowledge/, and reports/ modules.
-Tools follow the mock-friendly dual-path pattern:
 - If Zemax is available → use real ZOS-API
 - If not → return ToolResult.fail() with descriptive error
+
+Zemax tools use the active local ZOS-API connection and never fabricate
+optical results.
 
 This module is a thin re-export layer; actual implementations live in
 lens_ops, scanning, knowledge, reporting, and versioning sub-modules.
@@ -57,9 +59,17 @@ from opticcopilot.tools.versioning import (
 def build_merit_function(**kwargs: Any) -> ToolResult:
     """Build a merit function."""
     inp = BuildMeritFunctionInput(**kwargs)
+    from opticcopilot.zemax.connection import ZemaxConnection
     from opticcopilot.zemax.merit import build_merit_function
 
-    build_merit_function(None, inp.template_name, inp.constraints)
+    config = build_merit_function(
+        ZemaxConnection().primary_system,
+        inp.template_name,
+        inp.constraints,
+    )
     return ToolResult.ok(
-        BuildMeritFunctionOutput(operand_count=0, success=True).model_dump()
+        BuildMeritFunctionOutput(
+            operand_count=len(config.operands),
+            success=True,
+        ).model_dump()
     )

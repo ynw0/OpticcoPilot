@@ -2,7 +2,7 @@
 
 Codecs must be registered **before** calling ``clr.AddReference()`` on
 ZOS-API DLLs.  This module provides :func:`register_zosapi_codecs` which
-registers encoders/decoders for common .NET ↔ Python type conversions.
+registers encoders/decoders for common .NET/Python type conversions.
 
 Usage::
 
@@ -30,11 +30,11 @@ def register_zosapi_codecs() -> None:
 
     Registers the following conversions:
 
-    - ``System.Double`` ↔ ``float``
-    - ``System.String`` ↔ ``str``
-    - ``System.Int32`` ↔ ``int``
-    - ``System.Boolean`` ↔ ``bool``
-    - ``System.Array`` ↔ ``list``
+    - ``System.Double`` <-> ``float``
+    - ``System.String`` <-> ``str``
+    - ``System.Int32`` <-> ``int``
+    - ``System.Boolean`` <-> ``bool``
+    - ``System.Array`` <-> ``list``
 
     Raises:
         ImportError: If pythonnet is not installed on Windows.
@@ -70,10 +70,10 @@ def _register_primitive_codecs() -> None:
     """Register encoders/decoders for primitive .NET types.
 
     Handles:
-        - System.Double ↔ float
-        - System.String ↔ str
-        - System.Int32 ↔ int
-        - System.Boolean ↔ bool
+        - System.Double <-> float
+        - System.String <-> str
+        - System.Int32 <-> int
+        - System.Boolean <-> bool
     """
     try:
         from Python.Runtime import PyObjectConversions
@@ -90,7 +90,7 @@ def _register_primitive_codecs() -> None:
 
 
 def _register_array_codecs() -> None:
-    """Register encoders/decoders for .NET array ↔ list conversions.
+    """Register encoders/decoders for .NET array/list conversions.
 
     Tries ``ListEncoder/ListDecoder`` first, then falls back to
     ``SequenceEncoder/SequenceDecoder``.
@@ -119,5 +119,5 @@ def _register_array_codecs() -> None:
         except ImportError:
             logger.warning(
                 "Could not register array/sequence codecs. "
-                ".NET array ↔ list conversion may not work correctly."
+                ".NET array/list conversion may not work correctly."
             )

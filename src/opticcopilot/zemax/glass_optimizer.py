@@ -96,7 +96,9 @@ def find_alternative_glasses(glass_name: str, knowledge_base: dict | None = None
         except Exception:
             pass
     
-    # Fallback: built-in glass alternatives (real Schott glass data)
+    # Built-in alternates are only engineering hints; they are not used as
+    # measured analysis data and must never masquerade as a successful catalog
+    # query. Unknown glasses return no candidates instead of a default glass.
     alternatives = {
         "N-BK7":  [{"glass": "H-K9L", "nd": 1.5168, "vd": 64.2, "note": "Chinese equivalent, 30% cheaper"},
                     {"glass": "N-BAK2", "nd": 1.5399, "vd": 59.7, "note": "Slightly higher index"},
@@ -111,7 +113,7 @@ def find_alternative_glasses(glass_name: str, knowledge_base: dict | None = None
         "N-LASF9":[{"glass": "H-LAF3B", "nd": 1.7440, "vd": 44.9, "note": "Lower index, higher Vd"},
                     {"glass": "N-LASF44","nd": 1.8042, "vd": 46.5, "note": "Similar, slightly lower index"}],
     }
-    return alternatives.get(glass_name, [{"glass": "N-BK7", "nd": 1.5168, "vd": 64.2, "note": "Default fallback"}])
+    return alternatives.get(glass_name, [])
 
 def optimize_glasses(system: Any, surfaces: list[int] | None = None, max_iterations: int = 3) -> dict:
     """Iterative glass optimization — try alternate glasses per surface.
@@ -130,6 +132,14 @@ def optimize_glasses(system: Any, surfaces: list[int] | None = None, max_iterati
             continue
         
         alternatives = find_alternative_glasses(current_glass)
+        if not alternatives:
+            results.append({
+                "surface": surf,
+                "original": current_glass,
+                "optimized": current_glass,
+                "status": "no_real_alternatives_found",
+            })
+            continue
         best_merit = float('inf')
         best_glass = current_glass
         

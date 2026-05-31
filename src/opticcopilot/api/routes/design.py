@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import logging
 
-from opticcopilot.tools.registry import ToolRegistry, register_all
+from opticcopilot.agents.chief_designer import ChiefDesigner
 from opticcopilot.tools.schemas import StructuredError
-from opticcopilot.tools.tool_router import ToolRouter
 
 logger = logging.getLogger(__name__)
 
 
 def design(request: dict | None = None) -> dict:
-    """Design endpoint - creates a new lens system via the create_lens_system tool.
+    """Run the real autonomous lens-design pipeline.
 
-    Accepts a request dict with lens design parameters and returns the
-    structured tool result.
+    Natural-language requests can use ``requirements``, ``message``, or
+    ``prompt``. Structured UI payloads are converted into an explicit
+    requirements sentence and then passed through ChiefDesigner, so the API
+    uses the same AI -> ZOS-API -> optimization -> analysis path as chat.
 
     Args:
         request: Dict containing ``name``, ``efl`` (or ``focal_length``),
@@ -27,43 +28,104 @@ def design(request: dict | None = None) -> dict:
     """
     request = request or {}
 
-    name = request.get("name")
-    if not name:
+    requirements = _requirements_from_request(request)
+    if not requirements:
         return {
             "ok": False,
             "error": StructuredError(
                 code="validation_error",
-                message="Missing required field: name",
+                message=(
+                    "Missing design request. Provide requirements/message/prompt "
+                    "or structured fields such as name, efl, f_number, fields, wavelengths."
+                ),
             ).model_dump(),
         }
 
-    tool_params: dict[str, object] = {
-        "name": name,
-        "focal_length": request.get("efl", request.get("focal_length")),
-        "f_number": request.get("f_number"),
-        "fov": request.get("fov"),
-        "wavelengths": request.get("wavelengths", []),
-        "fields": request.get("fields", []),
-        "aperture": request.get("aperture", {}),
-    }
-    tool_params = {k: v for k, v in tool_params.items() if v is not None}
-
-    registry = ToolRegistry()
-    register_all(registry)
-    router = ToolRouter(registry=registry)
-
     try:
-        result = router.execute("create_lens_system", **tool_params)
+        designer = ChiefDesigner()
+        result = designer.design(requirements)
     except Exception as exc:
-        logger.error("create_lens_system failed: %s", exc, exc_info=True)
+        logger.error("ChiefDesigner failed: %s", exc, exc_info=True)
         return {
             "ok": False,
             "error": StructuredError(
                 code="unknown_error",
-                message=f"Tool execution failed: {exc}",
+                message=f"Autonomous design failed: {exc}",
             ).model_dump(),
         }
 
-    if result.success:
-        return {"ok": True, "data": result.data}
-    return {"ok": False, "error": result.error}
+    return {"ok": True, "data": result.to_dict()}
+
+
+def _requirements_from_request(request: dict) -> str:
+    for key in ("requirements", "message", "prompt"):
+        value = request.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+
+    parts: list[str] = []
+    name = request.get("name")
+    system_type = request.get("system_type")
+    if name:
+        parts.append(f"Design {name}")
+    elif system_type:
+        parts.append(f"Design a {system_type} optical system")
+    else:
+        parts.append("Design an optical system")
+
+    lens_type = request.get("lens_type") or system_type
+    if lens_type:
+        parts.append(str(lens_type))
+
+    efl = request.get("efl", request.get("focal_length"))
+    if efl not in (None, ""):
+        parts.append(f"{efl}mm EFL")
+
+    f_number = request.get("f_number")
+    if f_number not in (None, ""):
+        parts.append(f"F/{f_number}")
+
+    fields = request.get("fields") or request.get("field_points")
+    if fields:
+        if isinstance(fields, str):
+            fields_text = fields
+        else:
+            fields_text = " ".join(str(v) for v in fields)
+        parts.append(f"field points {fields_text} degrees")
+    else:
+        fov = request.get("fov")
+        if fov not in (None, ""):
+            parts.append(f"FOV {fov} degrees")
+
+    wavelengths = request.get("wavelengths")
+    if wavelengths:
+        if isinstance(wavelengths, str):
+            wave_text = wavelengths
+        else:
+            wave_text = " ".join(_format_wavelength(v) for v in wavelengths)
+        parts.append(f"wavelengths {wave_text}")
+    else:
+        wavelength = request.get("wavelength")
+        if wavelength not in (None, ""):
+            parts.append(f"wavelengths {_format_wavelength(wavelength)}")
+
+    notes = request.get("notes")
+    if isinstance(notes, str) and notes.strip():
+        parts.append(notes.strip())
+
+    starting_point_path = request.get("starting_point_path")
+    if isinstance(starting_point_path, str) and starting_point_path.strip():
+        parts.append(f"starting_point_path=\"{starting_point_path.strip()}\"")
+
+    text = ", ".join(str(part) for part in parts if str(part).strip())
+    return text.strip()
+
+
+def _format_wavelength(value: object) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if number < 10:
+        return f"{number:g}um"
+    return f"{number:g}nm"

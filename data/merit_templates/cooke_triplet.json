@@ -7,7 +7,7 @@
       "target": 50.0,
       "weight": 1.0,
       "params": {
-        "Wave": 1
+        "Wave": 0
       }
     },
     {
@@ -27,8 +27,10 @@
       "target": 0.0,
       "weight": 1.0,
       "params": {
-        "Wave": 1,
-        "Field": 1
+        "Ring": 4,
+        "Wave": 0,
+        "Hx": 0.0,
+        "Hy": 0.0
       }
     },
     {
@@ -36,8 +38,10 @@
       "target": 0.0,
       "weight": 1.0,
       "params": {
-        "Wave": 1,
-        "Field": 2
+        "Ring": 4,
+        "Wave": 0,
+        "Hx": 0.0,
+        "Hy": 0.5
       }
     },
     {
@@ -45,8 +49,10 @@
       "target": 0.0,
       "weight": 1.0,
       "params": {
-        "Wave": 1,
-        "Field": 3
+        "Ring": 4,
+        "Wave": 0,
+        "Hx": 0.0,
+        "Hy": 1.0
       }
     },
     {

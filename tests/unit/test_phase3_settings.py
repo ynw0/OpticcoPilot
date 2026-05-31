@@ -14,8 +14,8 @@ def test_agent_settings_defaults() -> None:
 
 def test_mcp_settings_defaults() -> None:
     s = get_settings()
-    assert s.mcp.transport == "stdio"
     assert s.mcp.name == "opticcopilot"
+    assert s.mcp.log_level == "info"
 
 
 def test_web_settings_defaults() -> None:

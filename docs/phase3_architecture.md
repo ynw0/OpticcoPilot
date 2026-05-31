@@ -97,7 +97,7 @@ All tools return `ToolResult[T]` — a generic success/failure pattern.
 New settings classes added to `config/settings.py`:
 
 - `AgentSettings`: planner_strategy, max_retries, timeout_seconds
-- `MCPServerSettings`: name, version, transport, log_level
+- `MCPServerSettings`: name, version, log_level
 - `WebServerSettings`: host, port, reload, static_dir
 
 All support env var overrides via `OPTICCOPILOT_*` prefix.

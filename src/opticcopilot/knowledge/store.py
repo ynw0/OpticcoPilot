@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+import gc
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -93,3 +94,29 @@ class ChromaKnowledgeStore:
 
     def count(self) -> int:
         return self._collection.count()
+
+    def close(self) -> None:
+        """Release Chroma resources so Windows can delete temp directories."""
+        client = getattr(self, "_client", None)
+        self._collection = None
+        self._embedding_fn = None
+        self._client = None
+        if client is not None:
+            try:
+                close = getattr(client, "close", None)
+                if callable(close):
+                    close()
+                else:
+                    system = getattr(client, "_system", None)
+                    stop = getattr(system, "stop", None)
+                    if callable(stop):
+                        stop()
+            except Exception as exc:  # noqa: BLE001 - cleanup must not mask test results
+                logger.debug("Failed to close Chroma client", error=str(exc))
+        gc.collect()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass

@@ -24,6 +24,7 @@ def explain_decision(decision_type: str, context: dict, result: dict) -> str:
         "glass_choice": _explain_glass_choice,
         "merit_weights": _explain_merit_weights,
         "optimization_strategy": _explain_optimization_strategy,
+        "analysis": _explain_analysis,
     }
     explainer = explanations.get(decision_type, _explain_generic)
     return explainer(context, result)
@@ -111,5 +112,95 @@ def _explain_optimization_strategy(context: dict, result: dict) -> str:
     return f"Strategy: {strategy} optimization selected based on design requirements."
 
 
+def _explain_analysis(context: dict, result: dict) -> str:
+    analysis = context.get("analysis_results") or result
+    if not isinstance(analysis, dict) or not analysis:
+        return "Analysis explanation unavailable: no real analysis results were provided."
+
+    parts = ["Analysis explanation is based only on the provided real ZOS-API results."]
+
+    mtf = analysis.get("mtf") or {}
+    mtf_values = mtf.get("mtf_values") or {}
+    edge_label = ""
+    edge_value = None
+    for label, values in mtf_values.items():
+        if not values:
+            continue
+        try:
+            value = float(values[-1])
+        except (TypeError, ValueError):
+            continue
+        if edge_value is None or value < edge_value:
+            edge_value = value
+            edge_label = str(label)
+    if edge_value is not None:
+        parts.append(f"Lowest terminal MTF is {edge_value:.3f} at {edge_label}.")
+
+    spot = analysis.get("spot") or {}
+    rms = spot.get("rms_radius") or {}
+    if isinstance(rms, dict) and rms:
+        field, value = max(rms.items(), key=lambda item: _as_abs_float(item[1]))
+        parts.append(f"Largest RMS spot is {_as_abs_float(value):.3f} at {field}.")
+
+    seidel = (
+        (analysis.get("seidel") or {})
+        .get("data", {})
+        .get("parsed", {})
+        .get("seidel", {})
+    )
+    if seidel:
+        dominant = max(seidel.items(), key=lambda item: abs(float(item[1])))
+        name = _SEIDEL_NAMES.get(dominant[0], dominant[0])
+        parts.append(
+            f"Dominant Seidel term is {name} ({dominant[0]}) = {float(dominant[1]):.6g}."
+        )
+    else:
+        parts.append("Seidel numeric coefficients were not available, so no Seidel root cause is claimed.")
+
+    field_curvature = analysis.get("field_curvature") or {}
+    fc_value = _max_abs_numeric(field_curvature.get("data", {}).get("series", []))
+    if fc_value > 0:
+        parts.append(f"Maximum field-curvature/distortion series magnitude is {fc_value:.6g}.")
+
+    cra = (analysis.get("cra") or {}).get("data", {}).get("cra", [])
+    cra_value = _max_abs_numeric(cra)
+    if cra_value > 0:
+        parts.append(f"Maximum chief ray angle value is {cra_value:.3f}.")
+
+    if edge_value is not None and edge_value < 0.3 and seidel:
+        parts.append(
+            "Low edge MTF is most likely linked to the largest real Seidel term and the off-axis spot growth; "
+            "confirm by re-running optimization with targeted merit weights."
+        )
+
+    return " ".join(parts)
+
+
 def _explain_generic(context: dict, result: dict) -> str:
     return f"Decision made: {result}. Context: {context}."
+
+
+_SEIDEL_NAMES = {
+    "SPHA": "spherical aberration",
+    "COMA": "coma",
+    "ASTI": "astigmatism",
+    "FCUR": "field curvature",
+    "DIST": "distortion",
+    "CLA": "lateral color",
+    "CTR": "transverse chromatic residual",
+}
+
+
+def _as_abs_float(value: object) -> float:
+    try:
+        return abs(float(value))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _max_abs_numeric(value: object) -> float:
+    if isinstance(value, dict):
+        return max((_max_abs_numeric(item) for item in value.values()), default=0.0)
+    if isinstance(value, (list, tuple)):
+        return max((_max_abs_numeric(item) for item in value), default=0.0)
+    return _as_abs_float(value)

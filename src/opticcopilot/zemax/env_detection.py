@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 try:
     from pydantic import BaseModel
@@ -22,6 +23,8 @@ class ZemaxEnvironment(BaseModel):
     dotnet_version: str | None = None
     license_status: str = "unknown"
     api_compatible: bool = False
+    install_root: str | None = None
+    nethelper_path: str | None = None
 
 
 def detect_zemax_environment() -> ZemaxEnvironment:
@@ -40,7 +43,8 @@ def detect_zemax_environment() -> ZemaxEnvironment:
         env.license_status = "unavailable_on_platform"
         return env
 
-    if not _check_registry_zemax():
+    install_root = find_zemax_install_root()
+    if not install_root and not _check_registry_zemax():
         env.license_status = "not_installed"
         return env
 
@@ -49,6 +53,8 @@ def detect_zemax_environment() -> ZemaxEnvironment:
     dll_path, zemax_root = _find_zemax_dll_path_with_root()
     if dll_path:
         env.dll_path = dll_path
+        env.nethelper_path = dll_path if Path(dll_path).name.lower() == "zosapi_nethelper.dll" else None
+        env.install_root = zemax_root
         env.api_compatible = True
         # Discover Samples and Glasscat directories
         samples = _find_zos_path(zemax_root, [r"ZemaxData\Samples", r"Samples"])
@@ -104,16 +110,129 @@ def _find_zos_path(zemax_root: str | None, subdirs: list[str]) -> str | None:
 
 def _find_zemax_dll_path_with_root() -> tuple[str | None, str | None]:
     """Find ZOSAPI DLL path and Zemax root directory."""
-    # Try registry first
+    root = find_zemax_install_root()
+    if root:
+        for relative in (
+            "ZOSAPI_NetHelper.dll",
+            os.path.join("ZOS-API", "Libraries", "ZOSAPI_NetHelper.dll"),
+        ):
+            dll = os.path.join(root, relative)
+            if os.path.isfile(dll):
+                return dll, root
+        zosapi = os.path.join(root, "ZOSAPI.dll")
+        if os.path.isfile(zosapi):
+            return zosapi, root
+
     dll = _find_zemax_dll_path()
     if dll:
-        root = os.path.dirname(os.path.dirname(os.path.dirname(dll)))
-        return dll, root
+        return dll, _infer_install_root_from_dll(dll)
     return None, None
+
+
+def find_zemax_install_root() -> str | None:
+    """Find the OpticStudio installation root.
+
+    Supports ANSYS v242 layout where the ZOS-API assemblies live directly under
+    ``C:\\Program Files\\ANSYS Inc\\v242\\Zemax OpticStudio`` and older layouts
+    where ``ZOSAPI_NetHelper.dll`` lives below ``ZOS-API\\Libraries``.
+    """
+    env_path = (
+        os.environ.get("OPTICCOPILOT_ZEMAX__INSTALLATION_PATH")
+        or os.environ.get("OPTICCOPILOT_ZEMAX_INSTALLATION_PATH")
+    )
+    if env_path and _is_zemax_root(env_path):
+        return os.path.normpath(env_path)
+
+    try:
+        import winreg  # type: ignore[import-not-found]
+    except ImportError:
+        winreg = None  # type: ignore[assignment]
+
+    if winreg is not None:
+        for hkey, key_path, value_name in (
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Zemax", "ZemaxRoot"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Zemax", "ZemaxRoot"),
+            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Zemax", "ZemaxRoot"),
+        ):
+            try:
+                with winreg.OpenKey(hkey, key_path) as key:
+                    value, _ = winreg.QueryValueEx(key, value_name)
+                    root = _normalize_registry_root(str(value))
+                    if root and _is_zemax_root(root):
+                        return root
+            except OSError:
+                continue
+
+    for root in _common_install_roots():
+        if _is_zemax_root(root):
+            return os.path.normpath(root)
+
+    for base in (r"C:\Program Files\ANSYS Inc", r"C:\Program Files"):
+        if os.path.isdir(base):
+            for candidate in Path(base).glob("**/Zemax OpticStudio"):
+                if _is_zemax_root(str(candidate)):
+                    return str(candidate)
+    return None
+
+
+def _normalize_registry_root(value: str) -> str | None:
+    """Normalize registry paths that may point to ZemaxData or parent dirs."""
+    if not value:
+        return None
+    path = Path(value)
+    candidates = [path]
+    if path.name.lower() == "zemaxdata":
+        candidates.append(path.parent)
+    candidates.extend(
+        [
+            path / "Zemax OpticStudio",
+            path / "v242" / "Zemax OpticStudio",
+            path / "v241" / "Zemax OpticStudio",
+        ]
+    )
+    for candidate in candidates:
+        if _is_zemax_root(str(candidate)):
+            return str(candidate)
+    return str(path)
+
+
+def _is_zemax_root(path: str) -> bool:
+    """Return True when *path* looks like an OpticStudio install root."""
+    return os.path.isfile(os.path.join(path, "ZOSAPI.dll")) or os.path.isfile(
+        os.path.join(path, "ZOSAPI_NetHelper.dll")
+    )
+
+
+def _common_install_roots() -> list[str]:
+    return [
+        r"C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio",
+        r"C:\Program Files\ANSYS Inc\v241\Zemax OpticStudio",
+        r"C:\Program Files\Zemax OpticStudio",
+        r"C:\Program Files\Zemax\OpticStudio",
+    ]
+
+
+def _infer_install_root_from_dll(dll_path: str) -> str:
+    """Infer installation root from a ZOS-API assembly path."""
+    path = Path(dll_path)
+    if path.parent.name.lower() == "libraries" and path.parent.parent.name.lower() == "zos-api":
+        return str(path.parent.parent.parent)
+    return str(path.parent)
 
 
 def _find_zemax_dll_path() -> str | None:
     """Find ZOSAPI DLL path from Registry or common locations."""
+    root = find_zemax_install_root()
+    if root:
+        for relative in (
+            "ZOSAPI_NetHelper.dll",
+            os.path.join("ZOS-API", "Libraries", "ZOSAPI_NetHelper.dll"),
+            "ZOSAPI.dll",
+        ):
+            dll_path = os.path.join(root, relative)
+            if os.path.isfile(dll_path):
+                return dll_path
+
     try:
         import winreg  # type: ignore[import-not-found]
     except ImportError:
@@ -129,34 +248,36 @@ def _find_zemax_dll_path() -> str | None:
             with winreg.OpenKey(hkey, path) as key:
                 zemax_root, _ = winreg.QueryValueEx(key, value_name)  # type: ignore[arg-type]
                 if zemax_root:
-                    dll_path = os.path.join(zemax_root, "ZOSAPI", "ZOSAPI_NetHelper.dll")
-                    if os.path.isfile(dll_path):
-                        return dll_path
+                    root = _normalize_registry_root(str(zemax_root))
+                    if root:
+                        for relative in (
+                            "ZOSAPI_NetHelper.dll",
+                            os.path.join("ZOS-API", "Libraries", "ZOSAPI_NetHelper.dll"),
+                            "ZOSAPI.dll",
+                        ):
+                            dll_path = os.path.join(root, relative)
+                            if os.path.isfile(dll_path):
+                                return dll_path
         except OSError:
             continue
 
     common_paths = [
-        r"C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio",
-        r"C:\Program Files\ANSYS Inc\v241\Zemax OpticStudio",
+        *_common_install_roots(),
         r"C:\Program Files\ANSYS Inc",
-        r"C:\Program Files\Zemax OpticStudio",
-        r"C:\Program Files\Zemax",
-        r"C:\Program Files (x86)\Zemax",
     ]
 
     for base in common_paths:
         if os.path.isdir(base):
-            # Search for ZOSAPI_NetHelper.dll in subdirectories
-                for root, dirs, files in os.walk(base):
-                    if "ZOSAPI_NetHelper.dll" in files:
-                        dll_path = os.path.join(root, "ZOSAPI_NetHelper.dll")
+            for root_dir, _dirs, files in os.walk(base):
+                for filename in ("ZOSAPI_NetHelper.dll", "ZOSAPI.dll"):
+                    if filename in files:
+                        dll_path = os.path.join(root_dir, filename)
                         if os.path.isfile(dll_path):
                             return dll_path
-                # Fallback version-based search
-                for version in ["v242", "v241", "24.2", "24.1", "2024", "23.3", "23.2"]:
-                    dll_path = os.path.join(
-                        base, f"OpticStudio {version}", "ZOSAPI", "ZOSAPI_NetHelper.dll"
-                    )
+            for version in ["v242", "v241", "24.2", "24.1", "2024", "23.3", "23.2"]:
+                dll_path = os.path.join(
+                    base, f"OpticStudio {version}", "ZOSAPI_NetHelper.dll"
+                )
                 if os.path.isfile(dll_path):
                     return dll_path
 

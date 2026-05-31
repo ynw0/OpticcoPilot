@@ -105,6 +105,22 @@ def _rule_based_fallback(specs: dict[str, Any]) -> dict[str, Any]:
     focal_length = specs.get("focal_length", 50.0)
     f_number = specs.get("f_number", 4.0)
     fov = specs.get("fov", 40.0)
+    lens_type = specs.get("lens_type", "")
+
+    if lens_type in ("cemented_doublet", "doublet"):
+        return {
+            "recommended_form": "Cemented Doublet",
+            "element_count": 2,
+            "starting_prescription": (
+                "Positive crown element cemented to a negative flint element, "
+                "three refracting surfaces, stop ahead of the objective"
+            ),
+            "reasoning": (
+                "The requested cemented doublet form is a standard achromatic "
+                "objective starting point for narrow-field telescope designs."
+            ),
+            "knowledge_references": [],
+        }
 
     if f_number <= 2.0:
         return {
@@ -313,9 +329,17 @@ class LensArchitectAgent:
             response = llm_client.complete(messages=messages)
         except Exception as exc:
             logger.error("llm_call_failed", agent="LensArchitectAgent", error=str(exc))
+            fallback = _rule_based_fallback(specs)
             return LLMExecutionResult(
-                thought_process=f"LLM call failed: {exc}. Falling back to rule-based logic.",
-                final_response=json.dumps(_rule_based_fallback(specs)),
+                thought_process=(
+                    f"ERROR: Lens architect LLM failed ({exc}); "
+                    "rule-based fallback recommendation is not confirmed."
+                ),
+                final_response=json.dumps(fallback),
+                execution_mode="rule_based_fallback",
+                warnings=[
+                    f"ERROR: Lens architect LLM failed; used rule-based fallback: {exc}"
+                ],
             )
 
         content = response.get("content", "")
@@ -336,6 +360,10 @@ class LensArchitectAgent:
                 final_response=json.dumps(fallback),
                 tokens_used=tokens_used,
                 cost=cost,
+                execution_mode="invalid_llm_response_fallback",
+                warnings=[
+                    "ERROR: Lens architect LLM returned invalid JSON; used rule-based fallback."
+                ],
             )
 
         if "knowledge_references" not in parsed:
@@ -364,6 +392,7 @@ class LensArchitectAgent:
             final_response=json.dumps(parsed),
             tokens_used=tokens_used,
             cost=cost,
+            execution_mode="llm",
         )
 
     # ------------------------------------------------------------------
@@ -386,6 +415,17 @@ class LensArchitectAgent:
         fov: float = float(requirements.get("fov", 0) or 0)
         f_number: float = float(requirements.get("f_number", 0) or 0)
         efl: float = float(requirements.get("efl", 0) or 0)
+        lens_type = str(requirements.get("lens_type", "") or "")
+
+        if lens_type in ("cemented_doublet", "doublet"):
+            return {
+                "form": "cemented_doublet",
+                "rationale": (
+                    "The requirement explicitly requests a cemented doublet; "
+                    "use a crown/flint achromatic objective as the starting form."
+                ),
+                "confidence": 0.95,
+            }
 
         # Wide-angle: inverted telephoto (retrofocus) for FOV > 60°
         if fov > 60:
@@ -464,6 +504,25 @@ class LensArchitectAgent:
         """
         fov: float = float(requirements.get("fov", 0) or 0)
         f_number: float = float(requirements.get("f_number", 0) or 0)
+        lens_type = str(requirements.get("lens_type", "") or "")
+
+        if lens_type in ("cemented_doublet", "doublet") or lens_form in (
+            "cemented_doublet",
+            "doublet",
+            "Cemented Doublet",
+        ):
+            return [
+                {
+                    "surface": 1,
+                    "glass": "N-BK7",
+                    "reason": "Crown glass for the positive front element of an achromatic doublet.",
+                },
+                {
+                    "surface": 2,
+                    "glass": "N-F2",
+                    "reason": "Flint glass paired with crown to correct axial colour across F, d, and C lines.",
+                },
+            ]
 
         # --- Fast lens: low-dispersion glasses to control chromatic focal shift ---
         if f_number > 0 and f_number < 2.0:

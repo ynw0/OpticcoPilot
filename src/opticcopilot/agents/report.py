@@ -45,8 +45,9 @@ class ReportAgent:
     def execute(self, task: TaskContext) -> AgentResult:
         """Generate a report from analysis results.
 
-        Routes to LLM-driven narrative generation when ``use_llm=True``,
-        otherwise falls back to a rule-based report.
+        Routes to LLM-driven narrative generation when ``use_llm=True``.
+        LLM-disabled paths are explicit degraded failures; they do not
+        synthesize a rule-based report and call it a successful AI report.
 
         Args:
             task: TaskContext with analysis_results in context.
@@ -54,12 +55,19 @@ class ReportAgent:
         Returns:
             AgentResult with the generated report in data["report"].
         """
-        analysis_results = task.context.get("analysis_results", {})
-        system_id = task.context.get("system_id", "unknown")
-
         if task.use_llm:
             from opticcopilot.core.llm import get_llm_client
             llm_result = self.execute_with_llm(task, get_llm_client())
+            if llm_result.warnings or llm_result.execution_mode != "llm":
+                return AgentResult(
+                    success=False,
+                    data={
+                        "execution_mode": llm_result.execution_mode,
+                        "warnings": llm_result.warnings,
+                    },
+                    errors=llm_result.warnings or [llm_result.final_response],
+                    messages=["Report generation halted: degraded AI execution."],
+                )
             return AgentResult(
                 success=True,
                 data={
@@ -70,37 +78,23 @@ class ReportAgent:
                 messages=["Report generated successfully via LLM."],
             )
 
-        report = self._build_rule_based_fallback(analysis_results, system_id)
-
-        tool_calls: list[dict[str, Any]] = []
-        if task.tool_registry is not None:
-            try:
-                tool_result = task.tool_registry.call(
-                    "generate_report", system_id=system_id
-                )
-                tool_calls.append({
-                    "name": "generate_report",
-                    "arguments": {"system_id": system_id},
-                    "result": (
-                        tool_result.model_dump()
-                        if hasattr(tool_result, "model_dump")
-                        else dict(tool_result)
-                    ),
-                })
-            except Exception:
-                pass
-
         return AgentResult(
-            success=True,
-            data={"report": report, "tool_calls": tool_calls},
-            errors=[],
-            messages=["Report generated successfully."],
+            success=False,
+            data={
+                "execution_mode": "degraded_llm_required",
+                "warnings": [
+                    "AI report generation requires LLM execution. "
+                    "No rule-based report fallback was produced."
+                ],
+            },
+            errors=["ReportAgent requires LLM execution for AI report generation."],
+            messages=["Report generation halted: LLM is required."],
         )
 
     def execute_with_llm(
         self, task: TaskContext, llm_client: Any
     ) -> LLMExecutionResult:
-        """Execute report generation with LLM, falling back to rule-based fallback.
+        """Execute report generation with LLM.
 
         Args:
             task: TaskContext with analysis_results in context.
@@ -113,14 +107,19 @@ class ReportAgent:
         system_id = task.context.get("system_id", "unknown")
 
         if not task.use_llm:
-            report = self._build_rule_based_fallback(analysis_results, system_id)
-            return self._agent_result_to_llm_result(
-                AgentResult(
-                    success=True,
-                    data={"report": report, "tool_calls": []},
-                    errors=[],
-                    messages=["Report generated successfully."],
-                )
+            return LLMExecutionResult(
+                thought_process="LLM disabled; no AI report produced.",
+                tool_calls=[],
+                final_response=(
+                    "Report generation halted: LLM execution is required. "
+                    "No rule-based report fallback was produced."
+                ),
+                tokens_used=0,
+                cost=0.0,
+                execution_mode="degraded_llm_required",
+                warnings=[
+                    "ERROR: ReportAgent use_llm=False; rule-based report fallback is disabled."
+                ],
             )
 
         try:
@@ -128,13 +127,19 @@ class ReportAgent:
             response = llm_client.complete(messages=messages)
             llm_result = self._parse_llm_response(response)
         except Exception as exc:
-            report = self._build_rule_based_fallback(analysis_results, system_id)
             return LLMExecutionResult(
-                thought_process=f"LLM failed ({exc}); fell back to rule-based report.",
+                thought_process=f"LLM failed ({exc}); report generation halted.",
                 tool_calls=[],
-                final_response=report,
+                final_response=(
+                    "Report generation halted: LLM report synthesis failed. "
+                    "No rule-based report fallback was produced."
+                ),
                 tokens_used=0,
                 cost=0.0,
+                execution_mode="llm_error_halted",
+                warnings=[
+                    f"ERROR: ReportAgent LLM synthesis failed; no fallback report was used. Detail: {exc}"
+                ],
             )
 
         if task.tool_registry is not None:
@@ -237,7 +242,7 @@ class ReportAgent:
     def _agent_result_to_llm_result(
         self, agent_result: AgentResult
     ) -> LLMExecutionResult:
-        """Convert rule-based AgentResult to LLMExecutionResult for fallback."""
+        """Convert AgentResult to LLMExecutionResult."""
         report = agent_result.data.get("report", "")
         tool_calls = agent_result.data.get("tool_calls", [])
 

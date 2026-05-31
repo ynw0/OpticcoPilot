@@ -171,7 +171,9 @@ class TestZemaxConnectionWindowsMocked:
         with patch.object(sys, "platform", "win32"):
             with patch.dict("sys.modules", mock_modules, clear=False):
                 with patch.object(conn, "_register_pythonnet_codecs"):
-                    conn.connect(mode="standalone")
+                    with patch.object(conn, "_find_nethelper", return_value=None):
+                        with patch("os.path.exists", return_value=True):
+                            conn.connect(mode="standalone")
 
         assert conn.is_connected is True
         assert conn.primary_system is mock_system
@@ -210,7 +212,9 @@ class TestZemaxConnectionWindowsMocked:
                         )
                         mock_settings.zemax.timeout_seconds = 30
                         mock_get_settings.return_value = mock_settings
-                        conn.connect(mode="standalone")
+                        with patch.object(conn, "_find_nethelper", return_value=None):
+                            with patch("os.path.exists", return_value=True):
+                                conn.connect(mode="standalone")
 
         expected_zosapi = os.path.join(
             r"C:\Program Files\Zemax", "ZOSAPI.dll"
@@ -230,7 +234,7 @@ class TestZemaxConnectionWindowsMocked:
 
         result = conn.new_system()
         mock_system.New.assert_called_once()
-        assert result is mock_system.New.return_value
+        assert result is mock_system
 
     @pytest.mark.xfail(reason="pre-existing")
     def test_open_system_success(self):

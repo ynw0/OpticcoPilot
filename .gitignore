@@ -68,6 +68,7 @@ venv.bak/
 # Zemax files
 *.zos
 *.zmx
+!data/lens_cases/**/system.zmx
 
 # OpenCode
 .omo/
@@ -83,5 +84,16 @@ dmypy.json
 # Data directories (generated at runtime)
 data/vector_store/
 data/processed/
+data/*.db
+data/diagnostics/
+data/outputs/
+data/versions/
+test/
+*.zmx_report.md
+
+# Accidental pip redirection artifacts
+=*
+dy
+.env.tmp
 
 *.whl

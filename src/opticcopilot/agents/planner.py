@@ -181,6 +181,21 @@ class PlannerAgent:
                 "args": args,
             })
 
+        if not parsed_tool_calls:
+            logger.warning(
+                "planner_fallback_rule_based",
+                reason="llm_returned_no_tool_calls",
+                tokens=tokens_used,
+            )
+            fallback = self._fallback_to_rule_based(task)
+            fallback.tokens_used = tokens_used
+            fallback.cost = cost
+            fallback.execution_mode = "llm_empty_tool_calls_fallback"
+            fallback.warnings.append(
+                "ERROR: Planner LLM returned no tool calls; rule-based fallback plan requires user/system visibility."
+            )
+            return fallback
+
         logger.info(
             "planner_llm_success",
             steps=len(plan_steps),
@@ -194,6 +209,7 @@ class PlannerAgent:
             final_response=f"Generated plan with {len(plan_steps)} steps",
             tokens_used=tokens_used,
             cost=cost,
+            execution_mode="llm_tool_calls",
         )
 
     def _fallback_to_rule_based(self, task: TaskContext) -> LLMExecutionResult:
@@ -208,9 +224,16 @@ class PlannerAgent:
         return LLMExecutionResult(
             thought_process="Rule-based fallback planning",
             tool_calls=tool_calls,
-            final_response=result.messages[0] if result.messages else "Fallback plan generated",
+            final_response=(
+                "Rule-based fallback: "
+                + (result.messages[0] if result.messages else "Fallback plan generated")
+            ),
             tokens_used=0,
             cost=0.0,
+            execution_mode="rule_based_fallback",
+            warnings=[
+                "ERROR: Planner used rule-based fallback instead of AI tool planning."
+            ],
         )
 
     def _design_plan(self, task: TaskContext) -> dict:

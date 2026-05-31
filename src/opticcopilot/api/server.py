@@ -28,6 +28,23 @@ logger = logging.getLogger(__name__)
 _TEMPLATE_DIR = Path(__file__).parents[1] / "web" / "templates"
 
 
+def _chief_design_error(data: dict[str, object]) -> str:
+    """Extract a visible failure reason from a ChiefDesigner result payload."""
+    question = data.get("clarification_question")
+    if question:
+        return str(question)
+    loop = data.get("loop")
+    if isinstance(loop, dict):
+        history = loop.get("history")
+        if isinstance(history, list) and history:
+            last = history[-1]
+            if isinstance(last, dict) and last.get("reason"):
+                return str(last["reason"])
+        if loop.get("state"):
+            return f"Design did not complete; loop state is {loop['state']}."
+    return "Design did not complete."
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
@@ -116,9 +133,11 @@ def create_app() -> FastAPI:
         try:
             designer = ChiefDesigner()
             result = designer.design(requirements)
+            data = result.to_dict()
             return {
-                "ok": True,
-                "data": result.to_dict(),
+                "ok": bool(result.success),
+                "data": data,
+                "error": None if result.success else _chief_design_error(data),
             }
         except Exception as e:
             logger.error("autonomous-design failed: %s", e)
@@ -142,11 +161,15 @@ def create_app() -> FastAPI:
                 llm_context={},
             )
             result = agent.execute_with_llm(task, llm_client)
+            degraded = bool(result.warnings) or result.execution_mode != "llm"
             return {
-                "ok": True,
+                "ok": not degraded,
                 "answer": result.final_response,
                 "tokens_used": result.tokens_used,
                 "cost": result.cost,
+                "execution_mode": result.execution_mode,
+                "warnings": result.warnings,
+                "error": result.final_response if degraded else None,
             }
         except Exception as e:
             logger.error("knowledge search failed: %s", e)
@@ -168,9 +191,13 @@ def create_app() -> FastAPI:
                 tool_registry=None,
             )
             result = agent.execute_with_llm(task, llm_client)
+            degraded = bool(result.warnings) or result.execution_mode != "llm"
             return {
-                "ok": True,
+                "ok": not degraded,
                 "review": result.final_response,
+                "execution_mode": result.execution_mode,
+                "warnings": result.warnings,
+                "error": result.final_response if degraded else None,
             }
         except Exception as e:
             logger.error("review failed: %s", e)
@@ -454,6 +481,68 @@ def create_app() -> FastAPI:
         except Exception as e:
             return {"ok": False, "connected": False, "error": str(e)}
 
+    @app.post("/api/zosapi/inventory")
+    def api_zosapi_inventory(request: dict) -> dict:
+        """Reflect installed ZOS-API interfaces/classes/enums."""
+        try:
+            from opticcopilot.zemax.zosapi_bridge import list_zosapi_inventory
+            return {
+                "ok": True,
+                "data": list_zosapi_inventory(
+                    namespace_prefix=request.get("namespace_prefix", "ZOSAPI"),
+                    kind=request.get("kind", ""),
+                    limit=int(request.get("limit", 500)),
+                ),
+            }
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/zosapi/type")
+    def api_zosapi_type(request: dict) -> dict:
+        """Describe one reflected ZOS-API type."""
+        try:
+            from opticcopilot.zemax.zosapi_bridge import describe_zosapi_type
+            return {"ok": True, "data": describe_zosapi_type(str(request.get("type_name", "")))}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/zosapi/get")
+    def api_zosapi_get(request: dict) -> dict:
+        """Read a real ZOS-API property/object path."""
+        try:
+            from opticcopilot.zemax.zosapi_bridge import get_zosapi_value
+            return {"ok": True, "data": get_zosapi_value(request.get("path", []))}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/zosapi/set")
+    def api_zosapi_set(request: dict) -> dict:
+        """Write a real ZOS-API property path."""
+        try:
+            from opticcopilot.zemax.zosapi_bridge import set_zosapi_value
+            return {
+                "ok": True,
+                "data": set_zosapi_value(request.get("path", []), request.get("value")),
+            }
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/zosapi/call")
+    def api_zosapi_call(request: dict) -> dict:
+        """Call a real ZOS-API method."""
+        try:
+            from opticcopilot.zemax.zosapi_bridge import call_zosapi_method
+            return {
+                "ok": True,
+                "data": call_zosapi_method(
+                    request.get("path", []),
+                    str(request.get("method", "")),
+                    request.get("args", []),
+                ),
+            }
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     @app.get("/api/outputs")
     def api_outputs() -> list[dict[str, object]]:
         """List report files from data/outputs/ directory."""
@@ -565,3 +654,6 @@ def create_app() -> FastAPI:
             return {"ok": False, "error": str(e)}
 
     return app
+
+
+app = create_app()

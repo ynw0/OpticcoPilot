@@ -6,6 +6,7 @@ cycle, delegating to AnalysisAgent, OptimizationAgent, and ZemaxOperatorAgent.
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -111,9 +112,28 @@ class OptimizationLoop:
 
         for iteration in range(1, max_iter + 1):
             logger.info("optimization_loop_start", iteration=iteration, max=max_iter)
+            rollback_path = self._save_rollback_point(system, iteration)
 
             # 1. Analyze current system
             pre_metrics = self._analyze_system(system)
+            pre_error = self._invalid_metrics_reason(pre_metrics)
+            if pre_error:
+                self.history.append(
+                    {
+                        "iteration": iteration,
+                        "action": "halt_invalid_pre_metrics",
+                        "pre_metrics": pre_metrics,
+                        "error": pre_error,
+                    }
+                )
+                return {
+                    "success": False,
+                    "best_metrics": best_metrics or {},
+                    "best_iteration": best_iteration,
+                    "best_snapshot_path": best_snapshot_path,
+                    "history": self.history,
+                    "error": pre_error,
+                }
             logger.info(
                 "pre_optimization_metrics", iteration=iteration, metrics=pre_metrics
             )
@@ -123,10 +143,19 @@ class OptimizationLoop:
             logger.info("identified_issues", iteration=iteration, issues=issues)
 
             if not issues:
-                logger.info("no_issues_found", iteration=iteration)
-                best_metrics = pre_metrics
-                best_iteration = iteration
-                break
+                if not specs and iteration == 1:
+                    issues = [
+                        {
+                            "type": "native_merit",
+                            "severity": "info",
+                            "detail": "Run local optimization against the native Zemax merit function.",
+                        }
+                    ]
+                else:
+                    logger.info("no_issues_found", iteration=iteration)
+                    best_metrics = pre_metrics
+                    best_iteration = iteration
+                    break
 
             dominant_issue = issues[0]
 
@@ -141,9 +170,52 @@ class OptimizationLoop:
             # 5. Run optimization
             opt_result = self._run_optimization(system)
             logger.info("optimization_result", iteration=iteration, result=opt_result)
+            if opt_result.get("local_error") and not opt_result.get("local"):
+                error = str(opt_result["local_error"])
+                self._restore_rollback_point(system, rollback_path)
+                self.history.append(
+                    {
+                        "iteration": iteration,
+                        "action": "halt_optimization_failed",
+                        "pre_metrics": pre_metrics,
+                        "optimization": opt_result,
+                        "rollback_path": str(rollback_path) if rollback_path else None,
+                        "error": error,
+                    }
+                )
+                return {
+                    "success": False,
+                    "best_metrics": best_metrics or {},
+                    "best_iteration": best_iteration,
+                    "best_snapshot_path": best_snapshot_path,
+                    "history": self.history,
+                    "error": error,
+                }
 
             # 6. Re-analyze
             post_metrics = self._analyze_system(system)
+            post_error = self._invalid_metrics_reason(post_metrics)
+            if post_error:
+                self._restore_rollback_point(system, rollback_path)
+                self.history.append(
+                    {
+                        "iteration": iteration,
+                        "action": "rollback_invalid_post_metrics",
+                        "pre_metrics": pre_metrics,
+                        "post_metrics": post_metrics,
+                        "optimization": opt_result,
+                        "rollback_path": str(rollback_path) if rollback_path else None,
+                        "error": post_error,
+                    }
+                )
+                return {
+                    "success": False,
+                    "best_metrics": best_metrics or {},
+                    "best_iteration": best_iteration,
+                    "best_snapshot_path": best_snapshot_path,
+                    "history": self.history,
+                    "error": post_error,
+                }
             logger.info(
                 "post_optimization_metrics", iteration=iteration, metrics=post_metrics
             )
@@ -163,13 +235,29 @@ class OptimizationLoop:
             }
             self.history.append(entry)
 
-            # 8. Save best version if improved
+            local_improved = bool(opt_result.get("local", {}).get("improved", False))
+            comparison["merit_improved"] = local_improved
+
+            # 8. Save or restore based on real analysis metrics. A lower Zemax
+            # merit is not enough if MTF/Spot comparison says the design worsened.
             if comparison.get("improved", False):
                 best_metrics = post_metrics
                 best_iteration = iteration
                 snapshot_path = self._save_best_version(system, iteration, post_metrics)
                 if snapshot_path:
                     best_snapshot_path = snapshot_path
+            else:
+                if local_improved:
+                    entry["rollback_reason"] = (
+                        "Zemax merit improved but real analysis comparison selected pre."
+                    )
+                self._restore_rollback_point(system, rollback_path)
+                if best_metrics is None:
+                    best_metrics = pre_metrics
+                    best_iteration = iteration
+                    snapshot_path = self._save_best_version(system, iteration, pre_metrics)
+                    if snapshot_path:
+                        best_snapshot_path = snapshot_path
 
         return {
             "success": best_iteration >= 0,
@@ -211,15 +299,24 @@ class OptimizationLoop:
 
         try:
             mtf = run_mtf(system)
-            metrics["mtf"] = getattr(mtf, "mtf_values", {})
+            metrics["mtf"] = (
+                mtf.model_dump(mode="json")
+                if hasattr(mtf, "model_dump")
+                else {"mtf_values": getattr(mtf, "mtf_values", {})}
+            )
             metrics["average_mtf"] = self._compute_average_mtf(mtf)
         except Exception as exc:
             logger.warning("run_mtf_failed", error=str(exc))
 
         try:
             spot = run_spot_diagram(system)
-            metrics["rms_spot"] = getattr(spot, "rms_radius", {})
             rms_values = getattr(spot, "rms_radius", {})
+            metrics["spot"] = (
+                spot.model_dump(mode="json")
+                if hasattr(spot, "model_dump")
+                else {"rms_radius": rms_values}
+            )
+            metrics["rms_spot"] = rms_values
             metrics["average_rms_spot"] = (
                 sum((v or 0) for v in rms_values.values())
                 / max(len(rms_values), 1)
@@ -229,9 +326,70 @@ class OptimizationLoop:
         except Exception as exc:
             logger.warning("run_spot_diagram_failed", error=str(exc))
 
+        try:
+            from opticcopilot.zemax.merit import get_merit_function_value
+
+            metrics["zemax_merit_value"] = get_merit_function_value(system)
+        except Exception as exc:
+            logger.warning("get_zemax_merit_failed", error=str(exc))
+
         # Derive a composite merit value for comparison
         metrics["merit_value"] = self._derive_merit_value(metrics)
         return metrics
+
+    def _invalid_metrics_reason(self, metrics: dict[str, Any]) -> str | None:
+        """Return a reason when real analysis/merit data is unusable."""
+        zemax_merit = metrics.get("zemax_merit_value")
+        if zemax_merit is None:
+            return "Invalid real metrics: missing Zemax merit value"
+        try:
+            merit_number = float(zemax_merit)
+        except (TypeError, ValueError):
+            return f"Invalid real metrics: non-numeric Zemax merit {zemax_merit!r}"
+        if not math.isfinite(merit_number) or abs(merit_number) >= 9e8:
+            return f"Invalid real metrics: Zemax merit {merit_number!r}"
+
+        mtf = metrics.get("mtf", {})
+        mtf_values = mtf.get("mtf_values", {}) if isinstance(mtf, dict) else {}
+        if not self._has_finite_collection_values(mtf_values):
+            return "Invalid real metrics: MTF analysis returned no finite values"
+
+        spot = metrics.get("spot", {})
+        spot_values = spot.get("rms_radius", {}) if isinstance(spot, dict) else metrics.get("rms_spot", {})
+        if not self._has_finite_collection_values(spot_values):
+            return "Invalid real metrics: Spot analysis returned no finite RMS radii"
+
+        avg_spot = metrics.get("average_rms_spot")
+        if avg_spot is None:
+            return "Invalid real metrics: missing average RMS spot"
+        try:
+            avg_spot_number = float(avg_spot)
+        except (TypeError, ValueError):
+            return f"Invalid real metrics: non-numeric average RMS spot {avg_spot!r}"
+        if not math.isfinite(avg_spot_number) or avg_spot_number < 0 or avg_spot_number >= 1000.0:
+            return f"Invalid real metrics: average RMS spot {avg_spot_number!r}"
+
+        return None
+
+    def _has_finite_collection_values(self, data: Any) -> bool:
+        if isinstance(data, dict):
+            values = data.values()
+        elif isinstance(data, (list, tuple)):
+            values = data
+        else:
+            values = [data]
+        for item in values:
+            if isinstance(item, (dict, list, tuple)):
+                if self._has_finite_collection_values(item):
+                    return True
+                continue
+            try:
+                value = float(item)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                return True
+        return False
 
     def _compute_average_mtf(self, mtf_result: Any) -> float:
         """Compute average MTF across all fields/series."""
@@ -279,7 +437,7 @@ class OptimizationLoop:
     def _identify_issues(
         self, metrics: dict[str, Any], specs: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        """Identify dominant issues using AnalysisAgent or rule-based fallback."""
+        """Identify dominant issues from explicit user targets."""
         from opticcopilot.agents.base import TaskContext
 
         analysis_results = {
@@ -292,7 +450,7 @@ class OptimizationLoop:
             "cra": metrics.get("cra", 0),
         }
 
-        if self.analysis_agent:
+        if specs and self.analysis_agent:
             try:
                 task = TaskContext(
                     goal="identify dominant optical issues",
@@ -310,11 +468,10 @@ class OptimizationLoop:
             except Exception as exc:
                 logger.warning("analysis_agent_failed", error=str(exc))
 
-        # Rule-based fallback
         issues: list[dict[str, Any]] = []
-        target_mtf = specs.get("mtf_target", 0.3)
+        target_mtf = specs.get("mtf_target")
         avg_mtf = metrics.get("average_mtf", 0)
-        if avg_mtf < target_mtf:
+        if target_mtf is not None and avg_mtf < target_mtf:
             issues.append(
                 {
                     "type": "low_mtf",
@@ -324,12 +481,13 @@ class OptimizationLoop:
             )
 
         avg_spot = metrics.get("average_rms_spot", 0)
-        if avg_spot > 2.0:
+        target_spot = specs.get("rms_spot_max")
+        if target_spot is not None and avg_spot > target_spot:
             issues.append(
                 {
                     "type": "large_spot",
                     "severity": "warning",
-                    "detail": f"Average RMS spot {avg_spot:.3f} um > 2.0",
+                    "detail": f"Average RMS spot {avg_spot:.3f} um > target {target_spot}",
                 }
             )
 
@@ -339,12 +497,13 @@ class OptimizationLoop:
             dist_val = max((v for v in distortion.values() if isinstance(v, (int, float))), default=0.0)
         else:
             dist_val = float(distortion) if distortion else 0.0
-        if dist_val > 5.0:
+        target_distortion = specs.get("distortion_limit")
+        if target_distortion is not None and dist_val > target_distortion:
             issues.append(
                 {
                     "type": "high_distortion",
                     "severity": "warning",
-                    "detail": f"Distortion {dist_val:.1f}% > 5%",
+                    "detail": f"Distortion {dist_val:.1f}% > target {target_distortion}%",
                 }
             )
 
@@ -354,8 +513,8 @@ class OptimizationLoop:
             cra_val = max((float(v) for v in cra), default=0.0)
         else:
             cra_val = float(cra) if cra else 0.0
-        target_cra = specs.get("cra_max", 30)
-        if cra_val > target_cra:
+        target_cra = specs.get("cra_max")
+        if target_cra is not None and cra_val > target_cra:
             issues.append(
                 {
                     "type": "high_cra",
@@ -368,23 +527,20 @@ class OptimizationLoop:
 
     def _modify_variables(self, system: Any, issue: dict[str, Any]) -> None:
         """Set optimization variables based on the dominant issue."""
-        from opticcopilot.zemax.surfaces import set_variable
-        from opticcopilot.zemax.utils import _unwrap_system
+        from opticcopilot.zemax.surfaces import configure_optimization_variables
 
-        sys = _unwrap_system(system)
         try:
-            lde = sys.LDE
-            n_surf = lde.NumberOfSurfaces
+            variables = configure_optimization_variables(system)
+            self.history.append(
+                {
+                    "action": "configure_protected_variables",
+                    "issue": issue.get("type", ""),
+                    "variables": variables,
+                }
+            )
         except Exception as exc:
             logger.warning("modify_variables_failed", error=str(exc))
             return
-
-        for i in range(1, n_surf - 1):  # Skip OBJ and IMA
-            try:
-                set_variable(sys, i, "radius")
-                set_variable(sys, i, "thickness")
-            except Exception as exc:
-                logger.warning("set_variable_failed", surface=i, error=str(exc))
 
     def _modify_merit_weights(
         self,
@@ -398,7 +554,7 @@ class OptimizationLoop:
 
         issue_type = issue.get("type", "")
         weight_boost = {
-            "low_mtf": {"MTFA": 2.0, "MTFT": 2.0},
+            "low_mtf": {"RSCE": 1.5},
             "large_spot": {"RSCE": 2.0, "RSRE": 2.0},
             "high_distortion": {"DIMX": 2.0, "DISA": 2.0},
             "high_cra": {"RAID": 2.0, "ANAR": 1.5},
@@ -427,25 +583,47 @@ class OptimizationLoop:
                     "optimization_agent_weight_adjust_failed", error=str(exc)
                 )
 
-        # Direct fallback: boost weights for the dominant issue
+        # Direct deterministic adjustment: only alter operands that already
+        # exist in the active merit config. Missing image-quality operands must
+        # come from the native Optimization Wizard, not from guessed rows.
         if weight_boost and merit_config:
             operands = merit_config.get("operands", [])
             # operands may be a list of dicts — normalize to dict keyed by type
             if isinstance(operands, list):
-                operand_dict = {op.get("type", f"op_{i}"): op for i, op in enumerate(operands)}
+                for operand_type, boost in weight_boost.items():
+                    matched = False
+                    for op in operands:
+                        if op.get("type") == operand_type:
+                            op["weight"] = op.get("weight", 1.0) * boost
+                            matched = True
+                    if not matched:
+                        logger.warning(
+                            "merit_operand_not_present_for_weight_boost",
+                            issue=issue_type,
+                            operand=operand_type,
+                        )
             else:
                 operand_dict = operands
-            for operand, boost in weight_boost.items():
-                if operand in operand_dict:
-                    operand_dict[operand]["weight"] = (
-                        operand_dict[operand].get("weight", 1.0) * boost
-                    )
-                else:
-                    operand_dict[operand] = {"target": 0, "weight": boost}
-            merit_config["operands"] = operand_dict
-            logger.info(
-                "direct_merit_weight_adjust", issue=issue_type, boosts=weight_boost
-            )
+                for operand, boost in weight_boost.items():
+                    if operand in operand_dict:
+                        operand_dict[operand]["weight"] = (
+                            operand_dict[operand].get("weight", 1.0) * boost
+                        )
+                    else:
+                        logger.warning(
+                            "merit_operand_not_present_for_weight_boost",
+                            issue=issue_type,
+                            operand=operand,
+                        )
+                operands = operand_dict
+            merit_config["operands"] = operands
+            logger.info("merit_weight_adjust", issue=issue_type, boosts=weight_boost)
+            try:
+                from opticcopilot.zemax.merit import build_merit_function
+
+                build_merit_function(system, merit_config)
+            except Exception as exc:
+                logger.warning("apply_adjusted_merit_failed", error=str(exc))
 
     def _run_optimization(self, system: Any) -> dict[str, Any]:
         """Run local and optional hammer optimization."""
@@ -457,7 +635,12 @@ class OptimizationLoop:
         result: dict[str, Any] = {}
 
         try:
-            local = run_local_optimization(system, max_cycles=10)
+            local_result = run_local_optimization(system, max_cycles=3)
+            if not local_result.success or not local_result.data:
+                error = local_result.error.get("message", "local optimization failed") if local_result.error else "local optimization failed"
+                result["local_error"] = error
+                return result
+            local = local_result.data
             result["local"] = {
                 "initial_merit": local.initial_merit,
                 "final_merit": local.final_merit,
@@ -556,4 +739,70 @@ class OptimizationLoop:
 
         return None
 
+    def _save_rollback_point(self, system: Any, iteration: int) -> Path | None:
+        tmp_dir = Path(tempfile.gettempdir()) / "opticcopilot_loop"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        path = tmp_dir / f"rollback_iter_{iteration}.zmx"
+        try:
+            if hasattr(system, "save_system"):
+                system.save_system(str(path))
+            else:
+                from opticcopilot.zemax.utils import _unwrap_system
 
+                _unwrap_system(system).SaveAs(str(path))
+            return path
+        except Exception as exc:
+            logger.warning("save_rollback_point_failed", error=str(exc))
+            return None
+
+    def _restore_rollback_point(self, system: Any, rollback_path: Path | None) -> None:
+        if rollback_path is None or not rollback_path.exists():
+            return
+        try:
+            if hasattr(system, "open_system"):
+                system.open_system(str(rollback_path))
+            else:
+                from opticcopilot.zemax.utils import _unwrap_system
+
+                _unwrap_system(system).LoadFile(str(rollback_path), False)
+        except Exception as exc:
+            logger.warning(
+                "restore_rollback_point_failed",
+                path=str(rollback_path),
+                error=str(exc),
+            )
+
+
+def _default_operands_for_issue(
+    operand_type: str,
+    weight: float,
+) -> list[dict[str, Any]]:
+    """Create real MFE operands when a merit template omitted an issue class."""
+    if operand_type in {"MTFT", "MTFS", "MTFA"}:
+        return [
+            {
+                "type": operand_type,
+                "target": 0.2,
+                "weight": weight,
+                "params": {
+                    "Sampling": 1,
+                    "Wave": 0,
+                    "Field": field_idx,
+                    "Frequency": 20.0,
+                    "Grid": 0,
+                    "DataType": 0,
+                },
+            }
+            for field_idx in (1, 2, 3)
+        ]
+    if operand_type in {"RSCE", "RSRE"}:
+        return [
+            {
+                "type": operand_type,
+                "target": 0.0,
+                "weight": weight,
+                "params": {"Ring": 4, "Wave": 0, "Hx": 0.0, "Hy": hy},
+            }
+            for hy in (0.0, 0.5, 1.0)
+        ]
+    return [{"type": operand_type, "target": 0.0, "weight": weight, "params": {}}]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from opticcopilot.core.logging_config import get_logger
 from opticcopilot.zemax.exceptions import ZemaxSystemError
@@ -36,11 +36,14 @@ def set_wavelengths(system: ZemaxSystemProtocol, wavelengths: list[float]) -> No
     sys = _unwrap_system(system)
     try:
         wl_data = sys.SystemData.Wavelengths
-        wl_data.NumberOfWavelengths = len(wavelengths)
-        for i, wl in enumerate(wavelengths):
-            w = wl_data.GetWavelength(i)
-            w.Wavelength = wl
-            w.Weight = 1.0
+        while int(wl_data.NumberOfWavelengths) > 1:
+            wl_data.RemoveWavelength(int(wl_data.NumberOfWavelengths))
+
+        first = wl_data.GetWavelength(1)
+        first.Wavelength = float(wavelengths[0])
+        first.Weight = 1.0
+        for wl in wavelengths[1:]:
+            wl_data.AddWavelength(float(wl), 1.0)
         logger.info("Set wavelengths", count=len(wavelengths))
     except ZemaxSystemError:
         raise
@@ -85,11 +88,14 @@ def add_wavelength(system: ZemaxSystemProtocol, wavelength: float, weight: float
     sys = _unwrap_system(system)
     try:
         wl_data = sys.SystemData.Wavelengths
-        idx = int(wl_data.NumberOfWavelengths)
-        wl_data.NumberOfWavelengths = idx + 1
-        w = wl_data.GetWavelength(idx)
-        w.Wavelength = wavelength
-        w.Weight = weight
+        if hasattr(wl_data, "AddWavelength"):
+            wl_data.AddWavelength(float(wavelength), float(weight))
+        else:
+            idx = int(wl_data.NumberOfWavelengths)
+            wl_data.NumberOfWavelengths = idx + 1
+            w = wl_data.GetWavelength(idx)
+            w.Wavelength = wavelength
+            w.Weight = weight
         logger.info("Added wavelength", wavelength=wavelength, weight=weight)
     except Exception as exc:
         logger.error("Failed to add wavelength", wavelength=wavelength, error=str(exc))

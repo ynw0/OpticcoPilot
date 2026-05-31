@@ -104,7 +104,7 @@ export OPTICCOPILOT_LLM__API_BASE=http://localhost:8000/v1
 export OPTICCOPILOT_LLM__MODEL=meta-llama/Llama-3.1-8B-Instruct
 ```
 
-### Function-Calling Fallback
+### Function-Calling Compatibility
 
 Not all vLLM models support native function calling. `LLMClient` detects this at runtime via `litellm.supports_function_calling()`. When function calling is unavailable, OpticCopilot falls back to a prompt-based JSON approach:
 
@@ -112,7 +112,10 @@ Not all vLLM models support native function calling. `LLMClient` detects this at
 2. The LLM is instructed to respond with a JSON object containing a `tool_calls` array.
 3. `LLMClient` parses the JSON and extracts tool calls from the content.
 
-This fallback is automatic and requires no configuration.
+This is a compatibility transport, not a design fallback. If the model cannot
+return parseable tool calls, or if required optical inputs are missing, the
+pipeline must return a clarification/error state. It must not silently switch to
+hardcoded design rules and continue as though an AI-planned design succeeded.
 
 ### Example: Complete vLLM `.env`
 
@@ -184,7 +187,7 @@ Phase 4 introduces a multi-agent orchestration layer. Each agent is responsible 
 1. The user provides a goal (e.g., "Design a 50mm f/2 lens").
 2. `PlannerAgent` decomposes the goal into a sequence of tool calls.
 3. Each subsequent agent receives the previous agent's result data in its `TaskContext` under the `previous_result` key.
-4. Each agent's `execute()` method checks `task.use_llm` (default `True`) and routes to `execute_with_llm()` for LLM-powered reasoning, falling back automatically to rule-based logic when the LLM is unavailable or the call fails. The orchestrator aggregates all outputs into a single `AgentResult`.
+4. Each agent's `execute()` method checks `task.use_llm` (default `True`) and routes to `execute_with_llm()` for LLM-powered reasoning. If the LLM is unavailable, returns no usable plan, or produces unparseable tool calls, the agent must surface an explicit degraded/error result for user confirmation. The orchestrator aggregates all outputs into a single `AgentResult` and must not treat silent rule-based substitution as success.
 
 ---
 
@@ -249,12 +252,16 @@ orchestrator = AgentOrchestrator(
 )
 ```
 
-### Without LLM (Rule-Based Fallback)
+### Without LLM
 
-When `llm_client=None` (the default when not provided), each agent's `execute()` method still attempts the LLM path via `execute_with_llm()`. If the LLM call fails or the client is unavailable, the agent falls back to its rule-based `execute()` method automatically. To force rule-based behavior explicitly, set `task.use_llm = False` on the incoming task context:
+When `llm_client=None`, optical design and optimization agents may only perform
+non-optical bookkeeping or return an explicit error/clarification result. They
+must not invent a lens prescription, merit function, or analysis result from
+rules. To run a deliberately non-LLM administrative task, set `task.use_llm =
+False` and keep it outside the Zemax design/optimization path:
 
 ```python
-# Rule-based execution, no LLM calls
+# Explicit non-LLM administrative execution, no optical design substitution
 task = TaskContext(goal="...", use_llm=False)
 result = orchestrator.execute(task)
 ```
@@ -294,4 +301,4 @@ logger.info("custom_event", workflow="design", goal=task.goal)
 
 ## Summary
 
-Phase 4 adds a fully configurable LLM layer to OpticCopilot. You can use commercial APIs (OpenAI, Anthropic), self-hosted models via vLLM, or a mix of both. The multi-agent pipeline decomposes complex optical design tasks into manageable steps, with automatic fallback to rule-based execution when LLMs are unavailable.
+Phase 4 adds a fully configurable LLM layer to OpticCopilot. You can use commercial APIs (OpenAI, Anthropic), self-hosted models via vLLM, or a mix of both. The multi-agent pipeline decomposes complex optical design tasks into manageable steps, and any missing LLM capability or missing optical input must be reported explicitly before real Zemax work continues.

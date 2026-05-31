@@ -79,7 +79,12 @@ def delete_surface(system: ZemaxSystemProtocol, position: int) -> None:
             raise ZemaxSystemError(
                 f"Invalid surface position: {position}. Must be between 0 and {num - 1}"
             )
-        lde.DeleteSurfaceAt(position)
+        if hasattr(lde, "RemoveSurfaceAt"):
+            lde.RemoveSurfaceAt(position)
+        elif hasattr(lde, "DeleteSurfaceAt"):
+            lde.DeleteSurfaceAt(position)
+        else:
+            lde.DeleteRowAt(position)
         logger.info("Deleted surface", position=position)
     except ZemaxSystemError:
         raise
@@ -275,6 +280,66 @@ def set_variable(system: ZemaxSystemProtocol, position: int, param: str) -> None
         raise ZemaxSystemError(f"Failed to set variable at position {position}: {exc}") from exc
 
 
+def configure_optimization_variables(
+    system: ZemaxSystemProtocol,
+    lens_form: str = "",
+    allow_air_gap_thickness: bool = False,
+) -> list[dict[str, Any]]:
+    """Set a protected, form-aware variable set for real Zemax optimization.
+
+    Radii on real refracting interfaces are varied. Object, stop, image, and
+    final image-space thickness are protected. Thickness variables are opt-in
+    and limited to internal air gaps so the system does not collapse.
+    """
+    sys = _unwrap_system(system)
+    applied: list[dict[str, Any]] = []
+    try:
+        lde = sys.LDE
+        n_surf = int(lde.NumberOfSurfaces)
+    except Exception as exc:
+        raise ZemaxSystemError(f"Cannot configure variables: {exc}") from exc
+
+    last_real_surface = max(1, n_surf - 2)
+    normalized_form = lens_form.strip().lower().replace("-", "_").replace(" ", "_")
+    use_air_gap_thickness = allow_air_gap_thickness and normalized_form in {
+        "cooke_triplet",
+        "triplet",
+        "double_gauss",
+        "telephoto",
+    }
+
+    for i in range(1, n_surf - 1):
+        surf = lde.GetSurfaceAt(i)
+        if bool(getattr(surf, "IsStop", False)):
+            continue
+
+        try:
+            radius = float(getattr(surf, "Radius", 0.0))
+        except Exception:
+            radius = 0.0
+        if radius != 0.0:
+            set_variable(sys, i, "radius")
+            applied.append({"surface": i, "param": "radius"})
+
+        if not use_air_gap_thickness or i >= last_real_surface:
+            continue
+        material = str(getattr(surf, "Material", "") or "").strip()
+        if material:
+            continue
+        try:
+            thickness = float(getattr(surf, "Thickness", 0.0))
+        except Exception:
+            continue
+        if 0.05 < thickness < 1000.0:
+            set_variable(sys, i, "thickness")
+            applied.append({"surface": i, "param": "thickness"})
+
+    if not applied:
+        raise ZemaxSystemError("No safe optimization variables were configured")
+    logger.info("Configured protected optimization variables", variables=applied)
+    return applied
+
+
 _PARAM_ATTR_MAP: dict[str, str] = {
     "radius": "Radius",
     "thickness": "Thickness",
@@ -303,8 +368,23 @@ def insert_stop(system: ZemaxSystemProtocol, position: int) -> None:
     sys = _unwrap_system(system)
     try:
         lde = sys.LDE
+        num = int(lde.NumberOfSurfaces)
+        if 0 <= position < num:
+            existing = lde.GetSurfaceAt(position)
+            if bool(getattr(existing, "IsStop", False)):
+                logger.info("Stop surface already present", position=position)
+                return
+
         lde.InsertNewSurfaceAt(position)
-        lde.Stop = position
+        surf = lde.GetSurfaceAt(position)
+        if hasattr(surf, "IsStop"):
+            try:
+                surf.IsStop = True
+            except Exception as exc:
+                raise ZemaxSystemError(
+                    "Inserted a stop surface, but ZOS-API did not allow assigning "
+                    "the stop flag on the new row"
+                ) from exc
         logger.info("Inserted stop surface", position=position)
     except Exception as exc:
         logger.error("Failed to insert stop surface", position=position, error=str(exc))

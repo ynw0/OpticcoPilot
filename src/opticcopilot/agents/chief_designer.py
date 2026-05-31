@@ -8,6 +8,9 @@ Designer thinks and works.
 from __future__ import annotations
 
 import json
+import math
+import re
+from copy import deepcopy
 from typing import Any
 
 from opticcopilot.agents.base import AgentResult, TaskContext
@@ -15,7 +18,7 @@ from opticcopilot.agents.explainer import explain_decision
 from opticcopilot.agents.lens_architect import LensArchitectAgent
 from opticcopilot.core.design_loop import DesignLoop, LoopState
 from opticcopilot.core.llm import get_llm_client
-from opticcopilot.core.requirements import DesignRequirements, parse_requirements
+from opticcopilot.core.requirements import DesignRequirements, parse_requirements_ai_first
 from opticcopilot.memory.design_record import DesignRecord
 from opticcopilot.memory.similarity import find_similar
 from opticcopilot.memory.store import DesignMemory
@@ -33,6 +36,9 @@ class ChiefDesignResult:
         self.memory_id: str | None = None
         self.similar_designs: list[dict[str, Any]] = []
         self.loop_summary: dict[str, Any] = {}
+        self.clarification_required: bool = False
+        self.clarification_question: str = ""
+        self.clarification_options: list[dict[str, Any]] = []
         self.success: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +51,9 @@ class ChiefDesignResult:
             "memory_id": self.memory_id,
             "similar_designs": self.similar_designs,
             "loop": self.loop_summary,
+            "clarification_required": self.clarification_required,
+            "clarification_question": self.clarification_question,
+            "clarification_options": self.clarification_options,
             "success": self.success,
         }
 
@@ -79,9 +88,51 @@ class ChiefDesigner:
         result = ChiefDesignResult()
 
         # Stage 1: Parse requirements
-        req = parse_requirements(requirements_text)
+        req = parse_requirements_ai_first(requirements_text)
         result.requirements = req
         result.reasoning_trace.append(f"Parsed requirements: EFL={req.efl}mm, F/{req.f_number}")
+        if req.assumptions:
+            result.reasoning_trace.extend(f"Assumption: {item}" for item in req.assumptions)
+        if req.fallback_warnings:
+            result.clarification_required = True
+            result.clarification_question = (
+                "AI requirement extraction degraded to a rule-based parser. "
+                "Please confirm the parsed values or provide corrected values before Zemax design starts."
+            )
+            result.clarification_options = [
+                {
+                    "label": "Confirm parsed values",
+                    "value": req.model_dump(),
+                    "rationale": "Continue only after explicit user confirmation of fallback-parsed parameters.",
+                }
+            ]
+            result.reasoning_trace.extend(req.fallback_warnings)
+            result.reasoning_trace.append(
+                "DESIGN PAUSED: fallback parsing requires user confirmation."
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": [],
+                "fallback_warnings": req.fallback_warnings,
+                "terminal": False,
+            }
+            return result
+
+        missing = _missing_required_design_inputs(req)
+        if missing:
+            clarification = _build_clarification_request(req, missing)
+            result.clarification_required = True
+            result.clarification_question = clarification["question"]
+            result.clarification_options = clarification["options"]
+            result.reasoning_trace.append(
+                "DESIGN PAUSED: missing required inputs; waiting for user confirmation."
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": missing,
+                "terminal": False,
+            }
+            return result
 
         # Stage 2: Search memory for similar designs
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
@@ -97,50 +148,115 @@ class ChiefDesigner:
                 f"Found {len(result.similar_designs)} similar past designs for reference"
             )
 
-        # Stage 3 & 4: Reason about lens form and glass selection via LLM
-        try:
-            architect_result = self.lens_architect.execute_with_llm(
-                TaskContext(
-                    goal="recommend lens form",
-                    use_llm=True,
-                    context=req_dict,
-                    tool_registry=self.tool_registry,
-                ),
-                llm_client=get_llm_client(),
-            )
-            parsed = json.loads(architect_result.final_response)
-            form = parsed.get("recommended_form", "")
-            if not form:
-                raise ValueError("No recommended_form in LLM response")
+        # Stage 3 & 4: Reason about lens form and glass selection.
+        # If the user explicitly named the lens form, treat that as confirmed
+        # design intent and do not ask the LLM to re-infer the same choice.
+        architect_used_fallback = False
+        architect_fallback_warning = ""
+        explicit_form = _explicit_lens_form(req)
+        if explicit_form:
             form_result = {
-                "form": form,
-                "rationale": parsed.get("reasoning", ""),
-                "confidence": 0.9,
+                "form": explicit_form,
+                "rationale": f"The requirement explicitly requested {explicit_form}.",
+                "confidence": 0.98,
             }
-            raw_glasses = parsed.get("glasses", [])
-            if raw_glasses:
-                glass_result = []
-                for g in raw_glasses:
-                    if isinstance(g, dict):
-                        glass_result.append(g)
-                    elif isinstance(g, str):
-                        glass_result.append(
-                            {"glass": g, "reason": "Recommended by LLM lens architect"}
-                        )
-            else:
-                glass_result = self.lens_architect._reason_glass(req_dict, form)
+            glass_result = [
+                {
+                    "source": "starting_point",
+                    "reason": (
+                        "Use the real glass prescription from the selected ZOS-API "
+                        "starting-point file unless a later real catalog optimization "
+                        "changes it."
+                    ),
+                }
+            ]
             result.reasoning_trace.append(
-                f"LLM lens architect recommended form: {form}"
+                f"Requirement specified lens form: {explicit_form}; no lens-form fallback used."
             )
-        except Exception as exc:
-            # Fall back to heuristic methods when LLM unavailable
-            form_result = self.lens_architect._reason_lens_form(req_dict)
-            glass_result = self.lens_architect._reason_glass(
-                req_dict, form_result["form"]
+        else:
+            try:
+                architect_result = self.lens_architect.execute_with_llm(
+                    TaskContext(
+                        goal="recommend lens form",
+                        use_llm=True,
+                        context=req_dict,
+                        tool_registry=self.tool_registry,
+                    ),
+                    llm_client=get_llm_client(),
+                )
+                if architect_result.warnings or architect_result.execution_mode != "llm":
+                    architect_used_fallback = True
+                    architect_fallback_warning = (
+                        architect_result.warnings[0]
+                        if architect_result.warnings
+                        else f"ERROR: LensArchitect degraded to {architect_result.execution_mode}."
+                    )
+                parsed = json.loads(architect_result.final_response)
+                form = _normalize_lens_form(parsed.get("recommended_form", ""))
+                if not form:
+                    raise ValueError("No recommended_form in LLM response")
+                form_result = {
+                    "form": form,
+                    "rationale": parsed.get("reasoning", ""),
+                    "confidence": 0.9,
+                }
+                raw_glasses = parsed.get("glasses", [])
+                if raw_glasses:
+                    glass_result = []
+                    for g in raw_glasses:
+                        if isinstance(g, dict):
+                            glass_result.append(g)
+                        elif isinstance(g, str):
+                            glass_result.append(
+                                {"glass": g, "reason": "Recommended by LLM lens architect"}
+                            )
+                else:
+                    glass_result = self.lens_architect._reason_glass(req_dict, form)
+                result.reasoning_trace.append(
+                    f"LLM lens architect recommended form: {form}"
+                )
+            except Exception as exc:
+                architect_used_fallback = True
+                architect_fallback_warning = (
+                    f"ERROR: Lens architect AI failed; rule-based lens form/glass fallback is unconfirmed. Detail: {exc}"
+                )
+                form_result = self.lens_architect._reason_lens_form(req_dict)
+                glass_result = self.lens_architect._reason_glass(
+                    req_dict, form_result["form"]
+                )
+                result.reasoning_trace.append(
+                    f"LLM unavailable ({exc}); using unconfirmed rule-based lens form and glass selection"
+                )
+
+        if architect_used_fallback:
+            result.clarification_required = True
+            result.clarification_question = (
+                "Lens architecture AI degraded to a rule-based recommendation. "
+                "Please confirm the proposed form/glasses before Zemax design starts."
             )
+            result.clarification_options = [
+                {
+                    "label": "Confirm proposed architecture",
+                    "value": {
+                        "form": form_result.get("form", ""),
+                        "glasses": glass_result,
+                    },
+                    "rationale": "Continue with the visible fallback only after user confirmation.",
+                }
+            ]
+            result.reasoning_trace.append(architect_fallback_warning)
             result.reasoning_trace.append(
-                f"LLM unavailable ({exc}) — using rule-based lens form and glass selection"
+                "DESIGN PAUSED: lens architecture fallback requires user confirmation."
             )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": [],
+                "fallback_warnings": [architect_fallback_warning],
+                "terminal": False,
+            }
+            return result
+
+        _enforce_requirement_lens_form(req, form_result, result)
 
         form_explanation = explain_decision("lens_form", req_dict, form_result)
         result.reasoning_trace.append(form_explanation)
@@ -163,8 +279,77 @@ class ChiefDesigner:
             "surfaces": _estimate_surface_count(form_result["form"]),
         }
 
+        try:
+            from opticcopilot.knowledge.starting_point import select_starting_point
+
+            starting_point, starting_candidates = select_starting_point(
+                req,
+                form_result["form"],
+            )
+            if starting_point is None and req.lens_type:
+                alternate_starting_point, alternate_candidates = select_starting_point(
+                    req,
+                    req.lens_type,
+                )
+                if alternate_starting_point is not None:
+                    result.reasoning_trace.append(
+                        "LLM lens form did not have a real Zemax starting point; "
+                        f"using parsed user lens_type '{req.lens_type}' for starting-point selection."
+                    )
+                    starting_point = alternate_starting_point
+                    starting_candidates = alternate_candidates
+                    result.design["lens_form"] = req.lens_type
+        except Exception as exc:
+            result.clarification_required = True
+            result.clarification_question = (
+                f"The requested Zemax starting point could not be used: {exc}. "
+                "Please provide a valid .zmx/.zos starting_point_path."
+            )
+            result.clarification_options = []
+            result.reasoning_trace.append(
+                "DESIGN PAUSED: invalid or unavailable real Zemax starting point."
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": ["starting_point_path"],
+                "terminal": False,
+            }
+            return result
+
+        if starting_point is None:
+            result.clarification_required = True
+            result.clarification_question = (
+                "No suitable real Zemax starting .zmx/.zos file was found for "
+                f"the selected form '{form_result['form']}'. Please provide "
+                "starting_point_path to a real Zemax file before design starts."
+            )
+            result.clarification_options = [
+                candidate.to_dict() for candidate in starting_candidates[:3]
+            ]
+            result.reasoning_trace.append(
+                "DESIGN PAUSED: no hardcoded prescription was substituted for a missing starting point."
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": ["starting_point_path"],
+                "terminal": False,
+            }
+            return result
+
+        result.design["starting_point_path"] = str(starting_point.path)
+        result.design["starting_point_source"] = starting_point.source
+        result.design["starting_point_rationale"] = starting_point.rationale
+        result.design["starting_point_candidates"] = [
+            candidate.to_dict()
+            for candidate in starting_candidates
+            if str(candidate.path).lower().endswith(".zmx")
+        ][:32]
+        result.reasoning_trace.append(
+            f"Initial real Zemax starting point candidate: {starting_point.path} ({starting_point.rationale})"
+        )
+
         # Stage 6: Build merit function config
-        result.merit_function_config = _build_initial_merit(req)
+        result.merit_function_config = _build_initial_merit(req, form_result["form"])
 
         # Stage 7: Set up design loop
         targets = {}
@@ -180,24 +365,24 @@ class ChiefDesigner:
 
         # Stage 8: Run real Zemax design loop
         try:
-            self._zemax_design_loop(req, result, loop)
+            self._zemax_design_loop(req, result, loop, targets)
         except Exception as exc:
             result.reasoning_trace.append(
-                f"Zemax not available ({exc}) — using rule-based design"
+                f"Real Zemax design loop failed: {exc}"
             )
-            # Zemax unavailable — design cannot proceed without real optimization
             result.reasoning_trace.append(
-                "DESIGN HALTED: Zemax OpticStudio is required for real lens optimization."
+                "DESIGN HALTED: no rule-based or fake optical result was substituted."
             )
             loop.state = LoopState.FAILED
             loop.record_iteration({
                 "action": "halt",
-                "reason": "Zemax OpticStudio not available — cannot run real optimization",
+                "reason": f"Real Zemax design loop failed: {exc}",
             })
 
         result.loop_summary = loop.summary()
+        result.loop_summary["history"] = loop.history
         result.performance_metrics = getattr(loop, "_current_metrics", {})
-        result.success = loop.is_complete() or loop.iteration > 0
+        result.success = loop.is_complete()
 
         # Stage 9: Save to memory
         record = DesignRecord(
@@ -239,107 +424,100 @@ class ChiefDesigner:
     ) -> None:
         """Execute real Zemax design via ZOS-API.
 
-        Creates a new optical system, inserts surfaces with proper materials,
-        builds merit function, runs optimization and analysis.
-        Falls back to simulation when Zemax is unavailable.
+        Loads a real Zemax starting point or creates a real ZOS-API system,
+        builds a merit function, then runs optimization and analysis. Failures
+        halt the design; no simulated optical result is substituted.
         """
         from opticcopilot.zemax.connection import ZemaxConnection
         from opticcopilot.zemax.system import (
-            new_system,
             set_material_catalog,
             set_wavelength_preset,
         )
-        from opticcopilot.zemax.surfaces import add_surface, set_variable, insert_stop
+        from opticcopilot.zemax.surfaces import (
+            configure_optimization_variables,
+        )
+        from opticcopilot.zemax.aperture import apply_aperture_from_requirements
+        from opticcopilot.zemax.fields import set_fields
         from opticcopilot.zemax.merit import build_merit_function
-        from opticcopilot.core.types import LensSurface
+        from opticcopilot.zemax.wavelengths import set_wavelengths
 
         conn = ZemaxConnection()
         conn.connect(mode="standalone")
 
-        # Create new optical system with correct direction:
-        # OBJ (left, infinity) → surfaces → IMA (right, image plane)
-        new_system(conn)
-
-        # Add material catalog and set wavelength
-        set_material_catalog(conn, "SCHOTT")
-        set_wavelength_preset(conn, "d_0p587")
-
-        # Set system aperture (entrance pupil diameter from F/#)
-        if req.f_number:
-            pupil_diameter = (req.efl or 50.0) / (req.f_number or 4.0)
-            conn.primary_system.SystemData.Aperture.ApertureValue = pupil_diameter
-            result.reasoning_trace.append(
-                f"Set entrance pupil diameter = {pupil_diameter:.2f}mm (F/{req.f_number})"
+        lens_form = _normalize_lens_form(str(result.design.get("lens_form", "")))
+        candidate_paths = [
+            str(candidate.get("path"))
+            for candidate in result.design.get("starting_point_candidates", [])
+            if isinstance(candidate, dict) and candidate.get("path")
+        ]
+        if result.design.get("starting_point_path"):
+            candidate_paths.insert(0, str(result.design["starting_point_path"]))
+        candidate_paths = list(dict.fromkeys(candidate_paths))
+        if not candidate_paths:
+            raise RuntimeError(
+                "No real Zemax starting point selected; hardcoded prescriptions are disabled."
             )
 
-        # Set fields (at least on-axis + 0.7 field)
-        fields_obj = conn.primary_system.SystemData.Fields
-        # Clear existing fields, add 3 field points
-        while fields_obj.NumberOfFields > 1:
-            fields_obj.RemoveField(2)
-        field_1 = fields_obj.GetField(1)
-        field_1.Y = 0.0  # On-axis
-        fields_obj.AddField(0, 0.7 * (req.fov or 30) / 2, 1.0)
-        fields_obj.AddField(0, (req.fov or 30) / 2, 1.0)
-        result.reasoning_trace.append(f"Set 3 field points (0, 0.7, 1.0) for {req.fov} deg FOV")
+        chosen = _choose_viable_starting_point(
+            conn,
+            req,
+            result,
+            candidate_paths=candidate_paths,
+        )
+        starting_point_path = chosen["path"]
+        conn.open_system(str(starting_point_path))
+        result.reasoning_trace.append(
+            f"Loaded real Zemax starting point: {starting_point_path}"
+        )
+        result.design["surfaces"] = int(conn.primary_system.LDE.NumberOfSurfaces)
+        result.design["glasses"] = _extract_lens_materials(conn.primary_system)
 
-        # IMPORTANT: Set OBJ surface to infinity (object at infinity, parallel rays enter)
-        # This is the STANDARD Zemax convention for camera lenses
-        lde = conn.primary_system.LDE
-        obj_surface = lde.GetSurfaceAt(0)
-        obj_surface.Thickness = float('inf')  # Object at infinity
-
-        # Insert STOP surface (aperture stop)
-        insert_stop(conn, position=1)
-
-        # Insert lens surfaces based on the selected form
-        glasses = result.design.get("glasses", ["N-BK7", "SF2"])
-        n_elements = result.design.get("surfaces", 6) // 2
-
-        for i in range(n_elements):
-            glass = glasses[i % len(glasses)] if glasses else "N-BK7"
-            surface = LensSurface(
-                curvature_radius=(80.0 if i == 0 else 0.0),
-                thickness=8.0 if i == 0 else 4.0,
-                semi_diameter=12.5,
-                material=glass,
-                comment=f"Element {i+1}",
-            )
-            # Insert after the stop surface (position 2, 3, ...)
-            add_surface(conn, surface, position=i + 2)
-
-        # Apply QuickFocus to find approximate image plane position
-        quick_focus = conn.primary_system.Tools.OpenQuickFocus()
-        quick_focus.Criterion = 1  # SpotSizeRadial
-        quick_focus.UseCentroid = True
-        quick_focus.RunAndWaitForCompletion()
-        quick_focus.Close()
-        result.reasoning_trace.append("Applied QuickFocus to locate image plane")
+        _prepare_starting_point_system(
+            conn,
+            req,
+            set_material_catalog=set_material_catalog,
+            set_wavelengths=set_wavelengths,
+            set_wavelength_preset=set_wavelength_preset,
+            set_aperture_for_requirements=apply_aperture_from_requirements,
+            set_fields=set_fields,
+            lens_form=lens_form,
+            result=result,
+        )
+        feasibility = _validate_pre_merit_feasibility(conn)
+        result.reasoning_trace.append(
+            f"Pre-merit real ray feasibility gate passed: {feasibility}"
+        )
 
         # Build Merit Function from intelligent config
         build_merit_function(conn, result.merit_function_config)
 
-        # Set optimization variables (all surface radii and thicknesses)
-        n_surf = lde.NumberOfSurfaces
-        for i in range(1, n_surf - 1):  # Skip OBJ and IMA
-            set_variable(conn, i, "radius")
-            set_variable(conn, i, "thickness")
+        variables = configure_optimization_variables(
+            conn,
+            lens_form=lens_form,
+            allow_air_gap_thickness=False,
+        )
+        result.reasoning_trace.append(
+            f"Set protected optimization variables: {variables}"
+        )
 
-        result.reasoning_trace.append(f"Set variables on {n_surf - 2} surfaces for optimization")
-
-        # Run real Zemax design loop — try smart OptimizationLoop first,
-        # fall back to the existing DesignLoop state machine shell.
+        # Run the real Zemax optimization loop. If it cannot improve the real
+        # merit function, stop honestly instead of switching to a weaker path.
         try:
             from opticcopilot.core.optimization_loop import OptimizationLoop
 
             opt_loop = OptimizationLoop(max_iterations=self.max_iterations)
-            opt_result = opt_loop.run(
-                system=conn,
-                specs={
+            opt_specs = {
+                key: value
+                for key, value in {
                     "mtf_target": targets.get("mtf"),
                     "distortion_limit": targets.get("distortion"),
                     "cra_max": targets.get("cra"),
-                },
+                }.items()
+                if value is not None
+            }
+            opt_result = opt_loop.run(
+                system=conn,
+                specs=opt_specs,
                 merit_config=result.merit_function_config,
                 max_iterations=self.max_iterations,
             )
@@ -351,95 +529,437 @@ class ChiefDesigner:
                     result.reasoning_trace.append(
                         f"Best version saved to {opt_result['best_snapshot_path']}"
                     )
-                loop._current_metrics = opt_result.get("best_metrics", {})
+                optimization_history = opt_result.get("history", [])
+                loop.history = optimization_history
+                loop._current_metrics = deepcopy(opt_result.get("best_metrics", {}))
+                if isinstance(loop._current_metrics, dict):
+                    loop._current_metrics["optimization_history"] = deepcopy(optimization_history)
                 loop.iteration = opt_result.get("best_iteration", 0)
                 loop.state = LoopState.COMPLETE
             else:
                 error_msg = opt_result.get("error") or "OptimizationLoop did not improve"
                 result.reasoning_trace.append(f"OptimizationLoop: {error_msg}")
-                self._run_design_loop_state_machine(conn, result, loop, targets)
+                loop.history = opt_result.get("history", [])
+                loop._current_metrics = opt_result.get("best_metrics", {})
+                raise RuntimeError(error_msg)
         except Exception as exc:
             result.reasoning_trace.append(
-                f"OptimizationLoop unavailable ({exc}) — "
-                "falling back to DesignLoop state machine"
+                f"OptimizationLoop stopped: {exc}"
             )
-            self._run_design_loop_state_machine(conn, result, loop, targets)
+            raise
 
-        # Save the design
-        save_path = f"data/outputs/{req.raw_text[:40].replace(' ','_')}_{loop.iteration}.zmx"
+        # Save the design and generate a report from the real analysis data.
+        from pathlib import Path
+        from opticcopilot.reports.generator import generate_report
+
+        output_dir = Path("data/outputs")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        stem = _safe_output_stem(req.raw_text)
+        save_path = str((output_dir / f"{stem}_{loop.iteration}.zmx").resolve())
         conn.save_system(save_path)
+        result.design["zmx_path"] = save_path
+
+        report_path = str((output_dir / f"{stem}_{loop.iteration}_report.md").resolve())
+        analyses = getattr(loop, "_current_metrics", {})
+        report_text = generate_report(
+            result.design.get("name", "OpticCopilot Design"),
+            analyses,
+            output_path=report_path,
+        )
+        if not report_text:
+            raise RuntimeError("Report generation returned empty output")
+        result.design["report_path"] = report_path
         conn.disconnect()
 
         result.reasoning_trace.append(
             f"Design saved to {save_path} ({loop.iteration} optimization cycles)"
         )
-
-    def _run_design_loop_state_machine(
-        self,
-        conn: Any,
-        result: ChiefDesignResult,
-        loop: DesignLoop,
-        targets: dict[str, float],
-    ) -> None:
-        """Run the legacy DesignLoop state machine for optimization and analysis."""
-        from opticcopilot.zemax.optimizer import run_local_optimization, run_hammer_optimization
-        from opticcopilot.zemax.analysis import run_mtf, run_spot_diagram
-
-        while not loop.is_terminal():
-            loop.next_state()
-
-            if loop.state.value == "optimizing":
-                opt_result = run_local_optimization(conn)
-                loop.record_iteration({
-                    "action": "local_optimization",
-                    "initial_merit": opt_result.initial_merit,
-                    "final_merit": opt_result.final_merit,
-                    "improved": opt_result.improved,
-                })
-                # If local optimization worked, try Hammer for further improvement
-                if opt_result.improved:
-                    hammer_result = run_hammer_optimization(conn, timeout_seconds=5)
-                    if hammer_result.success:
-                        final_merit = (
-                            hammer_result.data.final_merit if hammer_result.data else 0
-                        )
-                        loop.record_iteration({
-                            "action": "hammer_optimization",
-                            "final_merit": final_merit,
-                        })
-
-            elif loop.state.value == "analyzing":
-                mtf = run_mtf(conn)
-                spot = run_spot_diagram(conn)
-                metrics = {
-                    "mtf": getattr(mtf, "average_mtf", 0.0),
-                    "rms_spot": getattr(spot, "rms_radius", 10.0),
-                }
-                loop.check_targets(metrics)
-                loop.record_iteration(metrics)
-
+        result.reasoning_trace.append(f"Report saved to {report_path}")
 
 _SURFACE_COUNT_MAP = {
+    "cemented_doublet": 3,
+    "doublet": 3,
     "cooke_triplet": 6,
     "double_gauss": 10,
     "telephoto": 8,
     "inverted_telephoto": 12,
+    "wide_angle": 12,
     "petzval": 8,
 }
 
 
-def _estimate_surface_count(form: str) -> int:
-    return _SURFACE_COUNT_MAP.get(form, 8)
+def _enforce_requirement_lens_form(
+    req: DesignRequirements,
+    form_result: dict[str, Any],
+    result: ChiefDesignResult,
+) -> None:
+    """Let explicit user class constraints override incompatible LLM form labels."""
+    requested = _normalize_lens_form(req.lens_type or "")
+    selected = _normalize_lens_form(str(form_result.get("form", "")))
+    if requested == "wide_angle" and req.fov and req.fov > 60:
+        if selected not in {"wide_angle", "inverted_telephoto"}:
+            form_result["form"] = "wide_angle"
+            form_result["rationale"] = (
+                f"Overrode incompatible LLM form '{selected}' because the user "
+                f"specified a {req.fov} degree wide-angle lens. A real wide-angle "
+                "starting point is required."
+            )
+            result.reasoning_trace.append(
+                "LLM lens form was incompatible with explicit wide-angle/FOV constraint; "
+                "using wide_angle for real starting-point selection."
+            )
+    elif requested in {"microscope", "relay"} and selected != requested:
+        form_result["form"] = requested
+        form_result["rationale"] = (
+            f"Overrode incompatible LLM form '{selected}' because the user specified "
+            f"a finite-conjugate {requested} system."
+        )
+        result.reasoning_trace.append(
+            f"LLM lens form was incompatible with explicit {requested} constraint; "
+            f"using {requested} for aperture and starting-point selection."
+        )
 
 
-def _build_initial_merit(req: DesignRequirements) -> dict[str, Any]:
-    operands = {
-        "EFFL": {"target": req.efl, "weight": 1.0},
+def _explicit_lens_form(req: DesignRequirements) -> str:
+    """Return a normalized lens form when the user explicitly named one."""
+    requested = _normalize_lens_form(req.lens_type or "")
+    if requested in {
+        "cemented_doublet",
+        "cooke_triplet",
+        "double_gauss",
+        "wide_angle",
+        "microscope",
+        "relay",
+        "telephoto",
+        "inverted_telephoto",
+    }:
+        return requested
+    return ""
+
+
+def _normalize_lens_form(form: str) -> str:
+    normalized = form.strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "cooke": "cooke_triplet",
+        "triplet": "cooke_triplet",
+        "cooke_triplet": "cooke_triplet",
+        "cemented_doublet": "cemented_doublet",
+        "achromatic_doublet": "cemented_doublet",
+        "doublet": "cemented_doublet",
+        "double_gauss": "double_gauss",
+        "double-gauss": "double_gauss",
+        "wide_angle": "wide_angle",
+        "wide-angle": "wide_angle",
+        "singlet": "singlet",
+        "microscope": "microscope",
+        "relay": "relay",
     }
-    if req.f_number:
-        operands["ISFN"] = {"target": req.f_number, "weight": 0.8}
-    if req.distortion_limit is not None:
-        operands["DIMX"] = {"target": req.distortion_limit, "weight": 0.6}
-    if req.cra_max is not None:
-        operands["RAID"] = {"target": req.cra_max, "weight": 0.5}
-    return {"operands": operands, "type": "rms_wavefront_centroid"}
+    return aliases.get(normalized, normalized)
+
+
+def _safe_output_stem(text: str, limit: int = 48) -> str:
+    """Create a filesystem-safe output stem from a free-form request."""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", text.strip())
+    stem = stem.strip("._-")
+    if not stem:
+        stem = "opticcopilot_design"
+    return stem[:limit].strip("._-") or "opticcopilot_design"
+
+
+def _estimate_surface_count(form: str) -> int:
+    return _SURFACE_COUNT_MAP.get(_normalize_lens_form(form), 8)
+
+
+def _extract_lens_materials(system: Any) -> list[str]:
+    """Read real glass names from the active Zemax LDE."""
+    materials: list[str] = []
+    lde = system.LDE
+    for index in range(1, int(lde.NumberOfSurfaces) - 1):
+        material = str(getattr(lde.GetSurfaceAt(index), "Material", "") or "").strip()
+        if material and material not in materials:
+            materials.append(material)
+    return materials
+
+
+def _choose_viable_starting_point(
+    conn: Any,
+    req: DesignRequirements,
+    result: ChiefDesignResult,
+    candidate_paths: list[str],
+) -> dict[str, Any]:
+    """Use real ZOS-API probes to choose a starting point that can be optimized."""
+    from opticcopilot.zemax.aperture import apply_aperture_from_requirements
+    from opticcopilot.zemax.fields import set_fields
+    from opticcopilot.zemax.merit import build_merit_function, get_merit_function_value
+    from opticcopilot.zemax.system import set_material_catalog, set_wavelength_preset
+    from opticcopilot.zemax.wavelengths import set_wavelengths
+
+    viable: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for path in candidate_paths[:24]:
+        try:
+            conn.open_system(str(path))
+            _prepare_starting_point_system(
+                conn,
+                req,
+                set_material_catalog=set_material_catalog,
+                set_wavelengths=set_wavelengths,
+                set_wavelength_preset=set_wavelength_preset,
+                set_aperture_for_requirements=apply_aperture_from_requirements,
+                set_fields=set_fields,
+                lens_form=result.design.get("lens_form", req.lens_type),
+                result=None,
+            )
+            feasibility = _validate_pre_merit_feasibility(conn)
+            build_merit_function(conn, result.merit_function_config)
+            merit = float(get_merit_function_value(conn))
+            if not math.isfinite(merit) or abs(merit) >= 9e8:
+                raise RuntimeError(f"Optimization Wizard produced invalid merit {merit!r}")
+            viable.append({
+                "path": str(path),
+                "pre_merit": merit,
+                "average_spot_radius": feasibility["average_spot_radius"],
+                "max_spot_radius": feasibility["max_spot_radius"],
+            })
+        except Exception as exc:
+            rejected.append({"path": str(path), "reason": str(exc)})
+
+    result.design["starting_point_screening"] = {
+        "viable": viable,
+        "rejected": rejected,
+    }
+    if not viable:
+        raise RuntimeError(
+            "No viable real Zemax starting point passed ray tracing and native "
+            f"Optimization Wizard merit validation. Rejections: {rejected[:8]}"
+        )
+
+    chosen = min(
+        viable,
+        key=lambda item: (
+            float(item["average_spot_radius"]),
+            float(item["pre_merit"]),
+            str(item["path"]),
+        ),
+    )
+    result.design["starting_point_path"] = chosen["path"]
+    result.design["starting_point_probe"] = chosen
+    result.reasoning_trace.append(
+        "Selected viable Zemax starting point after real ZOS-API screening: "
+        f"{chosen['path']} (avg spot {chosen['average_spot_radius']:.6g}, "
+        f"wizard merit {chosen['pre_merit']:.6g}; rejected {len(rejected)})"
+    )
+    return chosen
+
+
+def _prepare_starting_point_system(
+    conn: Any,
+    req: DesignRequirements,
+    *,
+    set_material_catalog: Any,
+    set_wavelengths: Any,
+    set_wavelength_preset: Any,
+    set_aperture_for_requirements: Any,
+    set_fields: Any,
+    lens_form: str | None,
+    result: ChiefDesignResult | None,
+) -> None:
+    set_material_catalog(conn, "SCHOTT")
+    if req.wavelengths:
+        set_wavelengths(conn, req.wavelengths)
+        if result is not None:
+            result.reasoning_trace.append(
+                f"Set explicit design wavelengths: {req.wavelengths}"
+            )
+    else:
+        set_wavelength_preset(conn, "d_0p587")
+
+    aperture_spec = set_aperture_for_requirements(
+        conn,
+        req,
+        lens_form=lens_form or req.lens_type,
+    )
+    if result is not None:
+        result.reasoning_trace.append(
+            "Set aperture through conjugate-aware ZOS-API selection: "
+            f"{aperture_spec['type']} = {aperture_spec['value']:.6g} "
+            f"({aperture_spec['reason']})"
+        )
+
+    field_angles = req.field_points or [0.0, 0.7 * (req.fov or 30) / 2, (req.fov or 30) / 2]
+    set_fields(conn, "Angle", [(0.0, float(y), 1.0) for y in field_angles])
+    if result is not None:
+        result.reasoning_trace.append(f"Set field angles: {field_angles}")
+
+    quick_focus = conn.primary_system.Tools.OpenQuickFocus()
+    quick_focus.UseCentroid = True
+    quick_focus.RunAndWaitForCompletion()
+    quick_focus.Close()
+    if result is not None:
+        result.reasoning_trace.append("Applied QuickFocus to locate image plane")
+
+
+def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:
+    """Fail before native merit wizard if real ray analysis is empty or invalid."""
+    from opticcopilot.zemax.analysis import run_spot_diagram
+
+    spot = run_spot_diagram(system)
+    rms_radius = getattr(spot, "rms_radius", {}) or {}
+    geo_radius = getattr(spot, "geo_radius", {}) or {}
+    if not rms_radius and not geo_radius:
+        raise RuntimeError("Ray feasibility failed: real Spot Diagram returned no radii")
+
+    bad: list[dict[str, Any]] = []
+    values: list[float] = []
+    for source, radii in (("rms_radius", rms_radius), ("geo_radius", geo_radius)):
+        for field, value in dict(radii).items():
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                bad.append({"source": source, "field": field, "value": value, "reason": "not numeric"})
+                continue
+            if not math.isfinite(number) or number < 0 or number >= 1e6:
+                bad.append({"source": source, "field": field, "value": number, "reason": "non-finite or huge"})
+            else:
+                values.append(number)
+
+    if bad or not values:
+        raise RuntimeError(f"Ray feasibility failed with invalid real spot radii: {bad}")
+
+    return {
+        "fields_checked": len(values),
+        "average_spot_radius": sum(values) / len(values),
+        "max_spot_radius": max(values),
+        "min_spot_radius": min(values),
+    }
+
+
+def _missing_required_design_inputs(req: DesignRequirements) -> list[str]:
+    missing: list[str] = []
+    if req.efl is None:
+        missing.append("efl")
+    if req.f_number is None:
+        missing.append("f_number")
+    if req.fov is None and not req.field_points:
+        missing.append("field")
+    if not req.wavelengths and not req.wavelength_range:
+        missing.append("wavelengths")
+    return missing
+
+
+def _build_clarification_request(
+    req: DesignRequirements,
+    missing: list[str],
+) -> dict[str, Any]:
+    try:
+        llm = get_llm_client()
+        response = llm.complete(messages=[
+            {
+                "role": "system",
+                "content": (
+                    "You are an optical design assistant. A design request is "
+                    "missing required Zemax inputs. Return JSON only with keys "
+                    "question and options. options must be a list of objects "
+                    "with label, value, and rationale. Do not invent that the "
+                    "user confirmed any value."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Original request: {req.raw_text}\n"
+                    f"Parsed requirements: {req.model_dump()}\n"
+                    f"Missing fields: {missing}\n"
+                    "Suggest two or three reasonable engineering choices and "
+                    "allow a custom user reply."
+                ),
+            },
+        ])
+        content = response.get("content", "") if isinstance(response, dict) else ""
+        parsed = _parse_json_object(content)
+        if parsed.get("question") and isinstance(parsed.get("options"), list):
+            return parsed
+    except Exception:
+        pass
+
+    options: list[dict[str, Any]] = []
+    if "efl" in missing:
+        options.extend([
+            {
+                "label": "100 mm EFL",
+                "value": {"efl": 100.0},
+                "rationale": "Common starting focal length for a small achromatic telescope objective.",
+            },
+            {
+                "label": "150 mm EFL",
+                "value": {"efl": 150.0},
+                "rationale": "Longer focal length gives a slower angular scale and can ease aberration correction.",
+            },
+        ])
+    if "f_number" in missing:
+        options.append({
+            "label": "F/4",
+            "value": {"f_number": 4.0},
+            "rationale": "Moderate starting aperture for a first-pass real Zemax design.",
+        })
+    if "field" in missing:
+        options.append({
+            "label": "0, 0.7, 1.0 deg fields",
+            "value": {"field_points": [0.0, 0.7, 1.0]},
+            "rationale": "Basic on-axis, mid-field, and edge-field sampling.",
+        })
+    if "wavelengths" in missing:
+        options.append({
+            "label": "F/d/C visible wavelengths",
+            "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
+            "rationale": "Standard visible achromat wavelengths.",
+        })
+
+    return {
+        "question": (
+            "The request is missing required optical inputs. Please choose one "
+            "suggestion or provide a custom value before Zemax design starts."
+        ),
+        "options": options,
+        "custom_allowed": True,
+    }
+
+
+def _parse_json_object(content: str) -> dict[str, Any]:
+    import json
+
+    stripped = content.strip()
+    if "```" in stripped:
+        for part in stripped.split("```"):
+            candidate = part.strip()
+            if candidate.startswith("json"):
+                candidate = candidate[4:].strip()
+            if candidate.startswith("{"):
+                stripped = candidate
+                break
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start >= 0 and end > start:
+        stripped = stripped[start : end + 1]
+    data = json.loads(stripped)
+    return data if isinstance(data, dict) else {}
+
+
+def _build_initial_merit(
+    req: DesignRequirements,
+    lens_form: str = "",
+) -> dict[str, Any]:
+    """Build the system's first-pass merit from the intelligent merit path."""
+    from opticcopilot.zemax.merit_intelligence import build_intelligent_merit
+
+    return build_intelligent_merit(req, _normalize_lens_form(lens_form))
+
+
+def _normalized_field_coordinates(req: DesignRequirements) -> list[float]:
+    fields = req.field_points or [0.0, 0.7 * (req.fov or 30.0) / 2.0, (req.fov or 30.0) / 2.0]
+    absolute = [abs(float(value)) for value in fields]
+    max_field = max(absolute) if absolute else 1.0
+    if max_field <= 0:
+        return [0.0]
+    normalized = sorted({round(value / max_field, 6) for value in absolute})
+    return normalized or [0.0]

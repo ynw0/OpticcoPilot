@@ -964,6 +964,19 @@ class OptimizationLoop:
     ) -> dict[str, Any]:
         """Run one real optimizer phase, keeping only merit-improving states."""
         rollback_path = self._save_rollback_point(system, iteration=0)
+        phase_pre_metrics = self._analyze_system(system)
+        phase_pre_error = self._invalid_metrics_reason(phase_pre_metrics)
+        if phase_pre_error:
+            diagnostic = self._invalid_metrics_diagnostic(
+                system, f"{phase}-pre-optimization", phase_pre_metrics, phase_pre_error
+            )
+            return {
+                "phase": phase,
+                "accepted": False,
+                "error": self._format_invalid_metrics_error(phase_pre_error, diagnostic),
+                "details": diagnostic,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+            }
         try:
             tool_result = runner()
         except Exception as exc:
@@ -1022,6 +1035,50 @@ class OptimizationLoop:
                     f"({data.initial_merit} -> {data.final_merit}); restored prior state"
                 ),
                 "no_improvement": True,
+            }
+        phase_metrics = self._analyze_system(system)
+        phase_error = self._invalid_metrics_reason(phase_metrics)
+        if phase_error:
+            diagnostic = self._invalid_metrics_diagnostic(
+                system, f"{phase}-optimization", phase_metrics, phase_error
+            )
+            self._restore_rollback_point(system, rollback_path)
+            phase_data["accepted"] = False
+            phase_data["accepted_count"] = 0
+            phase_data["rejected_count"] = 1
+            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
+            phase_data["validation_error"] = self._format_invalid_metrics_error(
+                phase_error,
+                diagnostic,
+            )
+            phase_data["diagnostic"] = diagnostic
+            return {
+                "phase": phase,
+                "accepted": False,
+                "data": phase_data,
+                "error": (
+                    f"{phase} optimization produced invalid real analysis metrics; "
+                    "restored prior state. "
+                    f"{phase_data['validation_error']}"
+                ),
+            }
+        comparison = self._compare_iterations(phase_pre_metrics, phase_metrics, {})
+        phase_data["analysis_comparison"] = comparison
+        if not comparison.get("improved", False):
+            self._restore_rollback_point(system, rollback_path)
+            phase_data["accepted"] = False
+            phase_data["accepted_count"] = 0
+            phase_data["rejected_count"] = 1
+            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
+            return {
+                "phase": phase,
+                "accepted": False,
+                "data": phase_data,
+                "error": (
+                    f"{phase} optimization improved Zemax merit but worsened real "
+                    "analysis metrics; restored prior state."
+                ),
+                "analysis_not_improved": True,
             }
         return {"phase": phase, "accepted": True, "data": phase_data}
 

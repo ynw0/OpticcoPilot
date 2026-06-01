@@ -68,12 +68,18 @@
 ---
 
 ## 3. 完成定义
-- [ ] 反射面真实建模并读回确认
-- [ ] 中心遮拦真实写入，分析遮拦感知
-- [ ] 反射式选型 + 起点选择打通（走 P1 交互流程）
+- [x] 反射面真实建模并读回确认
+- [x] 中心遮拦真实写入，分析遮拦感知
+- [x] 反射式选型 + 起点选择打通（走 P1 交互流程）
 - [ ] 反射式端到端闭环真机通过，merit 真降、像质真实非空
 - [ ] `CAPABILITY_REFLECTIVE` 开关打开，变焦仍 halt
 - [ ] 测试通过；`compileall -f src` 通过；成果 git 提交
+
+执行记录（2026-06-01）：
+- T2.1 已完成：v242 真机确认 sequential 反射面通过 `Material = "MIRROR"` 设置并读回，`tests/integration/test_mirror_surface_real.py` 通过。
+- T2.2 已完成：v242 真机确认中心遮拦在 LDE surface `ApertureData`，通过 `SurfaceApertureTypes.CircularObscuration` 写入并从 `CurrentTypeSettings` 读回；遮拦前后真实 MTF 曲线不同，`tests/integration/test_obscured_aperture_analysis.py` 通过。
+- T2.3 已完成：Cassegrain 请求能选到真实 ZEBASE 起点 `data/lens_cases/zebase_N003/system.zmx`，相关单元回归通过。
+- T2.4 部分完成但不开默认开关：`tests/integration/test_mvp_reflective.py` 已证明反射式闭环可加载真实 Cassegrain、运行真实 MTF/Spot/优化并生成产物；但本轮 global/hammer/local 只降低 Zemax merit、真实像质变差，系统已正确阶段回滚并拒绝这些候选。尚未满足“优化后真实像质改善/merit 真降并被接受”的开关条件。
 
 ---
 

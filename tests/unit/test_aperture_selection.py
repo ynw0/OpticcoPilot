@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from opticcopilot.zemax.aperture import normalize_aperture_type, resolve_aperture_spec
+from opticcopilot.zemax.aperture import (
+    normalize_aperture_type,
+    resolve_aperture_spec,
+    set_central_obscuration,
+)
 from opticcopilot.zemax.enums import ApertureType
 from opticcopilot.zemax.exceptions import ZemaxSystemError
 
@@ -47,3 +51,21 @@ def test_supported_aliases_include_missing_high_level_types() -> None:
 def test_finite_conjugate_without_aperture_data_fails() -> None:
     with pytest.raises(ZemaxSystemError):
         resolve_aperture_spec(lens_form="microscope")
+
+
+def test_central_obscuration_requires_one_radius_mode() -> None:
+    with pytest.raises(ZemaxSystemError, match="exactly one"):
+        set_central_obscuration(object(), 1)
+
+    with pytest.raises(ZemaxSystemError, match="exactly one"):
+        set_central_obscuration(
+            object(),
+            1,
+            obscuration_radius=2.0,
+            obscuration_ratio=0.25,
+        )
+
+
+def test_central_obscuration_rejects_invalid_ratio_before_zosapi() -> None:
+    with pytest.raises(ZemaxSystemError, match="between 0 and 1"):
+        set_central_obscuration(object(), 1, obscuration_ratio=1.2)

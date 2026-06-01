@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from opticcopilot.core.logging_config import get_logger
@@ -350,7 +351,7 @@ def configure_optimization_variables(
             radius = float(getattr(surf, "Radius", 0.0))
         except Exception:
             radius = 0.0
-        if radius != 0.0:
+        if math.isfinite(radius) and radius != 0.0:
             set_variable(sys, i, "radius")
             applied.append({"surface": i, "param": "radius"})
 

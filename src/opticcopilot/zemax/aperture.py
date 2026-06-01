@@ -8,6 +8,7 @@ from opticcopilot.core.logging_config import get_logger
 from opticcopilot.zemax.enums import ApertureType
 from opticcopilot.zemax.exceptions import ZemaxSystemError
 from opticcopilot.zemax.system import set_aperture
+from opticcopilot.zemax.utils import _unwrap_system
 
 if TYPE_CHECKING:
     from opticcopilot.core.protocols import ZemaxSystemProtocol
@@ -185,6 +186,111 @@ def apply_aperture_from_requirements(
     }
 
 
+def set_central_obscuration(
+    system: ZemaxSystemProtocol,
+    surface_pos: int,
+    *,
+    obscuration_radius: float | None = None,
+    obscuration_ratio: float | None = None,
+    x_decenter: float = 0.0,
+    y_decenter: float = 0.0,
+) -> dict[str, Any]:
+    """Set a real circular surface obscuration through ZOS-API.
+
+    OpticStudio v242 exposes central obscuration as an LDE surface aperture
+    type, not as ``SystemData.Aperture``. This writes
+    ``SurfaceApertureTypes.CircularObscuration`` and verifies the radius by
+    reading back ``CurrentTypeSettings``.
+    """
+    if (obscuration_radius is None) == (obscuration_ratio is None):
+        raise ZemaxSystemError(
+            "Specify exactly one of obscuration_radius or obscuration_ratio"
+        )
+    if obscuration_ratio is not None:
+        ratio = float(obscuration_ratio)
+        if ratio <= 0.0 or ratio >= 1.0:
+            raise ZemaxSystemError("Obscuration ratio must be between 0 and 1")
+    if obscuration_radius is not None and float(obscuration_radius) <= 0.0:
+        raise ZemaxSystemError("Obscuration radius must be positive")
+    sys = _unwrap_system_for_aperture(system)
+    try:
+        surf = _get_surface_for_aperture(sys, surface_pos)
+        semi_diameter = _surface_semi_diameter(surf)
+        radius = _resolve_obscuration_radius(
+            semi_diameter=semi_diameter,
+            obscuration_radius=obscuration_radius,
+            obscuration_ratio=obscuration_ratio,
+        )
+
+        try:
+            import ZOSAPI  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ZemaxSystemError("ZOS-API is required to set obscuration") from exc
+
+        aperture_data = surf.ApertureData
+        aperture_type = ZOSAPI.Editors.LDE.SurfaceApertureTypes.CircularObscuration
+        settings = aperture_data.CreateApertureTypeSettings(aperture_type)
+        circular = settings._S_CircularObscuration
+        if circular is None:
+            raise ZemaxSystemError(
+                "ZOS-API did not expose CircularObscuration settings"
+            )
+        circular.MinimumRadius = 0.0
+        circular.MaximumRadius = radius
+        circular.ApertureXDecenter = float(x_decenter)
+        circular.ApertureYDecenter = float(y_decenter)
+        changed = aperture_data.ChangeApertureTypeSettings(settings)
+        if changed is False:
+            raise ZemaxSystemError(
+                f"ZOS-API rejected CircularObscuration on surface {surface_pos}"
+            )
+        if hasattr(sys, "UpdateStatus"):
+            sys.UpdateStatus()
+
+        current = aperture_data.CurrentTypeSettings
+        current_type = str(aperture_data.CurrentType)
+        readback = current._S_CircularObscuration
+        if readback is None:
+            raise ZemaxSystemError(
+                "CircularObscuration readback returned no circular settings"
+            )
+        _assert_close(float(readback.MinimumRadius), 0.0, "minimum radius")
+        _assert_close(float(readback.MaximumRadius), radius, "maximum radius")
+        _assert_close(float(readback.ApertureXDecenter), float(x_decenter), "x decenter")
+        _assert_close(float(readback.ApertureYDecenter), float(y_decenter), "y decenter")
+        if "CircularObscuration" not in current_type:
+            raise ZemaxSystemError(
+                f"Surface {surface_pos} aperture type readback was {current_type!r}"
+            )
+
+        evidence = {
+            "surface": int(surface_pos),
+            "type": "CircularObscuration",
+            "minimum_radius": 0.0,
+            "maximum_radius": radius,
+            "x_decenter": float(x_decenter),
+            "y_decenter": float(y_decenter),
+            "surface_semi_diameter": semi_diameter,
+            "obscuration_ratio": (
+                radius / semi_diameter if semi_diameter and semi_diameter > 0 else None
+            ),
+            "zosapi_semantics": "LDE surface ApertureData CircularObscuration",
+        }
+        logger.info("Set central obscuration", **evidence)
+        return evidence
+    except ZemaxSystemError:
+        raise
+    except Exception as exc:
+        logger.error(
+            "Failed to set central obscuration",
+            surface=surface_pos,
+            error=str(exc),
+        )
+        raise ZemaxSystemError(
+            f"Failed to set central obscuration at surface {surface_pos}: {exc}"
+        ) from exc
+
+
 def set_entrance_pupil_diameter(system: ZemaxSystemProtocol, value: float) -> None:
     """Set the entrance pupil diameter aperture.
 
@@ -333,6 +439,70 @@ def _explicit_aperture_value(
     raise ZemaxSystemError(
         f"Aperture type {aperture_type.value} requires an explicit value or matching requirement."
     )
+
+
+def _unwrap_system_for_aperture(system: ZemaxSystemProtocol) -> Any:
+    try:
+        return _unwrap_system(system)
+    except Exception as exc:
+        raise ZemaxSystemError(f"Invalid Zemax system for aperture operation: {exc}") from exc
+
+
+def _get_surface_for_aperture(sys: Any, position: int) -> Any:
+    try:
+        lde = sys.LDE
+        num = int(lde.NumberOfSurfaces)
+    except Exception as exc:
+        raise ZemaxSystemError(f"Cannot access LDE surfaces: {exc}") from exc
+    if position < 0 or position >= num:
+        raise ZemaxSystemError(
+            f"Invalid surface position: {position}. Must be between 0 and {num - 1}"
+        )
+    return lde.GetSurfaceAt(position)
+
+
+def _surface_semi_diameter(surface: Any) -> float | None:
+    try:
+        value = float(getattr(surface, "SemiDiameter"))
+    except Exception:
+        return None
+    if value <= 0:
+        return None
+    return value
+
+
+def _resolve_obscuration_radius(
+    *,
+    semi_diameter: float | None,
+    obscuration_radius: float | None,
+    obscuration_ratio: float | None,
+) -> float:
+    if obscuration_ratio is not None:
+        ratio = float(obscuration_ratio)
+        if ratio <= 0.0 or ratio >= 1.0:
+            raise ZemaxSystemError("Obscuration ratio must be between 0 and 1")
+        if semi_diameter is None:
+            raise ZemaxSystemError(
+                "Obscuration ratio requires a positive surface SemiDiameter"
+            )
+        return semi_diameter * ratio
+
+    radius = float(obscuration_radius)
+    if radius <= 0.0:
+        raise ZemaxSystemError("Obscuration radius must be positive")
+    if semi_diameter is not None and radius >= semi_diameter:
+        raise ZemaxSystemError(
+            "Obscuration radius must be smaller than the surface SemiDiameter"
+        )
+    return radius
+
+
+def _assert_close(actual: float, expected: float, label: str) -> None:
+    if abs(actual - expected) > 1e-9:
+        raise ZemaxSystemError(
+            f"CircularObscuration {label} readback mismatch: "
+            f"expected {expected}, got {actual}"
+        )
 
 
 def _resolved(aperture_type: ApertureType, value: float, reason: str) -> dict[str, Any]:

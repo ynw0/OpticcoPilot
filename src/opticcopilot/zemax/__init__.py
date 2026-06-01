@@ -73,6 +73,7 @@ from opticcopilot.zemax.merit_intelligence import (
     tune_weights,
     select_strategy,
 )
+from opticcopilot.zemax.aperture import set_central_obscuration
 
 __all__ = [
     "ZemaxConnection",
@@ -91,4 +92,5 @@ __all__ = [
     "analyze_thermal_performance", "setup_thermal_configs",
     "setup_zoom_configs", "add_mce_operand",
     "build_intelligent_merit", "tune_weights", "select_strategy",
+    "set_central_obscuration",
 ]

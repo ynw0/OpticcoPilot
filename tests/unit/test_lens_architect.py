@@ -47,6 +47,18 @@ class TestRuleBasedRecommendation:
         assert result["recommended_form"] == "Cooke Triplet"
         assert result["element_count"] == 3
 
+    def test_reflective_request_keeps_reflective_form(self) -> None:
+        specs = {
+            "focal_length": 1000,
+            "f_number": 10,
+            "fov": 2,
+            "lens_type": "cassegrain",
+        }
+        result = _rule_based_fallback(specs)
+        assert result["recommended_form"] == "cassegrain"
+        assert result["element_count"] == 2
+        assert "MIRROR" in result["starting_prescription"]
+
 
 class TestBuildUserPrompt:
     """Tests for prompt construction."""
@@ -205,7 +217,8 @@ class TestExecuteWithLLM:
         )
         result = agent.execute_with_llm(task, client)
         assert isinstance(result, LLMExecutionResult)
-        assert "LLM call failed" in result.thought_process
+        assert result.thought_process.startswith("ERROR:")
+        assert "rule-based fallback recommendation is not confirmed" in result.thought_process
         data = json.loads(result.final_response)
         assert data["recommended_form"] == "Double Gauss"
 

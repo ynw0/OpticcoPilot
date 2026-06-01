@@ -871,6 +871,12 @@ _SURFACE_COUNT_MAP = {
     "inverted_telephoto": 12,
     "wide_angle": 12,
     "petzval": 8,
+    "cassegrain": 10,
+    "newtonian": 6,
+    "ritchey_chretien": 10,
+    "catadioptric": 12,
+    "three_mirror": 12,
+    "reflective": 10,
 }
 
 
@@ -918,6 +924,12 @@ def _explicit_lens_form(req: DesignRequirements) -> str:
         "relay",
         "telephoto",
         "inverted_telephoto",
+        "cassegrain",
+        "newtonian",
+        "ritchey_chretien",
+        "catadioptric",
+        "three_mirror",
+        "reflective",
     }:
         return requested
     return ""
@@ -939,6 +951,16 @@ def _normalize_lens_form(form: str) -> str:
         "singlet": "singlet",
         "microscope": "microscope",
         "relay": "relay",
+        "rc": "ritchey_chretien",
+        "ritchey": "ritchey_chretien",
+        "ritchey_chretien": "ritchey_chretien",
+        "cassegrain": "cassegrain",
+        "newtonian": "newtonian",
+        "catadioptric": "catadioptric",
+        "schmidt": "catadioptric",
+        "maksutov": "catadioptric",
+        "three_mirror": "three_mirror",
+        "reflective": "reflective",
     }
     return aliases.get(normalized, normalized)
 

@@ -107,6 +107,23 @@ def _rule_based_fallback(specs: dict[str, Any]) -> dict[str, Any]:
     fov = specs.get("fov", 40.0)
     lens_type = specs.get("lens_type", "")
 
+    if lens_type in {"cassegrain", "newtonian", "ritchey_chretien", "catadioptric"}:
+        subtype = str(lens_type).replace("_", " ").title()
+        return {
+            "recommended_form": lens_type,
+            "element_count": 2 if lens_type in {"cassegrain", "newtonian"} else 3,
+            "starting_prescription": (
+                "Reflective design must start from a real Zemax mirror "
+                "prescription with MIRROR surfaces and verified ray trace."
+            ),
+            "reasoning": (
+                f"The request explicitly names a {subtype} reflective form. "
+                "OpticCopilot should use a real reflective .zmx starting point "
+                "instead of substituting a refractive approximation."
+            ),
+            "knowledge_references": [],
+        }
+
     if lens_type in ("cemented_doublet", "doublet"):
         return {
             "recommended_form": "Cemented Doublet",

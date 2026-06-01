@@ -196,6 +196,39 @@ def set_surface_glass(
     set_glass(system, position, glass_name, catalog=catalog)
 
 
+def set_mirror(system: ZemaxSystemProtocol, position: int) -> dict[str, Any]:
+    """Set a sequential surface to Zemax's real reflective mirror material.
+
+    OpticStudio v242 exposes mirror behavior in the LDE by setting the surface
+    material to ``MIRROR``. The API does not expose an ``IsReflective`` property
+    on standard sequential surfaces, so readback verification uses the material
+    field itself.
+    """
+    sys = _unwrap_system(system)
+    try:
+        surf = _get_surface(sys, position)
+        surf.Material = "MIRROR"
+        if hasattr(sys, "UpdateStatus"):
+            sys.UpdateStatus()
+        material = str(getattr(surf, "Material", "") or "").strip()
+        if material.upper() != "MIRROR":
+            raise ZemaxSystemError(
+                f"Mirror material readback failed at surface {position}: {material!r}"
+            )
+        evidence = {
+            "surface": position,
+            "material": material,
+            "reflective_semantics": "Material=MIRROR",
+        }
+        logger.info("Set mirror surface", **evidence)
+        return evidence
+    except ZemaxSystemError:
+        raise
+    except Exception as exc:
+        logger.error("Failed to set mirror", position=position, error=str(exc))
+        raise ZemaxSystemError(f"Failed to set mirror at position {position}: {exc}") from exc
+
+
 def set_semi_diameter(system: ZemaxSystemProtocol, position: int, value: float) -> None:
     """Set the semi-diameter for a surface.
 

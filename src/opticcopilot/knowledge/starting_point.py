@@ -92,7 +92,7 @@ def _discover_builtin_cases() -> list[StartingPointCandidate]:
             metadata = json.loads(case_path.read_text(encoding="utf-8"))
         except Exception:
             metadata = {}
-        form = _normalize_form(str(metadata.get("type") or case_dir.name))
+        form = _infer_form_from_case_metadata(metadata, case_dir.name)
         candidates.append(
             StartingPointCandidate(
                 path=system_path.resolve(),
@@ -184,7 +184,11 @@ def _score(
 
     metadata = candidate.metadata
     if req.efl and metadata.get("focal_length"):
-        score += _closeness_score(float(req.efl), float(metadata["focal_length"]), scale=80.0)
+        score += _closeness_score(
+            abs(float(req.efl)),
+            abs(float(metadata["focal_length"])),
+            scale=80.0,
+        )
     if req.f_number and metadata.get("f_number"):
         score += _closeness_score(float(req.f_number), float(metadata["f_number"]), scale=10.0)
     if req.fov and metadata.get("fov"):
@@ -202,6 +206,9 @@ def _closeness_score(requested: float, candidate: float, scale: float) -> float:
 
 def _infer_form_from_path(path: Path) -> str:
     text = str(path).lower().replace("-", " ").replace("_", " ")
+    reflective = _infer_reflective_form_from_text(text)
+    if reflective:
+        return reflective
     if "inverse telephoto" in text or "inverted telephoto" in text:
         return "inverted_telephoto"
     if "double gauss" in text:
@@ -219,6 +226,39 @@ def _infer_form_from_path(path: Path) -> str:
     return ""
 
 
+def _infer_form_from_case_metadata(metadata: dict[str, Any], fallback_name: str) -> str:
+    text = " ".join(
+        str(metadata.get(key) or "")
+        for key in ("type", "name", "description", "source_file", "id")
+    )
+    text = f"{text} {fallback_name}".lower().replace("-", " ").replace("_", " ")
+    reflective = _infer_reflective_form_from_text(text)
+    if reflective:
+        return reflective
+    return _normalize_form(str(metadata.get("type") or fallback_name))
+
+
+def _infer_reflective_form_from_text(text: str) -> str:
+    normalized = text.lower().replace("-", " ").replace("_", " ")
+    if "cassegrain" in normalized or "卡塞格林" in normalized:
+        return "cassegrain"
+    if "newtonian" in normalized or "牛顿" in normalized or "牛頓" in normalized:
+        return "newtonian"
+    if (
+        "ritchey" in normalized
+        or "chretien" in normalized
+        or "rc telescope" in normalized
+    ):
+        return "ritchey_chretien"
+    if "schmidt" in normalized or "maksutov" in normalized:
+        return "catadioptric"
+    if "korsch" in normalized or "three mirror" in normalized:
+        return "three_mirror"
+    if "two mirror" in normalized or "mirror" in normalized or "reflect" in normalized:
+        return "reflective"
+    return ""
+
+
 def _normalize_form(form: str) -> str:
     normalized = str(form or "").strip().lower().replace("-", "_").replace(" ", "_")
     aliases = {
@@ -231,6 +271,11 @@ def _normalize_form(form: str) -> str:
         "wide_angle": "wide_angle",
         "double-gauss": "double_gauss",
         "microscope_objective": "objective",
+        "rc": "ritchey_chretien",
+        "ritchey": "ritchey_chretien",
+        "ritchey-chretien": "ritchey_chretien",
+        "schmidt": "catadioptric",
+        "maksutov": "catadioptric",
     }
     return aliases.get(normalized, normalized)
 
@@ -246,5 +291,18 @@ def _forms_compatible(candidate_form: str, requested_form: str) -> bool:
         "petzval": {"wide_angle", "inverted_telephoto", "double_gauss"},
         "objective": {"objective", "microscope", "relay"},
         "microscope": {"objective", "microscope"},
+        "reflective": {
+            "reflective",
+            "cassegrain",
+            "newtonian",
+            "ritchey_chretien",
+            "catadioptric",
+            "three_mirror",
+        },
+        "cassegrain": {"cassegrain", "catadioptric", "reflective"},
+        "newtonian": {"newtonian", "reflective"},
+        "ritchey_chretien": {"ritchey_chretien", "cassegrain", "reflective"},
+        "catadioptric": {"catadioptric", "cassegrain", "reflective"},
+        "three_mirror": {"three_mirror", "reflective"},
     }
     return candidate_form in compatible.get(requested_form, set())

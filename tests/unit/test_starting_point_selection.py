@@ -27,3 +27,23 @@ def test_explicit_wide_angle_requirement_overrides_incompatible_llm_form() -> No
 
     assert form_result["form"] == "wide_angle"
     assert result.reasoning_trace
+
+
+def test_reflective_cassegrain_request_finds_real_zebase_starting_point() -> None:
+    req = DesignRequirements(
+        efl=1000.0,
+        f_number=10.0,
+        fov=2.0,
+        lens_type="cassegrain",
+        requested_capabilities=["reflective"],
+        capability_subtype="cassegrain",
+    )
+
+    chosen, candidates = select_starting_point(req, "cassegrain")
+
+    assert chosen is not None
+    assert candidates
+    assert chosen.path.exists()
+    assert chosen.source == "zebase"
+    assert chosen.lens_form == "cassegrain"
+    assert "cassegrain" in chosen.name.lower()

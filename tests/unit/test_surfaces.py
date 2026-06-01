@@ -15,6 +15,7 @@ from opticcopilot.zemax.surfaces import (
     insert_stop,
     set_conic,
     set_glass,
+    set_mirror,
     set_radius,
     set_semi_diameter,
     set_thickness,
@@ -36,6 +37,7 @@ def _make_mock_system(num_surfaces: int = 3):
         surf.Conic = MagicMock()
         surf.MaterialCell = MagicMock()
         surf.Comment = ""
+        surf.IsStop = False
 
     def _get_surface_at(pos):
         if pos < 0 or pos >= num_surfaces:
@@ -101,7 +103,12 @@ class TestDeleteSurface:
         """Should delete surface at valid position."""
         system = _make_mock_system(num_surfaces=3)
         delete_surface(system, 1)
-        system.LDE.DeleteSurfaceAt.assert_called_once_with(1)
+        remover = (
+            system.LDE.RemoveSurfaceAt
+            if system.LDE.RemoveSurfaceAt.called
+            else system.LDE.DeleteSurfaceAt
+        )
+        remover.assert_called_once_with(1)
 
     def test_invalid_position_raises(self):
         """Should raise ZemaxSystemError for invalid position."""
@@ -116,7 +123,7 @@ class TestDeleteSurface:
         system = MagicMock()
         system.primary_system = None
         system.LDE.NumberOfSurfaces = 3
-        system.LDE.DeleteSurfaceAt.side_effect = RuntimeError("LDE error")
+        system.LDE.RemoveSurfaceAt.side_effect = RuntimeError("LDE error")
         with pytest.raises(ZemaxSystemError, match="Failed to delete surface"):
             delete_surface(system, 1)
 
@@ -181,6 +188,42 @@ class TestSetGlass:
         system = _make_mock_system(num_surfaces=3)
         with pytest.raises(ZemaxSystemError, match="Invalid surface position"):
             set_glass(system, 10, "N-BK7")
+
+
+class TestSetMirror:
+    """Tests for set_mirror."""
+
+    def test_success_sets_material_and_returns_evidence(self):
+        system = _make_mock_system(num_surfaces=3)
+
+        evidence = set_mirror(system, 1)
+
+        assert system.LDE.GetSurfaceAt(1).Material == "MIRROR"
+        assert evidence["surface"] == 1
+        assert evidence["material"] == "MIRROR"
+        assert evidence["reflective_semantics"] == "Material=MIRROR"
+
+    def test_invalid_position_raises(self):
+        system = _make_mock_system(num_surfaces=3)
+        with pytest.raises(ZemaxSystemError, match="Invalid surface position"):
+            set_mirror(system, 10)
+
+    def test_readback_failure_raises(self):
+        class Surface:
+            Material = ""
+
+            def __setattr__(self, name, value):  # noqa: ANN001
+                if name == "Material":
+                    object.__setattr__(self, name, "")
+                else:
+                    object.__setattr__(self, name, value)
+
+        system = MagicMock()
+        system.primary_system = None
+        system.LDE.NumberOfSurfaces = 3
+        system.LDE.GetSurfaceAt.return_value = Surface()
+        with pytest.raises(ZemaxSystemError, match="Mirror material readback failed"):
+            set_mirror(system, 1)
 
 
 class TestSetSemiDiameter:
@@ -269,7 +312,7 @@ class TestInsertStop:
         system = _make_mock_system(num_surfaces=3)
         insert_stop(system, 1)
         system.LDE.InsertNewSurfaceAt.assert_called_once_with(1)
-        assert system.LDE.Stop == 1
+        assert system.LDE.GetSurfaceAt(1).IsStop is True
 
     def test_failure_raises(self):
         """Should raise ZemaxSystemError on failure."""
@@ -285,4 +328,4 @@ class TestInsertStop:
         conn = _make_mock_connection(system)
         insert_stop(conn, 2)
         system.LDE.InsertNewSurfaceAt.assert_called_once_with(2)
-        assert system.LDE.Stop == 2
+        assert system.LDE.GetSurfaceAt(2).IsStop is True

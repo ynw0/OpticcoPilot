@@ -21,6 +21,23 @@
   .chat-result-metric-value { font-weight: 600; margin-top: 4px; }
   .chat-result-links { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
   .chat-result-link { text-decoration: underline; }
+  .chat-result-decisions {
+    margin-top: 12px;
+    border: 1px solid var(--border-color, #d8dde6);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .chat-result-decisions-title {
+    padding: 8px 10px;
+    font-weight: 600;
+    background: var(--surface-muted, rgba(255,255,255,0.04));
+  }
+  .chat-result-decision {
+    padding: 8px 10px;
+    border-top: 1px solid var(--border-color, #d8dde6);
+  }
+  .chat-result-decision-meta { font-weight: 600; }
+  .chat-result-decision-rationale { margin-top: 4px; opacity: 0.78; }
   .chat-clarification-option.recommended {
     border-color: var(--accent-color, #3483fa);
     box-shadow: 0 0 0 1px var(--accent-color, #3483fa) inset;
@@ -364,6 +381,44 @@ function chatApp() {
       this.addOutputLink(links, '下载 ZMX', design.zmx_path);
       this.addOutputLink(links, '打开报告', design.report_path);
       if (links.children.length) contentEl.appendChild(links);
+
+      this.renderDecisionHistory(data.decision_history || [], contentEl, msgData);
+    },
+
+    renderDecisionHistory(decisions, contentEl, msgData) {
+      if (!Array.isArray(decisions) || decisions.length === 0) return;
+      const textLines = decisions.map((decision) => {
+        const stage = decision.stage || decision.decision_id || 'decision';
+        const source = decision.source || 'unknown';
+        const value = this.formatDecisionValue(decision.chosen_value);
+        return `${stage} [${source}]: ${value}`;
+      });
+      msgData.content += '\n\nDesign decisions:\n' + textLines.join('\n');
+
+      const box = document.createElement('div');
+      box.className = 'chat-result-decisions';
+      const title = document.createElement('div');
+      title.className = 'chat-result-decisions-title';
+      title.textContent = 'Design decisions';
+      box.appendChild(title);
+      decisions.forEach((decision) => {
+        const item = document.createElement('div');
+        item.className = 'chat-result-decision';
+        const meta = document.createElement('div');
+        meta.className = 'chat-result-decision-meta';
+        const stage = decision.stage || decision.decision_id || 'decision';
+        const source = decision.source || 'unknown';
+        meta.textContent = `${stage} [${source}]: ${this.formatDecisionValue(decision.chosen_value)}`;
+        item.appendChild(meta);
+        if (decision.rationale) {
+          const rationale = document.createElement('div');
+          rationale.className = 'chat-result-decision-rationale';
+          rationale.textContent = decision.rationale;
+          item.appendChild(rationale);
+        }
+        box.appendChild(item);
+      });
+      contentEl.appendChild(box);
     },
 
     addOutputLink(container, label, path) {
@@ -376,6 +431,20 @@ function chatApp() {
       link.target = '_blank';
       link.textContent = label;
       container.appendChild(link);
+    },
+
+    formatDecisionValue(value) {
+      if (value == null) return '';
+      if (typeof value === 'string') return value;
+      if (typeof value === 'object') {
+        if (value.path) return value.path;
+        if (value.lens_form) return value.lens_form;
+        if (value.glass_policy) return value.glass_policy;
+        if (value.strategy) return value.strategy;
+        if (value.optimization_strategy) return value.optimization_strategy;
+        try { return JSON.stringify(value); } catch(e) { return String(value); }
+      }
+      return String(value);
     },
 
     formatMetric(value) {

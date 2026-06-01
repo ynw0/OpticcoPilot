@@ -25,14 +25,26 @@ def test_cooke_triplet_one_sentence_missing_inputs_requires_clarification(tmp_pa
 
 
 def test_cooke_triplet_confirmed_requirements_runs_real_closed_loop(tmp_path) -> None:
-    """Confirmed MVP requirements create, optimize, analyze, save, and report via ZOS-API."""
+    """Confirmed MVP requirements pause for a real starting point, then run via ZOS-API."""
     message = (
         "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
         "and wavelengths 486nm 588nm 656nm"
     )
     designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
 
-    result = designer.design(message)
+    candidate_result = designer.design(message)
+
+    assert candidate_result.success is False
+    assert candidate_result.clarification_required is True
+    assert candidate_result.loop_summary["state"] == "needs_starting_point_confirmation"
+    assert candidate_result.design.get("zmx_path") is None
+    assert candidate_result.clarification_options
+    recommended = next(
+        option for option in candidate_result.clarification_options if option.get("recommended")
+    )
+    starting_point_path = recommended["value"]["path"]
+
+    result = designer.design(f'{message}, starting_point_path="{starting_point_path}"')
 
     assert result.success is True
     assert result.clarification_required is False

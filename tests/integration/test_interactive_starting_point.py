@@ -1,0 +1,55 @@
+"""Interactive starting-point selection acceptance tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from opticcopilot.agents.chief_designer import ChiefDesigner
+
+pytestmark = [pytest.mark.integration, pytest.mark.windows_only]
+
+
+def test_design_pauses_with_real_starting_point_candidates_before_zemax_runs(tmp_path) -> None:
+    designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
+    message = (
+        "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
+        "and wavelengths 486nm 588nm 656nm"
+    )
+
+    result = designer.design(message)
+
+    assert result.success is False
+    assert result.clarification_required is True
+    assert result.loop_summary["state"] == "needs_starting_point_confirmation"
+    assert result.design.get("zmx_path") is None
+    assert result.clarification_options
+    assert sum(1 for option in result.clarification_options if option.get("recommended")) == 1
+    for option in result.clarification_options:
+        value = option["value"]
+        assert Path(value["path"]).exists()
+        assert Path(value["path"]).suffix.lower() in {".zmx", ".zos"}
+        assert value["source"]
+        assert value["lens_form"]
+        assert value["rationale"]
+
+
+def test_user_selected_starting_point_path_is_parsed_from_confirmation(tmp_path) -> None:
+    designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
+    message = (
+        "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
+        "and wavelengths 486nm 588nm 656nm"
+    )
+    first = designer.design(message)
+    selected = next(
+        option["value"]["path"]
+        for option in first.clarification_options
+        if option.get("recommended")
+    )
+
+    second_message = f'{message}, starting_point_path="{selected}"'
+    second = designer.design(second_message)
+
+    assert second.loop_summary["state"] != "needs_starting_point_confirmation"
+    assert second.design.get("starting_point_path") == selected

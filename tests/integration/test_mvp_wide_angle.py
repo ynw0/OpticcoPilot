@@ -13,7 +13,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.windows_only]
 
 
 def test_wide_angle_one_sentence_uses_real_starting_point_and_real_analysis(tmp_path) -> None:
-    """A confirmed wide-angle prompt must run through the real system pipeline."""
+    """A confirmed wide-angle prompt must use a user-confirmed real starting point."""
     message = (
         "Design an 8mm F/2.0 wide-angle lens, 120 degree FOV, "
         "field points 0 42 60 degrees, "
@@ -21,7 +21,19 @@ def test_wide_angle_one_sentence_uses_real_starting_point_and_real_analysis(tmp_
     )
     designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
 
-    result = designer.design(message)
+    candidate_result = designer.design(message)
+
+    assert candidate_result.success is False
+    assert candidate_result.clarification_required is True
+    assert candidate_result.loop_summary["state"] == "needs_starting_point_confirmation"
+    assert candidate_result.design.get("zmx_path") is None
+    assert candidate_result.clarification_options
+    recommended = next(
+        option for option in candidate_result.clarification_options if option.get("recommended")
+    )
+    selected_starting_point = recommended["value"]["path"]
+
+    result = designer.design(f'{message}, starting_point_path="{selected_starting_point}"')
 
     assert result.success is True
     assert result.clarification_required is False

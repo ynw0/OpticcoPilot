@@ -5,6 +5,26 @@
 {% block head %}
 <style>
   .workspace { padding: 0; overflow: hidden; }
+  .chat-result-summary {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+  }
+  .chat-result-metric {
+    border: 1px solid var(--border-color, #d8dde6);
+    border-radius: 6px;
+    padding: 8px;
+    background: var(--surface-muted, rgba(255,255,255,0.04));
+  }
+  .chat-result-metric-label { font-size: 12px; opacity: 0.72; }
+  .chat-result-metric-value { font-weight: 600; margin-top: 4px; }
+  .chat-result-links { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chat-result-link { text-decoration: underline; }
+  .chat-clarification-option.recommended {
+    border-color: var(--accent-color, #3483fa);
+    box-shadow: 0 0 0 1px var(--accent-color, #3483fa) inset;
+  }
 </style>
 {% endblock %}
 
@@ -44,8 +64,8 @@
       <div class="chat-clarification-question" x-text="clarification.clarification_question || '请确认补充参数后继续设计。'"></div>
       <div class="chat-clarification-options">
         <template x-for="(option, idx) in clarification.clarification_options || []" :key="idx">
-          <button type="button" class="chat-clarification-option" @click="confirmClarification(option)">
-            <span class="chat-clarification-option-label" x-text="option.label || ('选项 ' + (idx + 1))"></span>
+          <button type="button" class="chat-clarification-option" :class="option.recommended ? 'recommended' : ''" @click="confirmClarification(option)">
+            <span class="chat-clarification-option-label" x-text="(option.recommended ? '推荐：' : '') + (option.label || ('选项 ' + (idx + 1)))"></span>
             <span class="chat-clarification-option-rationale" x-text="option.rationale || option.description || formatOptionValue(option.value)"></span>
           </button>
         </template>
@@ -125,8 +145,11 @@ function chatApp() {
             contentEl.textContent += '\n' + question;
             msgData.content += '\n' + question;
           }
+        } else if (stage === 'design' && status === 'completed' && data) {
+          this.renderDesignResult(data, contentEl, msgData);
         } else if (stage === 'error' && data) {
           contentEl.textContent += '\n' + data;
+          msgData.content += '\n' + data;
         } else if (stage === 'complete') {
           this.loading = false;
           this.es.close(); this.es = null;
@@ -174,6 +197,9 @@ function chatApp() {
     buildConfirmedRequest(option) {
       const base = this.pendingDesignRequest || '';
       const label = option?.label || 'confirmed option';
+      if (option?.value?.path) {
+        return [base, `starting_point_path="${option.value.path}"`].filter(Boolean).join(', ');
+      }
       const value = this.formatOptionValue(option?.value);
       const rationale = option?.rationale || option?.description || '';
       return [base, 'User confirmed:', label, value, rationale].filter(Boolean).join(' ');
@@ -185,6 +211,14 @@ function chatApp() {
       if (Array.isArray(value)) return value.join(', ');
       if (typeof value === 'object') {
         const parts = [];
+        const metadata = value.metadata && typeof value.metadata === 'object' ? value.metadata : {};
+        if (value.path) parts.push('starting_point_path="' + value.path + '"');
+        if (value.name) parts.push('name ' + value.name);
+        if (value.lens_form) parts.push('form ' + value.lens_form);
+        if (value.source) parts.push('source ' + value.source);
+        if (metadata.focal_length != null) parts.push('EFL ' + metadata.focal_length + 'mm');
+        if (metadata.f_number != null) parts.push('F/' + metadata.f_number);
+        if (metadata.fov != null) parts.push('FOV ' + metadata.fov + ' degrees');
         if (value.efl != null) parts.push(value.efl + 'mm EFL');
         if (value.f_number != null) parts.push('F/' + value.f_number);
         if (value.fov != null) parts.push('FOV ' + value.fov + ' degrees');
@@ -199,12 +233,74 @@ function chatApp() {
           }).join(' '));
         }
         for (const [k, v] of Object.entries(value)) {
-          if (['efl', 'f_number', 'fov', 'field_points', 'wavelengths'].includes(k)) continue;
+          if (['efl', 'f_number', 'fov', 'field_points', 'wavelengths', 'path', 'name', 'lens_form', 'source', 'score', 'metadata', 'rationale', 'recommended'].includes(k)) continue;
           if (Array.isArray(v)) parts.push(k + ' ' + v.join(' '));
-          else parts.push(k + ' ' + v);
+          else if (v && typeof v !== 'object') parts.push(k + ' ' + v);
         }
         return parts.join(', ');
       }
+      return String(value);
+    },
+
+    renderDesignResult(data, contentEl, msgData) {
+      const metrics = data.performance || {};
+      const design = data.design || {};
+      const rows = [
+        ['EFL', metrics.efl],
+        ['F/#', metrics.f_number],
+        ['Avg MTF', metrics.average_mtf],
+        ['Worst RMS Spot', metrics.worst_field_rms_spot],
+        ['Edge RMS Spot', metrics.edge_field_rms_spot],
+        ['Accepted', metrics.acceptance?.passed],
+      ];
+      const textRows = rows
+        .filter(([, value]) => value !== undefined && value !== null)
+        .map(([label, value]) => `${label}: ${this.formatMetric(value)}`);
+      const summary = ['设计完成', ...textRows].join('\n');
+      contentEl.textContent += '\n\n' + summary;
+      msgData.content += '\n\n' + summary;
+
+      const metricGrid = document.createElement('div');
+      metricGrid.className = 'chat-result-summary';
+      rows.forEach(([label, value]) => {
+        if (value === undefined || value === null) return;
+        const item = document.createElement('div');
+        item.className = 'chat-result-metric';
+        const name = document.createElement('div');
+        name.className = 'chat-result-metric-label';
+        name.textContent = label;
+        const val = document.createElement('div');
+        val.className = 'chat-result-metric-value';
+        val.textContent = this.formatMetric(value);
+        item.appendChild(name);
+        item.appendChild(val);
+        metricGrid.appendChild(item);
+      });
+      contentEl.appendChild(metricGrid);
+
+      const links = document.createElement('div');
+      links.className = 'chat-result-links';
+      this.addOutputLink(links, '下载 ZMX', design.zmx_path);
+      this.addOutputLink(links, '打开报告', design.report_path);
+      if (links.children.length) contentEl.appendChild(links);
+    },
+
+    addOutputLink(container, label, path) {
+      if (!path) return;
+      const filename = String(path).split(/[\\/]/).pop();
+      if (!filename) return;
+      const link = document.createElement('a');
+      link.className = 'chat-result-link';
+      link.href = '/api/output-file/' + encodeURIComponent(filename);
+      link.target = '_blank';
+      link.textContent = label;
+      container.appendChild(link);
+    },
+
+    formatMetric(value) {
+      if (typeof value === 'boolean') return value ? 'PASS' : 'FAIL';
+      const n = Number(value);
+      if (Number.isFinite(n)) return Math.abs(n) >= 10 ? n.toFixed(3) : n.toFixed(4);
       return String(value);
     },
   };

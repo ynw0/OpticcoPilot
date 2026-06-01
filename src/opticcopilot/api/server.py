@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -588,6 +588,18 @@ def create_app() -> FastAPI:
                     "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
                 })
         return sorted(reports, key=lambda r: r["modified"], reverse=True)
+
+    @app.get("/api/output-file/{filename}")
+    def api_output_file(filename: str) -> FileResponse:
+        """Download a generated local output file by basename only."""
+        outputs_dir = Path(settings.web.outputs_dir).resolve()
+        safe_name = Path(filename).name
+        file_path = (outputs_dir / safe_name).resolve()
+        if not str(file_path).lower().startswith(str(outputs_dir).lower()):
+            raise HTTPException(status_code=400, detail="Invalid output path")
+        if not file_path.exists() or not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Output file not found")
+        return FileResponse(str(file_path), filename=safe_name)
 
     @app.post("/api/upload")
     async def api_upload(file: UploadFile) -> dict[str, object]:

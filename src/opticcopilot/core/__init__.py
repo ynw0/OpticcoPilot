@@ -7,6 +7,7 @@ from opticcopilot.core.logging_config import (
     setup_logging,
 )
 from opticcopilot.core.requirements import DesignRequirements, parse_requirements
+from opticcopilot.core.decisions import DecisionOption, DecisionPoint, DecisionResponse
 from opticcopilot.core.design_loop import DesignLoop, LoopState
 from opticcopilot.core.design_comparison import compare_designs, DesignMetrics
 
@@ -20,6 +21,9 @@ __all__ = [
     "run_batch_strategies",
     "auto_optimize",
     "DesignRequirements",
+    "DecisionOption",
+    "DecisionPoint",
+    "DecisionResponse",
     "parse_requirements",
     "DesignLoop",
     "LoopState",

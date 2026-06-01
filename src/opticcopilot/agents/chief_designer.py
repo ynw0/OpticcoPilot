@@ -41,6 +41,8 @@ class ChiefDesignResult:
         self.clarification_required: bool = False
         self.clarification_question: str = ""
         self.clarification_options: list[dict[str, Any]] = []
+        self.decision_points: list[dict[str, Any]] = []
+        self.decision_history: list[dict[str, Any]] = []
         self.success: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,6 +58,8 @@ class ChiefDesignResult:
             "clarification_required": self.clarification_required,
             "clarification_question": self.clarification_question,
             "clarification_options": self.clarification_options,
+            "decision_points": self.decision_points,
+            "decision_history": self.decision_history,
             "success": self.success,
         }
 
@@ -353,13 +357,63 @@ class ChiefDesigner:
             }
             return result
 
+        candidate_options = [
+            _starting_point_option(candidate, recommended=(index == 0))
+            for index, candidate in enumerate(starting_candidates[:8])
+            if candidate.path.suffix.lower() in {".zmx", ".zos"}
+        ]
+        result.design["starting_point_candidates"] = [
+            option["value"] for option in candidate_options
+        ]
+        if not req.starting_point_path:
+            from opticcopilot.core.decisions import DecisionOption, DecisionPoint
+
+            question = (
+                "Please choose the real Zemax starting point before optimization starts. "
+                "The recommended option is based on form compatibility and numeric "
+                "closeness, but OpticCopilot will not load or optimize any candidate "
+                "until you confirm one or provide a custom starting_point_path."
+            )
+            decision = DecisionPoint(
+                id="starting_point",
+                stage="starting_point",
+                question=question,
+                options=[
+                    DecisionOption(
+                        label=str(option["label"]),
+                        value=option["value"],
+                        rationale=str(option.get("rationale", "")),
+                        recommended=bool(option.get("recommended")),
+                    )
+                    for option in candidate_options
+                ],
+                allow_custom=True,
+                custom_hint="Paste a real .zmx or .zos starting_point_path.",
+                timeout_seconds=600,
+            )
+            clarification_payload = decision.to_clarification_payload()
+            result.clarification_required = True
+            result.clarification_question = clarification_payload["clarification_question"]
+            result.clarification_options = clarification_payload["clarification_options"]
+            result.decision_points = [clarification_payload["decision_point"]]
+            result.design["decision_point"] = clarification_payload["decision_point"]
+            result.reasoning_trace.append(
+                "DESIGN PAUSED: real starting point candidates found; waiting for user confirmation."
+            )
+            result.loop_summary = {
+                "state": "needs_starting_point_confirmation",
+                "missing": ["starting_point_path"],
+                "terminal": False,
+            }
+            return result
+
         result.design["starting_point_path"] = str(starting_point.path)
         result.design["starting_point_source"] = starting_point.source
         result.design["starting_point_rationale"] = starting_point.rationale
         result.design["starting_point_candidates"] = [
             candidate.to_dict()
             for candidate in starting_candidates
-            if str(candidate.path).lower().endswith(".zmx")
+            if candidate.path.suffix.lower() in {".zmx", ".zos"}
         ][:32]
         result.reasoning_trace.append(
             f"Initial real Zemax starting point candidate: {starting_point.path} ({starting_point.rationale})"
@@ -1265,6 +1319,33 @@ def _unsupported_capability_payload(capability: str, message: str) -> dict[str, 
                 ),
             },
         ],
+    }
+
+
+def _starting_point_option(candidate: Any, *, recommended: bool) -> dict[str, Any]:
+    payload = candidate.to_dict()
+    metadata = payload.get("metadata", {}) if isinstance(payload.get("metadata"), dict) else {}
+    label_bits = [
+        payload.get("name") or Path(str(payload.get("path", ""))).stem,
+        payload.get("lens_form"),
+        payload.get("source"),
+    ]
+    specs = []
+    for key, label in (
+        ("focal_length", "EFL"),
+        ("f_number", "F/#"),
+        ("fov", "FOV"),
+    ):
+        if metadata.get(key) is not None:
+            specs.append(f"{label}={metadata[key]}")
+    if specs:
+        label_bits.append(", ".join(specs))
+    payload["recommended"] = recommended
+    return {
+        "label": " | ".join(str(part) for part in label_bits if part),
+        "value": payload,
+        "rationale": payload.get("rationale", ""),
+        "recommended": recommended,
     }
 
 

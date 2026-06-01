@@ -12,7 +12,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.windows_only]
 
 
 def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
-    """A confirmed doublet telescope prompt must create a real optimized file."""
+    """A confirmed doublet telescope prompt must use a chosen real starting point."""
     message = (
         "Design a 100mm F/3.5 cemented doublet telescope objective, "
         "field points 0 2.1 3 degrees, "
@@ -20,12 +20,24 @@ def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
     )
     designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
 
-    result = designer.design(message)
+    candidate_result = designer.design(message)
+
+    assert candidate_result.success is False
+    assert candidate_result.clarification_required is True
+    assert candidate_result.loop_summary["state"] == "needs_starting_point_confirmation"
+    assert candidate_result.design.get("zmx_path") is None
+    assert candidate_result.clarification_options
+    recommended = next(
+        option for option in candidate_result.clarification_options if option.get("recommended")
+    )
+    selected_starting_point = recommended["value"]["path"]
+
+    result = designer.design(f'{message}, starting_point_path="{selected_starting_point}"')
 
     assert result.success is True
     assert result.clarification_required is False
     assert result.design["lens_form"] == "cemented_doublet"
-    assert "doublet" in result.design["starting_point_path"].lower()
+    assert Path(result.design["starting_point_path"]).exists()
 
     zmx_path = Path(result.design["zmx_path"])
     report_path = Path(result.design["report_path"])

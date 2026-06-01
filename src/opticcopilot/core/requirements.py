@@ -529,6 +529,10 @@ def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> 
             clean.pop("fov", None)
         if isinstance(clean.get("assumptions"), str):
             clean["assumptions"] = [clean["assumptions"]]
+        if clean.get("starting_point_path") and not _valid_real_starting_point_path(
+            str(clean["starting_point_path"])
+        ):
+            clean.pop("starting_point_path", None)
         clean["raw_text"] = text
         merged = DesignRequirements.model_validate(
             rule_result.model_dump() | clean
@@ -618,6 +622,17 @@ def _normalize_llm_requirement_values(data: dict) -> dict:
                 normalized[key] = float(match.group(0))
 
     return normalized
+
+
+def _valid_real_starting_point_path(path_text: str) -> bool:
+    """Accept only explicit real Zemax files as AI-extracted starting points."""
+    from pathlib import Path
+
+    try:
+        path = Path(path_text.strip().strip("\"'")).expanduser()
+    except Exception:
+        return False
+    return path.exists() and path.suffix.lower() in {".zmx", ".zos"}
 
 
 def _parse_wavelength_micrometers(value: object) -> float | None:

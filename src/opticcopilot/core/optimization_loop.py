@@ -70,6 +70,8 @@ class OptimizationLoop:
         specs: dict[str, Any] | None = None,
         merit_config: dict[str, Any] | None = None,
         max_iterations: int | None = None,
+        lens_form: str = "",
+        optimization_strategy: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Execute the closed-loop optimization workflow.
 
@@ -100,6 +102,8 @@ class OptimizationLoop:
 
         specs = specs or {}
         merit_config = merit_config or {}
+        lens_form = lens_form or str(merit_config.get("lens_form", "") or "")
+        optimization_strategy = optimization_strategy or merit_config.get("strategy") or {}
         max_iter = max_iterations if max_iterations is not None else self.max_iterations
 
         # Initialize agents if not provided
@@ -118,11 +122,15 @@ class OptimizationLoop:
             pre_metrics = self._analyze_system(system)
             pre_error = self._invalid_metrics_reason(pre_metrics)
             if pre_error:
+                diagnostic = self._invalid_metrics_diagnostic(
+                    system, "pre-optimization", pre_metrics, pre_error
+                )
                 self.history.append(
                     {
                         "iteration": iteration,
                         "action": "halt_invalid_pre_metrics",
                         "pre_metrics": pre_metrics,
+                        "diagnostic": diagnostic,
                         "error": pre_error,
                     }
                 )
@@ -132,7 +140,7 @@ class OptimizationLoop:
                     "best_iteration": best_iteration,
                     "best_snapshot_path": best_snapshot_path,
                     "history": self.history,
-                    "error": pre_error,
+                    "error": self._format_invalid_metrics_error(pre_error, diagnostic),
                 }
             logger.info(
                 "pre_optimization_metrics", iteration=iteration, metrics=pre_metrics
@@ -160,7 +168,7 @@ class OptimizationLoop:
             dominant_issue = issues[0]
 
             # 3. Modify variables
-            self._modify_variables(system, dominant_issue)
+            self._modify_variables(system, dominant_issue, lens_form=lens_form)
 
             # 4. Modify merit weights
             self._modify_merit_weights(
@@ -168,7 +176,11 @@ class OptimizationLoop:
             )
 
             # 5. Run optimization
-            opt_result = self._run_optimization(system)
+            opt_result = self._run_optimization(
+                system,
+                strategy=optimization_strategy,
+                merit_config=merit_config,
+            )
             logger.info("optimization_result", iteration=iteration, result=opt_result)
             if opt_result.get("local_error") and not opt_result.get("local"):
                 error = str(opt_result["local_error"])
@@ -196,6 +208,9 @@ class OptimizationLoop:
             post_metrics = self._analyze_system(system)
             post_error = self._invalid_metrics_reason(post_metrics)
             if post_error:
+                diagnostic = self._invalid_metrics_diagnostic(
+                    system, "post-optimization", post_metrics, post_error
+                )
                 self._restore_rollback_point(system, rollback_path)
                 self.history.append(
                     {
@@ -205,6 +220,7 @@ class OptimizationLoop:
                         "post_metrics": post_metrics,
                         "optimization": opt_result,
                         "rollback_path": str(rollback_path) if rollback_path else None,
+                        "diagnostic": diagnostic,
                         "error": post_error,
                     }
                 )
@@ -214,7 +230,7 @@ class OptimizationLoop:
                     "best_iteration": best_iteration,
                     "best_snapshot_path": best_snapshot_path,
                     "history": self.history,
-                    "error": post_error,
+                    "error": self._format_invalid_metrics_error(post_error, diagnostic),
                 }
             logger.info(
                 "post_optimization_metrics", iteration=iteration, metrics=post_metrics
@@ -371,6 +387,54 @@ class OptimizationLoop:
 
         return None
 
+    def _invalid_metrics_diagnostic(
+        self,
+        system: Any,
+        phase: str,
+        metrics: dict[str, Any],
+        reason: str,
+    ) -> dict[str, Any]:
+        """Collect real MFE evidence when loop metrics are invalid."""
+        merit_value = metrics.get("zemax_merit_value")
+        diagnostic: dict[str, Any] = {
+            "phase": phase,
+            "reason": reason,
+            "zemax_merit_value": merit_value,
+        }
+        try:
+            merit_number = float(merit_value)
+        except (TypeError, ValueError):
+            return diagnostic
+        if not math.isfinite(merit_number) or abs(merit_number) >= 9e8:
+            try:
+                from opticcopilot.zemax.optimizer import _collect_invalid_merit_evidence
+
+                diagnostic.update(
+                    _collect_invalid_merit_evidence(
+                        system,
+                        phase,
+                        merit_number,
+                        reason,
+                    )
+                )
+            except Exception as exc:
+                diagnostic["diagnostic_error"] = str(exc)
+        return diagnostic
+
+    def _format_invalid_metrics_error(
+        self,
+        reason: str,
+        diagnostic: dict[str, Any],
+    ) -> str:
+        bad = diagnostic.get("bad_operands") or []
+        path = diagnostic.get("diagnostic_path")
+        parts = [reason]
+        if path:
+            parts.append(f"MFE diagnostic: {path}")
+        if bad:
+            parts.append(f"bad operands: {bad[:5]}")
+        return "; ".join(parts)
+
     def _has_finite_collection_values(self, data: Any) -> bool:
         if isinstance(data, dict):
             values = data.values()
@@ -525,12 +589,21 @@ class OptimizationLoop:
 
         return issues
 
-    def _modify_variables(self, system: Any, issue: dict[str, Any]) -> None:
+    def _modify_variables(
+        self,
+        system: Any,
+        issue: dict[str, Any],
+        lens_form: str = "",
+    ) -> None:
         """Set optimization variables based on the dominant issue."""
         from opticcopilot.zemax.surfaces import configure_optimization_variables
 
         try:
-            variables = configure_optimization_variables(system)
+            variables = configure_optimization_variables(
+                system,
+                lens_form=lens_form,
+                allow_air_gap_thickness=True,
+            )
             self.history.append(
                 {
                     "action": "configure_protected_variables",
@@ -625,45 +698,150 @@ class OptimizationLoop:
             except Exception as exc:
                 logger.warning("apply_adjusted_merit_failed", error=str(exc))
 
-    def _run_optimization(self, system: Any) -> dict[str, Any]:
-        """Run local and optional hammer optimization."""
+    def _run_optimization(
+        self,
+        system: Any,
+        strategy: dict[str, Any] | None = None,
+        merit_config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run staged real ZOS-API optimization with rollback on bad phases."""
         from opticcopilot.zemax.optimizer import (
+            run_global_search,
             run_hammer_optimization,
             run_local_optimization,
         )
 
+        strategy = strategy or {}
+        merit_config = merit_config or {}
+        optimization_type = str(
+            merit_config.get("optimization_type")
+            or strategy.get("optimization_type")
+            or strategy.get("type")
+            or strategy.get("name")
+            or "global"
+        ).lower()
+        global_timeout = int(os.environ.get("OPTICCOPILOT_GLOBAL_TIMEOUT", "10"))
+        hammer_timeout = int(os.environ.get("OPTICCOPILOT_HAMMER_TIMEOUT", "10"))
+        local_cycles = int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5"))
+
         result: dict[str, Any] = {}
 
-        try:
-            local_result = run_local_optimization(system, max_cycles=3)
-            if not local_result.success or not local_result.data:
-                error = local_result.error.get("message", "local optimization failed") if local_result.error else "local optimization failed"
-                result["local_error"] = error
+        local = self._run_optimization_phase(
+            system,
+            phase="local",
+            runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+        )
+        result["local"] = local.get("data")
+        if local.get("error"):
+            result["local_error"] = local["error"]
+            if not local.get("no_improvement"):
                 return result
-            local = local_result.data
-            result["local"] = {
-                "initial_merit": local.initial_merit,
-                "final_merit": local.final_merit,
-                "iterations": local.iterations,
-                "improved": local.improved,
-            }
-        except Exception as exc:
-            logger.error("local_optimization_failed", error=str(exc))
-            result["local_error"] = str(exc)
-            return result
 
-        if local.improved:
-            try:
-                hammer = run_hammer_optimization(system, timeout_seconds=5)
-                if hammer.success and hammer.data:
-                    result["hammer"] = {
-                        "final_merit": hammer.data.final_merit,
-                        "improved": hammer.data.improved,
-                    }
-            except Exception as exc:
-                logger.warning("hammer_optimization_failed", error=str(exc))
+        should_global = optimization_type in {
+            "global",
+            "sequential",
+            "mtf_first",
+            "mtf first",
+            "balanced",
+        }
+        if should_global:
+            global_phase = self._run_optimization_phase(
+                system,
+                phase="global",
+                runner=lambda: run_global_search(
+                    system,
+                    timeout_seconds=global_timeout,
+                ),
+            )
+            if global_phase.get("data"):
+                result["global"] = global_phase["data"]
+            if global_phase.get("error"):
+                result["global_error"] = global_phase["error"]
+
+            if global_phase.get("accepted"):
+                polish = self._run_optimization_phase(
+                    system,
+                    phase="local_polish",
+                    runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+                )
+                if polish.get("data"):
+                    result["local_polish"] = polish["data"]
+                if polish.get("error"):
+                    result["local_polish_error"] = polish["error"]
+
+        hammer_phase = self._run_optimization_phase(
+            system,
+            phase="hammer",
+            runner=lambda: run_hammer_optimization(
+                system,
+                timeout_seconds=hammer_timeout,
+            ),
+        )
+        if hammer_phase.get("data"):
+            result["hammer"] = hammer_phase["data"]
+        if hammer_phase.get("error"):
+            result["hammer_error"] = hammer_phase["error"]
 
         return result
+
+    def _run_optimization_phase(
+        self,
+        system: Any,
+        phase: str,
+        runner: Any,
+    ) -> dict[str, Any]:
+        """Run one real optimizer phase, keeping only merit-improving states."""
+        rollback_path = self._save_rollback_point(system, iteration=0)
+        try:
+            tool_result = runner()
+        except Exception as exc:
+            self._restore_rollback_point(system, rollback_path)
+            logger.warning("optimization_phase_failed", phase=phase, error=str(exc))
+            return {
+                "phase": phase,
+                "accepted": False,
+                "error": str(exc),
+                "rollback_path": str(rollback_path) if rollback_path else None,
+            }
+
+        if not getattr(tool_result, "success", False) or not getattr(tool_result, "data", None):
+            self._restore_rollback_point(system, rollback_path)
+            error_obj = getattr(tool_result, "error", None)
+            message = (
+                error_obj.get("message", f"{phase} optimization failed")
+                if isinstance(error_obj, dict)
+                else str(error_obj or f"{phase} optimization failed")
+            )
+            return {
+                "phase": phase,
+                "accepted": False,
+                "error": message,
+                "details": error_obj.get("details") if isinstance(error_obj, dict) else None,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+            }
+
+        data = tool_result.data
+        phase_data = {
+            "initial_merit": data.initial_merit,
+            "final_merit": data.final_merit,
+            "iterations": data.iterations,
+            "improved": data.improved,
+            "accepted": bool(data.improved),
+        }
+        if not data.improved:
+            self._restore_rollback_point(system, rollback_path)
+            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
+            return {
+                "phase": phase,
+                "accepted": False,
+                "data": phase_data,
+                "error": (
+                    f"{phase} optimization did not improve merit "
+                    f"({data.initial_merit} -> {data.final_merit}); restored prior state"
+                ),
+                "no_improvement": True,
+            }
+        return {"phase": phase, "accepted": True, "data": phase_data}
 
     def _compare_iterations(
         self,

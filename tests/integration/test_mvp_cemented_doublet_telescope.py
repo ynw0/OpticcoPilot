@@ -39,6 +39,7 @@ def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
     metrics = result.performance_metrics
     assert metrics.get("mtf")
     assert metrics.get("spot")
+    assert metrics.get("efl") is not None
     assert metrics.get("average_mtf") is not None
     assert metrics.get("average_rms_spot") is not None
     assert metrics.get("average_rms_spot") < 1000.0
@@ -52,5 +53,14 @@ def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
     assert any(
         item["optimization"]["local"]["final_merit"]
         < item["optimization"]["local"]["initial_merit"]
+        for item in iteration_entries
+    )
+    assert any(
+        item.get("optimization", {}).get("global", {}).get("accepted")
+        for item in iteration_entries
+    )
+    assert any(
+        "hammer" in item.get("optimization", {})
+        or "hammer_error" in item.get("optimization", {})
         for item in iteration_entries
     )

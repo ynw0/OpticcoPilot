@@ -92,12 +92,15 @@ def build_intelligent_merit(
             if name in operands:
                 operands[name]["weight"] = weight
 
+    strategy = select_strategy(requirements)
     return {
         "operands": operands,
         "type": "native_default_image_quality",
+        "lens_form": lens_form,
         "use_default_image_quality_merit": True,
         "default_image_quality": default_image_quality,
         "optimization_type": _select_optimization_type(requirements),
+        "strategy": strategy,
     }
 
 

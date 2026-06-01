@@ -425,7 +425,29 @@ def run_global_search(
         return _invalid_merit_failure(system, "Initial", initial_merit, invalid_reason)
     sys = _unwrap_system(system)
     try:
-        global_search = sys.Tools.OpenGlobalSearch()
+        if hasattr(sys.Tools, "OpenGlobalOptimization"):
+            global_search = sys.Tools.OpenGlobalOptimization()
+        elif hasattr(sys.Tools, "OpenGlobalSearch"):
+            global_search = sys.Tools.OpenGlobalSearch()
+        else:
+            return ToolResult.fail(StructuredError(
+                code=capability_not_supported,
+                message=(
+                    "Global optimization is not available on this ZOS-API Tools "
+                    "object: neither OpenGlobalOptimization nor OpenGlobalSearch exists"
+                ),
+            ))
+        try:
+            global_search.NumberOfCores = min(
+                int(getattr(global_search, "MaxCores", 8) or 8),
+                8,
+            )
+        except Exception:
+            pass
+        try:
+            global_search.TargetRunTimeM = max(float(timeout_seconds) / 60.0, 0.05)
+        except Exception:
+            pass
         global_search.RunAndWaitWithTimeout(timeout_seconds)
         global_search.Cancel()
         global_search.WaitForCompletion()

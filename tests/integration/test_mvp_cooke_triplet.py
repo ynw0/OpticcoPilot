@@ -50,6 +50,7 @@ def test_cooke_triplet_confirmed_requirements_runs_real_closed_loop(tmp_path) ->
     metrics = result.performance_metrics
     assert metrics.get("mtf")
     assert metrics.get("spot")
+    assert metrics.get("efl") is not None
     assert metrics.get("average_mtf") is not None
     assert metrics.get("average_rms_spot") is not None
 
@@ -61,6 +62,16 @@ def test_cooke_triplet_confirmed_requirements_runs_real_closed_loop(tmp_path) ->
     ]
     assert local_steps, "Expected at least one real local optimization result"
     assert any(step["final_merit"] < step["initial_merit"] for step in local_steps)
+    assert any(
+        "global" in item.get("optimization", {})
+        or "global_error" in item.get("optimization", {})
+        for item in history
+    ), "Expected the closed loop to attempt real global search"
+    assert any(
+        "hammer" in item.get("optimization", {})
+        or "hammer_error" in item.get("optimization", {})
+        for item in history
+    ), "Expected the closed loop to attempt real Hammer optimization"
 
     conn = ZemaxConnection()
     try:

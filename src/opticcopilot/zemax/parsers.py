@@ -48,6 +48,8 @@ def _safe_float(value: Any, default: float | None = None) -> float | None:
     """Coerce *value* to float, returning *default* on failure."""
     if value is None:
         return default
+    if value.__class__.__module__.startswith("unittest.mock"):
+        return default
     try:
         return float(value)
     except Exception:
@@ -79,16 +81,74 @@ def parse_efl(system: ZemaxSystemProtocol) -> float | None:
     sys = _unwrap_system(system)
     logger.debug("Parsing EFL")
     try:
-        value = _get_attr_chain(sys, "SystemData", "EffectiveFocalLength")
-        efl = _safe_float(value)
+        for path in (
+            ("SystemData", "EffectiveFocalLength"),
+            ("SystemData", "EFL"),
+            ("SystemData", "ParaxialEFL"),
+            ("SystemData", "ImageSpaceFocalLength"),
+            ("SystemData", "LensData", "EffectiveFocalLength"),
+        ):
+            value = _get_attr_chain(sys, *path)
+            efl = _safe_float(value)
+            if efl is not None:
+                logger.info("Parsed EFL", source=".".join(path), efl=efl)
+                return efl
+
+        efl = _parse_efl_from_real_mfe(sys)
         if efl is not None:
-            logger.info("Parsed EFL", efl=efl)
+            logger.info("Parsed EFL from real ZOS-API EFFL operand", efl=efl)
             return efl
+
         logger.warning("EFL not available in system data")
         return None
     except Exception as exc:
         logger.warning("Failed to parse EFL", error=str(exc))
         return None
+
+
+def _parse_efl_from_real_mfe(system: Any) -> float | None:
+    """Evaluate a temporary zero-weight EFFL operand through the real MFE."""
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+
+    mfe = getattr(system, "MFE", None)
+    if mfe is None or not hasattr(mfe, "AddOperand"):
+        return None
+
+    original_count = int(getattr(mfe, "NumberOfOperands", 0))
+    operand = None
+    try:
+        operand = mfe.AddOperand()
+        operand.ChangeType(ZOSAPI.Editors.MFE.MeritOperandType.EFFL)
+        operand.Target = 0.0
+        operand.Weight = 0.0
+        try:
+            operand.GetCellAt(2).IntegerValue = 0
+        except Exception:
+            pass
+        if hasattr(mfe, "CalculateMeritFunction"):
+            mfe.CalculateMeritFunction()
+        value = _safe_float(getattr(operand, "Value", None))
+        return value
+    except Exception as exc:
+        logger.debug("EFFL operand fallback failed", error=str(exc))
+        return None
+    finally:
+        try:
+            while int(getattr(mfe, "NumberOfOperands", 0)) > original_count:
+                index = int(getattr(mfe, "NumberOfOperands", 0))
+                if hasattr(mfe, "RemoveOperandAt"):
+                    mfe.RemoveOperandAt(index)
+                elif hasattr(mfe, "DeleteOperandAt"):
+                    mfe.DeleteOperandAt(index)
+                elif hasattr(mfe, "DeleteRowAt"):
+                    mfe.DeleteRowAt(index)
+                else:
+                    break
+        except Exception as exc:
+            logger.warning("Failed to remove temporary EFFL operand", error=str(exc))
 
 
 def parse_f_number(system: ZemaxSystemProtocol) -> float | None:

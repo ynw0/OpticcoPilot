@@ -494,7 +494,7 @@ class ChiefDesigner:
         variables = configure_optimization_variables(
             conn,
             lens_form=lens_form,
-            allow_air_gap_thickness=False,
+            allow_air_gap_thickness=True,
         )
         result.reasoning_trace.append(
             f"Set protected optimization variables: {variables}"
@@ -520,6 +520,8 @@ class ChiefDesigner:
                 specs=opt_specs,
                 merit_config=result.merit_function_config,
                 max_iterations=self.max_iterations,
+                lens_form=lens_form,
+                optimization_strategy=result.merit_function_config.get("strategy", {}),
             )
             if opt_result.get("success"):
                 result.reasoning_trace.append(

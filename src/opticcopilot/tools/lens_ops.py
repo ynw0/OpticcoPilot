@@ -328,7 +328,11 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
         build_intelligent_merit,
         select_strategy,
     )
-    from opticcopilot.zemax.optimizer import run_local_optimization
+    from opticcopilot.zemax.optimizer import (
+        run_global_search,
+        run_hammer_optimization,
+        run_local_optimization,
+    )
     from opticcopilot.zemax.surfaces import configure_optimization_variables
 
     system, error = _load_requested_system("optimize_lens", inp.system_id)
@@ -341,7 +345,11 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
         merit_config = build_intelligent_merit(requirements, inp.lens_form)
         strategy = select_strategy(requirements)
         build_merit_function(system, merit_config)
-        configure_optimization_variables(system, inp.lens_form)
+        configure_optimization_variables(
+            system,
+            inp.lens_form,
+            allow_air_gap_thickness=True,
+        )
     elif inp.template_name:
         build_merit_function(system, inp.template_name)
 
@@ -359,22 +367,62 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
                 ),
             )
         )
-    if not data.improved:
+    phases: list[dict[str, Any]] = [
+        {
+            "name": "local",
+            "initial_merit": data.initial_merit,
+            "final_merit": data.final_merit,
+            "improved": data.improved,
+        }
+    ]
+
+    if inp.requirements:
+        global_result = run_global_search(system, timeout_seconds=10)
+        if global_result.success and global_result.data:
+            phases.append(
+                {
+                    "name": "global",
+                    "initial_merit": global_result.data.initial_merit,
+                    "final_merit": global_result.data.final_merit,
+                    "improved": global_result.data.improved,
+                }
+            )
+            if global_result.data.improved:
+                data = global_result.data
+        elif global_result.error:
+            phases.append({"name": "global", "error": global_result.error})
+
+        hammer_result = run_hammer_optimization(system, timeout_seconds=10)
+        if hammer_result.success and hammer_result.data:
+            phases.append(
+                {
+                    "name": "hammer",
+                    "initial_merit": hammer_result.data.initial_merit,
+                    "final_merit": hammer_result.data.final_merit,
+                    "improved": hammer_result.data.improved,
+                }
+            )
+            if hammer_result.data.improved:
+                data = hammer_result.data
+        elif hammer_result.error:
+            phases.append({"name": "hammer", "error": hammer_result.error})
+
+    if not any(bool(phase.get("improved")) for phase in phases):
         return ToolResult.fail(
             ToolError(
                 tool_name="optimize_lens",
                 message=(
-                    "Real ZOS-API optimization completed but did not reduce the merit "
-                    f"function (initial={data.initial_merit}, final={data.final_merit})."
+                    "Real ZOS-API optimization phases completed but none reduced "
+                    "the merit function."
                 ),
-                details={"strategy": strategy},
+                details={"strategy": strategy, "phases": phases},
             )
         )
     return ToolResult.ok(
         OptimizeLensOutput(
-            before=data.initial_merit,
+            before=phases[0]["initial_merit"],
             after=data.final_merit,
-            improved=data.improved,
+            improved=True,
             success=True,
-        ).model_dump()
+        ).model_dump() | {"strategy": strategy, "phases": phases}
     )

@@ -537,6 +537,30 @@ class ChiefDesigner:
                 loop._current_metrics = deepcopy(opt_result.get("best_metrics", {}))
                 if isinstance(loop._current_metrics, dict):
                     loop._current_metrics["optimization_history"] = deepcopy(optimization_history)
+                    loop._current_metrics["starting_point_path"] = result.design.get(
+                        "starting_point_path"
+                    )
+                    loop._current_metrics["starting_point_source"] = result.design.get(
+                        "starting_point_source"
+                    )
+                    loop._current_metrics["starting_point_name"] = result.design.get(
+                        "starting_point_name"
+                    )
+                    loop._current_metrics["starting_point_rationale"] = result.design.get(
+                        "starting_point_rationale"
+                    )
+                    loop._current_metrics["starting_point_probe"] = deepcopy(
+                        result.design.get("starting_point_probe")
+                    )
+                    loop._current_metrics["starting_point_screening"] = deepcopy(
+                        result.design.get("starting_point_screening")
+                    )
+                    if optimization_history:
+                        last_entry = optimization_history[-1]
+                        if isinstance(last_entry, dict) and last_entry.get("optimization"):
+                            loop._current_metrics["optimization"] = deepcopy(
+                                last_entry["optimization"]
+                            )
                 loop.iteration = opt_result.get("best_iteration", 0)
                 loop.state = LoopState.COMPLETE
             else:

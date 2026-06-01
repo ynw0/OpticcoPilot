@@ -882,19 +882,6 @@ class OptimizationLoop:
         result: dict[str, Any] = {}
         variables_count = self._latest_variables_count()
 
-        local = self._run_optimization_phase(
-            system,
-            phase="local",
-            runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
-            timeout_seconds=None,
-            variables_count=variables_count,
-        )
-        result["local"] = local.get("data")
-        if local.get("error"):
-            result["local_error"] = local["error"]
-            if not local.get("no_improvement"):
-                return result
-
         should_global = optimization_type in {
             "global",
             "sequential",
@@ -919,34 +906,51 @@ class OptimizationLoop:
             if global_phase.get("error"):
                 result["global_error"] = global_phase["error"]
 
-            if global_phase.get("accepted"):
-                polish = self._run_optimization_phase(
-                    system,
-                    phase="local_polish",
-                    runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
-                    timeout_seconds=None,
-                    variables_count=variables_count,
-                )
-                if polish.get("data"):
-                    result["local_polish"] = polish["data"]
-                if polish.get("error"):
-                    result["local_polish_error"] = polish["error"]
-
-        hammer_phase = self._run_optimization_phase(
-            system,
-            phase="hammer",
-            runner=lambda: run_hammer_optimization(
+            hammer_phase = self._run_optimization_phase(
                 system,
+                phase="hammer",
+                runner=lambda: run_hammer_optimization(
+                    system,
+                    timeout_seconds=hammer_timeout,
+                ),
                 timeout_seconds=hammer_timeout,
-            ),
-            timeout_seconds=hammer_timeout,
+                variables_count=variables_count,
+            )
+            if hammer_phase.get("data"):
+                result["hammer"] = hammer_phase["data"]
+                self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
+            if hammer_phase.get("error"):
+                result["hammer_error"] = hammer_phase["error"]
+
+        local = self._run_optimization_phase(
+            system,
+            phase="local",
+            runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+            timeout_seconds=None,
             variables_count=variables_count,
         )
-        if hammer_phase.get("data"):
-            result["hammer"] = hammer_phase["data"]
-            self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
-        if hammer_phase.get("error"):
-            result["hammer_error"] = hammer_phase["error"]
+        result["local"] = local.get("data")
+        if local.get("error"):
+            result["local_error"] = local["error"]
+            if not local.get("no_improvement"):
+                return result
+
+        if not should_global:
+            hammer_phase = self._run_optimization_phase(
+                system,
+                phase="hammer",
+                runner=lambda: run_hammer_optimization(
+                    system,
+                    timeout_seconds=hammer_timeout,
+                ),
+                timeout_seconds=hammer_timeout,
+                variables_count=variables_count,
+            )
+            if hammer_phase.get("data"):
+                result["hammer"] = hammer_phase["data"]
+                self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
+            if hammer_phase.get("error"):
+                result["hammer_error"] = hammer_phase["error"]
 
         return result
 

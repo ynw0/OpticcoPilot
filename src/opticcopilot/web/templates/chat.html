@@ -25,6 +25,24 @@
     border-color: var(--accent-color, #3483fa);
     box-shadow: 0 0 0 1px var(--accent-color, #3483fa) inset;
   }
+  .chat-mode-control {
+    display: inline-flex;
+    gap: 2px;
+    border: 1px solid var(--border-color, #d8dde6);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .chat-mode-control button {
+    border: 0;
+    padding: 6px 10px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  .chat-mode-control button.active {
+    background: var(--accent-color, #3483fa);
+    color: #fff;
+  }
 </style>
 {% endblock %}
 
@@ -38,6 +56,11 @@
         <h2>AI 对话</h2>
         <div class="chat-header-subtitle">光学设计智能助手</div>
       </div>
+    </div>
+    <div class="chat-mode-control" role="group" aria-label="交互模式">
+      <button type="button" :class="interactionMode === 'full' ? 'active' : ''" @click="interactionMode='full'">Full</button>
+      <button type="button" :class="interactionMode === 'key' ? 'active' : ''" @click="interactionMode='key'">Key</button>
+      <button type="button" :class="interactionMode === 'auto' ? 'active' : ''" @click="interactionMode='auto'">Auto</button>
     </div>
   </div>
 
@@ -93,6 +116,7 @@ function chatApp() {
   return {
     messages: [], input: '', loading: false, error: null,
     clarification: null, pendingDesignRequest: '', customClarification: '',
+    interactionMode: 'key', decisionTimeoutSeconds: 600,
     msgIdCounter: 0,
 
     sendMessage() {
@@ -112,7 +136,11 @@ function chatApp() {
     connectStream(text) {
       if (this.es) this.es.close();
 
-      const params = new URLSearchParams({ message: text });
+      const params = new URLSearchParams({
+        message: text,
+        interaction_mode: this.interactionMode,
+        decision_timeout_seconds: String(this.decisionTimeoutSeconds),
+      });
       this.es = new EventSource('/api/chat/stream?' + params.toString());
 
       // Create assistant message DOM element directly

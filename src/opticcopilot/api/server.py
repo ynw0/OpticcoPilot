@@ -97,7 +97,11 @@ def create_app() -> FastAPI:
         if not message:
             return {"ok": False, "error": "No message provided"}
         if chat._looks_like_design_request(str(message)):
-            result = design.design({"requirements": str(message)})
+            result = design.design({
+                "requirements": str(message),
+                "interaction_mode": request.get("interaction_mode"),
+                "decision_timeout_seconds": request.get("decision_timeout_seconds"),
+            })
             data = result.get("data", {}) if isinstance(result, dict) else {}
             ok = bool(result.get("ok")) if isinstance(result, dict) else False
             error = result.get("error") if isinstance(result, dict) else "Design did not complete."
@@ -159,7 +163,11 @@ def create_app() -> FastAPI:
             return {"ok": False, "error": "No requirements provided"}
         try:
             designer = ChiefDesigner()
-            result = designer.design(requirements)
+            result = designer.design(
+                requirements,
+                interaction_mode=request.get("interaction_mode"),
+                decision_timeout_seconds=request.get("decision_timeout_seconds"),
+            )
             data = result.to_dict()
             return {
                 "ok": bool(result.success),
@@ -631,7 +639,11 @@ def create_app() -> FastAPI:
 
         return {"ok": True, "filename": output_path.name, "size": size}
 
-    async def _chat_stream(message: str):
+    async def _chat_stream(
+        message: str,
+        interaction_mode: str | None = None,
+        decision_timeout_seconds: int | None = None,
+    ):
         """Async generator that runs the 8-agent pipeline and yields SSE events."""
         def _event(stage: str, status: str, data: object) -> str:
             payload = {"stage": stage, "status": status, "data": data}
@@ -650,7 +662,14 @@ def create_app() -> FastAPI:
 
         if chat._looks_like_design_request(message):
             yield _event("stage", "design", STAGE_LABELS["design"])
-            result = await asyncio.to_thread(design.design, {"requirements": message})
+            result = await asyncio.to_thread(
+                design.design,
+                {
+                    "requirements": message,
+                    "interaction_mode": interaction_mode,
+                    "decision_timeout_seconds": decision_timeout_seconds,
+                },
+            )
             data = result.get("data", {}) if isinstance(result, dict) else {}
             ok = bool(result.get("ok")) if isinstance(result, dict) else False
             error = result.get("error") if isinstance(result, dict) else "Design did not complete."
@@ -685,9 +704,16 @@ def create_app() -> FastAPI:
         yield _event("complete", "complete", "")
 
     @app.get("/api/chat/stream")
-    async def api_chat_stream(message: str = Query("")) -> StreamingResponse:
+    async def api_chat_stream(
+        message: str = Query(""),
+        interaction_mode: str | None = Query(None),
+        decision_timeout_seconds: int | None = Query(None),
+    ) -> StreamingResponse:
         """SSE streaming chat endpoint."""
-        return StreamingResponse(_chat_stream(message), media_type="text/event-stream")
+        return StreamingResponse(
+            _chat_stream(message, interaction_mode, decision_timeout_seconds),
+            media_type="text/event-stream",
+        )
 
     @app.get("/api/zemax/glasscat")
     def api_glasscat_list() -> dict:

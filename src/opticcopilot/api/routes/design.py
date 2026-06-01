@@ -43,7 +43,11 @@ def design(request: dict | None = None) -> dict:
 
     try:
         designer = ChiefDesigner()
-        result = designer.design(requirements)
+        result = designer.design(
+            requirements,
+            interaction_mode=_interaction_mode_from_request(request),
+            decision_timeout_seconds=_decision_timeout_from_request(request),
+        )
     except Exception as exc:
         logger.error("ChiefDesigner failed: %s", exc, exc_info=True)
         return {
@@ -142,6 +146,21 @@ def _requirements_from_request(request: dict) -> str:
 
     text = ", ".join(str(part) for part in parts if str(part).strip())
     return text.strip()
+
+
+def _interaction_mode_from_request(request: dict) -> str | None:
+    value = request.get("interaction_mode") or request.get("mode")
+    return str(value).strip() if value not in (None, "") else None
+
+
+def _decision_timeout_from_request(request: dict) -> int | None:
+    value = request.get("decision_timeout_seconds")
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _format_wavelength(value: object) -> str:

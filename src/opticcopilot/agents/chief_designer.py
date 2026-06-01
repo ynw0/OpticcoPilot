@@ -18,7 +18,15 @@ from typing import Any
 from opticcopilot.agents.base import AgentResult, TaskContext
 from opticcopilot.agents.explainer import explain_decision
 from opticcopilot.agents.lens_architect import LensArchitectAgent
+from opticcopilot.config import get_settings
 from opticcopilot.core.design_loop import DesignLoop, LoopState
+from opticcopilot.core.decisions import (
+    DecisionOption,
+    DecisionPoint,
+    InteractionMode,
+    normalize_interaction_mode,
+    should_pause_decision,
+)
 from opticcopilot.core.llm import get_llm_client
 from opticcopilot.core.requirements import DesignRequirements, parse_requirements_ai_first
 from opticcopilot.memory.design_record import DesignRecord
@@ -75,13 +83,30 @@ class ChiefDesigner:
         self,
         memory_path: str = "data/design_history.db",
         max_iterations: int = 5,
+        interaction_mode: str | None = None,
+        decision_timeout_seconds: int | None = None,
     ) -> None:
         self.memory = DesignMemory(memory_path)
         self.lens_architect = LensArchitectAgent()
         self.max_iterations = max_iterations
         self.tool_registry = None
+        settings = get_settings()
+        self.interaction_mode: InteractionMode = normalize_interaction_mode(
+            interaction_mode or settings.agents.interaction_mode
+        )
+        self.decision_timeout_seconds = (
+            int(decision_timeout_seconds)
+            if decision_timeout_seconds is not None
+            else int(settings.agents.decision_timeout_seconds)
+        )
 
-    def design(self, requirements_text: str) -> ChiefDesignResult:
+    def design(
+        self,
+        requirements_text: str,
+        *,
+        interaction_mode: str | None = None,
+        decision_timeout_seconds: int | None = None,
+    ) -> ChiefDesignResult:
         """Execute the complete autonomous design pipeline.
 
         Args:
@@ -92,6 +117,12 @@ class ChiefDesigner:
             ChiefDesignResult with full design, reasoning, and metrics.
         """
         result = ChiefDesignResult()
+        active_mode = normalize_interaction_mode(interaction_mode or self.interaction_mode)
+        active_timeout = (
+            int(decision_timeout_seconds)
+            if decision_timeout_seconds is not None
+            else self.decision_timeout_seconds
+        )
 
         # Stage 1: Parse requirements
         req = parse_requirements_ai_first(requirements_text)
@@ -366,8 +397,6 @@ class ChiefDesigner:
             option["value"] for option in candidate_options
         ]
         if not req.starting_point_path:
-            from opticcopilot.core.decisions import DecisionOption, DecisionPoint
-
             question = (
                 "Please choose the real Zemax starting point before optimization starts. "
                 "The recommended option is based on form compatibility and numeric "
@@ -389,23 +418,40 @@ class ChiefDesigner:
                 ],
                 allow_custom=True,
                 custom_hint="Paste a real .zmx or .zos starting_point_path.",
-                timeout_seconds=600,
+                timeout_seconds=active_timeout,
             )
             clarification_payload = decision.to_clarification_payload()
-            result.clarification_required = True
-            result.clarification_question = clarification_payload["clarification_question"]
-            result.clarification_options = clarification_payload["clarification_options"]
             result.decision_points = [clarification_payload["decision_point"]]
             result.design["decision_point"] = clarification_payload["decision_point"]
-            result.reasoning_trace.append(
-                "DESIGN PAUSED: real starting point candidates found; waiting for user confirmation."
+            if should_pause_decision("starting_point", active_mode):
+                result.clarification_required = True
+                result.clarification_question = clarification_payload["clarification_question"]
+                result.clarification_options = clarification_payload["clarification_options"]
+                result.reasoning_trace.append(
+                    "DESIGN PAUSED: real starting point candidates found; waiting for user confirmation."
+                )
+                result.loop_summary = {
+                    "state": "needs_starting_point_confirmation",
+                    "missing": ["starting_point_path"],
+                    "interaction_mode": active_mode,
+                    "terminal": False,
+                }
+                return result
+            result.decision_history.append(
+                {
+                    "decision_id": decision.id,
+                    "stage": decision.stage,
+                    "question": decision.question,
+                    "chosen_value": decision.recommended_option.value,
+                    "source": "auto",
+                    "rationale": decision.recommended_option.rationale,
+                }
             )
-            result.loop_summary = {
-                "state": "needs_starting_point_confirmation",
-                "missing": ["starting_point_path"],
-                "terminal": False,
-            }
-            return result
+            result.reasoning_trace.append(
+                "Decision starting_point: auto mode adopted the recommended real "
+                f"Zemax starting point {decision.recommended_option.value.get('path')} "
+                f"because {decision.recommended_option.rationale}"
+            )
 
         result.design["starting_point_path"] = str(starting_point.path)
         result.design["starting_point_source"] = starting_point.source

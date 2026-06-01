@@ -10,6 +10,13 @@ from pydantic import BaseModel, Field, model_validator
 DecisionSource = Literal["user", "recommended_timeout", "auto"]
 InteractionMode = Literal["full", "key", "auto"]
 
+KEY_DECISION_STAGES = {
+    "lens_form",
+    "starting_point",
+    "glass",
+    "optimization_strategy",
+}
+
 
 class DecisionOption(BaseModel):
     """One selectable option for an interactive design decision."""
@@ -67,3 +74,18 @@ class DecisionResponse(BaseModel):
         if self.chosen_value is None and not self.custom_value:
             raise ValueError("DecisionResponse requires chosen_value or custom_value")
         return self
+
+
+def normalize_interaction_mode(value: str | None) -> InteractionMode:
+    normalized = str(value or "key").strip().lower()
+    if normalized in {"full", "key", "auto"}:
+        return normalized  # type: ignore[return-value]
+    return "key"
+
+
+def should_pause_decision(stage: str, mode: InteractionMode) -> bool:
+    if mode == "auto":
+        return False
+    if mode == "full":
+        return True
+    return stage in KEY_DECISION_STAGES

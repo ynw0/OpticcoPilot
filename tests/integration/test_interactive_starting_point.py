@@ -53,3 +53,28 @@ def test_user_selected_starting_point_path_is_parsed_from_confirmation(tmp_path)
 
     assert second.loop_summary["state"] != "needs_starting_point_confirmation"
     assert second.design.get("starting_point_path") == selected
+
+
+def test_auto_mode_records_recommended_starting_point_decision(monkeypatch, tmp_path) -> None:
+    def _stop_after_starting_point(self, req, result, loop, targets):  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr(ChiefDesigner, "_zemax_design_loop", _stop_after_starting_point)
+    designer = ChiefDesigner(
+        memory_path=str(tmp_path / "history.db"),
+        max_iterations=1,
+        interaction_mode="auto",
+    )
+    message = (
+        "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
+        "and wavelengths 486nm 588nm 656nm"
+    )
+
+    result = designer.design(message)
+
+    assert result.clarification_required is False
+    assert result.success is False
+    assert result.design.get("starting_point_path")
+    assert result.decision_history
+    assert result.decision_history[0]["stage"] == "starting_point"
+    assert result.decision_history[0]["source"] == "auto"

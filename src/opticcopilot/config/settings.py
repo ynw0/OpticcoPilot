@@ -116,6 +116,15 @@ class AgentSettings(BaseSettings):
         ge=1,
         description="Agent execution timeout",
     )
+    interaction_mode: Literal["full", "key", "auto"] = Field(
+        default="key",
+        description="Default user decision mode for design workflows",
+    )
+    decision_timeout_seconds: int = Field(
+        default=600,
+        ge=1,
+        description="Default timeout for interactive decision points",
+    )
 
 
 class LLMSettings(BaseSettings):

@@ -72,6 +72,24 @@ def test_full_mode_after_lens_form_confirmation_pauses_for_glass(monkeypatch, tm
     assert result.decision_history[0]["source"] == "user"
 
 
+def test_timeout_confirmed_decision_is_not_recorded_as_user(monkeypatch, tmp_path) -> None:
+    _patch_non_zemax_dependencies(monkeypatch)
+
+    result = ChiefDesigner(
+        memory_path=str(tmp_path / "history.db"),
+        interaction_mode="full",
+    ).design(
+        'Design a 50mm F4 lens confirmed_lens_form="cooke_triplet", '
+        'confirmed_decision_source="recommended_timeout"'
+    )
+
+    assert result.clarification_required is True
+    assert result.loop_summary["state"] == "needs_glass_confirmation"
+    assert result.decision_history[0]["stage"] == "lens_form"
+    assert result.decision_history[0]["source"] == "recommended_timeout"
+    assert "timed out" in result.decision_history[0]["rationale"]
+
+
 def test_key_mode_pauses_for_lens_form_but_not_glass(monkeypatch, tmp_path) -> None:
     _patch_non_zemax_dependencies(monkeypatch)
 

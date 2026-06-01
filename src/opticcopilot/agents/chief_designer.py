@@ -322,8 +322,11 @@ class ChiefDesigner:
                     stage="lens_form",
                     question="Choose the lens form.",
                     chosen_value={"lens_form": form_result["form"]},
-                    source="user",
-                    rationale="User confirmed lens form in the request.",
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "User confirmed lens form in the request.",
+                    ),
                 )
             )
         elif not explicit_form:
@@ -369,8 +372,11 @@ class ChiefDesigner:
                     stage="glass",
                     question=glass_decision.question,
                     chosen_value={"glass_policy": confirmed_glass_policy},
-                    source="user",
-                    rationale="User confirmed glass policy in the request.",
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "User confirmed glass policy in the request.",
+                    ),
                 )
             )
         elif active_mode == "full":
@@ -540,6 +546,22 @@ class ChiefDesigner:
             for candidate in starting_candidates
             if candidate.path.suffix.lower() in {".zmx", ".zos"}
         ][:32]
+        if req.starting_point_path and not any(
+            entry.get("stage") == "starting_point" for entry in result.decision_history
+        ):
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="starting_point",
+                    stage="starting_point",
+                    question="Choose the real Zemax starting point before optimization starts.",
+                    chosen_value={"path": str(starting_point.path)},
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "User confirmed a real starting_point_path in the request.",
+                    ),
+                )
+            )
         result.reasoning_trace.append(
             f"Initial real Zemax starting point candidate: {starting_point.path} ({starting_point.rationale})"
         )
@@ -561,8 +583,11 @@ class ChiefDesigner:
                     stage="optimization_strategy",
                     question=optimization_decision.question,
                     chosen_value={"strategy": confirmed_strategy},
-                    source="user",
-                    rationale="User confirmed optimization strategy in the request.",
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "User confirmed optimization strategy in the request.",
+                    ),
                 )
             )
         elif active_mode == "full":
@@ -1490,12 +1515,28 @@ def _parse_confirmed_decisions(text: str) -> dict[str, str]:
         "lens_form": r"confirmed_lens_form\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "glass_policy": r"confirmed_glass_policy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "optimization_strategy": r"confirmed_optimization_strategy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+        "source": r"confirmed_decision_source\s*=\s*\"?([A-Za-z0-9_\-]+)\"?",
     }
     for key, pattern in patterns.items():
         match = re.search(pattern, text or "", flags=re.IGNORECASE)
         if match:
             confirmed[key] = match.group(1).strip().strip('"')
     return confirmed
+
+
+def _confirmed_source(confirmed_decisions: dict[str, str]) -> str:
+    source = str(confirmed_decisions.get("source") or "user").strip().lower()
+    if source in {"user", "recommended_timeout", "auto"}:
+        return source
+    return "user"
+
+
+def _confirmed_rationale(confirmed_decisions: dict[str, str], default: str) -> str:
+    if _confirmed_source(confirmed_decisions) == "recommended_timeout":
+        return "Decision timed out in the UI; OpticCopilot adopted the recommended option."
+    if _confirmed_source(confirmed_decisions) == "auto":
+        return "Auto mode adopted the recommended option."
+    return default
 
 
 def _pause_for_decision(

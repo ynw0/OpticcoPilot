@@ -85,6 +85,9 @@
     <div class="chat-clarification">
       <div class="chat-clarification-title">需要确认后继续</div>
       <div class="chat-clarification-question" x-text="clarification.clarification_question || '请确认补充参数后继续设计。'"></div>
+      <div class="chat-clarification-question" x-show="clarificationCountdown !== null">
+        <span x-text="clarificationCountdown"></span> 秒后自动采用推荐项
+      </div>
       <div class="chat-clarification-options">
         <template x-for="(option, idx) in clarification.clarification_options || []" :key="idx">
           <button type="button" class="chat-clarification-option" :class="option.recommended ? 'recommended' : ''" @click="confirmClarification(option)">
@@ -117,12 +120,14 @@ function chatApp() {
     messages: [], input: '', loading: false, error: null,
     clarification: null, pendingDesignRequest: '', customClarification: '',
     interactionMode: 'key', decisionTimeoutSeconds: 600,
+    clarificationCountdown: null, clarificationTimer: null,
     msgIdCounter: 0,
 
     sendMessage() {
       const text = this.input.trim();
       if (!text || this.loading) return;
       this.error = null; this.input = '';
+      this.clearClarificationTimer();
       this.clarification = null;
       this.customClarification = '';
       this.pendingDesignRequest = text;
@@ -168,6 +173,7 @@ function chatApp() {
         } else if (stage === 'clarification' && data) {
           this.clarification = data;
           this.pendingDesignRequest = text;
+          this.startClarificationTimer(data);
           const question = data.clarification_question || '需要确认补充参数后继续设计。';
           if (!msgData.content.includes(question)) {
             contentEl.textContent += '\n' + question;
@@ -200,12 +206,14 @@ function chatApp() {
     init() {
       window.addEventListener('beforeunload', () => {
         if (this.es) this.es.close();
+        this.clearClarificationTimer();
       });
     },
 
-    confirmClarification(option) {
+    confirmClarification(option, source = 'user') {
       if (!this.clarification || this.loading) return;
-      const text = this.buildConfirmedRequest(option);
+      this.clearClarificationTimer();
+      const text = this.buildConfirmedRequest(option, source);
       this.clarification = null;
       this.customClarification = '';
       this.input = text;
@@ -216,26 +224,28 @@ function chatApp() {
       const custom = this.customClarification.trim();
       if (!custom || this.loading) return;
       const base = this.pendingDesignRequest || '';
+      this.clearClarificationTimer();
       this.clarification = null;
       this.customClarification = '';
       this.input = [base, 'User confirmed custom values:', custom].filter(Boolean).join(' ');
       this.sendMessage();
     },
 
-    buildConfirmedRequest(option) {
+    buildConfirmedRequest(option, source = 'user') {
       const base = this.pendingDesignRequest || '';
+      const sourceTag = `confirmed_decision_source="${source}"`;
       const label = option?.label || 'confirmed option';
       if (option?.value?.path) {
-        return [base, `starting_point_path="${option.value.path}"`].filter(Boolean).join(', ');
+        return [base, `starting_point_path="${option.value.path}"`, sourceTag].filter(Boolean).join(', ');
       }
       if (option?.value?.decision_id === 'lens_form' && option.value.lens_form) {
-        return [base, `confirmed_lens_form="${option.value.lens_form}"`].filter(Boolean).join(', ');
+        return [base, `confirmed_lens_form="${option.value.lens_form}"`, sourceTag].filter(Boolean).join(', ');
       }
       if (option?.value?.decision_id === 'glass' && option.value.glass_policy) {
-        return [base, `confirmed_glass_policy="${option.value.glass_policy}"`].filter(Boolean).join(', ');
+        return [base, `confirmed_glass_policy="${option.value.glass_policy}"`, sourceTag].filter(Boolean).join(', ');
       }
       if (option?.value?.decision_id === 'optimization_strategy' && option.value.optimization_strategy) {
-        return [base, `confirmed_optimization_strategy="${option.value.optimization_strategy}"`].filter(Boolean).join(', ');
+        return [base, `confirmed_optimization_strategy="${option.value.optimization_strategy}"`, sourceTag].filter(Boolean).join(', ');
       }
       const value = this.formatOptionValue(option?.value);
       const rationale = option?.rationale || option?.description || '';
@@ -277,6 +287,40 @@ function chatApp() {
         return parts.join(', ');
       }
       return String(value);
+    },
+
+    startClarificationTimer(data) {
+      this.clearClarificationTimer();
+      const decision = Array.isArray(data?.decision_points) ? data.decision_points[0] : null;
+      const seconds = Number(decision?.timeout_seconds || this.decisionTimeoutSeconds);
+      if (!Number.isFinite(seconds) || seconds <= 0) return;
+      this.clarificationCountdown = Math.round(seconds);
+      this.clarificationTimer = setInterval(() => {
+        if (this.clarificationCountdown === null) return;
+        this.clarificationCountdown -= 1;
+        if (this.clarificationCountdown <= 0) {
+          const recommended = (this.clarification?.clarification_options || []).find((option) => option.recommended);
+          this.clearClarificationTimer();
+          if (recommended) {
+            const tryConfirm = () => {
+              if (this.loading) {
+                setTimeout(tryConfirm, 250);
+              } else {
+                this.confirmClarification(recommended, 'recommended_timeout');
+              }
+            };
+            tryConfirm();
+          }
+        }
+      }, 1000);
+    },
+
+    clearClarificationTimer() {
+      if (this.clarificationTimer) {
+        clearInterval(this.clarificationTimer);
+        this.clarificationTimer = null;
+      }
+      this.clarificationCountdown = null;
     },
 
     renderDesignResult(data, contentEl, msgData) {

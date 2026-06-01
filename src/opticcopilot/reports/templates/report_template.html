@@ -306,8 +306,36 @@
         {% endif %}
     </section>
 
+    <section id="design-decisions">
+        <h2>11. Design Decisions</h2>
+        {% if decision_history %}
+            <table>
+                <thead>
+                    <tr>
+                        <th>Stage</th>
+                        <th>Source</th>
+                        <th>Chosen Value</th>
+                        <th>Rationale</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for decision in decision_history %}
+                    <tr>
+                        <td class="mono">{{ decision.stage or decision.decision_id }}</td>
+                        <td class="mono">{{ decision.source }}</td>
+                        <td class="mono">{{ decision.chosen_value }}</td>
+                        <td>{{ decision.rationale }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p>Data not available</p>
+        {% endif %}
+    </section>
+
     <section id="recommendations">
-        <h2>11. Recommendations</h2>
+        <h2>12. Recommendations</h2>
         {% if recommendations %}
             {{ recommendations|safe }}
         {% else %}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from opticcopilot.memory import DesignRecord, DesignHistoryDB
 from opticcopilot.memory.patterns import extract_design_rules, extract_glass_patterns
 from opticcopilot.memory.similarity import find_similar
@@ -39,6 +41,56 @@ class TestDesignHistoryDB:
         found = db.get(rid)
         assert found is not None
         assert found.requirements["efl"] == 50
+
+    def test_decision_history_roundtrip(self):
+        db = DesignHistoryDB(":memory:")
+        r = DesignRecord(
+            requirements={"efl": 50},
+            decision_history=[
+                {
+                    "stage": "lens_form",
+                    "source": "user",
+                    "chosen_value": {"lens_form": "cooke_triplet"},
+                    "rationale": "User confirmed lens form.",
+                }
+            ],
+        )
+        rid = db.create(r)
+        found = db.get(rid)
+        assert found is not None
+        assert found.decision_history[0]["stage"] == "lens_form"
+        assert found.decision_history[0]["source"] == "user"
+
+    def test_existing_database_gets_decision_history_column(self, tmp_path):
+        db_path = tmp_path / "old_history.db"
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            """CREATE TABLE designs (
+                id TEXT PRIMARY KEY,
+                requirements_json TEXT,
+                lens_structure_json TEXT,
+                metrics_json TEXT,
+                status TEXT DEFAULT 'created',
+                reasoning_trace_json TEXT,
+                merit_json TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            )"""
+        )
+        conn.commit()
+        conn.close()
+
+        db = DesignHistoryDB(str(db_path))
+        rid = db.create(
+            DesignRecord(
+                requirements={"efl": 50},
+                decision_history=[{"stage": "starting_point", "source": "auto"}],
+            )
+        )
+
+        found = db.get(rid)
+        assert found is not None
+        assert found.decision_history[0]["stage"] == "starting_point"
 
     def test_list_all(self):
         db = DesignHistoryDB(":memory:")

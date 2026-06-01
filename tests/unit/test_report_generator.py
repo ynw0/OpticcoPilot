@@ -200,6 +200,25 @@ class TestGenerateReportSections:
         assert "## Recommendations" in result
         assert "_No recommendations at this time._" in result
 
+    def test_decision_history_section(self):
+        """Report should include traceable interactive design decisions."""
+        result = generate_report(
+            "Test Lens",
+            {
+                "decision_history": [
+                    {
+                        "stage": "starting_point",
+                        "source": "recommended_timeout",
+                        "chosen_value": {"path": "C:/samples/cooke.zmx"},
+                        "rationale": "Decision timed out; recommended option adopted.",
+                    }
+                ]
+            },
+        )
+        assert "## Design Decisions" in result
+        assert "| starting_point | recommended_timeout |" in result
+        assert "C:/samples/cooke.zmx" in result
+
 
 class TestGenerateReportFileOutput:
     """Tests for file output behavior."""

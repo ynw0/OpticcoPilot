@@ -38,11 +38,20 @@ class DesignHistoryDB:
                 metrics_json TEXT,
                 status TEXT DEFAULT 'created',
                 reasoning_trace_json TEXT,
+                decision_history_json TEXT,
                 merit_json TEXT,
                 created_at TEXT,
                 updated_at TEXT
             )"""
         )
+        columns = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(designs)").fetchall()
+        }
+        if "decision_history_json" not in columns:
+            self._conn.execute(
+                "ALTER TABLE designs ADD COLUMN decision_history_json TEXT"
+            )
         self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -58,6 +67,7 @@ class DesignHistoryDB:
             performance_metrics=json.loads(row["metrics_json"] or "null"),
             status=row["status"],
             reasoning_trace=json.loads(row["reasoning_trace_json"] or "[]"),
+            decision_history=json.loads(row["decision_history_json"] or "[]"),
             merit_config=json.loads(row["merit_json"] or "null"),
             created_at=row["created_at"] or "",
             updated_at=row["updated_at"] or "",
@@ -72,6 +82,7 @@ class DesignHistoryDB:
             json.dumps(record.performance_metrics),
             record.status,
             json.dumps(record.reasoning_trace),
+            json.dumps(record.decision_history),
             json.dumps(record.merit_config),
             record.created_at,
             record.updated_at,
@@ -98,8 +109,9 @@ class DesignHistoryDB:
         self._conn.execute(
             """INSERT INTO designs (
                 id, requirements_json, lens_structure_json, metrics_json,
-                status, reasoning_trace_json, merit_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                status, reasoning_trace_json, decision_history_json, merit_json,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             values,
         )
         self._conn.commit()

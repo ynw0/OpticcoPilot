@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,7 @@ def _generate_markdown_report(
     _append_mtf_results(lines, analyses)
     _append_spot_results(lines, analyses)
     _append_optimization_history(lines, optimization)
+    _append_decision_history(lines, analyses)
     _append_analysis_summary(lines, analyses, optimization)
     _append_recommendations(lines, analyses)
 
@@ -217,6 +219,7 @@ def _generate_html_report(
             _to_dict(analyses.get("field_curvature"))
         ),
         "engineering_analysis": _build_engineering_analysis(analyses, optimization),
+        "decision_history": analyses.get("decision_history") or [],
         "recommendations": _build_recommendations(analyses),
     }
 
@@ -367,6 +370,42 @@ def _append_optimization_history(
     lines.append(f"- **Iterations:** {optimization.iterations}")
     lines.append(f"- **Improved:** {'Yes' if optimization.improved else 'No'}")
     lines.append("")
+
+
+def _append_decision_history(lines: list[str], analyses: dict[str, Any]) -> None:
+    decisions = analyses.get("decision_history") or []
+    if not decisions:
+        return
+
+    lines.append("## Design Decisions")
+    lines.append("")
+    lines.append("| Stage | Source | Chosen Value | Rationale |")
+    lines.append("| --- | --- | --- | --- |")
+    for decision in decisions:
+        if not isinstance(decision, dict):
+            continue
+        stage = _markdown_cell(decision.get("stage") or decision.get("decision_id") or "")
+        source = _markdown_cell(decision.get("source") or "")
+        chosen = _markdown_cell(_format_report_value(decision.get("chosen_value")))
+        rationale = _markdown_cell(decision.get("rationale") or "")
+        lines.append(f"| {stage} | {source} | {chosen} | {rationale} |")
+    lines.append("")
+
+
+def _format_report_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        return str(value)
+
+
+def _markdown_cell(value: Any) -> str:
+    text = str(value)
+    return text.replace("\n", " ").replace("|", "\\|")
 
 
 def _append_analysis_summary(

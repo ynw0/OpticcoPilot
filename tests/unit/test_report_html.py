@@ -19,6 +19,7 @@ class TestHtmlReportSections:
         "cra",
         "field-curvature",
         "engineering-analysis",
+        "design-decisions",
         "recommendations",
     ]
 
@@ -43,6 +44,26 @@ class TestHtmlReportSections:
         """HTML title must include the system name."""
         html = generate_report("Cooke Triplet", {}, format="html")
         assert "<title>Optical Analysis Report: Cooke Triplet</title>" in html
+
+    def test_decision_history_section_renders(self):
+        """HTML report should include traceable design decisions."""
+        html = generate_report(
+            "Decision Lens",
+            {
+                "decision_history": [
+                    {
+                        "stage": "optimization_strategy",
+                        "source": "auto",
+                        "chosen_value": {"strategy": "local_then_hammer"},
+                        "rationale": "Recommended for this target.",
+                    }
+                ]
+            },
+            format="html",
+        )
+        assert "Design Decisions" in html
+        assert "optimization_strategy" in html
+        assert "local_then_hammer" in html
 
 
 class TestHtmlReportDegradation:

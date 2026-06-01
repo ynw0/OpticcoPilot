@@ -649,6 +649,7 @@ class ChiefDesigner:
             performance_metrics=result.performance_metrics,
             status="complete" if result.success else "completed_with_issues",
             reasoning_trace=result.reasoning_trace,
+            decision_history=result.decision_history,
             merit_config=result.merit_function_config,
         )
         result.memory_id = self.memory.remember(record)
@@ -844,7 +845,8 @@ class ChiefDesigner:
         result.design["zmx_path"] = save_path
 
         report_path = str((output_dir / f"{stem}_{loop.iteration}_report.md").resolve())
-        analyses = getattr(loop, "_current_metrics", {})
+        analyses = dict(getattr(loop, "_current_metrics", {}) or {})
+        analyses["decision_history"] = result.decision_history
         report_text = generate_report(
             result.design.get("name", "OpticCopilot Design"),
             analyses,

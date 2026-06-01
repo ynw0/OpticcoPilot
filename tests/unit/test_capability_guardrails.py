@@ -37,7 +37,7 @@ def test_reflective_design_halts_when_reflective_capability_is_disabled(
     monkeypatch,
     tmp_path,
 ) -> None:
-    monkeypatch.delenv("OPTICCOPILOT_CAPABILITY_REFLECTIVE", raising=False)
+    monkeypatch.setenv("OPTICCOPILOT_CAPABILITY_REFLECTIVE", "false")
     monkeypatch.setattr(
         chief_designer,
         "parse_requirements_ai_first",
@@ -59,6 +59,32 @@ def test_reflective_design_halts_when_reflective_capability_is_disabled(
     assert result.loop_summary["state"] == "unsupported_capability"
     assert result.loop_summary["capability"] == "reflective"
     assert "Reflective/catadioptric design is not enabled yet" in result.clarification_question
+    assert result.design.get("zmx_path") is None
+
+
+def test_reflective_design_is_enabled_by_default_after_real_validation(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.delenv("OPTICCOPILOT_CAPABILITY_REFLECTIVE", raising=False)
+    monkeypatch.setattr(
+        chief_designer,
+        "parse_requirements_ai_first",
+        lambda _: DesignRequirements(
+            efl=1000.0,
+            f_number=10.0,
+            lens_type="cassegrain",
+            requested_capabilities=["reflective"],
+            capability_subtype="cassegrain",
+        ),
+    )
+
+    result = ChiefDesigner(memory_path=str(tmp_path / "history.db")).design(
+        "Design a 1000mm F/10 Cassegrain reflective telescope"
+    )
+
+    assert result.loop_summary["state"] != "unsupported_capability"
+    assert result.loop_summary.get("capability") is None
     assert result.design.get("zmx_path") is None
 
 

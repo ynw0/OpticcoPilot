@@ -20,7 +20,7 @@ def test_cassegrain_reflective_closed_loop_uses_real_obscured_starting_point(
 ) -> None:
     """Reflective designs may run only when enabled and must reject bad phases."""
     assert CASSEGRAIN_CASE.exists()
-    monkeypatch.setenv("OPTICCOPILOT_CAPABILITY_REFLECTIVE", "true")
+    monkeypatch.delenv("OPTICCOPILOT_CAPABILITY_REFLECTIVE", raising=False)
 
     message = (
         "Design a 1000mm F/10 Cassegrain reflective telescope, "
@@ -71,17 +71,28 @@ def test_cassegrain_reflective_closed_loop_uses_real_obscured_starting_point(
     ]
     assert iteration_entries
     attempted_phases = []
+    accepted_phases = []
     for entry in iteration_entries:
         for phase in ("global", "hammer", "local"):
             phase_data = entry.get("optimization", {}).get(phase)
             if not phase_data:
                 continue
             attempted_phases.append(phase)
+            before_merit = phase_data.get("before_merit")
+            after_merit = phase_data.get("after_merit")
+            assert before_merit is not None, f"{phase} phase must report before merit"
+            assert after_merit is not None, f"{phase} phase must report after merit"
             comparison = phase_data.get("analysis_comparison")
             assert comparison, f"{phase} phase must compare real MTF/Spot metrics"
             if phase_data.get("accepted"):
+                accepted_phases.append(phase)
+                assert phase_data.get("focus_after_optimization", {}).get("applied") is True
                 assert comparison.get("improved") is True
+                assert after_merit < before_merit
+                assert phase_data.get("accepted_count") == 1
+                assert phase_data.get("rejected_count") == 0
             else:
                 assert phase_data.get("accepted_count") == 0
                 assert phase_data.get("rejected_count") == 1
     assert {"global", "hammer", "local"}.issubset(set(attempted_phases))
+    assert accepted_phases, "at least one real optimization phase must be accepted"

@@ -1505,7 +1505,10 @@ def _unsupported_requested_capability(req: DesignRequirements) -> dict[str, Any]
 
 def _capability_enabled(capability: str) -> bool:
     env_name = f"OPTICCOPILOT_CAPABILITY_{capability.upper()}"
-    return os.environ.get(env_name, "").strip().lower() in {"1", "true", "yes", "on"}
+    value = os.environ.get(env_name)
+    if value is None:
+        return capability == "reflective"
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _unsupported_capability_payload(capability: str, message: str) -> dict[str, Any]:

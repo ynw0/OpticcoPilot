@@ -1036,6 +1036,23 @@ class OptimizationLoop:
                 ),
                 "no_improvement": True,
             }
+        focus_result = self._apply_quick_focus(system)
+        phase_data["focus_after_optimization"] = focus_result
+        if not focus_result.get("applied"):
+            self._restore_rollback_point(system, rollback_path)
+            phase_data["accepted"] = False
+            phase_data["accepted_count"] = 0
+            phase_data["rejected_count"] = 1
+            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
+            return {
+                "phase": phase,
+                "accepted": False,
+                "data": phase_data,
+                "error": (
+                    f"{phase} optimization could not run real QuickFocus before "
+                    f"analysis validation: {focus_result.get('error')}"
+                ),
+            }
         phase_metrics = self._analyze_system(system)
         phase_error = self._invalid_metrics_reason(phase_metrics)
         if phase_error:
@@ -1081,6 +1098,22 @@ class OptimizationLoop:
                 "analysis_not_improved": True,
             }
         return {"phase": phase, "accepted": True, "data": phase_data}
+
+    def _apply_quick_focus(self, system: Any) -> dict[str, Any]:
+        """Apply OpticStudio QuickFocus before validating optimized image quality."""
+        try:
+            from opticcopilot.zemax.utils import _unwrap_system
+
+            sys = _unwrap_system(system)
+            tool = sys.Tools.OpenQuickFocus()
+            if hasattr(tool, "UseCentroid"):
+                tool.UseCentroid = True
+            tool.RunAndWaitForCompletion()
+            tool.Close()
+            return {"applied": True, "method": "Tools.OpenQuickFocus", "use_centroid": True}
+        except Exception as exc:
+            logger.warning("quick_focus_failed", error=str(exc))
+            return {"applied": False, "error": str(exc)}
 
     def _copy_phase_aliases(
         self,

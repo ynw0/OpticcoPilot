@@ -76,5 +76,7 @@ def test_auto_mode_records_recommended_starting_point_decision(monkeypatch, tmp_
     assert result.success is False
     assert result.design.get("starting_point_path")
     assert result.decision_history
-    assert result.decision_history[0]["stage"] == "starting_point"
-    assert result.decision_history[0]["source"] == "auto"
+    starting_point_decision = next(
+        entry for entry in result.decision_history if entry["stage"] == "starting_point"
+    )
+    assert starting_point_decision["source"] == "auto"

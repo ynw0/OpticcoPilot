@@ -228,6 +228,15 @@ function chatApp() {
       if (option?.value?.path) {
         return [base, `starting_point_path="${option.value.path}"`].filter(Boolean).join(', ');
       }
+      if (option?.value?.decision_id === 'lens_form' && option.value.lens_form) {
+        return [base, `confirmed_lens_form="${option.value.lens_form}"`].filter(Boolean).join(', ');
+      }
+      if (option?.value?.decision_id === 'glass' && option.value.glass_policy) {
+        return [base, `confirmed_glass_policy="${option.value.glass_policy}"`].filter(Boolean).join(', ');
+      }
+      if (option?.value?.decision_id === 'optimization_strategy' && option.value.optimization_strategy) {
+        return [base, `confirmed_optimization_strategy="${option.value.optimization_strategy}"`].filter(Boolean).join(', ');
+      }
       const value = this.formatOptionValue(option?.value);
       const rationale = option?.rationale || option?.description || '';
       return [base, 'User confirmed:', label, value, rationale].filter(Boolean).join(' ');

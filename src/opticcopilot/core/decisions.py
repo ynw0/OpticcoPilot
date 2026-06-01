@@ -13,8 +13,6 @@ InteractionMode = Literal["full", "key", "auto"]
 KEY_DECISION_STAGES = {
     "lens_form",
     "starting_point",
-    "glass",
-    "optimization_strategy",
 }
 
 

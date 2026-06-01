@@ -123,6 +123,7 @@ class ChiefDesigner:
             if decision_timeout_seconds is not None
             else self.decision_timeout_seconds
         )
+        confirmed_decisions = _parse_confirmed_decisions(requirements_text)
 
         # Stage 1: Parse requirements
         req = parse_requirements_ai_first(requirements_text)
@@ -309,9 +310,87 @@ class ChiefDesigner:
             return result
 
         _enforce_requirement_lens_form(req, form_result, result)
+        confirmed_lens_form = confirmed_decisions.get("lens_form")
+        if confirmed_lens_form:
+            form_result["form"] = _normalize_lens_form(str(confirmed_lens_form))
+            form_result["rationale"] = (
+                f"User confirmed lens form {form_result['form']}."
+            )
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="lens_form",
+                    stage="lens_form",
+                    question="Choose the lens form.",
+                    chosen_value={"lens_form": form_result["form"]},
+                    source="user",
+                    rationale="User confirmed lens form in the request.",
+                )
+            )
+        elif not explicit_form:
+            lens_form_decision = _build_lens_form_decision(
+                req,
+                form_result,
+                timeout_seconds=active_timeout,
+            )
+            if should_pause_decision("lens_form", active_mode):
+                _pause_for_decision(
+                    result,
+                    lens_form_decision,
+                    state="needs_lens_form_confirmation",
+                )
+                return result
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id=lens_form_decision.id,
+                    stage=lens_form_decision.stage,
+                    question=lens_form_decision.question,
+                    chosen_value=lens_form_decision.recommended_option.value,
+                    source="auto",
+                    rationale=lens_form_decision.recommended_option.rationale,
+                )
+            )
+            result.reasoning_trace.append(
+                "Decision lens_form: auto mode adopted "
+                f"{form_result['form']} because {form_result.get('rationale', '')}"
+            )
 
         form_explanation = explain_decision("lens_form", req_dict, form_result)
         result.reasoning_trace.append(form_explanation)
+
+        glass_decision = _build_glass_decision(
+            glass_result,
+            timeout_seconds=active_timeout,
+        )
+        confirmed_glass_policy = confirmed_decisions.get("glass_policy")
+        if confirmed_glass_policy:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="glass",
+                    stage="glass",
+                    question=glass_decision.question,
+                    chosen_value={"glass_policy": confirmed_glass_policy},
+                    source="user",
+                    rationale="User confirmed glass policy in the request.",
+                )
+            )
+        elif active_mode == "full":
+            _pause_for_decision(
+                result,
+                glass_decision,
+                state="needs_glass_confirmation",
+            )
+            return result
+        else:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id=glass_decision.id,
+                    stage=glass_decision.stage,
+                    question=glass_decision.question,
+                    chosen_value=glass_decision.recommended_option.value,
+                    source="auto",
+                    rationale=glass_decision.recommended_option.rationale,
+                )
+            )
 
         glass_explanation = explain_decision(
             "glass_choice",
@@ -467,6 +546,43 @@ class ChiefDesigner:
 
         # Stage 6: Build merit function config
         result.merit_function_config = _build_initial_merit(req, form_result["form"])
+        optimization_decision = _build_optimization_strategy_decision(
+            result.merit_function_config,
+            timeout_seconds=active_timeout,
+        )
+        confirmed_strategy = confirmed_decisions.get("optimization_strategy")
+        if confirmed_strategy:
+            result.merit_function_config.setdefault("strategy", {})["name"] = str(
+                confirmed_strategy
+            )
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="optimization_strategy",
+                    stage="optimization_strategy",
+                    question=optimization_decision.question,
+                    chosen_value={"strategy": confirmed_strategy},
+                    source="user",
+                    rationale="User confirmed optimization strategy in the request.",
+                )
+            )
+        elif active_mode == "full":
+            _pause_for_decision(
+                result,
+                optimization_decision,
+                state="needs_optimization_strategy_confirmation",
+            )
+            return result
+        else:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id=optimization_decision.id,
+                    stage=optimization_decision.stage,
+                    question=optimization_decision.question,
+                    chosen_value=optimization_decision.recommended_option.value,
+                    source="auto",
+                    rationale=optimization_decision.recommended_option.rationale,
+                )
+            )
 
         # Stage 7: Set up design loop
         targets = {}
@@ -1366,6 +1482,201 @@ def _unsupported_capability_payload(capability: str, message: str) -> dict[str, 
             },
         ],
     }
+
+
+def _parse_confirmed_decisions(text: str) -> dict[str, str]:
+    confirmed: dict[str, str] = {}
+    patterns = {
+        "lens_form": r"confirmed_lens_form\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+        "glass_policy": r"confirmed_glass_policy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+        "optimization_strategy": r"confirmed_optimization_strategy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+    }
+    for key, pattern in patterns.items():
+        match = re.search(pattern, text or "", flags=re.IGNORECASE)
+        if match:
+            confirmed[key] = match.group(1).strip().strip('"')
+    return confirmed
+
+
+def _pause_for_decision(
+    result: ChiefDesignResult,
+    decision: DecisionPoint,
+    *,
+    state: str,
+) -> None:
+    payload = decision.to_clarification_payload()
+    result.clarification_required = True
+    result.clarification_question = payload["clarification_question"]
+    result.clarification_options = payload["clarification_options"]
+    result.decision_points = [payload["decision_point"]]
+    result.design["decision_point"] = payload["decision_point"]
+    result.reasoning_trace.append(
+        f"DESIGN PAUSED: {decision.stage} decision requires user confirmation."
+    )
+    result.loop_summary = {
+        "state": state,
+        "decision_stage": decision.stage,
+        "terminal": False,
+    }
+
+
+def _decision_history_entry(
+    *,
+    decision_id: str,
+    stage: str,
+    question: str,
+    chosen_value: Any,
+    source: str,
+    rationale: str,
+) -> dict[str, Any]:
+    return {
+        "decision_id": decision_id,
+        "stage": stage,
+        "question": question,
+        "chosen_value": chosen_value,
+        "source": source,
+        "rationale": rationale,
+    }
+
+
+def _build_lens_form_decision(
+    req: DesignRequirements,
+    form_result: dict[str, Any],
+    *,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    recommended = _normalize_lens_form(str(form_result.get("form", ""))) or "cooke_triplet"
+    options: list[DecisionOption] = [
+        DecisionOption(
+            label=f"Recommended: {recommended}",
+            value={"decision_id": "lens_form", "lens_form": recommended},
+            rationale=str(form_result.get("rationale") or "Best match from current lens-form reasoning."),
+            recommended=True,
+        )
+    ]
+    for form, rationale in _lens_form_alternatives(req, recommended):
+        options.append(
+            DecisionOption(
+                label=form,
+                value={"decision_id": "lens_form", "lens_form": form},
+                rationale=rationale,
+            )
+        )
+    return DecisionPoint(
+        id="lens_form",
+        stage="lens_form",
+        question="Choose the lens form before starting-point search.",
+        options=options,
+        allow_custom=True,
+        custom_hint="Enter confirmed_lens_form=\"cooke_triplet\" or another supported form.",
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _lens_form_alternatives(
+    req: DesignRequirements,
+    recommended: str,
+) -> list[tuple[str, str]]:
+    candidates: list[tuple[str, str]] = []
+    if req.fov and req.fov > 60:
+        candidates.extend([
+            ("wide_angle", "Wide FOV designs usually need a wide-angle starting form."),
+            ("inverted_telephoto", "Reverse telephoto forms can support wide fields with back focal clearance."),
+        ])
+    elif req.efl and req.efl > 100:
+        candidates.extend([
+            ("telephoto", "Long focal length designs often benefit from a telephoto form."),
+            ("cemented_doublet", "A doublet can be a simpler long-focus telescope/objective seed."),
+        ])
+    else:
+        candidates.extend([
+            ("cooke_triplet", "General fixed-focus refractive baseline."),
+            ("double_gauss", "Useful higher-correction photographic starting form."),
+        ])
+    unique: list[tuple[str, str]] = []
+    seen = {recommended}
+    for form, rationale in candidates:
+        normalized = _normalize_lens_form(form)
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        unique.append((normalized, rationale))
+    return unique[:2]
+
+
+def _build_glass_decision(
+    glass_result: list[dict[str, Any]],
+    *,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    return DecisionPoint(
+        id="glass",
+        stage="glass",
+        question="Choose the glass policy for this design.",
+        options=[
+            DecisionOption(
+                label="Use starting-point prescription",
+                value={"decision_id": "glass", "glass_policy": "starting_point_prescription"},
+                rationale=(
+                    "The starting .zmx contains real catalog glasses already validated "
+                    "by Zemax; preserve them unless a later real glass optimization changes them."
+                ),
+                recommended=True,
+            ),
+            DecisionOption(
+                label="Visible catalog search",
+                value={"decision_id": "glass", "glass_policy": "visible_catalog_search"},
+                rationale="Search visible glass catalogs after the starting point is loaded.",
+            ),
+            DecisionOption(
+                label="Keep architect suggestion",
+                value={"decision_id": "glass", "glass_policy": "architect_suggestion", "glasses": glass_result},
+                rationale="Use the current LensArchitect glass recommendation if the user trusts it.",
+            ),
+        ],
+        allow_custom=True,
+        custom_hint="Enter confirmed_glass_policy=\"starting_point_prescription\" or a catalog name.",
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _build_optimization_strategy_decision(
+    merit_config: dict[str, Any],
+    *,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    strategy = merit_config.get("strategy", {}) if isinstance(merit_config, dict) else {}
+    strategy_name = str(strategy.get("name") or strategy.get("type") or "sequential")
+    return DecisionPoint(
+        id="optimization_strategy",
+        stage="optimization_strategy",
+        question="Choose the optimization strategy.",
+        options=[
+            DecisionOption(
+                label=f"Recommended: {strategy_name}",
+                value={
+                    "decision_id": "optimization_strategy",
+                    "optimization_strategy": strategy_name,
+                    "strategy": strategy,
+                },
+                rationale=str(strategy.get("rationale") or "Selected from requirements by merit_intelligence."),
+                recommended=True,
+            ),
+            DecisionOption(
+                label="Local only",
+                value={"decision_id": "optimization_strategy", "optimization_strategy": "local"},
+                rationale="Faster, but less able to escape poor local minima.",
+            ),
+            DecisionOption(
+                label="Global then local",
+                value={"decision_id": "optimization_strategy", "optimization_strategy": "global"},
+                rationale="Slower, but can search broader candidate space before local refinement.",
+            ),
+        ],
+        allow_custom=True,
+        custom_hint="Enter confirmed_optimization_strategy=\"global\" or another verified strategy.",
+        timeout_seconds=timeout_seconds,
+    )
 
 
 def _starting_point_option(candidate: Any, *, recommended: bool) -> dict[str, Any]:

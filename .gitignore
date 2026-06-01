@@ -86,6 +86,7 @@ data/vector_store/
 data/processed/
 data/*.db
 data/diagnostics/
+data/logs/
 data/outputs/
 data/versions/
 test/

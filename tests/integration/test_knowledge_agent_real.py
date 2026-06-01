@@ -29,6 +29,7 @@ def test_knowledge_agent_answers_with_real_search_sources() -> None:
     if result.execution_mode != "llm":
         assert result.warnings
     assert result.tool_calls
+    assert result.data.get("search_results")
     assert "[source:" in result.final_response
     assert "chief ray angle" in result.final_response.lower() or "cra" in result.final_response.lower()
 

@@ -56,10 +56,36 @@ LENS_TYPE_KEYWORDS: dict[str, list[str]] = {
     "double-gauss":["double gauss", "double-gauss", "doublegauss"],
     "petzval":     ["petzval"],
     "telecentric": ["telecentric"],
-    "zoom":        ["zoom"],
+    "zoom":        ["zoom", "\u53d8\u7126", "\u8b8a\u7126"],
     "microscope":  ["microscope", "microscope objective", "\u663e\u5fae", "\u986f\u5fae"],
     "relay":       ["relay lens", "relay", "endoscope relay"],
+    "cassegrain":  ["cassegrain", "\u5361\u585e\u683c\u6797"],
+    "newtonian":   ["newtonian", "\u725b\u987f", "\u725b\u9813"],
+    "ritchey_chretien": ["ritchey", "chretien", "rc telescope"],
+    "catadioptric": ["catadioptric", "schmidt", "maksutov", "\u6298\u53cd\u5c04"],
 }
+
+REFLECTIVE_KEYWORDS: tuple[str, ...] = (
+    "reflective",
+    "reflector",
+    "mirror",
+    "mirrored",
+    "cassegrain",
+    "newtonian",
+    "ritchey",
+    "chretien",
+    "rc telescope",
+    "schmidt",
+    "maksutov",
+    "catadioptric",
+    "\u53cd\u5c04\u5f0f",
+    "\u53cd\u5c04\u955c",
+    "\u53cd\u5c04\u93e1",
+    "\u6298\u53cd\u5c04",
+    "\u5361\u585e\u683c\u6797",
+    "\u725b\u987f",
+    "\u725b\u9813",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +202,11 @@ _RE_WORKING_F_NUMBER: Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 
+_RE_ZOOM_RANGE: Pattern[str] = re.compile(
+    r"\b(\d+\.?\d*)\s*[-\u2013\u2014]\s*(\d+\.?\d*)\s*mm\b",
+    re.IGNORECASE,
+)
+
 # Sensor size: match known sizes as whole tokens
 # Build a sorted pattern (longest first so "full frame" beats "35mm")
 _SENSOR_PATTERN: Pattern[str] = re.compile(
@@ -250,6 +281,12 @@ class DesignRequirements(BaseModel):
     starting_point_path: str | None = None
     """Optional user-specified real Zemax .zmx/.zos starting point path."""
 
+    requested_capabilities: list[str] = Field(default_factory=list)
+    """Special capabilities requested by the user, e.g. zoom or reflective."""
+
+    capability_subtype: str | None = None
+    """Requested subtype for a special capability, e.g. cassegrain."""
+
     raw_text: str = ""
     """The original input description string."""
 
@@ -290,6 +327,8 @@ def parse_requirements(text: str) -> DesignRequirements:
     fallback_warnings: list[str] = []
     lens_type: str | None = None
     starting_point_path: str | None = None
+    requested_capabilities: list[str] = []
+    capability_subtype: str | None = None
 
     # ── 1. F-number ────────────────────────────────────────────────────
     m = _RE_F_NUMBER_SLASH.search(text) or _RE_F_NUMBER_WORD.search(text)
@@ -396,6 +435,15 @@ def parse_requirements(text: str) -> DesignRequirements:
         if any(kw in low for kw in keywords):
             lens_type = family
             break
+    if lens_type == "zoom" or _RE_ZOOM_RANGE.search(text):
+        requested_capabilities.append("zoom")
+        capability_subtype = "zoom"
+        lens_type = lens_type or "zoom"
+    if any(keyword in low for keyword in REFLECTIVE_KEYWORDS):
+        requested_capabilities.append("reflective")
+        capability_subtype = _infer_reflective_subtype(low)
+        if capability_subtype and lens_type is None:
+            lens_type = capability_subtype
     if any(keyword in low for keyword in ("microscope", "objective lens", "relay lens", "endoscope")):
         conjugate = "finite"
 
@@ -431,6 +479,8 @@ def parse_requirements(text: str) -> DesignRequirements:
         fallback_warnings=fallback_warnings,
         lens_type=lens_type,
         starting_point_path=starting_point_path,
+        requested_capabilities=sorted(set(requested_capabilities)),
+        capability_subtype=capability_subtype,
         raw_text=text,
     )
 
@@ -558,6 +608,10 @@ def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> 
             merged.field_points = rule_result.field_points
         if rule_result.lens_type:
             merged.lens_type = rule_result.lens_type
+        if rule_result.requested_capabilities:
+            merged.requested_capabilities = rule_result.requested_capabilities
+        if rule_result.capability_subtype:
+            merged.capability_subtype = rule_result.capability_subtype
         if rule_result.assumptions and not merged.assumptions:
             merged.assumptions = rule_result.assumptions
         return merged
@@ -622,6 +676,23 @@ def _normalize_llm_requirement_values(data: dict) -> dict:
                 normalized[key] = float(match.group(0))
 
     return normalized
+
+
+def _infer_reflective_subtype(text_lower: str) -> str:
+    if "cassegrain" in text_lower or "\u5361\u585e\u683c\u6797" in text_lower:
+        return "cassegrain"
+    if "newtonian" in text_lower or "\u725b\u987f" in text_lower or "\u725b\u9813" in text_lower:
+        return "newtonian"
+    if "ritchey" in text_lower or "chretien" in text_lower or "rc telescope" in text_lower:
+        return "ritchey_chretien"
+    if (
+        "schmidt" in text_lower
+        or "maksutov" in text_lower
+        or "catadioptric" in text_lower
+        or "\u6298\u53cd\u5c04" in text_lower
+    ):
+        return "catadioptric"
+    return "reflective"
 
 
 def _valid_real_starting_point_path(path_text: str) -> bool:

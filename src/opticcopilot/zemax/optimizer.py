@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -465,44 +467,15 @@ def run_global_search(
         return _invalid_merit_failure(system, "Initial", initial_merit, invalid_reason)
     sys = _unwrap_system(system)
     try:
-        if hasattr(sys.Tools, "OpenGlobalOptimization"):
-            global_search = sys.Tools.OpenGlobalOptimization()
-        elif hasattr(sys.Tools, "OpenGlobalSearch"):
-            global_search = sys.Tools.OpenGlobalSearch()
-        else:
-            return ToolResult.fail(StructuredError(
-                code=capability_not_supported,
-                message=(
-                    "Global optimization is not available on this ZOS-API Tools "
-                    "object: neither OpenGlobalOptimization nor OpenGlobalSearch exists"
-                ),
-            ))
-        try:
-            global_search.NumberOfCores = min(
-                int(getattr(global_search, "MaxCores", 8) or 8),
-                8,
-            )
-        except Exception:
-            pass
-        try:
-            global_search.TargetRunTimeM = max(float(timeout_seconds) / 60.0, 0.05)
-        except Exception:
-            pass
-        global_search.RunAndWaitWithTimeout(timeout_seconds)
-        global_search.Cancel()
-        global_search.WaitForCompletion()
-        global_search.Close()
+        final_merit, iterations = _run_global_search_zosapi(
+            sys,
+            initial_merit=float(initial_merit),
+            timeout_seconds=timeout_seconds,
+        )
     except (AttributeError, RuntimeError, OSError) as exc:
         return ToolResult.fail(StructuredError(
             code=capability_not_supported,
             message=f"Global search failed: {exc}",
-        ))
-    try:
-        final_merit = get_merit_function_value(system)
-    except (ZemaxSystemError, AttributeError, RuntimeError, OSError, TypeError, ValueError) as exc:
-        return ToolResult.fail(StructuredError(
-            code=capability_not_supported,
-            message=f"Failed to evaluate final merit function: {exc}",
         ))
     invalid_reason = _invalid_merit_reason(final_merit)
     if invalid_reason is not None:
@@ -511,8 +484,222 @@ def run_global_search(
     return ToolResult.ok(OptimizationResult(
         initial_merit=float(initial_merit),
         final_merit=final_merit,
-        iterations=0,
+        iterations=iterations,
         improved=improved,
         timeout_seconds=timeout_seconds,
         tool_run_count=1,
     ))
+
+
+def _run_global_search_zosapi(
+    system: Any,
+    *,
+    initial_merit: float,
+    timeout_seconds: int,
+) -> tuple[float, int]:
+    """Run v242 global optimization and load the best saved candidate if valid.
+
+    OpticStudio v242's global optimizer writes saved candidates to sibling
+    ``GLOPT_*.zmx`` files and exposes their merit values through
+    ``CurrentMeritFunction(index)``.  It does not automatically write the best
+    candidate back to the active system, so we explicitly load the best
+    improving candidate and verify the active MFE merit afterward.
+    """
+    if hasattr(system.Tools, "OpenGlobalOptimization"):
+        global_search = system.Tools.OpenGlobalOptimization()
+    elif hasattr(system.Tools, "OpenGlobalSearch"):
+        global_search = system.Tools.OpenGlobalSearch()
+    else:
+        raise ZemaxSystemError(
+            "Global optimization is not available on this ZOS-API Tools object: "
+            "neither OpenGlobalOptimization nor OpenGlobalSearch exists"
+        )
+
+    snapshot_path = _save_temporary_system_snapshot(system, prefix="global_search_before_")
+    candidate_dir = _system_file_directory(system)
+    before_candidates = _snapshot_global_candidate_files(candidate_dir)
+    merit_slots: list[tuple[int, float]] = []
+    iterations = 0
+    try:
+        _configure_global_search(global_search, timeout_seconds)
+        global_search.RunAndWaitWithTimeout(timeout_seconds)
+        try:
+            global_search.Cancel()
+        except Exception:
+            pass
+        try:
+            global_search.WaitForCompletion()
+        except Exception:
+            pass
+        merit_slots = _read_global_merit_slots(global_search)
+        iterations = int(getattr(global_search, "Systems", 0) or 0)
+    finally:
+        try:
+            global_search.Close()
+        except Exception:
+            pass
+
+    generated_candidates = _new_global_candidate_files(candidate_dir, before_candidates)
+    best_candidate = _best_global_candidate(
+        generated_candidates,
+        merit_slots,
+        initial_merit=initial_merit,
+    )
+    keep_snapshot = False
+    try:
+        if best_candidate is None:
+            system.LoadFile(str(snapshot_path), False)
+            keep_snapshot = True
+            return get_merit_function_value(system), iterations
+        system.LoadFile(str(best_candidate), False)
+        final_merit = get_merit_function_value(system)
+        if final_merit >= initial_merit:
+            system.LoadFile(str(snapshot_path), False)
+            keep_snapshot = True
+            final_merit = get_merit_function_value(system)
+        else:
+            accepted_path = _temporary_system_path(prefix="global_search_accepted_")
+            system.SaveAs(str(accepted_path))
+        return final_merit, iterations
+    finally:
+        _cleanup_global_candidate_files(generated_candidates)
+        if not keep_snapshot:
+            try:
+                snapshot_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def _configure_global_search(global_search: Any, timeout_seconds: int) -> None:
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+
+        global_search.Algorithm = (
+            ZOSAPI.Tools.Optimization.OptimizationAlgorithm.DampedLeastSquares
+        )
+        global_search.NumberToSave = (
+            ZOSAPI.Tools.Optimization.OptimizationSaveCount.Save_10
+        )
+    except Exception:
+        pass
+    try:
+        global_search.NumberOfCores = min(
+            int(getattr(global_search, "MaxCores", 8) or 8),
+            8,
+        )
+    except Exception:
+        pass
+    try:
+        global_search.TargetRunTimeM = max(float(timeout_seconds) / 60.0, 0.05)
+    except Exception:
+        pass
+
+
+def _read_global_merit_slots(global_search: Any, max_slots: int = 10) -> list[tuple[int, float]]:
+    merits: list[tuple[int, float]] = []
+    for index in range(1, max_slots + 1):
+        value: Any = None
+        try:
+            value = global_search.CurrentMeritFunction(index)
+        except Exception:
+            try:
+                value = getattr(global_search, f"CurrentMeritFunction{index:02d}")
+            except Exception:
+                value = None
+        try:
+            merit = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(merit):
+            merits.append((index, merit))
+    return merits
+
+
+def _system_file_directory(system: Any) -> Path | None:
+    try:
+        system_file = str(getattr(system, "SystemFile", "") or "")
+    except Exception:
+        return None
+    if not system_file:
+        return None
+    parent = Path(system_file).parent
+    return parent if parent.exists() else None
+
+
+def _snapshot_global_candidate_files(candidate_dir: Path | None) -> dict[Path, int]:
+    if candidate_dir is None:
+        return {}
+    return {
+        path.resolve(): path.stat().st_mtime_ns
+        for path in candidate_dir.glob("GLOPT_*.zmx")
+        if path.is_file()
+    }
+
+
+def _new_global_candidate_files(
+    candidate_dir: Path | None,
+    before_candidates: dict[Path, int],
+) -> list[Path]:
+    if candidate_dir is None:
+        return []
+    candidates: list[Path] = []
+    for path in candidate_dir.glob("GLOPT_*.zmx"):
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        if before_candidates.get(resolved) != mtime:
+            candidates.append(path)
+    return sorted(candidates)
+
+
+def _best_global_candidate(
+    candidates: list[Path],
+    merit_slots: list[tuple[int, float]],
+    *,
+    initial_merit: float,
+) -> Path | None:
+    if not candidates or not merit_slots:
+        return None
+    by_slot: dict[int, Path] = {}
+    for path in candidates:
+        match = re.search(r"_(\d{3})\.zmx$", path.name, flags=re.IGNORECASE)
+        if not match:
+            continue
+        slot = int(match.group(1))
+        previous = by_slot.get(slot)
+        if previous is None or path.stat().st_mtime_ns >= previous.stat().st_mtime_ns:
+            by_slot[slot] = path
+    improving = [
+        (merit, slot, by_slot[slot])
+        for slot, merit in merit_slots
+        if slot in by_slot and merit < initial_merit
+    ]
+    if not improving:
+        return None
+    improving.sort(key=lambda item: item[0])
+    return improving[0][2]
+
+
+def _save_temporary_system_snapshot(system: Any, *, prefix: str) -> Path:
+    snapshot_path = _temporary_system_path(prefix=prefix)
+    system.SaveAs(str(snapshot_path))
+    return snapshot_path
+
+
+def _temporary_system_path(*, prefix: str) -> Path:
+    temp_dir = Path(tempfile.gettempdir()) / "opticcopilot_zemax"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return temp_dir / f"{prefix}{stamp}.zmx"
+
+
+def _cleanup_global_candidate_files(candidates: list[Path]) -> None:
+    for path in candidates:
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            logger.debug("Failed to remove global candidate file", path=str(path))

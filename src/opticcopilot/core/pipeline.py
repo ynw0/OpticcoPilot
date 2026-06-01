@@ -187,6 +187,12 @@ def run_design_pipeline(message: str, llm_client: Any, tool_router: Any, agent_f
             )
             knowledge_result = knowledge.execute_with_llm(knowledge_task, llm_client)
             knowledge_text = knowledge_result.final_response or ""
+            knowledge_entries = _knowledge_entries_from_result(knowledge_result)
+            if knowledge_entries:
+                knowledge_text = (
+                    f"Retrieved {len(knowledge_entries)} real knowledge sources.\n"
+                    f"{knowledge_text}"
+                )
             if _llm_stage_requires_halt(knowledge_result):
                 warnings.extend(knowledge_result.warnings)
                 return _halted_pipeline_result("knowledge", knowledge_text, specs, warnings)
@@ -383,3 +389,28 @@ def _llm_stage_requires_halt(result: Any) -> bool:
     warnings = getattr(result, "warnings", []) or []
     execution_mode = getattr(result, "execution_mode", "llm") or "llm"
     return bool(warnings) or execution_mode != "llm"
+
+
+def _knowledge_entries_from_result(result: Any) -> list[dict]:
+    data = getattr(result, "data", {}) or {}
+    search_results = data.get("search_results", []) if isinstance(data, dict) else []
+    entries: list[dict] = []
+    for item in search_results:
+        if not isinstance(item, dict):
+            continue
+        source_id = str(item.get("id", "")).strip()
+        content = str(item.get("content", "")).strip()
+        if not source_id or not content:
+            continue
+        entries.append(
+            {
+                "id": source_id,
+                "title": str(item.get("title") or item.get("source") or source_id),
+                "content": content,
+                "score": item.get("score"),
+                "source": item.get("source", ""),
+                "category": item.get("category", ""),
+                "metadata": item.get("metadata", {}),
+            }
+        )
+    return entries

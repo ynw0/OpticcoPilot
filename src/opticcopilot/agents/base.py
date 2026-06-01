@@ -99,6 +99,10 @@ class LLMExecutionResult(BaseModel):
         default_factory=list,
         description="Visible warnings such as AI fallback or degraded execution",
     )
+    data: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Structured data produced by the LLM agent",
+    )
 
 
 @runtime_checkable

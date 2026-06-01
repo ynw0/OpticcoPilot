@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -94,6 +95,21 @@ class ChiefDesigner:
         result.reasoning_trace.append(f"Parsed requirements: EFL={req.efl}mm, F/{req.f_number}")
         if req.assumptions:
             result.reasoning_trace.extend(f"Assumption: {item}" for item in req.assumptions)
+        unsupported_capability = _unsupported_requested_capability(req)
+        if unsupported_capability:
+            result.clarification_required = True
+            result.clarification_question = unsupported_capability["message"]
+            result.clarification_options = unsupported_capability["options"]
+            result.reasoning_trace.append(
+                f"DESIGN HALTED: {unsupported_capability['message']}"
+            )
+            result.loop_summary = {
+                "state": "unsupported_capability",
+                "capability": unsupported_capability["capability"],
+                "subtype": req.capability_subtype,
+                "terminal": True,
+            }
+            return result
         if req.fallback_warnings:
             result.clarification_required = True
             result.clarification_question = (
@@ -1200,6 +1216,56 @@ def _missing_required_design_inputs(req: DesignRequirements) -> list[str]:
     if not req.wavelengths and not req.wavelength_range:
         missing.append("wavelengths")
     return missing
+
+
+def _unsupported_requested_capability(req: DesignRequirements) -> dict[str, Any] | None:
+    requested = set(req.requested_capabilities or [])
+    if "zoom" in requested and not _capability_enabled("zoom"):
+        return _unsupported_capability_payload(
+            "zoom",
+            "Zoom lens design is not enabled yet. Multi-configuration zoom "
+            "optimization must be implemented and verified before OpticCopilot "
+            "can design zoom lenses without risking a false success.",
+        )
+    if "reflective" in requested and not _capability_enabled("reflective"):
+        return _unsupported_capability_payload(
+            "reflective",
+            "Reflective/catadioptric design is not enabled yet. Mirror surfaces, "
+            "obscuration-aware analysis, and reflective starting-point validation "
+            "must be implemented and verified before OpticCopilot can design this "
+            "lens type.",
+        )
+    return None
+
+
+def _capability_enabled(capability: str) -> bool:
+    env_name = f"OPTICCOPILOT_CAPABILITY_{capability.upper()}"
+    return os.environ.get(env_name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _unsupported_capability_payload(capability: str, message: str) -> dict[str, Any]:
+    return {
+        "capability": capability,
+        "message": message,
+        "options": [
+            {
+                "label": "Choose a verified refractive fixed-focus design instead",
+                "value": {"action": "revise_requirements", "capability": capability},
+                "rationale": (
+                    "The current verified production path is fixed-focus refractive "
+                    "design with real ZOS-API optimization and analysis."
+                ),
+            },
+            {
+                "label": "Provide a verified starting point later",
+                "value": {"action": "provide_starting_point", "capability": capability},
+                "rationale": (
+                    "This capability should stay halted until its dedicated real "
+                    "ZOS-API workflow and tests are complete."
+                ),
+            },
+        ],
+    }
 
 
 def _build_clarification_request(

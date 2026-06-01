@@ -19,3 +19,19 @@ def test_finite_conjugate_na_is_parsed() -> None:
     assert req.lens_type == "microscope"
     assert req.conjugate == "finite"
     assert req.object_na == 0.95
+
+
+def test_zoom_range_requests_zoom_capability() -> None:
+    req = parse_requirements("Design a 24-70mm F/2.8 zoom lens")
+
+    assert req.lens_type == "zoom"
+    assert req.requested_capabilities == ["zoom"]
+    assert req.capability_subtype == "zoom"
+
+
+def test_cassegrain_requests_reflective_capability() -> None:
+    req = parse_requirements("Design a 1000mm F/10 Cassegrain reflective telescope")
+
+    assert req.lens_type == "cassegrain"
+    assert req.requested_capabilities == ["reflective"]
+    assert req.capability_subtype == "cassegrain"

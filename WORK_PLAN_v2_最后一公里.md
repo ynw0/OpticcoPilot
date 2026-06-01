@@ -15,7 +15,7 @@
 
 ---
 
-## 1. 当前进度快照（已核查，2026-05-31 体检结论）
+## 1. 当前进度快照（已核查，更新至 2026-06-01 提交 e4d0b9d）
 
 **已完成（勿推翻，只在其上推进）**：
 - ✅ 地基健康：108 个源文件、约 2 万行，全部可编译（以本机源码为准）。
@@ -25,13 +25,18 @@
 - ✅ 孔径单位 bug 已修：`create_lens_system` 改用 `resolve_aperture_spec`，不再把 F# 当 EPD。
 - ✅ 红线技术债清理：删除 "falls back to simulation" docstring、thermal 硬编码玻璃、legacy 状态机。
 - ✅ 空成功防线：文件不存在/MTF·Spot 空数据/零 merit 优化 均 fail；Planner 空 tool_calls 带 warnings + halt。
+- ✅ **代码已提交并推送 GitHub**（不再停在 Initial commit；最新 e4d0b9d）。
+- ✅ **MVP 规格约束生效**：EFFL/ISFN operand 以用户值为 target，真机 wide-angle 出 EFL=8.0027mm / F#=2.0007（误差 <0.003），全视场 RMS spot <6.2μm，9e9 清零（mfe_blank_cleanup=0, invalid_merit=0）。`test_mvp_wide_angle.py` 真机通过（~164s）。
+- ✅ **优化回滚机制可靠且诚实**（e4d0b9d 已审核）：`_run_optimization_phase` 在 merit 未改善时回滚并如实记录 rejected，不假装全局优化成功。
+- ✅ **ZEBASE 已就位**：`C:\OpticCopilot\ZEBASE\`（518 个 .zmx + `ZEMAX Index.xls`）；待导入（见 T3.4）。
 
 **待办（本计划聚焦）**：
-- ❗ MVP 端到端**尚无真机通过证据** —— 这是"是否达标"的唯一硬标准。
-- ❗ 大量新代码/新测试**未提交 git**（基线仍停在 Initial commit）—— 进度无安全网。
-- ❗ 波次 A（删远程）**完全未做** —— `worker/`、`core/{worker_client,mcp_client,request_queue}.py`、Docker 仍在；且对应单测已删但被测代码未删（不一致）。
-- ⚠️ 有限共轭孔径路径可能未补全（`set_object_space_na` / `set_paraxial_working_fnumber` 计数为 0）。
-- ⚠️ 本机 CI 未建；新测试未纳入回归。
+- ⚠️ **global/hammer 接了但未生效**（v242 Global 产生候选列表、未自动写回系统）—— 见 T3.3。当前诚实记录其失败，是正确行为。
+- ⚠️ **ZEBASE 518 案例待导入**（文件名编号推不出镜型，需靠 `ZEMAX Index.xls` 生成元数据）—— 见 T3.4。
+- ⚠️ MTF 绝对值仍偏低（wide avg_MTF≈0.12）—— 属"精进"而非"修复"，规格与边缘像质已达标。
+- ❗ 波次 A（删远程）**仍未做** —— `worker/`、`core/{worker_client,mcp_client,request_queue}.py`、Docker 仍在；对应单测已删但被测代码未删（不一致）。
+- ⚠️ 有限共轭孔径路径需真机验证（显微/中继用 ObjectSpaceNA/ParaxialWorkingFNum）。
+- ⚠️ 本机 CI（`run_ci.ps1` 已建）需验证可一键回归；新测试纳入回归。
 
 ---
 
@@ -142,6 +147,36 @@
   - 新增一个 `data/lens_cases/<name>/`（含 `system.zmx`+`case.json`）后重启即可被选中，未改 Python 代码。
   - 选不到合适起点 → halt 请用户指定，无硬编码兜底。
   - 两个测试真机通过。
+
+### T3.3 驯服 v242 Global Optimization（唯一"接了但没生效"的能力点）
+- **背景（已核查，提交 e4d0b9d）**：优化循环已正确接入 global/hammer，**回滚机制真实可靠**——`_run_optimization_phase` 在 `not data.improved` 时 `_restore_rollback_point` 恢复优化前状态，并如实记录 `rejected_count=1` + "did not improve merit"。系统**诚实地承认** global/hammer 当前未改善 merit，没有假装成功。这点是对的，**勿退回成"假装全局优化成功"**。
+- **真实问题**：v242 的 `OpenGlobalSearch` 产生的是**候选 merit 列表**（多个解），不会自动把最优候选写回当前系统；Hammer 这次也未降 merit。所以 global/hammer 实际是空跑（iters=0，accepted=0）。当前 wide-angle 能成是因为起点已优质、local 5 轮够用；但对**从平庸起点设计高难度需求**，global 形同虚设会成为短板。
+- **涉及**：`zemax/optimizer.py`（`run_global_search` / `run_hammer_optimization`）、`core/optimization_loop.py`（phase 接受逻辑）
+- **做法**：
+  1. 用 A0 的 ZOS-API bridge introspection 摸清 v242 `IOptimization` / `OpenGlobalSearch` 返回对象：候选解如何枚举、如何读回某个候选的 merit、如何将选中候选**写回当前系统**（如 `GetResults` / `SaveToSystem` 一类调用，以真机 introspection 为准）。
+  2. 让 `run_global_search` 真正"读回最优候选并写入系统"，而非仅调用即返回；只有写回后 merit 真实下降才算 improved。
+  3. Hammer 同理：确认其 `RunAndWaitWithTimeout` 后系统状态确实被更新；超时仅 10s 可能太短，作为可配置项验证不同时长。
+  4. 失败仍走现有回滚 + 诚实记录路径，**不得**为"让 global 看起来有用"而放宽 improved 判定。
+- **验收（Windows+Zemax）**：
+  - 构造一个"平庸起点 + 高难度需求"用例（local 单独无法收敛到目标像质），验证 global/hammer 真实改善 merit（accepted=1，merit 实际下降），且改善后系统状态被写回（再分析 MTF/spot 确认）。
+  - 若某需求 global 确实无法改善，系统仍如实记录 rejected + 回滚（保持现有诚实行为）。
+  - 新增 `tests/integration/test_global_optimization_real.py` 覆盖"global 真实写回生效"与"global 失败诚实回滚"两条路径。
+
+### T3.4 导入 ZEBASE 镜头库（518 个真实起点 + 知识）
+- **背景**：`C:\OpticCopilot\ZEBASE\` 已放真实内容——518 个 `.zmx`（文件名为编号 `A_001.ZMX`，大小写混用）+ `ZEMAX Index.xls`（每行：编号 + 镜型描述 + 页码，如 `T_022 Triplet objective 311`）。每个 `.zmx` 内部有 `NAME`/`YFLD`/`WAVL`/`ENPD` 等真实字段。
+- **关键限制（已核查）**：直接拷进 Samples 目录会被**全部跳过**——`_discover_zemax_samples` 靠 `_infer_form_from_path` 从文件名推镜型，编号名推不出 → `if not form: continue`。必须靠索引表生成元数据绕过。
+- **做法**：写一次性导入脚本 `scripts/import_zebase.py`：
+  1. 解析 `ZEMAX Index.xls`（本机装 `xlrd`/`openpyxl`）→ 得到每个编号的镜型描述。
+  2. 解析每个 `.zmx` 头部 → 提取 `NAME`、视场（`YFLD`）、波长（`WAVL`）、入瞳（`ENPD`），并由描述关键词归类到系统 lens_form（triplet/telephoto/wide_angle/objective/double_gauss…）；由镜头数据算 EFL/F#。
+  3. 为每个镜头在 `data/lens_cases/zebase_<id>/` 生成 `system.zmx`（复制）+ `case.json`（type/focal_length/f_number/fov/description，字段名对齐现有 `case.json`）。
+  4. 调用现成 `knowledge/zemax_learner.py::learn_from_samples` 将其摄取进 ChromaDB 知识库（脚本加依赖检查：缺 ChromaDB 则只生成案例并提示）。
+- **范围决策**：全量导入 518 个（含 IR/zoom/反射式）。用不上的镜型靠起点评分自然排后，无害；知识库多样性反而利于 RAG。
+- **铁律对齐**：只复制真实 `.zmx`、写真实元数据；无法解析的镜头跳过并记录，**不得**编造焦距/视场。
+- **验收**：
+  - 运行脚本后 `data/lens_cases/` 新增数百个 `zebase_*` 案例，每个含 `system.zmx`+`case.json`。
+  - `select_starting_point` 对某需求能选中 ZEBASE 案例（`starting_point_source: builtin_lens_case`，rationale 含数值接近度）。
+  - 知识库检索能命中 ZEBASE 镜头（若 ChromaDB 已装）。
+  - 抽查 3 个 `zebase_*` 的 `case.json` 元数据与 `ZEMAX Index.xls`/zmx 实际一致（无编造）。
 
 ---
 

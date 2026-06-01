@@ -237,6 +237,10 @@ class KnowledgeAgent:
                     cost=query_cost + synth_cost,
                     execution_mode="citation_safe_evidence_summary",
                     warnings=[warning],
+                    data={
+                        "queries": queries,
+                        "search_results": _normalize_search_results(search_results),
+                    },
                 )
             synthesis = repaired
 
@@ -263,6 +267,10 @@ class KnowledgeAgent:
                 cost=query_cost + synth_cost,
                 execution_mode="citation_safe_evidence_summary",
                 warnings=[warning],
+                data={
+                    "queries": queries,
+                    "search_results": _normalize_search_results(search_results),
+                },
             )
 
         total_tokens = query_tokens + synth_tokens
@@ -286,6 +294,10 @@ class KnowledgeAgent:
             final_response=synthesis,
             tokens_used=total_tokens,
             cost=total_cost,
+            data={
+                "queries": queries,
+                "search_results": _normalize_search_results(search_results),
+            },
         )
 
     def _load_skills_context(self) -> str:
@@ -510,13 +522,39 @@ def _expand_domain_acronyms(text: str) -> str:
     return text
 
 
+def _normalize_search_results(search_results: list[dict]) -> list[dict]:
+    entries: list[dict] = []
+    for item in search_results:
+        metadata = item.get("metadata", {}) if isinstance(item.get("metadata"), dict) else {}
+        title = (
+            metadata.get("title")
+            or metadata.get("document_title")
+            or metadata.get("source_title")
+            or item.get("title")
+            or item.get("source")
+            or item.get("id")
+        )
+        entries.append(
+            {
+                "id": str(item.get("id", "")),
+                "title": str(title or ""),
+                "content": str(item.get("content", "")),
+                "score": item.get("score"),
+                "source": item.get("source", ""),
+                "category": item.get("category", ""),
+                "metadata": metadata,
+            }
+        )
+    return entries
+
+
 def _citation_validation_error(answer: str, search_results: list[dict]) -> str | None:
     """Return an error when an answer cites missing or fabricated source IDs."""
     allowed = {str(item.get("id", "")) for item in search_results if item.get("id")}
     cited = set(re.findall(r"\[source:\s*([^\]]+)\]", answer or "", flags=re.IGNORECASE))
     cited = {item.strip() for item in cited if item.strip()}
     if not cited:
-        return "No [source: <id>] citations were present in the synthesized answer."
+        return "No valid source citations were present in the synthesized answer."
     invalid = sorted(cited - allowed)
     if invalid:
         return f"Unsupported citation IDs: {invalid}. Allowed IDs: {sorted(allowed)}."

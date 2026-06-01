@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,17 @@ def test_wide_angle_one_sentence_uses_real_starting_point_and_real_analysis(tmp_
     assert result.success is True
     assert result.clarification_required is False
     assert result.design["lens_form"] == "wide_angle"
-    assert "Wide angle lens" in result.design["starting_point_path"]
+    starting_point_path = Path(result.design["starting_point_path"])
+    assert starting_point_path.exists()
+    assert starting_point_path.name.lower() == "system.zmx"
+    case_metadata_path = starting_point_path.with_name("case.json")
+    assert case_metadata_path.exists()
+    case_metadata = json.loads(case_metadata_path.read_text(encoding="utf-8"))
+    assert case_metadata["source"] in {"builtin_lens_case", "zebase"}
+    assert case_metadata["type"] == "wide_angle"
+    assert abs(float(case_metadata["fov"]) - 120.0) < 1e-6
+    assert case_metadata["field_points"] == [0.0, 42.0, 60.0]
+    assert case_metadata["wavelengths"] == [0.486, 0.587, 0.656]
     assert result.design["starting_point_screening"]["viable"]
 
     zmx_path = Path(result.design["zmx_path"])

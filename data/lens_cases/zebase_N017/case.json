@@ -1,0 +1,24 @@
+{
+  "id": "N_017",
+  "name": "F/4 Dall-Kirkham",
+  "description": "F/4 Dall-Kirkham 209",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_017.ZMX",
+  "focal_length": 797.6727173131308,
+  "f_number": 3.988363586565654,
+  "fov": 0.6,
+  "field_points": [
+    0.0,
+    0.21,
+    0.3
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

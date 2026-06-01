@@ -1,0 +1,31 @@
+{
+  "id": "C_006",
+  "name": "BI-OCULAR LENS",
+  "description": "Biocular lens",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_006.ZMX",
+  "focal_length": 101.66909403848743,
+  "f_number": 20.333818807697487,
+  "fov": 14.26,
+  "field_points": [
+    0.0,
+    3.55,
+    -3.55,
+    -7.13
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 2,
+  "surfaces": 12,
+  "glasses": [
+    "BALF4",
+    "F6",
+    "PK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

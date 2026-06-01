@@ -1,0 +1,30 @@
+{
+  "id": "M_035",
+  "name": "KOIZUMI USP 4083628",
+  "description": "Relay lens 194",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_035.zmx",
+  "focal_length": 102.23359253608096,
+  "f_number": 8.713337810967438,
+  "fov": 166.0,
+  "field_points": [
+    0.0,
+    -57.0,
+    -83.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 11.733,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "F6",
+    "PSK3",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

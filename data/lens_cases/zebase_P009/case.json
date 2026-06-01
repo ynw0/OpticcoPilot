@@ -1,0 +1,30 @@
+{
+  "id": "P_009",
+  "name": "ARAKI FTHETA USP4755030",
+  "description": "F-theta scan lens 263",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\P_009.zmx",
+  "focal_length": 25.00709894324176,
+  "f_number": 22.733726312037962,
+  "fov": 54.0,
+  "field_points": [
+    0.0,
+    20.0,
+    27.0
+  ],
+  "wavelengths": [
+    0.6328
+  ],
+  "entrance_pupil_diameter": 1.1,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BSL3",
+    "BSM22",
+    "FSL3",
+    "PBL26",
+    "S-BSM18"
+  ],
+  "metrics_source": "ZOS-API"
+}

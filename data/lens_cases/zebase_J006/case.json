@@ -1,0 +1,31 @@
+{
+  "id": "J_006",
+  "name": "NIGHT VISION OBJECTIVE USP 4329024",
+  "description": "Night vision objective 143",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\J_006.zmx",
+  "focal_length": 99.33618825212179,
+  "f_number": 1.1500172295274467,
+  "fov": 9.0,
+  "field_points": [
+    0.0,
+    3.15,
+    4.5
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 86.378,
+  "elements": 5,
+  "surfaces": 19,
+  "glasses": [
+    "BAK5",
+    "BALF5",
+    "KF9",
+    "SF15"
+  ],
+  "metrics_source": "ZOS-API"
+}

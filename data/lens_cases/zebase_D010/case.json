@@ -1,0 +1,32 @@
+{
+  "id": "D_010",
+  "name": "1.5X ANAMORPHIC EXPANDER",
+  "description": "15X anamorphic expander",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_010.ZMX",
+  "focal_length": -100.30716228307759,
+  "f_number": 3.277262138826987,
+  "fov": 6.0,
+  "field_points": [
+    0.0,
+    -3.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 30.607,
+  "elements": 4,
+  "surfaces": 17,
+  "glasses": [
+    "FK5",
+    "K7",
+    "LAF2",
+    "PK2",
+    "SF1",
+    "SF8"
+  ],
+  "metrics_source": "ZOS-API"
+}

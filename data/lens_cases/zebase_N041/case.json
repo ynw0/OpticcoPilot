@@ -1,0 +1,28 @@
+{
+  "id": "N_041",
+  "name": "F/1.25 Schmidt-Cassegrain",
+  "description": "F/125 Schmidt-Cassegrain221",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_041.ZMX",
+  "focal_length": 246.03407174526717,
+  "f_number": 1.230170358726336,
+  "fov": 6.0,
+  "field_points": [
+    0.0,
+    2.1,
+    3.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 2,
+  "surfaces": 13,
+  "glasses": [
+    "XXX"
+  ],
+  "metrics_source": "ZOS-API"
+}

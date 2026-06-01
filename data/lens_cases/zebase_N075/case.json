@@ -1,0 +1,28 @@
+{
+  "id": "N_075",
+  "name": "F/2.2 MAKSUTOV CASSEGRAIN   WYNNE",
+  "description": "Maksutov Cassegrain 238",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_075.zmx",
+  "focal_length": 191.83663803719776,
+  "f_number": 2.200037134731674,
+  "fov": 8.0,
+  "field_points": [
+    0.0,
+    2.8,
+    4.0
+  ],
+  "wavelengths": [
+    0.44,
+    0.68,
+    0.35
+  ],
+  "entrance_pupil_diameter": 87.197,
+  "elements": 1,
+  "surfaces": 9,
+  "glasses": [
+    "SILICA"
+  ],
+  "metrics_source": "ZOS-API"
+}

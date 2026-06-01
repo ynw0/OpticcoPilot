@@ -1,0 +1,31 @@
+{
+  "id": "G_014",
+  "name": "FUJIOKA TELEPHOTO USP4488788",
+  "description": "Telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_014.zmx",
+  "focal_length": 25.007030205120742,
+  "f_number": 3.2052076653576957,
+  "fov": 62.0,
+  "field_points": [
+    0.0,
+    23.0,
+    31.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 7.802,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "BASF2",
+    "LAK10",
+    "LF7",
+    "SF11"
+  ],
+  "metrics_source": "ZOS-API"
+}

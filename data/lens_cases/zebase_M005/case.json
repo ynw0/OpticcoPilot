@@ -1,0 +1,32 @@
+{
+  "id": "M_005",
+  "name": "RIFLE EYEPIECE RELAY",
+  "description": "Eyepiece relay 179",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_005.ZMX",
+  "focal_length": -25.391220046388995,
+  "f_number": 6.347820881149452,
+  "fov": 34.0,
+  "field_points": [
+    0.0,
+    8.0,
+    17.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 3.99999,
+  "elements": 4,
+  "surfaces": 14,
+  "glasses": [
+    "BASF2",
+    "BK7",
+    "K5",
+    "SF8",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

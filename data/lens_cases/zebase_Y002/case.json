@@ -1,0 +1,24 @@
+{
+  "id": "Y_002",
+  "name": "Diffractive optic null lens for asphere test",
+  "description": "Diffractive optic null lens for asphere test 341",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Y_002.ZMX",
+  "focal_length": 100.02870653823956,
+  "f_number": 10.002870653823956,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.6328
+  ],
+  "entrance_pupil_diameter": 10.0,
+  "elements": 1,
+  "surfaces": 9,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

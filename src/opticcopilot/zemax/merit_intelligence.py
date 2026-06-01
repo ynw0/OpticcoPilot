@@ -52,8 +52,8 @@ def build_intelligent_merit(
     if requirements.cra_max is not None:
         operands["RAID"] = {"target": requirements.cra_max, "weight": 0.5}
 
-    # MTF targets are handled by the native wizard's contrast criterion until
-    # the v242 MTF operand parameterization is proven against real systems.
+    if requirements.mtf_target is not None:
+        operands.update(_build_mtf_target_operands(requirements))
 
     # TTL constraint
     if requirements.ttl_max is not None:
@@ -205,6 +205,47 @@ def _should_prioritize_contrast(req: DesignRequirements, lens_form: str = "") ->
     return normalized_form in {"wide_angle", "inverted_telephoto", "fisheye"} and (
         f_number <= 2.8 or fov >= 80.0
     )
+
+
+def _build_mtf_target_operands(
+    requirements: DesignRequirements,
+    frequency: float = 20.0,
+) -> dict[str, dict[str, Any]]:
+    """Expand a user MTF target into real sagittal/tangential MFE operands.
+
+    v242 accepts MTFT/MTFS operands with Sampling/Wave/Field/Frequency/Grid and
+    DataType parameter cells.  When the user specifies fields or wavelengths,
+    each listed field/wavelength receives its own target row so edge fields do
+    not disappear into an average.  With no explicit wavelengths, Wave=0 keeps
+    Zemax's all-wavelength behavior.
+    """
+    target = float(requirements.mtf_target)
+    field_count = len(requirements.field_points) if requirements.field_points else (3 if requirements.fov else 1)
+    wave_indices = (
+        list(range(1, len(requirements.wavelengths) + 1))
+        if requirements.wavelengths
+        else [0]
+    )
+
+    mtf_operands: dict[str, dict[str, Any]] = {}
+    for field_idx in range(1, field_count + 1):
+        for wave_idx in wave_indices:
+            for operand_type in ("MTFT", "MTFS"):
+                key = f"{operand_type}_F{field_idx}_W{wave_idx}"
+                mtf_operands[key] = {
+                    "type": operand_type,
+                    "target": target,
+                    "weight": 0.6,
+                    "params": {
+                        "Sampling": 1,
+                        "Wave": wave_idx,
+                        "Field": field_idx,
+                        "Frequency": float(frequency),
+                        "Grid": 0,
+                        "DataType": 0,
+                    },
+                }
+    return mtf_operands
 
 
 def select_strategy(requirements: DesignRequirements) -> dict[str, Any]:

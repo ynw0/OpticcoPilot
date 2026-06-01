@@ -36,7 +36,7 @@ def learn_from_samples(samples_dir: str, output_dir: str = "data/learned") -> di
     designs = []
     zmx_files = list(samples_path.rglob("*.zmx")) + list(samples_path.rglob("*.zos"))
     
-    for zfile in zmx_files[:200]:  # Limit to 200 to avoid overwhelming
+    for zfile in zmx_files:
         try:
             design = _parse_zmx_text(zfile)
             if design:

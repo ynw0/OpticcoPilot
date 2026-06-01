@@ -1,0 +1,28 @@
+{
+  "id": "T_006",
+  "name": "IR CASSEGRAIN",
+  "description": "ZnS Cassegain lens 303",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_006.ZMX",
+  "focal_length": 381.06435106789957,
+  "f_number": 114.33073839420929,
+  "fov": 2.3,
+  "field_points": [
+    0.0,
+    0.805,
+    1.15
+  ],
+  "wavelengths": [
+    3.2,
+    3.63,
+    4.2
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 1,
+  "surfaces": 9,
+  "glasses": [
+    "ZNS_BROAD"
+  ],
+  "metrics_source": "ZOS-API"
+}

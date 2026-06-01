@@ -1,0 +1,28 @@
+{
+  "id": "N_051",
+  "name": "F/10 Houghton-Cassegrain",
+  "description": "F/10 Houghton-Cassegrain  226",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_051.ZMX",
+  "focal_length": 2013.33310463427,
+  "f_number": 10.06666552317135,
+  "fov": 0.6,
+  "field_points": [
+    0.0,
+    0.21,
+    0.3
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 10,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

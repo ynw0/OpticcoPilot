@@ -1,0 +1,30 @@
+{
+  "id": "A_005",
+  "name": "ACHROMAT",
+  "description": "Achromat",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_005.ZMX",
+  "focal_length": 9.999282363376095,
+  "f_number": 14.999073288312314,
+  "fov": 80.0,
+  "field_points": [
+    0.0,
+    15.0,
+    23.4,
+    40.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "BAK2",
+    "SK6"
+  ],
+  "metrics_source": "ZOS-API"
+}

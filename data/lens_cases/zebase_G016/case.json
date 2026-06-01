@@ -1,0 +1,40 @@
+{
+  "id": "G_016",
+  "name": "INVERTED TELEPHOTO USP 4437735",
+  "description": "Telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_016.zmx",
+  "focal_length": 19.999937413931637,
+  "f_number": 1.9999937413931637,
+  "fov": 94.0,
+  "field_points": [
+    0.0,
+    23.5,
+    33.0,
+    40.5,
+    47.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 10.0,
+  "elements": 7,
+  "surfaces": 26,
+  "glasses": [
+    "BAL35",
+    "BSL7",
+    "FSL5",
+    "LAH51",
+    "LAH53",
+    "LAH58",
+    "LAH66",
+    "LAL14",
+    "LAL8",
+    "PBH4",
+    "PBH6"
+  ],
+  "metrics_source": "ZOS-API"
+}

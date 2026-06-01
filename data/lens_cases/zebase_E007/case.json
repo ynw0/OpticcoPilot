@@ -1,0 +1,30 @@
+{
+  "id": "E_007",
+  "name": "TRIPLET OBJECTIVE USP 2720816",
+  "description": "Triplet objective",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\E_007.ZMX",
+  "focal_length": 2.9879338042898937,
+  "f_number": 1.0671192158178193,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    10.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "LAFN23",
+    "LAK16A",
+    "SF15"
+  ],
+  "metrics_source": "ZOS-API"
+}

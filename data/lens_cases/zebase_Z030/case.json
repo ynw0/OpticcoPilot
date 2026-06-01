@@ -1,0 +1,26 @@
+{
+  "id": "Z_030",
+  "name": "CATADIOPTRIC QUARTET NA.15 15DG",
+  "description": "Optical Design Competition, 1990 357",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_030.zmx",
+  "focal_length": 100.00000329628351,
+  "f_number": 3.33333344320945,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    10.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.585
+  ],
+  "entrance_pupil_diameter": 30.0,
+  "elements": 3,
+  "surfaces": 17,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

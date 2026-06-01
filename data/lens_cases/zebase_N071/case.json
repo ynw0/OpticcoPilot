@@ -1,0 +1,29 @@
+{
+  "id": "N_071",
+  "name": "CANCEK USP 4547045",
+  "description": "Catadioptric objective 236",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_071.zmx",
+  "focal_length": 99.86099726075742,
+  "f_number": 1.1904795639254369,
+  "fov": 6.0,
+  "field_points": [
+    0.0,
+    2.0,
+    3.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 83.883,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "BK7",
+    "SF10"
+  ],
+  "metrics_source": "ZOS-API"
+}

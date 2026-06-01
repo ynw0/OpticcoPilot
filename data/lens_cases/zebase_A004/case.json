@@ -1,0 +1,28 @@
+{
+  "id": "A_004",
+  "name": "LANDSCAPE LENS",
+  "description": "Landscape lens",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_004.ZMX",
+  "focal_length": 10.260202181372964,
+  "f_number": 32.72791900107149,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 1,
+  "surfaces": 7,
+  "glasses": [
+    "K5"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,33 @@
+{
+  "id": "K_017",
+  "name": "KLEIN USP 3592539 .5NA X25 MODIFIED",
+  "description": "25X microscope objective  155",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_017.zmx",
+  "focal_length": 7.193320042418191,
+  "f_number": 1.1767250192079486,
+  "fov": 14.0,
+  "field_points": [
+    0.0,
+    -5.0,
+    -7.0
+  ],
+  "wavelengths": [
+    0.5461,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 6.113,
+  "elements": 4,
+  "surfaces": 15,
+  "glasses": [
+    "BAF50",
+    "BASF51",
+    "BK7",
+    "K5",
+    "LAK9",
+    "SF11"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,29 @@
+{
+  "id": "E_001",
+  "name": "COOKE TRIPLET ANASTIGMAT",
+  "description": "F/35 Triplet",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\E_001.ZMX",
+  "focal_length": 127.04214047157735,
+  "f_number": 36.29775442045067,
+  "fov": 19.32,
+  "field_points": [
+    0.0,
+    6.0,
+    9.66
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 2,
+  "surfaces": 8,
+  "glasses": [
+    "F4",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

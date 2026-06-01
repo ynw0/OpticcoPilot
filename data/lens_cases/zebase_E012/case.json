@@ -1,0 +1,30 @@
+{
+  "id": "E_012",
+  "name": "COOKE TRIPLET W/ PLASTIC USP 4109995",
+  "description": "Cooke triplet with plastic lenses",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\E_012.ZMX",
+  "focal_length": 99.99999999971155,
+  "f_number": 3.992430352040992,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    17.32,
+    24.49,
+    30.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 25.0474,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "ACRYLIC",
+    "POLYSTYR"
+  ],
+  "metrics_source": "ZOS-API"
+}

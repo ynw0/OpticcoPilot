@@ -1,0 +1,30 @@
+{
+  "id": "C_019",
+  "name": "BERTELE TYPE EYEPIECE",
+  "description": "Bertele eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_019.zmx",
+  "focal_length": 25.000107997864937,
+  "f_number": 5.000021599572987,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "LAKN7",
+    "SF15",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

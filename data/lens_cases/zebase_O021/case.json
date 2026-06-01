@@ -1,0 +1,26 @@
+{
+  "id": "O_021",
+  "name": "F/11.75 STEVICK-PAUL TELESCOPE",
+  "description": "F/1175 Stevick-Paul telescope 257",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\O_021.ZMX",
+  "focal_length": 94.00000084223997,
+  "f_number": 11.750000105279996,
+  "fov": 0.37,
+  "field_points": [
+    0.0,
+    0.185,
+    -0.185,
+    0.0,
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 8.0,
+  "elements": null,
+  "surfaces": 16,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "G_019",
+  "name": "MATSUI F/2.8 USP4338001 DERIVATIVE",
+  "description": "Telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_019.zmx",
+  "focal_length": 200.02557254762866,
+  "f_number": 2.8014786071096447,
+  "fov": 13.6,
+  "field_points": [
+    0.0,
+    4.5,
+    6.8
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 71.4,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BACL3",
+    "FPL51",
+    "LAFN7",
+    "NBFD2",
+    "SSKN5"
+  ],
+  "metrics_source": "ZOS-API"
+}

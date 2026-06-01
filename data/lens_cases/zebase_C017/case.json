@@ -1,0 +1,29 @@
+{
+  "id": "C_017",
+  "name": "PLASTIC-GLASS EYELOUPE USP 3862796",
+  "description": "Plastic-glass eyeloupe",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_017.ZMX",
+  "focal_length": 99.779453356815,
+  "f_number": 12.472431669601875,
+  "fov": 46.0,
+  "field_points": [
+    0.0,
+    23.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 8.0,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "ACRYLIC",
+    "POLYSTYR",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

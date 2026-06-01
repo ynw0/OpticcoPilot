@@ -1,0 +1,28 @@
+{
+  "id": "N_023",
+  "name": "F/3.2 Three Lens Prime Focus Corrector",
+  "description": "F/32 Three lens prime focus corrector  212",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_023.ZMX",
+  "focal_length": 844.3773634155382,
+  "f_number": 3.3775094536621526,
+  "fov": 0.2,
+  "field_points": [
+    0.0,
+    0.0707,
+    0.1
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 250.0,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "UBK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

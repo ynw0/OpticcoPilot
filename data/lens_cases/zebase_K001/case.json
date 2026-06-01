@@ -1,0 +1,29 @@
+{
+  "id": "K_001",
+  "name": "10X MICROSCOPE OBJECTIVE",
+  "description": "10X microscope objective  147",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_001.ZMX",
+  "focal_length": 15.02451541558237,
+  "f_number": 2.003268722077649,
+  "fov": 16.0,
+  "field_points": [
+    0.0,
+    5.6,
+    8.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 7.5,
+  "elements": 3,
+  "surfaces": 11,
+  "glasses": [
+    "F2",
+    "K5"
+  ],
+  "metrics_source": "ZOS-API"
+}

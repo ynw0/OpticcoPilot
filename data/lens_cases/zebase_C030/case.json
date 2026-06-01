@@ -1,0 +1,32 @@
+{
+  "id": "C_030",
+  "name": "KOBAYASHI EYEPIECE USP4497546 EX1",
+  "description": "Eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_030.zmx",
+  "focal_length": 24.997091381082154,
+  "f_number": 7.5748761760855015,
+  "fov": 52.0,
+  "field_points": [
+    0.0,
+    20.0,
+    26.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 3.3,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BASF52",
+    "LAH65",
+    "LAK21",
+    "PSK2",
+    "SF14"
+  ],
+  "metrics_source": "ZOS-API"
+}

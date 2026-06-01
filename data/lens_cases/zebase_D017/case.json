@@ -1,0 +1,28 @@
+{
+  "id": "D_017",
+  "name": "CYLINDRICAL ANAMORPH COOK USP 2821110",
+  "description": "Anamorphic telescope",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_017.zmx",
+  "focal_length": 50.247708863425764,
+  "f_number": 5.024770886342576,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    1.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 10.0,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "SF5",
+    "UBK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

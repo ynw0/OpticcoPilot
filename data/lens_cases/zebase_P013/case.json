@@ -1,0 +1,26 @@
+{
+  "id": "P_013",
+  "name": "F-THETA SEMI-DOUBLE GAUSS",
+  "description": "F-theta scan lens 265",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\P_013.zmx",
+  "focal_length": 249.9933769034392,
+  "f_number": 19.999470152275137,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    20.0,
+    30.0
+  ],
+  "wavelengths": [
+    0.658
+  ],
+  "entrance_pupil_diameter": 12.5,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "SK14"
+  ],
+  "metrics_source": "ZOS-API"
+}

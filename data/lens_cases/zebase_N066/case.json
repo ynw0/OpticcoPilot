@@ -1,0 +1,24 @@
+{
+  "id": "N_066",
+  "name": "F/2.2 Cassegrain with Schwarzschild Relay",
+  "description": "F/22 Cassegrain with Schwarzschild relay 233",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_066.ZMX",
+  "focal_length": -442.00716057209195,
+  "f_number": 2.21003580286046,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 10,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

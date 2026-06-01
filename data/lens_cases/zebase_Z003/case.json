@@ -1,0 +1,31 @@
+{
+  "id": "Z_003",
+  "name": "IN WATER CAMERA LENS",
+  "description": "In water lens with dome 344",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_003.ZMX",
+  "focal_length": 28.493280636988807,
+  "f_number": 2.8044567556091344,
+  "fov": 62.0,
+  "field_points": [
+    0.0,
+    22.0,
+    31.0
+  ],
+  "wavelengths": [
+    0.55,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 10.16,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BK7",
+    "LAFN21",
+    "SF4",
+    "WATER"
+  ],
+  "metrics_source": "ZOS-API"
+}

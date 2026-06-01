@@ -1,0 +1,28 @@
+{
+  "id": "T_007",
+  "name": "f-theta lens for co2 laser",
+  "description": "F-theta lens for C02 laser 304",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_007.ZMX",
+  "focal_length": 107.31658720338761,
+  "f_number": 5.9620326224104225,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    -14.0,
+    -20.0
+  ],
+  "wavelengths": [
+    10.6,
+    10.0,
+    11.0
+  ],
+  "entrance_pupil_diameter": 18.0,
+  "elements": 1,
+  "surfaces": 8,
+  "glasses": [
+    "ZNSE"
+  ],
+  "metrics_source": "ZOS-API"
+}

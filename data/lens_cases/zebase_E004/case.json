@@ -1,0 +1,29 @@
+{
+  "id": "E_004",
+  "name": "COOKE TRIPLET",
+  "description": "50 inch triplet",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\E_004.ZMX",
+  "focal_length": 1270.3164574919274,
+  "f_number": 8.001993433020015,
+  "fov": 3.64,
+  "field_points": [
+    0.0,
+    1.3,
+    1.82
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 158.75,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "LF5",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

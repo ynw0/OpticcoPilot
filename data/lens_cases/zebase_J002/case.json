@@ -1,0 +1,30 @@
+{
+  "id": "J_002",
+  "name": "PETZVAL PROJECTION LENS",
+  "description": "Petzval F/28 lens 141",
+  "type": "petzval",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\J_002.ZMX",
+  "focal_length": 100.05249908155558,
+  "f_number": 2.8016178997086607,
+  "fov": 15.24,
+  "field_points": [
+    0.0,
+    5.3,
+    7.62
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 35.7124,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "KF9",
+    "SF1",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

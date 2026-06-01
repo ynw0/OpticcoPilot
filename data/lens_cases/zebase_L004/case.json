@@ -1,0 +1,32 @@
+{
+  "id": "L_004",
+  "name": "ENLARGER",
+  "description": "10X enlarging lens 160",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_004.ZMX",
+  "focal_length": 65.17703414523868,
+  "f_number": 4.0925438059776384,
+  "fov": 34.2,
+  "field_points": [
+    0.0,
+    11.97,
+    17.1
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 15.9258,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "F4",
+    "LAF2",
+    "LAKN7",
+    "PK2",
+    "SF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

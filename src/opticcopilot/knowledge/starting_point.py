@@ -96,7 +96,7 @@ def _discover_builtin_cases() -> list[StartingPointCandidate]:
         candidates.append(
             StartingPointCandidate(
                 path=system_path.resolve(),
-                source="builtin_lens_case",
+                source=str(metadata.get("source") or "builtin_lens_case"),
                 lens_form=form,
                 name=str(metadata.get("name") or case_dir.name),
                 metadata=metadata,
@@ -160,6 +160,7 @@ def _score(
     req: DesignRequirements,
     requested_form: str,
 ) -> tuple[float, str]:
+    """Score by form compatibility and numeric closeness, never file-name boosts."""
     score = 0.0
     reasons: list[str] = []
     if requested_form and candidate.lens_form == requested_form:
@@ -174,6 +175,9 @@ def _score(
     if candidate.source == "builtin_lens_case":
         score += 30.0
         reasons.append("built-in validated lens case")
+    elif candidate.source == "zebase":
+        score += 25.0
+        reasons.append("ZEBASE real Zemax case")
     elif candidate.source == "zemax_sample":
         score += 15.0
         reasons.append("Zemax sample file")
@@ -185,25 +189,6 @@ def _score(
         score += _closeness_score(float(req.f_number), float(metadata["f_number"]), scale=10.0)
     if req.fov and metadata.get("fov"):
         score += _closeness_score(float(req.fov), float(metadata["fov"]), scale=20.0)
-
-    name = candidate.path.name.lower()
-    path_text = str(candidate.path).lower()
-    request_text = req.raw_text.lower()
-    if ("telescope" in request_text or "望远" in request_text or "望遠" in request_text) and "telescope" in path_text:
-        score += 90.0
-        reasons.append("telescope request matched telescope sample")
-    if "objective" in request_text and "objectives" in path_text:
-        score += 10.0
-        reasons.append("objective request matched objectives sample folder")
-    if requested_form == "cemented_doublet" and name == "doublet.zmx":
-        score += 20.0
-        reasons.append("canonical Zemax Doublet sample")
-    if requested_form == "telephoto" and "tele" in name:
-        score += 20.0
-        reasons.append("telephoto-named sample")
-    if requested_form == "cooke_triplet" and "cooke" in name:
-        score += 20.0
-        reasons.append("Cooke-named sample")
 
     return score, "; ".join(reasons)
 
@@ -223,12 +208,14 @@ def _infer_form_from_path(path: Path) -> str:
         return "double_gauss"
     if "cooke" in text or "triplet" in text:
         return "cooke_triplet"
-    if "doublet" in text:
+    if "doublet" in text or "achromat" in text:
         return "cemented_doublet"
     if "telephoto" in text or "telescope" in text:
         return "telephoto"
-    if "wide angle" in text:
+    if "wide angle" in text or "fisheye" in text:
         return "wide_angle"
+    if "objective" in text or "microscope" in text:
+        return "objective"
     return ""
 
 
@@ -236,12 +223,14 @@ def _normalize_form(form: str) -> str:
     normalized = str(form or "").strip().lower().replace("-", "_").replace(" ", "_")
     aliases = {
         "achromatic_doublet": "cemented_doublet",
+        "achromat": "cemented_doublet",
         "doublet": "cemented_doublet",
         "cooke": "cooke_triplet",
         "triplet": "cooke_triplet",
         "wide-angle": "wide_angle",
         "wide_angle": "wide_angle",
         "double-gauss": "double_gauss",
+        "microscope_objective": "objective",
     }
     return aliases.get(normalized, normalized)
 
@@ -255,5 +244,7 @@ def _forms_compatible(candidate_form: str, requested_form: str) -> bool:
         "wide_angle": {"wide_angle", "inverted_telephoto"},
         "inverted_telephoto": {"wide_angle", "inverted_telephoto"},
         "petzval": {"wide_angle", "inverted_telephoto", "double_gauss"},
+        "objective": {"objective", "microscope", "relay"},
+        "microscope": {"objective", "microscope"},
     }
     return candidate_form in compatible.get(requested_form, set())

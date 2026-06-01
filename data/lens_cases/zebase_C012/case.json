@@ -1,0 +1,29 @@
+{
+  "id": "C_012",
+  "name": "WIDE-ANGLE EYEPIECE USP 3884434",
+  "description": "Wide-angle eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_012.ZMX",
+  "focal_length": 100.00000000012304,
+  "f_number": 3.5038419627164252,
+  "fov": 64.0,
+  "field_points": [
+    0.0,
+    22.6,
+    32.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 28.5401,
+  "elements": 3,
+  "surfaces": 14,
+  "glasses": [
+    "SF18",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

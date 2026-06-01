@@ -1,0 +1,29 @@
+{
+  "id": "A_006",
+  "name": "DOUBLET, LARGE ABBE DIFFERENCE",
+  "description": "Doublet with large Abbe difference",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_006.ZMX",
+  "focal_length": 99.99948520163717,
+  "f_number": 3.999979408065487,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 25.0,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "BK7",
+    "SF63"
+  ],
+  "metrics_source": "ZOS-API"
+}

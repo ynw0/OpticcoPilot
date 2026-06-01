@@ -1,0 +1,29 @@
+{
+  "id": "L_031",
+  "name": "MERCADO SUPERACROMAT USP4681407 18DEG F6",
+  "description": "Double Gauss objective  174",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_031.zmx",
+  "focal_length": 99.67130168862649,
+  "f_number": 6.002487304343661,
+  "fov": 36.0,
+  "field_points": [
+    0.0,
+    12.0,
+    18.0
+  ],
+  "wavelengths": [
+    0.71,
+    0.97,
+    0.47
+  ],
+  "entrance_pupil_diameter": 16.605,
+  "elements": 3,
+  "surfaces": 14,
+  "glasses": [
+    "ADC1",
+    "SBF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

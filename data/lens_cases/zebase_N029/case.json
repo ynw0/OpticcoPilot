@@ -1,0 +1,24 @@
+{
+  "id": "N_029",
+  "name": "Afocal Gregorian-Mersenne Telescope",
+  "description": "Afocal Gregorian-Mersenne telescope 215",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_029.ZMX",
+  "focal_length": null,
+  "f_number": null,
+  "fov": 0.6,
+  "field_points": [
+    0.0,
+    0.21,
+    0.3
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

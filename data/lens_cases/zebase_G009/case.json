@@ -1,0 +1,33 @@
+{
+  "id": "G_009",
+  "name": "TELEPHOTO OBJECTIVE USP 4062630",
+  "description": "Telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_009.ZMX",
+  "focal_length": 99.99792620261974,
+  "f_number": 1.9999585240523947,
+  "fov": 18.0,
+  "field_points": [
+    0.0,
+    6.3,
+    9.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 50.0,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BAF8",
+    "LAK8",
+    "SF10",
+    "SF13",
+    "SF8",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

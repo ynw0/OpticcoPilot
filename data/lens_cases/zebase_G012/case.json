@@ -1,0 +1,32 @@
+{
+  "id": "G_012",
+  "name": "TELEPHOTO USP 4338001",
+  "description": "UV Telephoto",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_012.ZMX",
+  "focal_length": null,
+  "f_number": null,
+  "fov": 13.6,
+  "field_points": [
+    0.0,
+    4.6,
+    6.8
+  ],
+  "wavelengths": [
+    0.3638,
+    0.36501,
+    0.45383
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "FCD1",
+    "LAF22A",
+    "S-LAM51",
+    "S-NSL5",
+    "TAF4"
+  ],
+  "metrics_source": "ZOS-API"
+}

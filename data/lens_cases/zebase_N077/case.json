@@ -1,0 +1,26 @@
+{
+  "id": "N_077",
+  "name": "MERSENNE-SCHMIDT",
+  "description": "Mersenne - Schmidt  239",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_077.zmx",
+  "focal_length": 7999.999999999999,
+  "f_number": 1.5999999999999999,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 5000.0,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

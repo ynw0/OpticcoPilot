@@ -1,0 +1,32 @@
+{
+  "id": "C_024",
+  "name": "ROGERS BIOCULAR USP4183624 EX1",
+  "description": "Biocular eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_024.zmx",
+  "focal_length": 49.17080395515684,
+  "f_number": 1.0306187259366533,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 17,
+  "glasses": [
+    "LAF2",
+    "LASFN9",
+    "SF63",
+    "SF9",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

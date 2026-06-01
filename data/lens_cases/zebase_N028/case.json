@@ -1,0 +1,24 @@
+{
+  "id": "N_028",
+  "name": "F/1.25 Flat medial field Aplanatic Gregorian",
+  "description": "F/125 Flat medial field aplanatic Gregorian 214",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_028.ZMX",
+  "focal_length": -249.19999885539377,
+  "f_number": 1.2459999942769688,
+  "fov": 1.0,
+  "field_points": [
+    0.0,
+    0.35,
+    0.5
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 10,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

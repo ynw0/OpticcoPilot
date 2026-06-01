@@ -1,0 +1,30 @@
+{
+  "id": "M_002",
+  "name": "COPY LENS",
+  "description": "Unit power photocopy lens  177",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_002.ZMX",
+  "focal_length": 677.5362085416798,
+  "f_number": 10.977223818762836,
+  "fov": 635.0,
+  "field_points": [
+    0.0,
+    220.472,
+    317.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 61.722,
+  "elements": 3,
+  "surfaces": 14,
+  "glasses": [
+    "BALF5",
+    "FK51",
+    "SK14"
+  ],
+  "metrics_source": "ZOS-API"
+}

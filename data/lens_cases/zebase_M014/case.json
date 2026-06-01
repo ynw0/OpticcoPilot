@@ -1,0 +1,33 @@
+{
+  "id": "M_014",
+  "name": "5,121,257 EMBODIMENT 3 READING LENS",
+  "description": "Reading lens  183",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_014.ZMX",
+  "focal_length": 104.27447002211656,
+  "f_number": 23.172104449359235,
+  "fov": 38.8,
+  "field_points": [
+    0.0,
+    19.4
+  ],
+  "wavelengths": [
+    0.55,
+    0.48,
+    0.68
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "BK7",
+    "FK52",
+    "KZFS8",
+    "KZFSN4",
+    "KZFSN5",
+    "LAH55",
+    "LASFN31"
+  ],
+  "metrics_source": "ZOS-API"
+}

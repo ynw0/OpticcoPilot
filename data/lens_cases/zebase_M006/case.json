@@ -1,0 +1,39 @@
+{
+  "id": "M_006",
+  "name": "PERISCOPE LENS SYSTEM",
+  "description": "Periscope  179",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_006.ZMX",
+  "focal_length": -25.399427133932583,
+  "f_number": 9.09070405652562,
+  "fov": 57.3,
+  "field_points": [
+    0.0,
+    -15.0,
+    -28.65
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 2.794,
+  "elements": 8,
+  "surfaces": 30,
+  "glasses": [
+    "F6",
+    "FK51",
+    "LAF2",
+    "LAF20",
+    "LAK9",
+    "LAKN22",
+    "LAKN7",
+    "LLF1",
+    "SF1",
+    "SF5",
+    "SK16",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

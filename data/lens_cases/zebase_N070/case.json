@@ -1,0 +1,29 @@
+{
+  "id": "N_070",
+  "name": "CANZEK F/1.4",
+  "description": "Canzek-Maksutov 235",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_070.zmx",
+  "focal_length": 279.98995136653036,
+  "f_number": 1.400012757406735,
+  "fov": 5.0,
+  "field_points": [
+    0.0,
+    1.5,
+    2.5
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 199.991,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "BK7",
+    "LLF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

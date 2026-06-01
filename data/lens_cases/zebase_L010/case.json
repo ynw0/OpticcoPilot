@@ -1,0 +1,34 @@
+{
+  "id": "L_010",
+  "name": "LARGE APERTURE OBJECTIVE USP 2701982",
+  "description": "Large aperture objective 163",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_010.ZMX",
+  "focal_length": 95.69246578592903,
+  "f_number": 95.69246578592903,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    10.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 17,
+  "glasses": [
+    "BASF2",
+    "LAFN28",
+    "LAKN12",
+    "SF11",
+    "SF5",
+    "SK51",
+    "SSKN5"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "S_031",
+  "name": "HOPKINS ZOOM BP 685945",
+  "description": "Zoom lens 296",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_031.zmx",
+  "focal_length": 505.9092426580479,
+  "f_number": 80.30305439016634,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 5,
+  "surfaces": 18,
+  "glasses": [
+    "BAK1",
+    "BASF1",
+    "BK7",
+    "F7",
+    "SF15"
+  ],
+  "metrics_source": "ZOS-API"
+}

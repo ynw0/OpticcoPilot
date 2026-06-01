@@ -1,0 +1,30 @@
+{
+  "id": "I_001",
+  "name": "HELIAR SPLIT TRIPLET",
+  "description": "Heliar lens",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\I_001.ZMX",
+  "focal_length": 254.1395080489268,
+  "f_number": 5.002746221435568,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    7.0,
+    10.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 50.8,
+  "elements": 3,
+  "surfaces": 10,
+  "glasses": [
+    "KF3",
+    "LLF1",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

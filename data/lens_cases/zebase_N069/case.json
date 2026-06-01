@@ -1,0 +1,28 @@
+{
+  "id": "N_069",
+  "name": "F/10 SCHMIDT-CASSEGRAIN TELESCOPE",
+  "description": "F/10 Schmidt-Cassegrain telescope  235",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_069.ZMX",
+  "focal_length": 2023.267777210878,
+  "f_number": 10.11633888605439,
+  "fov": 1.0,
+  "field_points": [
+    0.0,
+    0.375,
+    0.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 8,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

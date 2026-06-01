@@ -1,0 +1,29 @@
+{
+  "id": "T_012",
+  "name": "IR FLIR SCAN LENS USP 4380363",
+  "description": "IR FLIR Scan lens  306",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_012.ZMX",
+  "focal_length": 1.432270826957557,
+  "f_number": 0.9548472179717047,
+  "fov": 0.2,
+  "field_points": [
+    0.0,
+    0.1
+  ],
+  "wavelengths": [
+    3.3,
+    3.8,
+    4.2
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "GERMANIUM",
+    "SAPPHIRE",
+    "SILICON"
+  ],
+  "metrics_source": "ZOS-API"
+}

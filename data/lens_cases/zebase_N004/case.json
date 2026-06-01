@@ -1,0 +1,30 @@
+{
+  "id": "N_004",
+  "name": "CASSEGRAIN TELESCOPE OBJECTIVE",
+  "description": "50-in focal length telescope objective  202",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_004.ZMX",
+  "focal_length": 1270.206246414256,
+  "f_number": 14.007876733212642,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 90.678,
+  "elements": 2,
+  "surfaces": 14,
+  "glasses": [
+    "BK7",
+    "SF1",
+    "SILICA"
+  ],
+  "metrics_source": "ZOS-API"
+}

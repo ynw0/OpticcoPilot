@@ -1,0 +1,29 @@
+{
+  "id": "M_019",
+  "name": "COPIER LENS USP 3301130",
+  "description": "Copier lens 186",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_019.ZMX",
+  "focal_length": 100.00000000018474,
+  "f_number": 7.911893157809414,
+  "fov": 160.0,
+  "field_points": [
+    0.0,
+    -56.0,
+    -80.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 12.6392,
+  "elements": 3,
+  "surfaces": 11,
+  "glasses": [
+    "KZFN2",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

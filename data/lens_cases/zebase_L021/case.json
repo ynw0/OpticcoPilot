@@ -1,0 +1,32 @@
+{
+  "id": "L_021",
+  "name": "9-GLASS F/1.1 D G FROM USP 2828671",
+  "description": "Double Gauss objective  169",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_021.zmx",
+  "focal_length": 99.99976272234419,
+  "f_number": 1.1111084746927131,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 90.0,
+  "elements": 5,
+  "surfaces": 18,
+  "glasses": [
+    "K5",
+    "LAF2",
+    "LAK10",
+    "SF2",
+    "SF6"
+  ],
+  "metrics_source": "ZOS-API"
+}

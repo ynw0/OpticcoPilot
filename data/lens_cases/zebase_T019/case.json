@@ -1,0 +1,27 @@
+{
+  "id": "T_019",
+  "name": "GERMANIUM PLUS-PLUS DOUBLET",
+  "description": "Air-spaced doublet  310",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_019.zmx",
+  "focal_length": 99.95536745875742,
+  "f_number": 0.9995536745875743,
+  "fov": 3.0,
+  "field_points": [
+    0.0,
+    1.5
+  ],
+  "wavelengths": [
+    10.0,
+    12.0,
+    8.0
+  ],
+  "entrance_pupil_diameter": 100.0,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "GERMANIUM"
+  ],
+  "metrics_source": "ZOS-API"
+}

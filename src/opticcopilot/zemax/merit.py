@@ -257,17 +257,18 @@ def _normalize_merit_operands(operands: Any) -> list[dict[str, Any]]:
     """Normalize template/list/dict operand specifications into MFE rows."""
     if isinstance(operands, dict):
         normalized = []
-        for operand_type, spec in operands.items():
+        for operand_key, spec in operands.items():
             if isinstance(spec, dict):
+                operand_type = str(spec.get("type") or operand_key)
                 normalized.append({
-                    "type": str(operand_type),
+                    "type": operand_type,
                     "target": float(spec.get("target", 0.0)),
                     "weight": float(spec.get("weight", 1.0)),
                     "params": dict(spec.get("params", {})),
                 })
             else:
                 normalized.append({
-                    "type": str(operand_type),
+                    "type": str(operand_key),
                     "target": float(spec),
                     "weight": 1.0,
                     "params": {},

@@ -1,0 +1,24 @@
+{
+  "id": "N_061",
+  "name": "F/4 Alternative Paul Three-mirror Objective",
+  "description": "F/4 Alternative Paul three-mirror objective 231",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_061.ZMX",
+  "focal_length": 800.4321123360562,
+  "f_number": 4.002160561680281,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 7,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

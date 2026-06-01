@@ -1,0 +1,36 @@
+{
+  "id": "C_022",
+  "name": "BERTELE WIDEANGLE USP2721499 EX3",
+  "description": "Bertele wide-angle eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_022.zmx",
+  "focal_length": 99.14050699168737,
+  "f_number": 3.4013966100005963,
+  "fov": 90.0,
+  "field_points": [
+    0.0,
+    20.0,
+    33.0,
+    45.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 29.147,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "BAK4",
+    "FK5",
+    "LAK10",
+    "LAKN6",
+    "PK1",
+    "SF1",
+    "SK10",
+    "SK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,31 @@
+{
+  "id": "I_008",
+  "name": "TESSAR OBJECTIVE USP 3517987",
+  "description": "Tessar objective",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\I_008.ZMX",
+  "focal_length": 94.30295534473936,
+  "f_number": 2.5461823404903035,
+  "fov": 54.0,
+  "field_points": [
+    0.0,
+    19.0,
+    27.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 37.037,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "F4",
+    "FD5",
+    "LAF2",
+    "TAC4"
+  ],
+  "metrics_source": "ZOS-API"
+}

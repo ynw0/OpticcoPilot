@@ -1,0 +1,29 @@
+{
+  "id": "L_027",
+  "name": "LEE SPEED PANCHRO USP 2117252",
+  "description": "Double Gauss Objective 172",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_027.zmx",
+  "focal_length": 102.02747701842634,
+  "f_number": 2.0405495403685268,
+  "fov": 50.0,
+  "field_points": [
+    0.0,
+    17.0,
+    25.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 50.0,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "LF7",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

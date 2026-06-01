@@ -1,0 +1,31 @@
+{
+  "id": "R_003",
+  "name": "AERIAL LENS",
+  "description": "Aerial lens 278",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\R_003.ZMX",
+  "focal_length": 604.5975705471735,
+  "f_number": 5.950763489637535,
+  "fov": 23.66,
+  "field_points": [
+    0.0,
+    8.28,
+    11.83
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 101.6,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "LAKN22",
+    "LF5",
+    "LF7",
+    "SSK4A"
+  ],
+  "metrics_source": "ZOS-API"
+}

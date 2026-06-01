@@ -1,0 +1,34 @@
+{
+  "id": "M_004",
+  "name": "RIFLE SIGHT",
+  "description": "Rifle sight 178",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_004.ZMX",
+  "focal_length": 45079.27292214033,
+  "f_number": 2817.1024198312916,
+  "fov": 5.0,
+  "field_points": [
+    0.0,
+    1.75,
+    2.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 16.002,
+  "elements": 5,
+  "surfaces": 18,
+  "glasses": [
+    "BAF3",
+    "BK7",
+    "F2",
+    "SF2",
+    "SF4",
+    "SK2",
+    "SSK4A"
+  ],
+  "metrics_source": "ZOS-API"
+}

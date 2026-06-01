@@ -1,0 +1,30 @@
+{
+  "id": "N_049",
+  "name": "F/1.2 Baker Super-schmidt",
+  "description": "F/12 Baker super-Schmidt 225",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_049.ZMX",
+  "focal_length": 24.15106151196663,
+  "f_number": 1.2075530755983315,
+  "fov": 24.0,
+  "field_points": [
+    0.0,
+    8.4,
+    12.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 20.0,
+  "elements": 3,
+  "surfaces": 14,
+  "glasses": [
+    "BK7",
+    "F2",
+    "SK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

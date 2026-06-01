@@ -1,0 +1,27 @@
+{
+  "id": "T_013",
+  "name": "IR AFOCAL SYSTEM USP 4383727",
+  "description": "IR afocal system 307",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_013.ZMX",
+  "focal_length": -10727.68160990792,
+  "f_number": 124.74048383613861,
+  "fov": 10.0,
+  "field_points": [
+    0.0,
+    2.0,
+    5.0
+  ],
+  "wavelengths": [
+    11.0
+  ],
+  "entrance_pupil_diameter": 86.0,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "GERMANIUM",
+    "SILICON"
+  ],
+  "metrics_source": "ZOS-API"
+}

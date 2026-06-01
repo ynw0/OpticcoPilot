@@ -30,7 +30,30 @@ class TestBuildIntelligentMerit:
         req = DesignRequirements(efl=50, f_number=4, mtf_target=0.3)
         m = build_intelligent_merit(req)
         assert m["default_image_quality"]["criterion"] == "contrast"
-        assert "MTFA" not in m["operands"]
+        mtf_operands = [
+            spec for spec in m["operands"].values()
+            if isinstance(spec, dict) and spec.get("type") in {"MTFT", "MTFS"}
+        ]
+        assert len(mtf_operands) == 2
+        assert {op["type"] for op in mtf_operands} == {"MTFT", "MTFS"}
+        assert all(op["target"] == 0.3 for op in mtf_operands)
+
+    def test_mtf_target_expands_over_user_fields_and_waves(self):
+        req = DesignRequirements(
+            efl=8,
+            f_number=2,
+            mtf_target=0.25,
+            field_points=[0, 42, 60],
+            wavelengths=[0.486, 0.588, 0.656],
+        )
+        m = build_intelligent_merit(req)
+        mtf_operands = [
+            spec for spec in m["operands"].values()
+            if isinstance(spec, dict) and spec.get("type") in {"MTFT", "MTFS"}
+        ]
+        assert len(mtf_operands) == 18
+        assert {op["params"]["Field"] for op in mtf_operands} == {1, 2, 3}
+        assert {op["params"]["Wave"] for op in mtf_operands} == {1, 2, 3}
 
     def test_cra_constraint(self):
         req = DesignRequirements(efl=50, cra_max=25)

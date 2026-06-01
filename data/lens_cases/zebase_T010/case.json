@@ -1,0 +1,29 @@
+{
+  "id": "T_010",
+  "name": "INFRARED OBJECTIVE USP 3439969",
+  "description": "Infrared objective 305",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_010.ZMX",
+  "focal_length": 99.85402600841037,
+  "f_number": 1.9673150435591573,
+  "fov": 14.0,
+  "field_points": [
+    0.0,
+    4.9,
+    7.0
+  ],
+  "wavelengths": [
+    8.0,
+    10.0,
+    12.0
+  ],
+  "entrance_pupil_diameter": 50.7565,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "GERMANIUM",
+    "ZNS_BROAD"
+  ],
+  "metrics_source": "ZOS-API"
+}

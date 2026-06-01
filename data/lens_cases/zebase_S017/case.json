@@ -1,0 +1,28 @@
+{
+  "id": "S_017",
+  "name": "Zoom lens, copy machine, table 1, 4974948",
+  "description": "Copy machine zoom lens 289",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_017.ZMX",
+  "focal_length": 39.18228688592139,
+  "f_number": 3.7031847501508777,
+  "fov": 30.21918,
+  "field_points": [
+    0.0,
+    10.68,
+    15.10959
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 10.5807,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

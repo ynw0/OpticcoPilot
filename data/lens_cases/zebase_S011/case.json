@@ -1,0 +1,35 @@
+{
+  "id": "S_011",
+  "name": "PROJECTOR 6.25 TO 12.5X",
+  "description": "Optically compensated projection lens 286",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_011.ZMX",
+  "focal_length": -6.164638855052329,
+  "f_number": 15.411597137630821,
+  "fov": 8.0,
+  "field_points": [
+    0.0,
+    2.0,
+    4.0
+  ],
+  "wavelengths": [
+    0.4799,
+    0.54607,
+    0.6438
+  ],
+  "entrance_pupil_diameter": 0.4,
+  "elements": 9,
+  "surfaces": 34,
+  "glasses": [
+    "F2",
+    "F6",
+    "LAK16A",
+    "LAKN22",
+    "LF5",
+    "SF1",
+    "SK16",
+    "SSKN5"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "N_040",
+  "name": "F/0.6 Solid Schmidt",
+  "description": "F/06 Solid Schmidt  220",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_040.ZMX",
+  "focal_length": 123.2191269311377,
+  "f_number": 0.6160956346556885,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 2,
+  "surfaces": 12,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

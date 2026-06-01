@@ -1,0 +1,28 @@
+{
+  "id": "T_021",
+  "name": "GERMANIUM PETZVAL OBJECTIVE",
+  "description": "Petzval objective 311",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_021.zmx",
+  "focal_length": 99.98189811811542,
+  "f_number": 0.9998189811811542,
+  "fov": 10.0,
+  "field_points": [
+    0.0,
+    3.5,
+    5.0
+  ],
+  "wavelengths": [
+    10.0,
+    12.0,
+    8.0
+  ],
+  "entrance_pupil_diameter": 100.0,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "GERMANIUM"
+  ],
+  "metrics_source": "ZOS-API"
+}

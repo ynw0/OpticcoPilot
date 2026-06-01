@@ -1,0 +1,28 @@
+{
+  "id": "N_048",
+  "name": "F/4 Schmidt-meniscus Cassegrain",
+  "description": "F/4 Schmidt Meniscus Cassegrain 224",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_048.ZMX",
+  "focal_length": 801.3871404586469,
+  "f_number": 4.006935702293235,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 10,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,33 @@
+{
+  "id": "L_002",
+  "name": "DOUBLE GAUSS",
+  "description": "50 mm F/18 SLR camera lens 159",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_002.ZMX",
+  "focal_length": 51.209903156411755,
+  "f_number": 28.44994619800653,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.646
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 15,
+  "glasses": [
+    "BASF2",
+    "LAK8",
+    "LAKN12",
+    "LAKN13",
+    "SF2",
+    "SF8"
+  ],
+  "metrics_source": "ZOS-API"
+}

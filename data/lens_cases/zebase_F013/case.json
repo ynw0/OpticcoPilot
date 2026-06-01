@@ -1,0 +1,38 @@
+{
+  "id": "F_013",
+  "name": "WIDE-ANGLE OBJECTIVE USP 4256373",
+  "description": "Wide-angle objective",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_013.ZMX",
+  "focal_length": 35.00000208293074,
+  "f_number": 2.801569045299827,
+  "fov": 180.0,
+  "field_points": [
+    0.0,
+    40.25,
+    56.92,
+    80.5,
+    90.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 12.493,
+  "elements": 5,
+  "surfaces": 19,
+  "glasses": [
+    "BACD16",
+    "BACL3",
+    "F8",
+    "FC5",
+    "FCD1",
+    "FD1",
+    "FDS90",
+    "LAC8",
+    "LAF20"
+  ],
+  "metrics_source": "ZOS-API"
+}

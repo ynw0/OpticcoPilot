@@ -1,0 +1,32 @@
+{
+  "id": "D_009",
+  "name": "2X ANAMORPHIC LENS",
+  "description": "2X anamorphic lens for 70 mm",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_009.ZMX",
+  "focal_length": null,
+  "f_number": null,
+  "fov": 51.1,
+  "field_points": [
+    0.0,
+    17.885,
+    25.55
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 20.32,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "FK5",
+    "K10",
+    "LAF3",
+    "SF1",
+    "SK14"
+  ],
+  "metrics_source": "ZOS-API"
+}

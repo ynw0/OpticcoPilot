@@ -1,0 +1,33 @@
+{
+  "id": "G_025",
+  "name": "MIZUNO TELEPHOTO USP 4573770",
+  "description": "Telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_025.zmx",
+  "focal_length": 99.99965889923827,
+  "f_number": 3.999986355969531,
+  "fov": 5.1,
+  "field_points": [
+    0.0,
+    1.55,
+    2.55
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 25.0,
+  "elements": 4,
+  "surfaces": 14,
+  "glasses": [
+    "BASF51",
+    "FK52",
+    "KZFSN4",
+    "LAK10",
+    "LASF3",
+    "SF6"
+  ],
+  "metrics_source": "ZOS-API"
+}

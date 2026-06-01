@@ -1,0 +1,32 @@
+{
+  "id": "K_002",
+  "name": "20X MICROSCOPE OBJECTIVE",
+  "description": "20X microscope objective  147",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_002.ZMX",
+  "focal_length": 8.194813103747379,
+  "f_number": 1.0243516379684223,
+  "fov": 16.0,
+  "field_points": [
+    0.0,
+    5.6,
+    8.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 8.0,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "F5",
+    "K10",
+    "K5",
+    "SF1",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "O_007",
+  "name": "F/4 Seal",
+  "description": "F/4 Seal 250",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\O_007.ZMX",
+  "focal_length": 813.9522739828675,
+  "f_number": 4.069761369914337,
+  "fov": 44.0,
+  "field_points": [
+    22.0,
+    22.0,
+    22.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 7,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

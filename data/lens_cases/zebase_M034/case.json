@@ -1,0 +1,30 @@
+{
+  "id": "M_034",
+  "name": "HIRANO (OLYMPUS) USP 4514049",
+  "description": "Relay system 193",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_034.zmx",
+  "focal_length": 344.976118100872,
+  "f_number": 5.893400951566079,
+  "fov": 420.0,
+  "field_points": [
+    0.0,
+    -150.0,
+    -210.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 58.536,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "F5",
+    "LAFN10",
+    "SK14"
+  ],
+  "metrics_source": "ZOS-API"
+}

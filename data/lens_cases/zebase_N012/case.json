@@ -1,0 +1,24 @@
+{
+  "id": "N_012",
+  "name": "F/4 Cassegrain",
+  "description": "F/4 Cassegrain 206",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_012.ZMX",
+  "focal_length": 800.9342939115427,
+  "f_number": 4.004671469557714,
+  "fov": 0.6,
+  "field_points": [
+    0.0,
+    0.21,
+    0.3
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

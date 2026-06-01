@@ -1,0 +1,31 @@
+{
+  "id": "N_002",
+  "name": "CASSEGRAIN",
+  "description": "Starlight scope objective  201",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_002.ZMX",
+  "focal_length": 4.000820894297426,
+  "f_number": 1.5751263363375694,
+  "fov": 15.0,
+  "field_points": [
+    0.0,
+    5.25,
+    7.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.646
+  ],
+  "entrance_pupil_diameter": 2.54,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "BK7",
+    "LAKN7",
+    "SF2",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

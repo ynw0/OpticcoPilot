@@ -1,0 +1,28 @@
+{
+  "id": "A_001",
+  "name": "REAR LANDSCAPE LENS",
+  "description": "Rear landscape lens",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_001.ZMX",
+  "focal_length": 9.999993114313163,
+  "f_number": 14.285704449018805,
+  "fov": 50.0,
+  "field_points": [
+    0.0,
+    17.5,
+    25.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 0.7,
+  "elements": 1,
+  "surfaces": 5,
+  "glasses": [
+    "K5"
+  ],
+  "metrics_source": "ZOS-API"
+}

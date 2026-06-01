@@ -1,0 +1,32 @@
+{
+  "id": "C_023",
+  "name": "ROGERS BIOCULAR EP USP3922072 EX1.1",
+  "description": "Biocular eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_023.zmx",
+  "focal_length": 44.511000021950444,
+  "f_number": 1.1089909294241531,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    11.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "BASF55",
+    "BK7",
+    "LAF2",
+    "PMMA",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

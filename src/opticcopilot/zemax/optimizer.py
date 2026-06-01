@@ -80,20 +80,58 @@ def _collect_invalid_merit_evidence(
 
         operands = dump_mfe_operands(mfe)
         bad_operands = _find_invalid_non_blank_operands(operands)
+        total_merit_invalid_count = 1 if _invalid_merit_reason(merit_value) else 0
+        saturated_merit_count = 1 if math.isfinite(float(merit_value)) and abs(float(merit_value)) >= 9.0e8 else 0
         diagnostic = {
             "phase": phase,
             "merit_value": _json_safe_number(merit_value),
             "reason": reason,
             "bad_operands": bad_operands,
+            "blnk_nan_count": _count_bad_blank_fields(operands),
+            "dmfs_invalid_count": _count_bad_dmfs_fields(operands),
+            "non_blnk_invalid_count": len(bad_operands),
+            "total_merit_invalid_count": total_merit_invalid_count,
+            "saturated_merit_count": saturated_merit_count,
             "operands": operands,
         }
         diagnostic_path = _write_invalid_merit_diagnostic(diagnostic)
         details["bad_operands"] = bad_operands[:25]
         details["diagnostic_path"] = diagnostic_path
         details["operand_count"] = len(operands)
+        details["blnk_nan_count"] = diagnostic["blnk_nan_count"]
+        details["dmfs_invalid_count"] = diagnostic["dmfs_invalid_count"]
+        details["non_blnk_invalid_count"] = diagnostic["non_blnk_invalid_count"]
+        details["total_merit_invalid_count"] = total_merit_invalid_count
+        details["saturated_merit_count"] = saturated_merit_count
     except Exception as exc:
         details["diagnostic_error"] = str(exc)
     return details
+
+
+def _count_bad_blank_fields(rows: list[dict[str, Any]]) -> int:
+    from opticcopilot.zemax.merit import _is_bad_numeric
+
+    count = 0
+    for row in rows:
+        if "BLNK" not in str(row.get("type", "")).upper():
+            continue
+        for field in ("value", "contribution"):
+            if _is_bad_numeric(row.get(field)):
+                count += 1
+    return count
+
+
+def _count_bad_dmfs_fields(rows: list[dict[str, Any]]) -> int:
+    from opticcopilot.zemax.merit import _is_bad_numeric
+
+    count = 0
+    for row in rows:
+        if "DMFS" not in str(row.get("type", "")).upper():
+            continue
+        for field in ("value", "contribution"):
+            if _is_bad_numeric(row.get(field)):
+                count += 1
+    return count
 
 
 def _write_invalid_merit_diagnostic(diagnostic: dict[str, Any]) -> str:
@@ -396,6 +434,8 @@ def run_hammer_optimization(
         final_merit=final_merit,
         iterations=0,
         improved=improved,
+        timeout_seconds=timeout_seconds,
+        tool_run_count=1,
     ))
 
 
@@ -473,4 +513,6 @@ def run_global_search(
         final_merit=final_merit,
         iterations=0,
         improved=improved,
+        timeout_seconds=timeout_seconds,
+        tool_run_count=1,
     ))

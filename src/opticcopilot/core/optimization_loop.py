@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -321,6 +322,7 @@ class OptimizationLoop:
                 else {"mtf_values": getattr(mtf, "mtf_values", {})}
             )
             metrics["average_mtf"] = self._compute_average_mtf(mtf)
+            metrics.update(self._compute_field_mtf_metrics(mtf))
         except Exception as exc:
             logger.warning("run_mtf_failed", error=str(exc))
 
@@ -339,6 +341,7 @@ class OptimizationLoop:
                 if rms_values
                 else 0.0
             )
+            metrics.update(self._compute_field_spot_metrics(rms_values))
         except Exception as exc:
             logger.warning("run_spot_diagram_failed", error=str(exc))
 
@@ -351,6 +354,7 @@ class OptimizationLoop:
 
         # Derive a composite merit value for comparison
         metrics["merit_value"] = self._derive_merit_value(metrics)
+        metrics["acceptance"] = self._acceptance_summary(metrics)
         return metrics
 
     def _invalid_metrics_reason(self, metrics: dict[str, Any]) -> str | None:
@@ -384,6 +388,15 @@ class OptimizationLoop:
             return f"Invalid real metrics: non-numeric average RMS spot {avg_spot!r}"
         if not math.isfinite(avg_spot_number) or avg_spot_number < 0 or avg_spot_number >= 1000.0:
             return f"Invalid real metrics: average RMS spot {avg_spot_number!r}"
+
+        worst_spot = metrics.get("worst_field_rms_spot")
+        if worst_spot is not None:
+            try:
+                worst_spot_number = float(worst_spot)
+            except (TypeError, ValueError):
+                return f"Invalid real metrics: non-numeric worst-field RMS spot {worst_spot!r}"
+            if not math.isfinite(worst_spot_number) or worst_spot_number < 0 or worst_spot_number >= 1000.0:
+                return f"Invalid real metrics: worst-field RMS spot {worst_spot_number!r}"
 
         return None
 
@@ -475,16 +488,150 @@ class OptimizationLoop:
             return 0.0
         return sum(all_values) / len(all_values)
 
+    def _compute_field_mtf_metrics(self, mtf_result: Any) -> dict[str, Any]:
+        mtf_values = getattr(mtf_result, "mtf_values", {}) or {}
+        grouped: dict[str, list[float]] = {}
+        for label, series in mtf_values.items():
+            field_key = self._field_key_from_label(str(label))
+            values = self._finite_values(series)
+            if values:
+                grouped.setdefault(field_key, []).extend(values)
+        if not grouped:
+            return {}
+
+        field_average = {
+            field: sum(values) / len(values)
+            for field, values in grouped.items()
+            if values
+        }
+        if not field_average:
+            return {}
+
+        worst_field = min(field_average, key=field_average.get)
+        edge_field = max(field_average, key=self._field_sort_value)
+        return {
+            "mtf_field_average": field_average,
+            "worst_field_mtf": field_average[worst_field],
+            "worst_field_mtf_field": worst_field,
+            "edge_field_mtf": field_average[edge_field],
+            "edge_field_mtf_field": edge_field,
+        }
+
+    def _compute_field_spot_metrics(self, rms_values: Any) -> dict[str, Any]:
+        values: dict[str, float] = {}
+        if isinstance(rms_values, dict):
+            iterator = rms_values.items()
+        else:
+            iterator = enumerate(rms_values or [], start=1)
+        for key, value in iterator:
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                values[str(key)] = number
+        if not values:
+            return {}
+
+        worst_field = max(values, key=values.get)
+        edge_field = max(values, key=self._field_sort_value)
+        return {
+            "rms_spot_field": values,
+            "worst_field_rms_spot": values[worst_field],
+            "worst_field_rms_spot_field": worst_field,
+            "edge_field_rms_spot": values[edge_field],
+            "edge_field_rms_spot_field": edge_field,
+        }
+
+    def _acceptance_summary(self, metrics: dict[str, Any]) -> dict[str, Any]:
+        checks: dict[str, dict[str, Any]] = {}
+        for key in (
+            "efl",
+            "f_number",
+            "average_mtf",
+            "worst_field_mtf",
+            "edge_field_mtf",
+            "average_rms_spot",
+            "worst_field_rms_spot",
+            "edge_field_rms_spot",
+            "zemax_merit_value",
+        ):
+            if key in metrics:
+                checks[key] = {
+                    "value": metrics.get(key),
+                    "valid": self._is_finite_number(metrics.get(key)),
+                }
+        return {
+            "passed": all(item["valid"] for item in checks.values()) if checks else False,
+            "checks": checks,
+        }
+
+    def _finite_values(self, data: Any) -> list[float]:
+        values: list[float] = []
+        if isinstance(data, dict):
+            iterator = data.values()
+        elif isinstance(data, (list, tuple)):
+            iterator = data
+        else:
+            iterator = [data]
+        for item in iterator:
+            if isinstance(item, (dict, list, tuple)):
+                values.extend(self._finite_values(item))
+                continue
+            try:
+                number = float(item)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(number):
+                values.append(number)
+        return values
+
+    def _field_key_from_label(self, label: str) -> str:
+        match = re.search(r"field[_\s:-]*(\d+)", label, flags=re.IGNORECASE)
+        if match:
+            return f"field_{int(match.group(1))}"
+        numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", label)
+        if numbers:
+            return f"field_angle_{float(numbers[0]):g}"
+        return label
+
+    def _field_sort_value(self, key: Any) -> float:
+        text = str(key)
+        numbers = re.findall(r"[-+]?\d+(?:\.\d+)?", text)
+        if numbers:
+            return abs(float(numbers[-1]))
+        return 0.0
+
+    def _is_finite_number(self, value: Any) -> bool:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return False
+        return math.isfinite(number)
+
     def _derive_merit_value(self, metrics: dict[str, Any]) -> float:
         """Derive a single scalar merit value from metrics (lower is better)."""
-        # Simple weighted combination: lower MTF and higher spot/disto/CRA are worse
+        # Lower MTF and higher spot/disto/CRA are worse. Worst-field metrics
+        # are explicit so edge-field failures cannot hide inside averages.
         score = 0.0
         avg_mtf = metrics.get("average_mtf", 0)
         if avg_mtf:
             score += 1.0 / max(avg_mtf, 0.001)
+        worst_mtf = metrics.get("worst_field_mtf", 0)
+        if worst_mtf:
+            score += 1.0 / max(worst_mtf, 0.001)
+        edge_mtf = metrics.get("edge_field_mtf", 0)
+        if edge_mtf:
+            score += 0.5 / max(edge_mtf, 0.001)
         avg_spot = metrics.get("average_rms_spot", 0)
         if avg_spot:
             score += avg_spot
+        worst_spot = metrics.get("worst_field_rms_spot", 0)
+        if worst_spot:
+            score += 1.5 * worst_spot
+        edge_spot = metrics.get("edge_field_rms_spot", 0)
+        if edge_spot:
+            score += edge_spot
         dist = metrics.get("distortion", 0)
         if dist:
             score += dist * 0.1
@@ -535,23 +682,31 @@ class OptimizationLoop:
         issues: list[dict[str, Any]] = []
         target_mtf = specs.get("mtf_target")
         avg_mtf = metrics.get("average_mtf", 0)
-        if target_mtf is not None and avg_mtf < target_mtf:
+        worst_mtf = metrics.get("worst_field_mtf", avg_mtf)
+        if target_mtf is not None and min(avg_mtf, worst_mtf) < target_mtf:
             issues.append(
                 {
                     "type": "low_mtf",
-                    "severity": "critical" if avg_mtf < 0.15 else "warning",
-                    "detail": f"Average MTF {avg_mtf:.3f} below target {target_mtf}",
+                    "severity": "critical" if min(avg_mtf, worst_mtf) < 0.15 else "warning",
+                    "detail": (
+                        f"Average MTF {avg_mtf:.3f}, worst-field MTF "
+                        f"{worst_mtf:.3f} below target {target_mtf}"
+                    ),
                 }
             )
 
         avg_spot = metrics.get("average_rms_spot", 0)
+        worst_spot = metrics.get("worst_field_rms_spot", avg_spot)
         target_spot = specs.get("rms_spot_max")
-        if target_spot is not None and avg_spot > target_spot:
+        if target_spot is not None and max(avg_spot, worst_spot) > target_spot:
             issues.append(
                 {
                     "type": "large_spot",
                     "severity": "warning",
-                    "detail": f"Average RMS spot {avg_spot:.3f} um > target {target_spot}",
+                    "detail": (
+                        f"Average RMS spot {avg_spot:.3f} um, worst-field RMS spot "
+                        f"{worst_spot:.3f} um > target {target_spot}"
+                    ),
                 }
             )
 
@@ -725,11 +880,14 @@ class OptimizationLoop:
         local_cycles = int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5"))
 
         result: dict[str, Any] = {}
+        variables_count = self._latest_variables_count()
 
         local = self._run_optimization_phase(
             system,
             phase="local",
             runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+            timeout_seconds=None,
+            variables_count=variables_count,
         )
         result["local"] = local.get("data")
         if local.get("error"):
@@ -752,9 +910,12 @@ class OptimizationLoop:
                     system,
                     timeout_seconds=global_timeout,
                 ),
+                timeout_seconds=global_timeout,
+                variables_count=variables_count,
             )
             if global_phase.get("data"):
                 result["global"] = global_phase["data"]
+                self._copy_phase_aliases(result, "global", global_phase["data"])
             if global_phase.get("error"):
                 result["global_error"] = global_phase["error"]
 
@@ -763,6 +924,8 @@ class OptimizationLoop:
                     system,
                     phase="local_polish",
                     runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+                    timeout_seconds=None,
+                    variables_count=variables_count,
                 )
                 if polish.get("data"):
                     result["local_polish"] = polish["data"]
@@ -776,9 +939,12 @@ class OptimizationLoop:
                 system,
                 timeout_seconds=hammer_timeout,
             ),
+            timeout_seconds=hammer_timeout,
+            variables_count=variables_count,
         )
         if hammer_phase.get("data"):
             result["hammer"] = hammer_phase["data"]
+            self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
         if hammer_phase.get("error"):
             result["hammer_error"] = hammer_phase["error"]
 
@@ -789,6 +955,8 @@ class OptimizationLoop:
         system: Any,
         phase: str,
         runner: Any,
+        timeout_seconds: int | None = None,
+        variables_count: int | None = None,
     ) -> dict[str, Any]:
         """Run one real optimizer phase, keeping only merit-improving states."""
         rollback_path = self._save_rollback_point(system, iteration=0)
@@ -824,9 +992,19 @@ class OptimizationLoop:
         phase_data = {
             "initial_merit": data.initial_merit,
             "final_merit": data.final_merit,
+            "before_merit": data.initial_merit,
+            "after_merit": data.final_merit,
+            f"{phase}_before_merit": data.initial_merit,
+            f"{phase}_after_merit": data.final_merit,
             "iterations": data.iterations,
+            f"{phase}_iterations": data.iterations,
+            "tool_run_count": data.tool_run_count,
+            "timeout_seconds": timeout_seconds if timeout_seconds is not None else data.timeout_seconds,
+            "variables_count": variables_count,
             "improved": data.improved,
             "accepted": bool(data.improved),
+            "accepted_count": 1 if data.improved else 0,
+            "rejected_count": 0 if data.improved else 1,
         }
         if not data.improved:
             self._restore_rollback_point(system, rollback_path)
@@ -843,6 +1021,29 @@ class OptimizationLoop:
             }
         return {"phase": phase, "accepted": True, "data": phase_data}
 
+    def _copy_phase_aliases(
+        self,
+        result: dict[str, Any],
+        phase: str,
+        data: dict[str, Any],
+    ) -> None:
+        result[f"{phase}_before_merit"] = data.get("before_merit")
+        result[f"{phase}_after_merit"] = data.get("after_merit")
+        result[f"{phase}_iterations"] = data.get("iterations")
+        result[f"{phase}_accepted_count"] = data.get("accepted_count")
+        result[f"{phase}_rejected_count"] = data.get("rejected_count")
+        result[f"{phase}_timeout_seconds"] = data.get("timeout_seconds")
+        result["variables_count"] = data.get("variables_count")
+
+    def _latest_variables_count(self) -> int | None:
+        for entry in reversed(self.history):
+            if entry.get("action") != "configure_protected_variables":
+                continue
+            variables = entry.get("variables")
+            if isinstance(variables, list):
+                return len(variables)
+        return None
+
     def _compare_iterations(
         self,
         pre: dict[str, Any],
@@ -853,7 +1054,8 @@ class OptimizationLoop:
         pre_design = DesignMetrics(
             name="pre",
             mtf_on_axis=pre.get("average_mtf", 0),
-            spot_rms=pre.get("average_rms_spot", 0),
+            mtf_edge=pre.get("edge_field_mtf", 0),
+            spot_rms=pre.get("worst_field_rms_spot", pre.get("average_rms_spot", 0)),
             distortion=pre.get("distortion", 0),
             cra=pre.get("cra", 0),
             merit_value=pre.get("merit_value", float("inf")),
@@ -861,13 +1063,17 @@ class OptimizationLoop:
         post_design = DesignMetrics(
             name="post",
             mtf_on_axis=post.get("average_mtf", 0),
-            spot_rms=post.get("average_rms_spot", 0),
+            mtf_edge=post.get("edge_field_mtf", 0),
+            spot_rms=post.get("worst_field_rms_spot", post.get("average_rms_spot", 0)),
             distortion=post.get("distortion", 0),
             cra=post.get("cra", 0),
             merit_value=post.get("merit_value", float("inf")),
         )
 
-        comparison = compare_designs([pre_design, post_design])
+        comparison = compare_designs(
+            [pre_design, post_design],
+            priorities={"mtf": 0.25, "edge_mtf": 0.25, "spot": 0.35, "distortion": 0.1, "cra": 0.05},
+        )
         best_name = comparison.get("best", "pre")
         improved = best_name == "post"
 

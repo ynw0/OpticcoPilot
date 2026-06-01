@@ -506,16 +506,36 @@ def _cleanup_blank_operands_with_diagnostics(mfe: Any) -> dict[str, Any]:
     after_merit = _calculate_mfe_merit_safely(mfe)
     after_rows = dump_mfe_operands(mfe)
     invalid_after = _find_invalid_non_blank_operands(after_rows)
+    stats = _mfe_diagnostic_stats(
+        before_merit=before_merit,
+        after_merit=after_merit,
+        before_rows=before_rows,
+        after_rows=after_rows,
+        invalid_before=invalid_before,
+        invalid_after=invalid_after,
+    )
+    should_write_diagnostic = (
+        _is_bad_numeric(before_merit)
+        or _is_bad_numeric(after_merit)
+        or bool(invalid_before)
+        or bool(invalid_after)
+    )
     diagnostic = {
         "before_merit": before_merit,
         "after_blank_cleanup_merit": after_merit,
         "removed_blank_rows": sorted(removed_blank_rows),
         "invalid_before": invalid_before,
         "invalid_after": invalid_after,
+        "stats": stats,
+        "blnk_nan_count": stats["blnk_nan_count"],
+        "dmfs_invalid_count": stats["dmfs_invalid_count"],
+        "non_blnk_invalid_count": stats["non_blnk_invalid_count"],
+        "total_merit_invalid_count": stats["total_merit_invalid_count"],
+        "saturated_merit_count": stats["saturated_merit_count"],
         "before_operands": before_rows,
         "after_blank_cleanup_operands": after_rows,
     }
-    diagnostic_path = _write_mfe_diagnostic(diagnostic)
+    diagnostic_path = _write_mfe_diagnostic(diagnostic) if should_write_diagnostic else None
     diagnostic["diagnostic_path"] = diagnostic_path
     logger.info(
         "mfe_blank_cleanup_diagnostic",
@@ -524,6 +544,11 @@ def _cleanup_blank_operands_with_diagnostics(mfe: Any) -> dict[str, Any]:
         removed_blank_rows=sorted(removed_blank_rows),
         invalid_before=invalid_before,
         invalid_after=invalid_after,
+        blnk_nan_count=stats["blnk_nan_count"],
+        dmfs_invalid_count=stats["dmfs_invalid_count"],
+        non_blnk_invalid_count=stats["non_blnk_invalid_count"],
+        total_merit_invalid_count=stats["total_merit_invalid_count"],
+        saturated_merit_count=stats["saturated_merit_count"],
         diagnostic_path=diagnostic_path,
     )
     return diagnostic
@@ -580,6 +605,68 @@ def _find_invalid_non_blank_operands(rows: list[dict[str, Any]]) -> list[dict[st
     return invalid
 
 
+def _mfe_diagnostic_stats(
+    *,
+    before_merit: Any,
+    after_merit: Any,
+    before_rows: list[dict[str, Any]],
+    after_rows: list[dict[str, Any]],
+    invalid_before: list[dict[str, Any]],
+    invalid_after: list[dict[str, Any]],
+) -> dict[str, int]:
+    return {
+        "blnk_nan_count": (
+            _count_bad_blank_fields(before_rows) + _count_bad_blank_fields(after_rows)
+        ),
+        "non_blnk_invalid_count": len(invalid_before) + len(invalid_after),
+        "total_merit_invalid_count": (
+            int(_is_bad_numeric(before_merit)) + int(_is_bad_numeric(after_merit))
+        ),
+        "saturated_merit_count": (
+            int(_is_saturated_numeric(before_merit))
+            + int(_is_saturated_numeric(after_merit))
+            + _count_saturated_fields(invalid_before)
+            + _count_saturated_fields(invalid_after)
+        ),
+        "dmfs_invalid_count": (
+            _count_bad_dmfs_fields(before_rows) + _count_bad_dmfs_fields(after_rows)
+        ),
+    }
+
+
+def _count_bad_blank_fields(rows: list[dict[str, Any]]) -> int:
+    count = 0
+    for row in rows:
+        operand_type = str(row.get("type", "")).upper()
+        if "BLNK" not in operand_type:
+            continue
+        for field in ("value", "contribution"):
+            if _is_bad_numeric(row.get(field)):
+                count += 1
+    return count
+
+
+def _count_bad_dmfs_fields(rows: list[dict[str, Any]]) -> int:
+    count = 0
+    for row in rows:
+        operand_type = str(row.get("type", "")).upper()
+        if "DMFS" not in operand_type:
+            continue
+        for field in ("value", "contribution"):
+            if _is_bad_numeric(row.get(field)):
+                count += 1
+    return count
+
+
+def _count_saturated_fields(rows: list[dict[str, Any]]) -> int:
+    count = 0
+    for row in rows:
+        for field in ("value", "contribution"):
+            if _is_saturated_numeric(row.get(field)):
+                count += 1
+    return count
+
+
 def _is_bad_numeric(value: Any) -> bool:
     if value is None:
         return False
@@ -596,6 +683,24 @@ def _is_bad_numeric(value: Any) -> bool:
             return False
     if isinstance(value, (int, float)):
         return (not math.isfinite(float(value))) or abs(float(value)) >= 9.0e8
+    return False
+
+
+def _is_saturated_numeric(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, dict):
+        if value.get("available") is False:
+            return False
+        value = value.get("value")
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return False
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return math.isfinite(number) and abs(number) >= 9.0e8
     return False
 
 

@@ -42,6 +42,11 @@ def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
     assert metrics.get("efl") is not None
     assert metrics.get("average_mtf") is not None
     assert metrics.get("average_rms_spot") is not None
+    assert metrics.get("worst_field_rms_spot") is not None
+    assert metrics.get("edge_field_rms_spot") is not None
+    assert metrics.get("worst_field_mtf") is not None
+    assert metrics.get("edge_field_mtf") is not None
+    assert metrics.get("acceptance", {}).get("passed") is True
     assert metrics.get("average_rms_spot") < 1000.0
 
     iteration_entries = [
@@ -59,8 +64,23 @@ def test_cemented_doublet_telescope_runs_real_closed_loop(tmp_path) -> None:
         item.get("optimization", {}).get("global", {}).get("accepted")
         for item in iteration_entries
     )
+    for item in iteration_entries:
+        global_step = item.get("optimization", {}).get("global")
+        if global_step:
+            assert "global_before_merit" in global_step
+            assert "global_after_merit" in global_step
+            assert "global_iterations" in global_step
+            assert global_step["timeout_seconds"] is not None
+            assert global_step["variables_count"] and global_step["variables_count"] > 0
     assert any(
         "hammer" in item.get("optimization", {})
         or "hammer_error" in item.get("optimization", {})
         for item in iteration_entries
     )
+    for item in iteration_entries:
+        hammer = item.get("optimization", {}).get("hammer")
+        if hammer:
+            assert "hammer_before_merit" in hammer
+            assert "hammer_after_merit" in hammer
+            assert hammer["timeout_seconds"] is not None
+            assert hammer["variables_count"] and hammer["variables_count"] > 0

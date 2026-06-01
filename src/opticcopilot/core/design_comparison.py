@@ -43,6 +43,8 @@ def compare_designs(designs: list[DesignMetrics], priorities: dict = None) -> di
         score = 0
         if d.mtf_on_axis:
             score += priorities.get('mtf', 0.3) * d.mtf_on_axis
+        if d.mtf_edge:
+            score += priorities.get('edge_mtf', 0.0) * d.mtf_edge
         # spot_rms may be a list — use max or first value
         spot_val = d.spot_rms
         if isinstance(spot_val, (list, tuple)) and spot_val:
@@ -74,7 +76,10 @@ def compare_designs(designs: list[DesignMetrics], priorities: dict = None) -> di
     
     return {
         "ranked": [{"name": name, "score": round(score, 4), "key_metrics": {
-            "mtf": d.mtf_on_axis, "spot": d.spot_rms, "distortion": d.distortion
+            "mtf": d.mtf_on_axis,
+            "edge_mtf": d.mtf_edge,
+            "worst_spot": d.spot_rms,
+            "distortion": d.distortion,
         }} for name, score, d in ranked],
         "best": ranked[0][0] if ranked else None,
         "best_design": ranked[0][2] if ranked else None,

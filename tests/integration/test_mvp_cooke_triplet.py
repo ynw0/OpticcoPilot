@@ -51,8 +51,20 @@ def test_cooke_triplet_confirmed_requirements_runs_real_closed_loop(tmp_path) ->
     assert metrics.get("mtf")
     assert metrics.get("spot")
     assert metrics.get("efl") is not None
+    assert abs(float(metrics["efl"]) - 50.0) < 0.5
+    assert abs(float(metrics["f_number"]) - 4.0) < 0.1
     assert metrics.get("average_mtf") is not None
     assert metrics.get("average_rms_spot") is not None
+    assert metrics.get("worst_field_rms_spot") is not None
+    assert metrics.get("edge_field_rms_spot") is not None
+    assert metrics.get("worst_field_mtf") is not None
+    assert metrics.get("edge_field_mtf") is not None
+    assert metrics.get("acceptance", {}).get("passed") is True
+    spot = metrics.get("spot", {}).get("rms_radius", {})
+    assert spot.get("field_3") is not None
+    assert float(spot["field_3"]) < 20.0
+    assert float(metrics["worst_field_rms_spot"]) < 20.0
+    assert float(metrics["edge_field_rms_spot"]) < 20.0
 
     history = result.loop_summary.get("history", [])
     local_steps = [
@@ -67,11 +79,33 @@ def test_cooke_triplet_confirmed_requirements_runs_real_closed_loop(tmp_path) ->
         or "global_error" in item.get("optimization", {})
         for item in history
     ), "Expected the closed loop to attempt real global search"
+    global_steps = [
+        item["optimization"]["global"]
+        for item in history
+        if item.get("optimization", {}).get("global")
+    ]
+    assert global_steps, "Expected a real global optimization result"
+    assert any(
+        step["global_after_merit"] < step["global_before_merit"]
+        or step["global_iterations"] > 0
+        or step["accepted_count"] > 0
+        for step in global_steps
+    )
+    for step in global_steps:
+        assert step["timeout_seconds"] is not None
+        assert step["variables_count"] and step["variables_count"] > 0
     assert any(
         "hammer" in item.get("optimization", {})
         or "hammer_error" in item.get("optimization", {})
         for item in history
     ), "Expected the closed loop to attempt real Hammer optimization"
+    for item in history:
+        hammer = item.get("optimization", {}).get("hammer")
+        if hammer:
+            assert "hammer_before_merit" in hammer
+            assert "hammer_after_merit" in hammer
+            assert hammer["timeout_seconds"] is not None
+            assert hammer["variables_count"] and hammer["variables_count"] > 0
 
     conn = ZemaxConnection()
     try:

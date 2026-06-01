@@ -11,6 +11,7 @@ import json
 import math
 import re
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from opticcopilot.agents.base import AgentResult, TaskContext
@@ -691,6 +692,7 @@ def _choose_viable_starting_point(
 ) -> dict[str, Any]:
     """Use real ZOS-API probes to choose a starting point that can be optimized."""
     from opticcopilot.zemax.aperture import apply_aperture_from_requirements
+    from opticcopilot.zemax.analysis import get_system_metrics
     from opticcopilot.zemax.fields import set_fields
     from opticcopilot.zemax.merit import build_merit_function, get_merit_function_value
     from opticcopilot.zemax.system import set_material_catalog, set_wavelength_preset
@@ -712,16 +714,35 @@ def _choose_viable_starting_point(
                 lens_form=result.design.get("lens_form", req.lens_type),
                 result=None,
             )
+            usage_audit = _starting_point_usage_audit(path, conn)
             feasibility = _validate_pre_merit_feasibility(conn)
             build_merit_function(conn, result.merit_function_config)
             merit = float(get_merit_function_value(conn))
             if not math.isfinite(merit) or abs(merit) >= 9e8:
                 raise RuntimeError(f"Optimization Wizard produced invalid merit {merit!r}")
+            metrics = get_system_metrics(conn)
+            efl_error = _relative_error(metrics.get("efl"), req.efl)
+            f_number_error = _relative_error(metrics.get("f_number"), req.f_number)
             viable.append({
                 "path": str(path),
                 "pre_merit": merit,
                 "average_spot_radius": feasibility["average_spot_radius"],
                 "max_spot_radius": feasibility["max_spot_radius"],
+                "efl": metrics.get("efl"),
+                "f_number": metrics.get("f_number"),
+                "efl_relative_error": efl_error,
+                "f_number_relative_error": f_number_error,
+                "constraint_relative_error": efl_error + f_number_error,
+                "constraint_sort_error": _constraint_sort_error(efl_error + f_number_error),
+                "usage_penalty": usage_audit["penalty"],
+                "usage_audit": usage_audit,
+                "screening_state": "target_normalized",
+                "screening_note": (
+                    "Spot, merit, EFL and F/# were measured after applying requested "
+                    "wavelengths, EFL scaling, aperture/F#, fields and QuickFocus."
+                ),
+                "fields_active": _read_active_fields(conn),
+                "wavelengths_active": _read_active_wavelengths(conn),
             })
         except Exception as exc:
             rejected.append({"path": str(path), "reason": str(exc)})
@@ -738,20 +759,215 @@ def _choose_viable_starting_point(
 
     chosen = min(
         viable,
-        key=lambda item: (
-            float(item["average_spot_radius"]),
-            float(item["pre_merit"]),
-            str(item["path"]),
-        ),
+        key=_starting_point_rank_key,
     )
     result.design["starting_point_path"] = chosen["path"]
+    candidate_meta = _candidate_metadata_for_path(result, chosen["path"])
+    if candidate_meta:
+        result.design["starting_point_source"] = candidate_meta.get("source")
+        result.design["starting_point_name"] = candidate_meta.get("name")
     result.design["starting_point_probe"] = chosen
     result.reasoning_trace.append(
         "Selected viable Zemax starting point after real ZOS-API screening: "
         f"{chosen['path']} (avg spot {chosen['average_spot_radius']:.6g}, "
-        f"wizard merit {chosen['pre_merit']:.6g}; rejected {len(rejected)})"
+        f"max spot {chosen['max_spot_radius']:.6g}, "
+        f"wizard merit {chosen['pre_merit']:.6g}, "
+        f"usage penalty {chosen['usage_penalty']:.6g}, "
+        f"EFL {chosen.get('efl')}, F/# {chosen.get('f_number')}; "
+        f"rejected {len(rejected)})"
     )
     return chosen
+
+
+def _relative_error(actual: Any, target: Any) -> float:
+    try:
+        actual_number = float(actual)
+        target_number = float(target)
+    except (TypeError, ValueError):
+        return 0.0
+    if target_number == 0.0:
+        return 0.0
+    if not math.isfinite(actual_number) or not math.isfinite(target_number):
+        return float("inf")
+    return abs(actual_number - target_number) / abs(target_number)
+
+
+def _constraint_sort_error(relative_error: float) -> float:
+    """Treat target errors that real optimization can correct as equivalent."""
+    if not math.isfinite(relative_error):
+        return float("inf")
+    if relative_error <= 0.30:
+        return 0.0
+    return relative_error
+
+
+def _starting_point_rank_key(item: dict[str, Any]) -> tuple[float, float, float, float, float, str]:
+    return (
+        float(item["constraint_sort_error"]),
+        float(item["usage_penalty"]),
+        float(item["max_spot_radius"]),
+        float(item["average_spot_radius"]),
+        float(item["pre_merit"]),
+        str(item["path"]),
+    )
+
+
+def _starting_point_usage_penalty(path: Any) -> float:
+    return _filename_usage_penalty(path)[0]
+
+
+def _starting_point_usage_audit(path: Any, conn: Any) -> dict[str, Any]:
+    """Score whether a real file looks like a clean design seed or a demo/test variant."""
+    penalty, reasons = _filename_usage_penalty(path)
+    title_penalty, title_reasons, title = _system_title_usage_penalty(conn)
+    mfe_penalty, mfe_audit = _mfe_usage_penalty(conn)
+    variable_count = _count_existing_solve_variables(conn)
+    variable_penalty = 0.0
+    if variable_count >= 20:
+        variable_penalty = 25.0
+        reasons.append(f"unusually many pre-existing variables: {variable_count}")
+
+    total = penalty + title_penalty + mfe_penalty + variable_penalty
+    return {
+        "penalty": total,
+        "reasons": reasons + title_reasons + mfe_audit["reasons"],
+        "file_name": str(path),
+        "title": title,
+        "existing_variable_count": variable_count,
+        "mfe": mfe_audit,
+    }
+
+
+def _filename_usage_penalty(path: Any) -> tuple[float, list[str]]:
+    stem = re.sub(r"[^a-z0-9]+", " ", Path(str(path)).stem.lower())
+    reasons: list[str] = []
+    penalty = 0.0
+    patterns = {
+        "tol": 100.0,
+        "tolerance": 100.0,
+        "tolerancing": 100.0,
+        "demo": 40.0,
+        "test": 40.0,
+        "sample": 25.0,
+    }
+    tokens = set(stem.split())
+    for token, value in patterns.items():
+        if token in tokens:
+            penalty += value
+            reasons.append(f"file name contains {token!r}")
+    if re.search(r"\bsc\s+tol\b|\btol\s+", stem):
+        penalty += 100.0
+        reasons.append("file name looks like a tolerance example")
+    return penalty, reasons
+
+
+def _system_title_usage_penalty(conn: Any) -> tuple[float, list[str], str]:
+    title = ""
+    try:
+        sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+        data = sys.SystemData
+        candidates = [
+            getattr(data, "Title", ""),
+            getattr(data, "Comment", ""),
+            getattr(data, "Notes", ""),
+        ]
+        title = " ".join(str(item) for item in candidates if item)
+    except Exception:
+        return 0.0, [], ""
+    lowered = title.lower()
+    reasons: list[str] = []
+    penalty = 0.0
+    for token, value in {
+        "tolerance": 75.0,
+        "tolerancing": 75.0,
+        "demo": 30.0,
+        "test": 30.0,
+        "sample": 15.0,
+    }.items():
+        if token in lowered:
+            penalty += value
+            reasons.append(f"system title/comment contains {token!r}")
+    return penalty, reasons, title
+
+
+def _mfe_usage_penalty(conn: Any) -> tuple[float, dict[str, Any]]:
+    try:
+        sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+        from opticcopilot.zemax.merit import dump_mfe_operands
+
+        rows = dump_mfe_operands(sys.MFE)
+    except Exception as exc:
+        return 0.0, {
+            "operand_count": 0,
+            "tolerance_like_operand_count": 0,
+            "boundary_operand_count": 0,
+            "compensator_like_operand_count": 0,
+            "reasons": [f"MFE audit unavailable: {exc}"],
+        }
+
+    tolerance_like = 0
+    boundary_like = 0
+    compensator_like = 0
+    for row in rows:
+        operand_type = str(row.get("type", "")).upper()
+        if any(token in operand_type for token in ("TOL", "TTHI", "TRAD", "TSDI")):
+            tolerance_like += 1
+        if operand_type in {"MNCG", "MXCG", "MNCA", "MXCA", "MNEA", "MXEA", "MNEG", "MXEG"}:
+            boundary_like += 1
+        if any(token in operand_type for token in ("COMP", "CPAR", "CMCO")):
+            compensator_like += 1
+
+    reasons: list[str] = []
+    penalty = 0.0
+    if tolerance_like:
+        penalty += min(100.0, 10.0 * tolerance_like)
+        reasons.append(f"MFE contains tolerance-like operands: {tolerance_like}")
+    if compensator_like:
+        penalty += min(60.0, 10.0 * compensator_like)
+        reasons.append(f"MFE contains compensator-like operands: {compensator_like}")
+    if boundary_like > 20:
+        penalty += 20.0
+        reasons.append(f"MFE contains many boundary operands: {boundary_like}")
+
+    return penalty, {
+        "operand_count": len(rows),
+        "tolerance_like_operand_count": tolerance_like,
+        "boundary_operand_count": boundary_like,
+        "compensator_like_operand_count": compensator_like,
+        "reasons": reasons,
+    }
+
+
+def _count_existing_solve_variables(conn: Any) -> int:
+    try:
+        sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+        lde = sys.LDE
+        count = 0
+        cell_names = ("RadiusCell", "ThicknessCell", "ConicCell", "SemiDiameterCell")
+        for surface_index in range(1, int(lde.NumberOfSurfaces) - 1):
+            surface = lde.GetSurfaceAt(surface_index)
+            for cell_name in cell_names:
+                cell = getattr(surface, cell_name, None)
+                if cell is None:
+                    continue
+                if bool(getattr(cell, "IsVariable", False) or getattr(cell, "IsSolveVariable", False)):
+                    count += 1
+        return count
+    except Exception:
+        return 0
+
+
+def _candidate_metadata_for_path(
+    result: ChiefDesignResult,
+    path: str,
+) -> dict[str, Any] | None:
+    needle = str(path).lower()
+    for candidate in result.design.get("starting_point_candidates", []):
+        if not isinstance(candidate, dict):
+            continue
+        if str(candidate.get("path", "")).lower() == needle:
+            return candidate
+    return None
 
 
 def _prepare_starting_point_system(
@@ -770,11 +986,21 @@ def _prepare_starting_point_system(
     if req.wavelengths:
         set_wavelengths(conn, req.wavelengths)
         if result is not None:
+            result.design["merit_wavelengths_requested"] = list(req.wavelengths)
+            result.design["merit_wavelengths_active"] = _read_active_wavelengths(conn)
             result.reasoning_trace.append(
                 f"Set explicit design wavelengths: {req.wavelengths}"
             )
     else:
         set_wavelength_preset(conn, "d_0p587")
+
+    scale_report = _scale_system_to_target_efl(conn, req.efl)
+    if result is not None and scale_report.get("scaled"):
+        result.reasoning_trace.append(
+            "Scaled real starting prescription to requested EFL: "
+            f"{scale_report['initial_efl']:.6g} -> {scale_report['target_efl']:.6g} mm "
+            f"(scale {scale_report['scale']:.6g}, surfaces {scale_report['surfaces_scaled']})"
+        )
 
     aperture_spec = set_aperture_for_requirements(
         conn,
@@ -791,6 +1017,8 @@ def _prepare_starting_point_system(
     field_angles = req.field_points or [0.0, 0.7 * (req.fov or 30) / 2, (req.fov or 30) / 2]
     set_fields(conn, "Angle", [(0.0, float(y), 1.0) for y in field_angles])
     if result is not None:
+        result.design["merit_field_points_requested"] = list(field_angles)
+        result.design["merit_field_points_active"] = _read_active_fields(conn)
         result.reasoning_trace.append(f"Set field angles: {field_angles}")
 
     quick_focus = conn.primary_system.Tools.OpenQuickFocus()
@@ -799,6 +1027,103 @@ def _prepare_starting_point_system(
     quick_focus.Close()
     if result is not None:
         result.reasoning_trace.append("Applied QuickFocus to locate image plane")
+
+
+def _read_active_wavelengths(conn: Any) -> list[dict[str, float]]:
+    sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+    wl_data = sys.SystemData.Wavelengths
+    values: list[dict[str, float]] = []
+    for index in range(1, int(wl_data.NumberOfWavelengths) + 1):
+        wl = wl_data.GetWavelength(index)
+        values.append({
+            "index": index,
+            "wavelength": float(wl.Wavelength),
+            "weight": float(wl.Weight),
+        })
+    return values
+
+
+def _read_active_fields(conn: Any) -> list[dict[str, float]]:
+    sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+    field_data = sys.SystemData.Fields
+    values: list[dict[str, float]] = []
+    for index in range(1, int(field_data.NumberOfFields) + 1):
+        field = field_data.GetField(index)
+        values.append({
+            "index": index,
+            "x": float(field.X),
+            "y": float(field.Y),
+            "weight": float(field.Weight),
+        })
+    return values
+
+
+def _scale_system_to_target_efl(conn: Any, target_efl: float | None) -> dict[str, Any]:
+    """Scale a real sequential prescription so its starting EFL matches target."""
+    if target_efl is None:
+        return {"scaled": False, "reason": "no target EFL"}
+    try:
+        target = float(target_efl)
+    except (TypeError, ValueError):
+        return {"scaled": False, "reason": "target EFL is not numeric"}
+    if not math.isfinite(target) or target <= 0:
+        return {"scaled": False, "reason": "target EFL is not positive finite"}
+
+    from opticcopilot.zemax.parsers import parse_efl
+
+    current = parse_efl(conn)
+    if current is None:
+        return {"scaled": False, "reason": "current EFL unavailable"}
+    current = float(current)
+    if not math.isfinite(current) or abs(current) <= 1e-9:
+        return {"scaled": False, "reason": f"current EFL invalid: {current!r}"}
+
+    scale = target / current
+    if abs(scale - 1.0) < 1e-3:
+        return {
+            "scaled": False,
+            "reason": "already close to target EFL",
+            "initial_efl": current,
+            "target_efl": target,
+            "scale": scale,
+        }
+    if scale <= 0 or not math.isfinite(scale) or scale < 0.05 or scale > 20.0:
+        return {
+            "scaled": False,
+            "reason": f"unsafe EFL scale factor: {scale!r}",
+            "initial_efl": current,
+            "target_efl": target,
+        }
+
+    sys = conn.primary_system if hasattr(conn, "primary_system") else conn
+    lde = sys.LDE
+    surface_count = int(lde.NumberOfSurfaces)
+    scaled_surfaces = 0
+    for index in range(1, surface_count - 1):
+        surf = lde.GetSurfaceAt(index)
+        changed = False
+        for attr in ("Radius", "Thickness", "SemiDiameter"):
+            try:
+                value = float(getattr(surf, attr))
+            except Exception:
+                continue
+            if not math.isfinite(value) or abs(value) <= 1e-12 or abs(value) > 1e12:
+                continue
+            try:
+                setattr(surf, attr, value * scale)
+                changed = True
+            except Exception:
+                continue
+        if changed:
+            scaled_surfaces += 1
+
+    return {
+        "scaled": scaled_surfaces > 0,
+        "initial_efl": current,
+        "target_efl": target,
+        "scale": scale,
+        "surfaces_scaled": scaled_surfaces,
+    }
 
 
 def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:

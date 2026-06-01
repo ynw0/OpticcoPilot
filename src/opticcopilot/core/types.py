@@ -205,6 +205,8 @@ class OptimizationResult(BaseModel):
     final_merit: float
     iterations: int
     improved: bool
+    timeout_seconds: int | None = None
+    tool_run_count: int = 1
 
 
 class KnowledgeEntry(BaseModel):

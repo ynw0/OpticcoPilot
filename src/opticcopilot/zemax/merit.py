@@ -145,6 +145,7 @@ def build_merit_function(
     system: ZemaxSystemProtocol,
     template_name: str | dict[str, Any],
     constraints: dict[str, Any] | None = None,
+    write_diagnostics: bool = True,
 ) -> MeritFunctionConfig:
     """Load a JSON template and create a ZOS-API merit function.
 
@@ -211,6 +212,7 @@ def build_merit_function(
             if use_default_image_quality:
                 wizard_count = build_default_image_quality_merit(
                     system,
+                    write_diagnostics=write_diagnostics,
                     **default_image_quality_settings,
                 )
                 if wizard_count <= 0:
@@ -376,6 +378,7 @@ def build_default_image_quality_merit(
     glass_max: float = 1000.0,
     glass_edge_thickness: float = 0.05,
     max_distortion_pct: float | None = None,
+    write_diagnostics: bool = True,
 ) -> int:
     """Build Zemax's real default image-quality merit with SEQOptimizationWizard2.
 
@@ -444,7 +447,10 @@ def build_default_image_quality_merit(
 
         before = int(getattr(mfe, "NumberOfOperands", 0))
         wizard.Apply()
-        cleanup_report = _cleanup_blank_operands_with_diagnostics(mfe)
+        cleanup_report = _cleanup_blank_operands_with_diagnostics(
+            mfe,
+            write_diagnostics=write_diagnostics,
+        )
         if _is_bad_numeric(cleanup_report.get("after_blank_cleanup_merit")):
             invalid_rows = cleanup_report["invalid_after"]
             diagnostic_path = cleanup_report.get("diagnostic_path")
@@ -474,7 +480,10 @@ def build_default_image_quality_merit(
         ) from exc
 
 
-def _cleanup_blank_operands_with_diagnostics(mfe: Any) -> dict[str, Any]:
+def _cleanup_blank_operands_with_diagnostics(
+    mfe: Any,
+    write_diagnostics: bool = True,
+) -> dict[str, Any]:
     """Remove only BLNK rows and dump MFE state before/after cleanup.
 
     BLNK rows are cleanup only and are not treated as a direct 9e9 root cause.
@@ -535,7 +544,11 @@ def _cleanup_blank_operands_with_diagnostics(mfe: Any) -> dict[str, Any]:
         "before_operands": before_rows,
         "after_blank_cleanup_operands": after_rows,
     }
-    diagnostic_path = _write_mfe_diagnostic(diagnostic) if should_write_diagnostic else None
+    diagnostic_path = (
+        _write_mfe_diagnostic(diagnostic)
+        if should_write_diagnostic and write_diagnostics
+        else None
+    )
     diagnostic["diagnostic_path"] = diagnostic_path
     logger.info(
         "mfe_blank_cleanup_diagnostic",

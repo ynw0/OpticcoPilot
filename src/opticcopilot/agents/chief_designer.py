@@ -716,7 +716,11 @@ def _choose_viable_starting_point(
             )
             usage_audit = _starting_point_usage_audit(path, conn)
             feasibility = _validate_pre_merit_feasibility(conn)
-            build_merit_function(conn, result.merit_function_config)
+            build_merit_function(
+                conn,
+                result.merit_function_config,
+                write_diagnostics=False,
+            )
             merit = float(get_merit_function_value(conn))
             if not math.isfinite(merit) or abs(merit) >= 9e8:
                 raise RuntimeError(f"Optimization Wizard produced invalid merit {merit!r}")

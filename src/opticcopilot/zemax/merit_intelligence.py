@@ -65,7 +65,12 @@ def build_intelligent_merit(
     elif lens_form == "telephoto":
         operands["LACL"] = {"target": 0, "weight": 0.4}
 
-    criterion = "contrast" if requirements.mtf_target is not None else "spot"
+    criterion = (
+        "contrast"
+        if requirements.mtf_target is not None
+        or _should_prioritize_contrast(requirements, lens_form)
+        else "spot"
+    )
     default_image_quality: dict[str, Any] = {
         "criterion": criterion,
         "optimization_type": "rms",
@@ -186,11 +191,20 @@ def _select_optimization_type(req: DesignRequirements) -> str:
     fov = req.fov or 0
     f_number = req.f_number or 5.0
     efl = req.efl or 50
-    if f_number < 2.0 and fov > 40:
+    if f_number <= 2.0 and fov > 40:
         return "mtf_first"
     if efl > 80 or fov > 40:
         return "sequential"
     return "global"
+
+
+def _should_prioritize_contrast(req: DesignRequirements, lens_form: str = "") -> bool:
+    normalized_form = str(lens_form or "").strip().lower().replace("-", "_").replace(" ", "_")
+    fov = float(req.fov or 0.0)
+    f_number = float(req.f_number or 99.0)
+    return normalized_form in {"wide_angle", "inverted_telephoto", "fisheye"} and (
+        f_number <= 2.8 or fov >= 80.0
+    )
 
 
 def select_strategy(requirements: DesignRequirements) -> dict[str, Any]:

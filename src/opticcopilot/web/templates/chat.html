@@ -244,7 +244,7 @@ function chatApp() {
       this.clearClarificationTimer();
       this.clarification = null;
       this.customClarification = '';
-      this.input = [base, 'User confirmed custom values:', custom].filter(Boolean).join(' ');
+      this.input = this.buildCustomConfirmedRequest(base, custom);
       this.sendMessage();
     },
 
@@ -267,6 +267,30 @@ function chatApp() {
       const value = this.formatOptionValue(option?.value);
       const rationale = option?.rationale || option?.description || '';
       return [base, 'User confirmed:', label, value, rationale].filter(Boolean).join(' ');
+    },
+
+    buildCustomConfirmedRequest(base, custom) {
+      const decision = Array.isArray(this.clarification?.decision_points)
+        ? this.clarification.decision_points[0]
+        : null;
+      const stage = decision?.stage || decision?.id || '';
+      const sourceTag = 'confirmed_decision_source="user"';
+      if (custom.includes('confirmed_') || custom.includes('starting_point_path=')) {
+        return [base, custom, sourceTag].filter(Boolean).join(', ');
+      }
+      if (stage === 'lens_form') {
+        return [base, `confirmed_lens_form="${custom}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      if (stage === 'glass') {
+        return [base, `confirmed_glass_policy="${custom}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      if (stage === 'optimization_strategy') {
+        return [base, `confirmed_optimization_strategy="${custom}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      if (stage === 'starting_point') {
+        return [base, `starting_point_path="${custom}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      return [base, 'User confirmed custom values:', custom].filter(Boolean).join(' ');
     },
 
     formatOptionValue(value) {

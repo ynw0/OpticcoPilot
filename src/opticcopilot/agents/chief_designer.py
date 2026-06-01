@@ -379,7 +379,7 @@ class ChiefDesigner:
                     ),
                 )
             )
-        elif active_mode == "full":
+        elif should_pause_decision("glass", active_mode):
             _pause_for_decision(
                 result,
                 glass_decision,
@@ -590,7 +590,7 @@ class ChiefDesigner:
                     ),
                 )
             )
-        elif active_mode == "full":
+        elif should_pause_decision("optimization_strategy", active_mode):
             _pause_for_decision(
                 result,
                 optimization_decision,

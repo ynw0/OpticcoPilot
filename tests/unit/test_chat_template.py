@@ -19,3 +19,12 @@ def test_chat_template_sends_decision_source() -> None:
     html = CHAT_TEMPLATE.read_text(encoding="utf-8")
     assert "confirmed_decision_source" in html
     assert "recommended_timeout" in html
+
+
+def test_chat_template_translates_custom_decision_inputs() -> None:
+    html = CHAT_TEMPLATE.read_text(encoding="utf-8")
+    assert "buildCustomConfirmedRequest" in html
+    assert "confirmed_lens_form" in html
+    assert "confirmed_glass_policy" in html
+    assert "confirmed_optimization_strategy" in html
+    assert "starting_point_path" in html

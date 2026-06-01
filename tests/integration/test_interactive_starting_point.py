@@ -15,7 +15,8 @@ def test_design_pauses_with_real_starting_point_candidates_before_zemax_runs(tmp
     designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
     message = (
         "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
-        "and wavelengths 486nm 588nm 656nm"
+        "and wavelengths 486nm 588nm 656nm, "
+        'confirmed_glass_policy="starting_point_prescription"'
     )
 
     result = designer.design(message)
@@ -39,7 +40,8 @@ def test_user_selected_starting_point_path_is_parsed_from_confirmation(tmp_path)
     designer = ChiefDesigner(memory_path=str(tmp_path / "history.db"), max_iterations=1)
     message = (
         "Design a 50mm F4 Cooke Triplet with field points 0 10 20 degrees "
-        "and wavelengths 486nm 588nm 656nm"
+        "and wavelengths 486nm 588nm 656nm, "
+        'confirmed_glass_policy="starting_point_prescription"'
     )
     first = designer.design(message)
     selected = next(

@@ -72,7 +72,7 @@
             <template x-for="(project, index) in filteredProjects" :key="project.id">
                 <div class="card project-card"
                      :style="'animation-delay: ' + (index * 60) + 'ms'"
-                     @click="openProject(project.id)">
+                     @click="openProject(project)">
                     <!-- 卡片顶部：状态标签 + 操作 -->
                     <div class="project-card-top">
                         <span class="project-status-badge"
@@ -80,7 +80,8 @@
                               x-text="statusLabel(project.status)"></span>
                         <div class="project-card-actions">
                             <button class="project-action-btn project-action-open"
-                                    @click.stop="openProject(project.id)"
+                                    @click.stop="openProject(project)"
+                                    :disabled="!project.has_file"
                                     title="打开项目">
                                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M5 2L10 7L5 12"></path>
@@ -88,6 +89,7 @@
                                 打开
                             </button>
                             <button class="project-action-btn project-action-delete"
+                                    x-show="project.can_delete"
                                     @click.stop="deleteProject(project.id)"
                                     title="删除项目">
                                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
@@ -227,8 +229,12 @@ function projectsApp() {
             }
         },
 
-        openProject(id) {
-            window.location.href = '/viewer?system=' + encodeURIComponent(id);
+        openProject(project) {
+            if (!project?.has_file || !project.system_id) {
+                this.error = '该项目还没有真实 .zmx/.zos 镜头文件，不能分析。';
+                return;
+            }
+            window.location.href = '/viewer?system=' + encodeURIComponent(project.system_id);
         },
 
         openModal() {
@@ -272,6 +278,8 @@ function projectsApp() {
             try {
                 const res = await fetch('/api/projects/' + encodeURIComponent(id), { method: 'DELETE' });
                 if (!res.ok) throw new Error('删除失败');
+                const data = await res.json();
+                if (!data.ok) throw new Error(data.error?.message || '删除失败');
                 await this.fetchProjects();
             } catch (err) {
                 this.error = err.message || '无法删除项目';

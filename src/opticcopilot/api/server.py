@@ -652,8 +652,14 @@ def create_app() -> FastAPI:
         outputs_dir.mkdir(parents=True, exist_ok=True)
 
         # Validate file extension
-        if not file.filename or not (file.filename.lower().endswith(".zmx") or file.filename.lower().endswith(".zos")):
-            raise HTTPException(status_code=400, detail="Only .zmx or .zos files are allowed")
+        if not file.filename or not (
+            file.filename.lower().endswith(".zmx")
+            or file.filename.lower().endswith(".zos")
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Only real Zemax lens files (.zmx or .zos) are allowed",
+            )
 
         max_size = 50 * 1024 * 1024
         content = await file.read()
@@ -673,7 +679,12 @@ def create_app() -> FastAPI:
         except OSError as exc:
             raise HTTPException(status_code=500, detail="Disk write failed") from exc
 
-        return {"ok": True, "filename": output_path.name, "size": size}
+        return {
+            "ok": True,
+            "filename": output_path.name,
+            "system_id": str(output_path.resolve()),
+            "size": size,
+        }
 
     async def _chat_stream(
         message: str,

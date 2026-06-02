@@ -72,7 +72,7 @@
                 :disabled="loading || systems.length === 0">
           <option value="" disabled selected x-show="systems.length > 0">— 选择系统 —</option>
           <template x-for="sys in systems" :key="sys.id">
-            <option :value="sys.id" x-text="sys.id + (sys.type ? ' (' + sys.type + ')' : '')"></option>
+            <option :value="sys.system_id" x-text="(sys.name || sys.id) + (sys.extension ? ' (' + sys.extension + ')' : '')"></option>
           </template>
           <option value="" disabled x-show="systems.length === 0 && !loading">暂无可用系统</option>
         </select>
@@ -164,9 +164,11 @@ function reportApp() {
 
         async init() {
             try {
-                const res = await fetch('/api/outputs');
+                const res = await fetch('/api/projects');
                 const data = await res.json();
-                this.systems = Array.isArray(data) ? data.map(f => ({ id: f.filename.replace(/\.[^.]+$/, ''), type: f.filename.split('.').pop().toUpperCase() })) : [];
+                this.systems = Array.isArray(data)
+                    ? data.filter(item => item.has_file && item.system_id)
+                    : [];
             } catch (e) {
                 this.systems = [];
             }
@@ -182,12 +184,27 @@ function reportApp() {
             this.loading = true;
 
             try {
+                const analysisRes = await fetch('/api/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        system_id: this.selectedSystem,
+                        analysis_type: 'mtf,spot',
+                    })
+                });
+                const analysisData = await analysisRes.json();
+                if (!analysisRes.ok || !analysisData.ok) {
+                    const errMsg = analysisData.error?.message || analysisData.error || '真实分析失败，不能生成报告';
+                    throw new Error(typeof errMsg === 'string' ? errMsg : JSON.stringify(errMsg));
+                }
+
                 const res = await fetch('/api/report', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         system_id: this.selectedSystem,
-                        format: this.format
+                        format: this.format,
+                        analyses: analysisData.data?.results || {}
                     })
                 });
 

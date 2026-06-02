@@ -68,8 +68,8 @@ def _iso_mtime(path: Path) -> str:
     return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
 
 
-def _scan_zmx_files() -> dict[str, Path]:
-    """Scan configured directories for .zmx files.
+def _scan_lens_files() -> dict[str, Path]:
+    """Scan configured directories for real Zemax lens files.
 
     Returns a mapping of project_id -> file path. If multiple directories
     contain the same filename, the first directory wins.
@@ -78,10 +78,11 @@ def _scan_zmx_files() -> dict[str, Path]:
     for directory in _get_scan_dirs():
         if not directory.exists():
             continue
-        for zmx_file in directory.glob("*.zmx"):
-            project_id = zmx_file.stem
-            if project_id not in found:
-                found[project_id] = zmx_file
+        for pattern in ("*.zmx", "*.zos"):
+            for lens_file in directory.glob(pattern):
+                project_id = lens_file.stem
+                if project_id not in found:
+                    found[project_id] = lens_file
     return found
 
 
@@ -95,15 +96,22 @@ def list_projects() -> list[dict[str, Any]]:
     projects: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    for project_id, path in _scan_zmx_files().items():
+    for project_id, path in _scan_lens_files().items():
         stat = path.stat()
         modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        meta = _load_meta(project_id)
         projects.append(
             {
                 "id": project_id,
-                "type": "zemax",
+                "name": meta.get("name", project_id) if meta else project_id,
+                "type": meta.get("type", "zemax") if meta else "zemax",
                 "modified": modified,
                 "size": stat.st_size,
+                "file_path": str(path.resolve()),
+                "system_id": str(path.resolve()),
+                "extension": path.suffix.lower(),
+                "has_file": True,
+                "can_delete": _meta_path(project_id).exists(),
             }
         )
         seen.add(project_id)
@@ -118,9 +126,15 @@ def list_projects() -> list[dict[str, Any]]:
                 projects.append(
                     {
                         "id": project_id,
+                        "name": meta.get("name", project_id),
                         "type": meta.get("type", "zemax"),
                         "modified": meta.get("updated", meta.get("created", "")),
                         "size": 0,
+                        "file_path": None,
+                        "system_id": None,
+                        "extension": None,
+                        "has_file": False,
+                        "can_delete": True,
                     }
                 )
 
@@ -170,11 +184,12 @@ def create_project(request: dict[str, Any] | None = None) -> dict[str, Any]:
 
     _save_meta(project_id, meta)
 
-    zmx_files = _scan_zmx_files()
-    if project_id in zmx_files:
-        path = zmx_files[project_id]
+    lens_files = _scan_lens_files()
+    if project_id in lens_files:
+        path = lens_files[project_id]
         stat = path.stat()
-        meta["file_path"] = str(path)
+        meta["file_path"] = str(path.resolve())
+        meta["system_id"] = str(path.resolve())
         meta["modified"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
         meta["size"] = stat.st_size
 
@@ -190,10 +205,10 @@ def get_project(project_id: str) -> dict[str, Any]:
     Returns:
         Project detail dict or an error response if not found.
     """
-    zmx_files = _scan_zmx_files()
+    lens_files = _scan_lens_files()
     meta = _load_meta(project_id)
 
-    if project_id not in zmx_files and meta is None:
+    if project_id not in lens_files and meta is None:
         return {
             "ok": False,
             "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
@@ -208,15 +223,24 @@ def get_project(project_id: str) -> dict[str, Any]:
         "updated": meta.get("updated") if meta else None,
     }
 
-    if project_id in zmx_files:
-        path = zmx_files[project_id]
+    if project_id in lens_files:
+        path = lens_files[project_id]
         stat = path.stat()
         result["modified"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
         result["size"] = stat.st_size
-        result["file_path"] = str(path)
+        result["file_path"] = str(path.resolve())
+        result["system_id"] = str(path.resolve())
+        result["extension"] = path.suffix.lower()
+        result["has_file"] = True
+        result["can_delete"] = _meta_path(project_id).exists()
     elif meta:
         result["modified"] = meta.get("updated", meta.get("created", ""))
         result["size"] = 0
+        result["file_path"] = None
+        result["system_id"] = None
+        result["extension"] = None
+        result["has_file"] = False
+        result["can_delete"] = True
 
     return {"ok": True, "project": result}
 

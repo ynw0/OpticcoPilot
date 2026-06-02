@@ -3,12 +3,33 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+from typing import Any
 
+from opticcopilot.config import get_settings
 from opticcopilot.tools.registry import ToolRegistry, register_all
 from opticcopilot.tools.schemas import StructuredError
 from opticcopilot.tools.tool_router import ToolRouter
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_uploaded_system_id(request: dict[str, Any]) -> str | None:
+    """Resolve a WebUI uploaded filename into a real lens file path."""
+    system_id = request.get("system_id")
+    if system_id:
+        return str(system_id)
+
+    filename = request.get("filename")
+    if not filename:
+        return None
+
+    safe_name = Path(str(filename)).name
+    outputs_dir = Path(get_settings().web.outputs_dir).resolve()
+    candidate = (outputs_dir / safe_name).resolve()
+    if not str(candidate).lower().startswith(str(outputs_dir).lower()):
+        return None
+    return str(candidate)
 
 
 def analyze(request: dict | None = None) -> dict:
@@ -27,7 +48,7 @@ def analyze(request: dict | None = None) -> dict:
     """
     request = request or {}
 
-    system_id = request.get("system_id")
+    system_id = _resolve_uploaded_system_id(request)
     if not system_id:
         return {
             "ok": False,

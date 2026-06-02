@@ -48,6 +48,31 @@
         </div>
     </div>
 
+    <div class="upload-section">
+        <div class="file-upload-card">
+            <div class="chart-card-header">
+                <span class="chart-card-title">从项目选择</span>
+                <span class="chart-card-badge" x-text="projects.length ? projects.length + ' 个可分析项目' : '无可分析项目'"></span>
+            </div>
+            <div class="design-input-row">
+                <select class="design-input"
+                        x-model="selectedProjectSystemId"
+                        :disabled="loading || projects.length === 0">
+                    <option value="">选择已有 .zmx/.zos 项目</option>
+                    <template x-for="project in projects" :key="project.id">
+                        <option :value="project.system_id" x-text="project.name || project.id"></option>
+                    </template>
+                </select>
+                <button type="button"
+                        class="btn btn-primary"
+                        :disabled="loading || !selectedProjectSystemId"
+                        @click="analyzeSelectedProject()">
+                    分析项目
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Tab Navigation -->
     <div class="viewer-tabs">
         <button class="tab-btn" :class="{ 'active': activeTab === 'mtf' }"
@@ -233,6 +258,9 @@ function viewerApp() {
         error: null,
         selectedFile: null,
         selectedFileName: '',
+        selectedSystemId: '',
+        selectedProjectSystemId: '',
+        projects: [],
         isDragOver: false,
         hasData: false,
         chartData: { mtf: null, spot: null },
@@ -259,6 +287,39 @@ function viewerApp() {
             rmsSpot: '—',
             strehl: '—',
             mtf50: '—',
+        },
+
+        init() {
+            this.fetchProjects();
+            const params = new URLSearchParams(window.location.search);
+            const system = params.get('system');
+            if (system) {
+                this.selectedSystemId = system;
+                this.selectedFileName = system.split(/[\\/]/).pop();
+                this.startAnalysis();
+            }
+        },
+
+        async fetchProjects() {
+            try {
+                const res = await fetch('/api/projects');
+                if (!res.ok) return;
+                const data = await res.json();
+                this.projects = Array.isArray(data)
+                    ? data.filter(project => project.has_file && project.system_id)
+                    : [];
+            } catch {
+                this.projects = [];
+            }
+        },
+
+        analyzeSelectedProject() {
+            if (!this.selectedProjectSystemId || this.loading) return;
+            const project = this.projects.find(item => item.system_id === this.selectedProjectSystemId);
+            this.selectedFile = null;
+            this.selectedSystemId = this.selectedProjectSystemId;
+            this.selectedFileName = project?.name || this.selectedProjectSystemId.split(/[\\/]/).pop();
+            this.startAnalysis();
         },
 
         triggerFileInput() {
@@ -290,35 +351,43 @@ function viewerApp() {
         },
 
         async startAnalysis() {
-            if (!this.selectedFile || this.loading) return;
+            if ((!this.selectedFile && !this.selectedSystemId) || this.loading) return;
             this.loading = true;
             this.error = null;
             this.hasData = false;
 
             try {
-                // Step 1: Upload the file
-                const uploadFormData = new FormData();
-                uploadFormData.append('file', this.selectedFile);
+                let systemId = this.selectedSystemId;
+                if (this.selectedFile) {
+                    const uploadFormData = new FormData();
+                    uploadFormData.append('file', this.selectedFile);
 
-                const uploadRes = await fetch('/api/upload', {
-                    method: 'POST',
-                    body: uploadFormData,
-                });
+                    const uploadRes = await fetch('/api/upload', {
+                        method: 'POST',
+                        body: uploadFormData,
+                    });
 
-                if (!uploadRes.ok) {
-                    const errBody = await uploadRes.json().catch(() => ({}));
-                    throw new Error(errBody.detail || `上传失败 (${uploadRes.status})`);
+                    if (!uploadRes.ok) {
+                        const errBody = await uploadRes.json().catch(() => ({}));
+                        throw new Error(errBody.detail || `上传失败 (${uploadRes.status})`);
+                    }
+
+                    const uploadData = await uploadRes.json();
+                    systemId = uploadData.system_id || uploadData.filename;
+                    this.selectedSystemId = systemId;
+                    this.selectedFileName = uploadData.filename || this.selectedFileName;
                 }
 
-                const uploadData = await uploadRes.json();
-                const filename = uploadData.filename;
+                if (!systemId) {
+                    throw new Error('缺少真实 Zemax 文件路径，无法分析。');
+                }
 
                 // Step 2: Analyze the file
                 const analyzeRes = await fetch('/api/analyze', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        filename: filename,
+                        system_id: systemId,
                         analysis_type: 'mtf,spot',
                     }),
                 });

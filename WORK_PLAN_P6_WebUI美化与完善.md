@@ -159,6 +159,13 @@
 - 报告导出路径改到 `data/outputs`，前端下载走真实 `/api/output-file/{filename}`。
 - 验收：`python -m compileall -q src` 通过；本地服务 `http://127.0.0.1:8001` 访问 `/`、`/design`、`/chat`、`/viewer`、`/report`、`/projects` 均为 HTTP 200；Playwright 浏览器检查 6 页 console/pageerror 为 0，截图保存在 `data/diagnostics/webui_p6/`。
 
+修复记录（2026-06-02）：
+- 修复分析查看上传后传 `filename`、后端要求 `system_id` 导致的 `Missing required field: system_id`；上传 `.zmx/.zos` 现在返回真实保存路径 `system_id`，分析接口也能安全解析 `data/outputs` 下的上传文件。
+- 分析查看新增“从项目选择”入口；项目选择和外部上传 `.zmx` 都走同一条真实 ZOS-API `analyze_lens` 路径。
+- 项目管理返回 `file_path/system_id/has_file`，打开项目时传真实镜头文件路径；只有元数据、没有真实镜头文件的项目不会伪装成可分析项目。
+- 报告导出改为列真实项目文件，并在生成报告前先跑真实 `/api/analyze`，用真实 MTF/Spot 结果生成报告。
+- 验收：interactive Zemax 连接成功；外部 `.zmx` 上传后 `/api/analyze` 返回 `mtf, spot`，MTF 6 条 series、Spot 3 个 RMS 字段；项目选择分析、上传分析、报告生成、项目管理列表的 Playwright 浏览器交互均 0 console/pageerror，截图保存在 `data/diagnostics/webui_fix/`。
+
 ---
 
 ## 4. 风险与硬约束

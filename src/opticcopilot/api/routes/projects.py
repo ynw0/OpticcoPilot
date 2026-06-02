@@ -62,10 +62,39 @@ def _save_meta(project_id: str, meta: dict[str, Any]) -> None:
         json.dump(meta, f, indent=2)
 
 
+def _is_hidden(meta: dict[str, Any] | None) -> bool:
+    return bool(meta and meta.get("hidden"))
+
+
 def _iso_mtime(path: Path) -> str:
     """Return ISO 8601 formatted modification time for a path."""
     mtime = path.stat().st_mtime
     return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+
+
+def _iso_ctime(path: Path) -> str:
+    ctime = path.stat().st_ctime
+    return datetime.fromtimestamp(ctime, tz=timezone.utc).isoformat()
+
+
+def _count_lens_surfaces(path: Path) -> int | None:
+    """Count real sequential surfaces from a Zemax text prescription."""
+    if path.suffix.lower() != ".zmx":
+        return None
+    try:
+        count = 0
+        raw = path.read_bytes()
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = raw.decode("utf-16", errors="ignore")
+        else:
+            text = raw.decode("utf-8", errors="ignore")
+        for line in text.splitlines():
+            if line.lstrip().startswith("SURF "):
+                count += 1
+        return count or None
+    except OSError as exc:
+        logger.warning("Failed to count surfaces for %s: %s", path, exc)
+        return None
 
 
 def _scan_lens_files() -> dict[str, Path]:
@@ -100,18 +129,23 @@ def list_projects() -> list[dict[str, Any]]:
         stat = path.stat()
         modified = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
         meta = _load_meta(project_id)
+        if _is_hidden(meta):
+            seen.add(project_id)
+            continue
         projects.append(
             {
                 "id": project_id,
                 "name": meta.get("name", project_id) if meta else project_id,
                 "type": meta.get("type", "zemax") if meta else "zemax",
+                "created": meta.get("created", _iso_ctime(path)) if meta else _iso_ctime(path),
                 "modified": modified,
                 "size": stat.st_size,
                 "file_path": str(path.resolve()),
                 "system_id": str(path.resolve()),
                 "extension": path.suffix.lower(),
                 "has_file": True,
-                "can_delete": _meta_path(project_id).exists(),
+                "can_delete": True,
+                "lens_count": _count_lens_surfaces(path),
             }
         )
         seen.add(project_id)
@@ -122,12 +156,13 @@ def list_projects() -> list[dict[str, Any]]:
             if project_id in seen:
                 continue
             meta = _load_meta(project_id)
-            if meta:
+            if meta and not _is_hidden(meta):
                 projects.append(
                     {
                         "id": project_id,
                         "name": meta.get("name", project_id),
                         "type": meta.get("type", "zemax"),
+                        "created": meta.get("created", ""),
                         "modified": meta.get("updated", meta.get("created", "")),
                         "size": 0,
                         "file_path": None,
@@ -135,6 +170,7 @@ def list_projects() -> list[dict[str, Any]]:
                         "extension": None,
                         "has_file": False,
                         "can_delete": True,
+                        "lens_count": None,
                     }
                 )
 
@@ -181,6 +217,7 @@ def create_project(request: dict[str, Any] | None = None) -> dict[str, Any]:
         meta["updated"] = datetime.now(timezone.utc).isoformat()
     else:
         meta["updated"] = meta["created"]
+    meta["hidden"] = False
 
     _save_meta(project_id, meta)
 
@@ -190,8 +227,10 @@ def create_project(request: dict[str, Any] | None = None) -> dict[str, Any]:
         stat = path.stat()
         meta["file_path"] = str(path.resolve())
         meta["system_id"] = str(path.resolve())
+        meta["created"] = meta.get("created", _iso_ctime(path))
         meta["modified"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
         meta["size"] = stat.st_size
+        meta["lens_count"] = _count_lens_surfaces(path)
 
     return {"ok": True, "project": meta}
 
@@ -208,7 +247,7 @@ def get_project(project_id: str) -> dict[str, Any]:
     lens_files = _scan_lens_files()
     meta = _load_meta(project_id)
 
-    if project_id not in lens_files and meta is None:
+    if _is_hidden(meta) or (project_id not in lens_files and meta is None):
         return {
             "ok": False,
             "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
@@ -232,7 +271,9 @@ def get_project(project_id: str) -> dict[str, Any]:
         result["system_id"] = str(path.resolve())
         result["extension"] = path.suffix.lower()
         result["has_file"] = True
-        result["can_delete"] = _meta_path(project_id).exists()
+        result["can_delete"] = True
+        result["created"] = result.get("created") or _iso_ctime(path)
+        result["lens_count"] = _count_lens_surfaces(path)
     elif meta:
         result["modified"] = meta.get("updated", meta.get("created", ""))
         result["size"] = 0
@@ -241,6 +282,7 @@ def get_project(project_id: str) -> dict[str, Any]:
         result["extension"] = None
         result["has_file"] = False
         result["can_delete"] = True
+        result["lens_count"] = None
 
     return {"ok": True, "project": result}
 
@@ -258,15 +300,36 @@ def delete_project(project_id: str) -> dict[str, Any]:
     Returns:
         Dict with ``ok`` status and optional error details.
     """
-    meta_path = _meta_path(project_id)
-    if not meta_path.exists():
+    lens_files = _scan_lens_files()
+    meta = _load_meta(project_id) or {}
+    if not meta and project_id not in lens_files:
         return {
             "ok": False,
             "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
         }
 
     try:
-        meta_path.unlink()
+        now = datetime.now(timezone.utc).isoformat()
+        meta.update(
+            {
+                "id": project_id,
+                "name": meta.get("name", project_id),
+                "hidden": True,
+                "deleted_at": now,
+                "updated": now,
+            }
+        )
+        if project_id in lens_files:
+            path = lens_files[project_id]
+            meta.update(
+                {
+                    "file_path": str(path.resolve()),
+                    "system_id": str(path.resolve()),
+                    "extension": path.suffix.lower(),
+                    "has_file": True,
+                }
+            )
+        _save_meta(project_id, meta)
     except OSError as exc:
         logger.warning("Failed to delete project metadata for %s: %s", project_id, exc)
         return {
@@ -274,4 +337,10 @@ def delete_project(project_id: str) -> dict[str, Any]:
             "error": {"code": "delete_failed", "message": f"Could not delete project '{project_id}'."},
         }
 
-    return {"ok": True, "deleted": project_id}
+    return {
+        "ok": True,
+        "deleted": project_id,
+        "removed_from_list": True,
+        "file_preserved": project_id in lens_files,
+        "message": "Project was removed from the list. The real .zmx/.zos file was preserved.",
+    }

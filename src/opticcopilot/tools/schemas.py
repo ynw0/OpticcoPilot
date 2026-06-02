@@ -318,6 +318,7 @@ class AnalyzeLensOutput(BaseModel):
     model_config = {"extra": "forbid"}
 
     results: dict = Field(description="Analysis results keyed by type")
+    params: dict = Field(default_factory=dict, description="Real system and quality summary")
     success: bool = Field(description="Whether analysis succeeded")
 
 

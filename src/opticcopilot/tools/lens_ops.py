@@ -95,6 +95,108 @@ def _generic_result_has_data(result: dict[str, Any]) -> bool:
     return bool(properties)
 
 
+def _safe_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None
+
+
+def _nearest_mtf_value(mtf: dict[str, Any], target_frequency: float = 50.0) -> float | None:
+    frequencies = mtf.get("frequencies") or []
+    values = mtf.get("mtf_values") or {}
+    if not frequencies or not isinstance(values, dict):
+        return None
+    try:
+        idx = min(
+            range(len(frequencies)),
+            key=lambda i: abs(float(frequencies[i]) - target_frequency),
+        )
+    except (TypeError, ValueError):
+        return None
+    samples: list[float] = []
+    for series in values.values():
+        if isinstance(series, list) and idx < len(series):
+            value = _safe_float(series[idx])
+            if value is not None:
+                samples.append(value)
+    if not samples:
+        return None
+    return sum(samples) / len(samples)
+
+
+def _build_analysis_params(system: Any, results: dict[str, Any]) -> dict[str, Any]:
+    from opticcopilot.zemax.analysis import get_system_metrics
+
+    params: dict[str, Any] = {}
+    try:
+        metrics = get_system_metrics(system)
+        for source_key, target_key in (
+            ("efl", "focal_length"),
+            ("f_number", "f_number"),
+            ("ttl", "ttl"),
+            ("image_height", "image_height"),
+        ):
+            value = _safe_float(metrics.get(source_key))
+            if value is not None:
+                params[target_key] = value
+    except Exception as exc:
+        logger.warning("Failed to collect system metrics for analysis params: %s", exc)
+
+    try:
+        params["system_name"] = str(getattr(system, "Title", "") or "")
+    except Exception:
+        pass
+
+    try:
+        fields = system.SystemData.Fields
+        field_values: list[float] = []
+        for index in range(1, int(fields.NumberOfFields) + 1):
+            field = fields.GetField(index)
+            x = _safe_float(getattr(field, "X", None))
+            y = _safe_float(getattr(field, "Y", None))
+            if x is not None or y is not None:
+                field_values.append(max(abs(x or 0.0), abs(y or 0.0)))
+        if field_values:
+            params["field_angle"] = max(field_values)
+            params["field_points"] = field_values
+    except Exception as exc:
+        logger.warning("Failed to collect field params: %s", exc)
+
+    try:
+        wavelengths = system.SystemData.Wavelengths
+        values: list[float] = []
+        for index in range(1, int(wavelengths.NumberOfWavelengths) + 1):
+            wavelength = wavelengths.GetWavelength(index)
+            value = _safe_float(getattr(wavelength, "Wavelength", None))
+            if value is not None:
+                values.append(value)
+        if values:
+            params["wavelength"] = values[0] * 1000.0
+            params["wavelengths"] = [value * 1000.0 for value in values]
+    except Exception as exc:
+        logger.warning("Failed to collect wavelength params: %s", exc)
+
+    spot = results.get("spot") or {}
+    rms_values = [
+        value
+        for value in (_safe_float(v) for v in (spot.get("rms_radius") or {}).values())
+        if value is not None
+    ]
+    if rms_values:
+        params["rms_spot"] = sum(rms_values) / len(rms_values)
+        params["worst_rms_spot"] = max(rms_values)
+
+    mtf = results.get("mtf") or {}
+    mtf_50 = _nearest_mtf_value(mtf, 50.0)
+    if mtf_50 is not None:
+        params["mtf_50"] = mtf_50
+
+    params["strehl"] = None
+    return params
+
+
 @requires_zemax("create_lens_system")
 def create_lens_system(**kwargs: Any) -> ToolResult:
     """Create a new lens system."""
@@ -313,8 +415,9 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
                 message=f"Analysis did not produce requested results: {missing}",
             )
         )
+    params = _build_analysis_params(system, results)
     return ToolResult.ok(
-        AnalyzeLensOutput(results=results, success=True).model_dump()
+        AnalyzeLensOutput(results=results, params=params, success=True).model_dump()
     )
 
 

@@ -110,7 +110,7 @@
                                 <rect x="2" y="2" width="10" height="10" rx="1.5"></rect>
                                 <path d="M5 6h4M5 8h3"></path>
                             </svg>
-                            <span x-text="(project.lens_count || 0) + ' 个光学面'"></span>
+                            <span x-text="project.lens_count ? (project.lens_count + ' 个光学面') : '光学面未读取'"></span>
                         </div>
                         <div class="project-meta-row">
                             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
@@ -280,6 +280,7 @@ function projectsApp() {
                 if (!res.ok) throw new Error('删除失败');
                 const data = await res.json();
                 if (!data.ok) throw new Error(data.error?.message || '删除失败');
+                if (data.message) this.error = data.message;
                 await this.fetchProjects();
             } catch (err) {
                 this.error = err.message || '无法删除项目';

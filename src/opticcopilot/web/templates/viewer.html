@@ -428,30 +428,35 @@ function viewerApp() {
             }
 
             // Update parameters
+            const rmsSpot = params.rms_spot ?? params.worst_rms_spot;
+            const fieldAngle = params.field_angle;
+            const wavelength = Array.isArray(params.wavelengths) && params.wavelengths.length
+                ? params.wavelengths.map(v => this.formatNumber(v)).join(', ')
+                : params.wavelength;
             this.params = {
-                focalLength: params.focal_length ? `${params.focal_length} mm` : '—',
-                fNumber: params.f_number ? `f/${params.f_number}` : '—',
-                fieldAngle: params.field_angle ? `${params.field_angle}°` : '—',
-                wavelength: params.wavelength ? `${params.wavelength} nm` : '—',
-                rmsSpot: params.rms_spot ? `${params.rms_spot} μm` : '—',
-                strehl: params.strehl != null ? params.strehl.toFixed(4) : '—',
-                mtf50: params.mtf_50 ? params.mtf_50.toFixed(3) : '—',
+                focalLength: params.focal_length != null ? `${this.formatNumber(params.focal_length)} mm` : '未读取',
+                fNumber: params.f_number != null ? `F/${this.formatNumber(params.f_number)}` : '未读取',
+                fieldAngle: fieldAngle != null ? `${this.formatNumber(fieldAngle)}°` : '未读取',
+                wavelength: wavelength != null ? `${wavelength} nm` : '未读取',
+                rmsSpot: rmsSpot != null ? `${this.formatNumber(rmsSpot)} μm` : '未读取',
+                strehl: params.strehl != null ? this.formatNumber(params.strehl) : '未计算',
+                mtf50: params.mtf_50 != null ? this.formatNumber(params.mtf_50) : '未读取',
             };
 
             // Update system info
             this.systemInfo = {
                 name: params.system_name || this.selectedFileName || '—',
-                focalLength: params.focal_length ? `${params.focal_length} mm` : '—',
-                fNumber: params.f_number ? `f/${params.f_number}` : '—',
-                fieldAngle: params.field_angle ? `${params.field_angle}°` : '—',
-                wavelength: params.wavelength ? `${params.wavelength} nm` : '—',
-                rmsSpot: params.rms_spot ? `${params.rms_spot} μm` : '—',
-                strehl: params.strehl != null ? params.strehl.toFixed(4) : '—',
-                mtf50: params.mtf_50 ? params.mtf_50.toFixed(3) : '—',
+                ...this.params,
             };
 
             this.analysisTimestamp = new Date().toLocaleString('zh-CN');
             this.hasData = true;
+        },
+
+        formatNumber(value) {
+            const n = Number(value);
+            if (!Number.isFinite(n)) return String(value);
+            return Math.abs(n) >= 100 ? n.toFixed(2) : n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
         },
 
         _chartScales() {
@@ -630,9 +635,15 @@ function viewerApp() {
             if (typeof coordinates === 'object') {
                 for (const [fieldKey, points] of Object.entries(coordinates)) {
                     const color = spotPalette[colorIdx % spotPalette.length];
-                    const scatterData = Array.isArray(points)
-                        ? points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 })
-                        : [];
+                    let scatterData = [];
+                    if (Array.isArray(points)) {
+                        scatterData = points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 });
+                    } else if (points && Array.isArray(points.x) && Array.isArray(points.y)) {
+                        const count = Math.min(points.x.length, points.y.length);
+                        for (let i = 0; i < count; i++) {
+                            scatterData.push({ x: Number(points.x[i]) || 0, y: Number(points.y[i]) || 0 });
+                        }
+                    }
 
                     const label = fieldKey.replace(/_/g, ' ')
                         .replace(/field/gi, '视场')

@@ -578,6 +578,8 @@ def _run_generic_zosapi_analysis(system: Any, analysis_id_name: str) -> dict[str
         raw["text"] = text
         if analysis_id_name == "SeidelCoefficients":
             raw["parsed"] = {"seidel": _parse_seidel_text(text)}
+        elif analysis_id_name == "ZernikeStandardCoefficients":
+            raw["parsed"] = {"zernike": _parse_zernike_text(text)}
     try:
         analysis.Close()
     except Exception:
@@ -688,6 +690,42 @@ def _parse_seidel_text(text: str) -> dict[str, float]:
             if len(values) >= len(labels):
                 return dict(zip(labels, values[: len(labels)], strict=False))
     return {}
+
+
+def _parse_zernike_text(text: str) -> dict[str, Any]:
+    parsed: dict[str, Any] = {"coefficients": {}}
+    strehl_values: list[float] = []
+    rms_values: list[float] = []
+    pv_values: list[float] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        values = [
+            float(item)
+            for item in re.findall(r"[-+]?\d+\.\d+(?:[Ee][-+]?\d+)?", stripped)
+        ]
+        if "Est" in stripped and values:
+            strehl_values.append(values[-1])
+        if "RMS" in stripped and values:
+            rms_values.append(values[-1])
+        if values and ("PV" in stripped or "峰" in stripped or "å³°" in stripped):
+            pv_values.append(values[-1])
+        z_match = re.match(r"Z\s+(\d+)\s+([-+]?\d+\.\d+(?:[Ee][-+]?\d+)?)", stripped)
+        if z_match:
+            parsed["coefficients"][f"Z{int(z_match.group(1))}"] = float(z_match.group(2))
+    if strehl_values:
+        parsed["strehl_estimated"] = strehl_values[-1]
+        parsed["strehl_values"] = strehl_values
+    if rms_values:
+        parsed["rms_wavefront_waves"] = rms_values[0]
+        parsed["rms_wavefront_values"] = rms_values
+        if len(rms_values) > 2:
+            parsed["rms_fit_error_waves"] = rms_values[-1]
+    if pv_values:
+        parsed["pv_wavefront_waves"] = pv_values[-1]
+        parsed["pv_wavefront_values"] = pv_values
+    return parsed
 
 
 def _extract_data_series(series: Any) -> dict[str, Any]:

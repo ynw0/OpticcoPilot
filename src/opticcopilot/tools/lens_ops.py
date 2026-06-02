@@ -212,7 +212,22 @@ def _build_analysis_params(system: Any, results: dict[str, Any]) -> dict[str, An
             "value": dominant_value,
         }
 
-    params["strehl"] = None
+    zernike = (
+        (results.get("zernike") or {})
+        .get("data", {})
+        .get("parsed", {})
+        .get("zernike", {})
+    )
+    if zernike:
+        params["zernike"] = zernike
+        strehl = _safe_float(zernike.get("strehl_estimated"))
+        if strehl is not None:
+            params["strehl"] = strehl
+        rms_wfe = _safe_float(zernike.get("rms_wavefront_waves"))
+        if rms_wfe is not None:
+            params["rms_wavefront_waves"] = rms_wfe
+
+    params.setdefault("strehl", None)
     return params
 
 

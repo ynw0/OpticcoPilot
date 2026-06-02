@@ -69,6 +69,7 @@ def _generate_markdown_report(
     _append_title(lines, system_name)
     _append_timestamp(lines)
     _append_system_parameters(lines, analyses)
+    _append_system_layout(lines, analyses)
     _append_mtf_results(lines, analyses)
     _append_spot_results(lines, analyses)
     _append_optimization_history(lines, optimization)
@@ -131,11 +132,25 @@ def _build_engineering_analysis(
     analysis = analyses.get("engineering_analysis")
     if analysis is not None:
         return analysis
+    ai = analyses.get("ai_interpretation") or {}
+    if isinstance(ai, dict) and ai.get("summary"):
+        return str(ai.get("summary"))
+    interpretation = analyses.get("interpretation") or {}
+    if isinstance(interpretation, dict):
+        summary = interpretation.get("summary")
+        recommendations = interpretation.get("recommendations") or []
+        if summary:
+            return "\n".join([str(summary), *[str(item) for item in recommendations]])
     parts: list[str] = []
     if "mtf" in analyses:
         parts.append("MTF analysis was performed.")
     if "spot" in analyses:
         parts.append("Spot diagram analysis was performed.")
+    ai = analyses.get("ai_interpretation") or {}
+    if isinstance(ai, dict) and ai.get("summary"):
+        parts.append(str(ai.get("summary")))
+    elif isinstance(analyses.get("interpretation"), dict) and analyses["interpretation"].get("summary"):
+        parts.append(str(analyses["interpretation"].get("summary")))
     if optimization is not None:
         if optimization.improved:
             parts.append(
@@ -206,12 +221,12 @@ def _generate_html_report(
         "system_name": system_name,
         "timestamp": timestamp,
         "requirements": analyses.get("requirements"),
-        "lens_structure": analyses.get("lens_structure"),
+        "lens_structure": analyses.get("lens_structure") or _build_lens_structure(analyses),
         "optimization_history": _build_optimization_history(analyses, optimization),
-        "prescription": analyses.get("prescription"),
-        "mtf_table": analyses.get("mtf_table"),
+        "prescription": analyses.get("prescription") or _build_lens_structure(analyses),
+        "mtf_table": analyses.get("mtf_table") or _build_mtf_table(analyses),
         "mtf_chart": generate_mtf_chart(_to_dict(analyses.get("mtf"))),
-        "spot_table": analyses.get("spot_table"),
+        "spot_table": analyses.get("spot_table") or _build_spot_table(analyses),
         "spot_chart": generate_spot_chart(_to_dict(analyses.get("spot"))),
         "distortion_data": analyses.get("distortion_data"),
         "cra_data": analyses.get("cra_data"),
@@ -293,7 +308,7 @@ def _append_timestamp(lines: list[str]) -> None:
 
 def _append_system_parameters(lines: list[str], analyses: dict[str, Any]) -> None:
     params = {}
-    for key in ("efl", "f_number", "ttl", "aperture"):
+    for key in ("focal_length", "efl", "f_number", "ttl", "aperture", "field_angle", "wavelength", "rms_spot", "worst_rms_spot", "strehl", "mtf_50"):
         if key in analyses:
             params[key] = analyses[key]
 
@@ -305,6 +320,26 @@ def _append_system_parameters(lines: list[str], analyses: dict[str, Any]) -> Non
     for key, value in params.items():
         label = key.replace("_", " ").title()
         lines.append(f"- **{label}:** {value}")
+    lines.append("")
+
+
+def _append_system_layout(lines: list[str], analyses: dict[str, Any]) -> None:
+    rows = _build_lens_structure(analyses)
+    if not rows:
+        return
+    lines.append("## System Layout")
+    lines.append("")
+    lines.append("| Surface | Type | Radius | Thickness | Semi-Diameter | Glass |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    for row in rows:
+        lines.append(
+            "| "
+            + " | ".join(
+                _markdown_cell(row.get(key, ""))
+                for key in ("surface", "type", "radius", "thickness", "diameter", "material")
+            )
+            + " |"
+        )
     lines.append("")
 
 
@@ -446,3 +481,69 @@ def _append_recommendations(lines: list[str], analyses: dict[str, Any]) -> None:
     content = _build_recommendations(analyses)
     lines.append(content)
     lines.append("")
+
+
+def _build_lens_structure(analyses: dict[str, Any]) -> list[dict[str, Any]]:
+    layout = analyses.get("system_layout") or {}
+    data = layout.get("data", {}) if isinstance(layout, dict) else {}
+    surfaces = data.get("surfaces") or []
+    rows: list[dict[str, Any]] = []
+    for surface in surfaces:
+        if not isinstance(surface, dict):
+            continue
+        rows.append(
+            {
+                "surface": surface.get("label") or surface.get("index"),
+                "type": surface.get("type") or ("STOP" if surface.get("is_stop") else ""),
+                "comment": surface.get("comment") or "",
+                "radius": _format_report_value(surface.get("radius")),
+                "thickness": _format_report_value(surface.get("thickness")),
+                "diameter": _format_report_value(surface.get("diameter") or surface.get("semi_diameter")),
+                "material": surface.get("glass") or "",
+            }
+        )
+    return rows
+
+
+def _build_mtf_table(analyses: dict[str, Any]) -> list[dict[str, Any]]:
+    mtf = analyses.get("mtf") or {}
+    if not isinstance(mtf, dict):
+        return []
+    frequencies = mtf.get("frequencies") or []
+    values = mtf.get("mtf_values") or {}
+    rows: list[dict[str, Any]] = []
+    if not isinstance(values, dict):
+        return rows
+    for name, series in values.items():
+        if not isinstance(series, list) or not series:
+            continue
+        for idx in (0, len(series) // 2, len(series) - 1):
+            freq = frequencies[idx] if idx < len(frequencies) else idx
+            rows.append(
+                {
+                    "field": name,
+                    "frequency": _format_report_value(freq),
+                    "tangential": _format_report_value(series[idx]),
+                    "sagittal": "",
+                }
+            )
+    return rows
+
+
+def _build_spot_table(analyses: dict[str, Any]) -> list[dict[str, Any]]:
+    spot = analyses.get("spot") or {}
+    if not isinstance(spot, dict):
+        return []
+    rms = spot.get("rms_radius") or {}
+    geo = spot.get("geo_radius") or {}
+    rows: list[dict[str, Any]] = []
+    for field, value in rms.items():
+        rows.append(
+            {
+                "field": field,
+                "wavelength": "all",
+                "rms_radius": _format_report_value(value),
+                "geo_radius": _format_report_value(geo.get(field)),
+            }
+        )
+    return rows

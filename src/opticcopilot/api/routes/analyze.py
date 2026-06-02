@@ -81,8 +81,10 @@ def analyze(request: dict | None = None) -> dict:
             "zernike",
             "full_field_aberration",
             "relative_illumination",
+            "encircled_energy",
             "cra",
             "ray_fan",
+            "system_layout",
         ]
     elif len(analysis_types) == 1 and analysis_types[0].lower() in {"full", "all", "comprehensive"}:
         analysis_types = [
@@ -98,9 +100,11 @@ def analyze(request: dict | None = None) -> dict:
             "full_field_aberration",
             "polarization_pupil_map",
             "relative_illumination",
+            "encircled_energy",
             "cra",
             "ray_fan",
             "optical_path_fan",
+            "system_layout",
         ]
 
     tool_params = {
@@ -213,6 +217,9 @@ def _compact_analysis_for_ai(data: dict) -> dict:
         "polarization_pupil_map",
         "relative_illumination",
         "cra",
+        "ray_fan",
+        "optical_path_fan",
+        "system_layout",
     ):
         value = results.get(key)
         if not value:
@@ -221,6 +228,9 @@ def _compact_analysis_for_ai(data: dict) -> dict:
         compact[key] = {
             "parsed": payload.get("parsed", {}),
             "properties": payload.get("properties", {}),
+            "surface_count": payload.get("surface_count"),
+            "optical_surface_count": payload.get("optical_surface_count"),
+            "glass_count": payload.get("glass_count"),
             "series_count": len(payload.get("series", []) or []),
             "grid_count": len(payload.get("grids", []) or []),
             "scatter_count": len(payload.get("scatter", []) or []),

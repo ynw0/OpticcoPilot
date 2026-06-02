@@ -90,6 +90,19 @@ def build_intelligent_merit(
     if requirements.distortion_limit is not None:
         default_image_quality["max_distortion_pct"] = requirements.distortion_limit
 
+    manufacturing_limits = _requirements_manufacturing_limits(requirements)
+    if manufacturing_limits:
+        from opticcopilot.zemax.manufacturability import (
+            build_manufacturing_constraint_operands,
+        )
+
+        for item in build_manufacturing_constraint_operands(manufacturing_limits, weight=1.0):
+            operands[item["type"]] = {
+                "target": item["target"],
+                "weight": item["weight"],
+                "params": item.get("params", {}),
+            }
+
     # Incorporate memory-learned patterns if available
     if memory and memory.get("operand_weights"):
         learned = memory["operand_weights"]
@@ -104,6 +117,7 @@ def build_intelligent_merit(
         "lens_form": lens_form,
         "use_default_image_quality_merit": True,
         "default_image_quality": default_image_quality,
+        "manufacturing_limits": manufacturing_limits,
         "optimization_type": _select_optimization_type(requirements),
         "strategy": strategy,
     }
@@ -207,6 +221,13 @@ def _should_prioritize_contrast(req: DesignRequirements, lens_form: str = "") ->
     )
 
 
+def _requirements_manufacturing_limits(requirements: DesignRequirements) -> dict[str, Any]:
+    data = getattr(requirements, "manufacturing_limits", None)
+    if data is None:
+        data = getattr(requirements, "manufacturing_constraints", None)
+    return dict(data) if isinstance(data, dict) else {}
+
+
 def _build_mtf_target_operands(
     requirements: DesignRequirements,
     frequency: float = 20.0,
@@ -253,6 +274,9 @@ def select_strategy(requirements: DesignRequirements) -> dict[str, Any]:
     strategies = {
         "mtf_first": {
             "name": "MTF First",
+            "optimization_type": "mtf_first",
+            "phase_order": ["global", "hammer", "local"],
+            "timeouts": {"global": 30, "hammer": 30},
             "phases": [
                 {"name": "optimize_mtf", "target": "MTF", "iterations": 10},
                 {"name": "add_distortion", "target": "distortion", "iterations": 5},
@@ -262,6 +286,9 @@ def select_strategy(requirements: DesignRequirements) -> dict[str, Any]:
         },
         "balanced": {
             "name": "Balanced",
+            "optimization_type": "global",
+            "phase_order": ["global", "hammer", "local"],
+            "timeouts": {"global": 20, "hammer": 20},
             "phases": [
                 {"name": "all_operands", "target": "all", "iterations": 20},
             ],
@@ -269,6 +296,9 @@ def select_strategy(requirements: DesignRequirements) -> dict[str, Any]:
         },
         "sequential": {
             "name": "Sequential",
+            "optimization_type": "sequential",
+            "phase_order": ["global", "hammer", "local"],
+            "timeouts": {"global": 40, "hammer": 30},
             "phases": [
                 {"name": "on_axis", "target": "axial", "iterations": 8},
                 {"name": "field", "target": "field", "iterations": 8},

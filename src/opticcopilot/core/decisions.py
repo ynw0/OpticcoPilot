@@ -11,8 +11,11 @@ DecisionSource = Literal["user", "recommended_timeout", "auto"]
 InteractionMode = Literal["full", "key", "auto"]
 
 KEY_DECISION_STAGES = {
+    "aberration_optimization",
+    "asphere",
     "glass",
     "lens_form",
+    "manufacturability",
     "optimization_strategy",
     "starting_point",
 }

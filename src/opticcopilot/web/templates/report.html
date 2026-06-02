@@ -189,7 +189,7 @@ function reportApp() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         system_id: this.selectedSystem,
-                        analysis_type: 'mtf,spot',
+                        analysis_type: 'comprehensive',
                     })
                 });
                 const analysisData = await analysisRes.json();
@@ -204,7 +204,13 @@ function reportApp() {
                     body: JSON.stringify({
                         system_id: this.selectedSystem,
                         format: this.format,
-                        analyses: analysisData.data?.results || {}
+                        analyses: analysisData.data?.results || {},
+                        system_data: {
+                            ...(analysisData.data?.params || {}),
+                            interpretation: analysisData.data?.interpretation || null,
+                            ai_interpretation: analysisData.data?.ai_interpretation || null,
+                            analysis_errors: analysisData.data?.analysis_errors || {},
+                        },
                     })
                 });
 

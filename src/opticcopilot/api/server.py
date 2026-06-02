@@ -355,6 +355,8 @@ def create_app() -> FastAPI:
                 max_surfaces=request.get("max_surfaces", 3),
                 timeout=request.get("timeout", 20),
             )
+            if not result.get("success", False):
+                return {"ok": False, "error": result.get("error", "Asphere optimization failed"), "data": result}
             return {"ok": True, "data": result}
         except Exception as e:
             logger.error("asphere-optimize failed: %s", e)

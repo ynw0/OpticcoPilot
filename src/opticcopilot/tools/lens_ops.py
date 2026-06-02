@@ -90,6 +90,8 @@ def _generic_result_has_data(result: dict[str, Any]) -> bool:
         return False
     if data.get("series") or data.get("grids") or data.get("scatter"):
         return True
+    if data.get("surfaces"):
+        return True
     if data.get("parsed") or data.get("text"):
         return True
     properties = data.get("properties") or {}
@@ -414,8 +416,14 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         "polarization": "polarization_pupil_map",
         "polarization_aberration": "polarization_pupil_map",
         "seidel_diagram": "seidel_diagram",
+        "system_layout": "system_layout",
+        "layout": "system_layout",
+        "structure": "system_layout",
         "optical_path_fan": "optical_path_fan",
         "opd_fan": "optical_path_fan",
+        "encircled_energy": "encircled_energy",
+        "geometric_encircled_energy": "encircled_energy",
+        "diffraction_encircled_energy": "diffraction_encircled_energy",
     }
     requested_types = [analysis_aliases.get(atype, atype) for atype in inp.analysis_types]
     requested_types = list(dict.fromkeys(requested_types))
@@ -424,7 +432,8 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         "distortion", "wavefront", "seidel", "relative_illumination", "cra",
         "longitudinal_aberration", "lateral_color", "zernike",
         "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
-        "optical_path_fan",
+        "optical_path_fan", "system_layout", "encircled_energy",
+        "diffraction_encircled_energy",
     }
     invalid = set(requested_types) - valid_types
     if invalid:
@@ -439,7 +448,8 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         "distortion", "wavefront", "seidel", "relative_illumination", "cra",
         "longitudinal_aberration", "lateral_color", "zernike",
         "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
-        "optical_path_fan",
+        "optical_path_fan", "system_layout", "encircled_energy",
+        "diffraction_encircled_energy",
     }
     unsupported = set(requested_types) - implemented_types
     if unsupported:
@@ -456,6 +466,7 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
     from opticcopilot.zemax.analysis import (
         get_system_metrics,
         run_field_curvature_distortion,
+        run_encircled_energy,
         run_full_field_aberration,
         run_grid_distortion,
         run_lateral_color,
@@ -468,6 +479,7 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         run_seidel_coefficients,
         run_seidel_diagram,
         run_spot_diagram,
+        run_system_layout,
         run_wavefront_map,
         run_zernike_standard_coefficients,
     )
@@ -559,6 +571,21 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
                 if not _generic_result_has_data(analysis):
                     raise ZemaxAnalysisError("Optical path fan returned no real ZOS-API data.")
                 results["optical_path_fan"] = analysis
+            elif atype == "system_layout":
+                analysis = run_system_layout(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("System layout returned no real ZOS-API LDE data.")
+                results["system_layout"] = analysis
+            elif atype == "encircled_energy":
+                analysis = run_encircled_energy(system, mode="geometric").model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Encircled energy returned no real ZOS-API data.")
+                results["encircled_energy"] = analysis
+            elif atype == "diffraction_encircled_energy":
+                analysis = run_encircled_energy(system, mode="diffraction").model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Diffraction encircled energy returned no real ZOS-API data.")
+                results["diffraction_encircled_energy"] = analysis
             elif atype == "cra":
                 metrics = get_system_metrics(system)
                 cra = metrics.get("cra", [])

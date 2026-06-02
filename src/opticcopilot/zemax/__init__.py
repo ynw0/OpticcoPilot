@@ -12,6 +12,7 @@ from opticcopilot.zemax.analysis import (
     run_ray_fan,
     run_spot_diagram,
     run_paraxial_analysis,
+    run_encircled_energy,
 )
 
 # Connection
@@ -60,6 +61,12 @@ from opticcopilot.zemax.asphere_optimizer import (
     optimize_aspheres,
     make_aspheric,
     find_best_asphere_surface,
+    find_best_asphere_surfaces,
+    read_asphere_data,
+)
+from opticcopilot.zemax.manufacturability import (
+    apply_manufacturing_constraints,
+    validate_manufacturability,
 )
 from opticcopilot.zemax.stray_light import (
     analyze_ghost_paths,
@@ -78,6 +85,7 @@ from opticcopilot.zemax.aperture import set_central_obscuration
 __all__ = [
     "ZemaxConnection",
     "run_mtf", "run_ray_fan", "run_spot_diagram", "run_paraxial_analysis",
+    "run_encircled_energy",
     "run_local_optimization", "run_hammer_optimization", "run_global_search",
     "build_merit_function", "get_merit_function_value",
     "add_surface", "set_variable", "set_glass", "insert_stop",
@@ -88,6 +96,8 @@ __all__ = [
     "run_monte_carlo", "run_sensitivity_analysis", "estimate_yield",
     "optimize_glasses", "find_alternative_glasses", "run_glass_hammer",
     "optimize_aspheres", "make_aspheric", "find_best_asphere_surface",
+    "find_best_asphere_surfaces", "read_asphere_data",
+    "apply_manufacturing_constraints", "validate_manufacturability",
     "analyze_ghost_paths", "estimate_veiling_glare", "auto_apply_coatings",
     "analyze_thermal_performance", "setup_thermal_configs",
     "setup_zoom_configs", "add_mce_operand",

@@ -497,6 +497,21 @@ def run_optical_path_fan(system: Any, output_dir: str | None = None) -> Analysis
     )
 
 
+def run_system_layout(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Extract real LDE prescription data for 2D/3D system layout views."""
+    sys = _unwrap_system(system)
+    try:
+        raw = _extract_system_layout_zosapi(sys)
+    except Exception as exc:
+        raise ZemaxAnalysisError(f"System layout extraction failed: {exc}") from exc
+    result = _parse_analysis_result(raw, sys, "SystemLayout")
+    if not raw.get("surfaces"):
+        raise ZemaxAnalysisError("System layout returned no real LDE surfaces")
+    if output_dir:
+        _save_analysis_outputs(result, output_dir)
+    return result
+
+
 def run_grid_distortion(system: Any, output_dir: str | None = None) -> AnalysisResult:
     """Run real Grid Distortion analysis through ZOS-API."""
     return _run_named_zosapi_analysis(
@@ -535,6 +550,36 @@ def run_relative_illumination(system: Any, output_dir: str | None = None) -> Ana
         analysis_type="RelativeIllumination",
         output_dir=output_dir,
     )
+
+
+def run_encircled_energy(
+    system: Any,
+    mode: str = "geometric",
+    output_dir: str | None = None,
+) -> AnalysisResult:
+    """Run real Encircled Energy analysis through ZOS-API.
+
+    v242 installations expose this analysis under different IDM names depending
+    on mode.  Each candidate is checked against the real ZOSAPI enum; if none is
+    present the function fails explicitly.
+    """
+    normalized = str(mode or "geometric").strip().lower()
+    candidates = (
+        ("GeometricEncircledEnergy", "GeometricEncircledEnergy")
+        if normalized.startswith("geo")
+        else ("DiffractionEncircledEnergy", "DiffractionEncircledEnergy")
+    )
+    try:
+        return _run_named_zosapi_analysis(
+            system,
+            analysis_id_name=candidates[0],
+            analysis_type=candidates[1],
+            output_dir=output_dir,
+        )
+    except ZemaxAnalysisError as exc:
+        raise ZemaxAnalysisError(
+            f"{candidates[1]} is not available or returned no real data: {exc}"
+        ) from exc
 
 
 def _run_named_zosapi_analysis(
@@ -769,6 +814,161 @@ def _extract_data_grid(grid: Any) -> dict[str, Any]:
         "cols": cols,
         "values": values,
     }
+
+
+def _extract_system_layout_zosapi(system: Any) -> dict[str, Any]:
+    """Read the current Lens Data Editor through ZOS-API without inventing rows."""
+    try:
+        import ZOSAPI  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise ZemaxAnalysisError("ZOS-API (pythonnet) is not available") from exc
+
+    lde = system.LDE
+    surface_count = int(getattr(lde, "NumberOfSurfaces", 0) or 0)
+    if surface_count <= 0:
+        raise ZemaxAnalysisError("LDE reports zero surfaces")
+
+    columns = getattr(getattr(ZOSAPI, "Editors", None), "LDE", None)
+    surface_column = getattr(columns, "SurfaceColumn", None)
+
+    surfaces: list[dict[str, Any]] = []
+    cumulative_z = 0.0
+    stop_surface = None
+    try:
+        stop_surface = int(system.SystemData.Aperture.StopSurface)
+    except Exception:
+        stop_surface = None
+
+    for index in range(surface_count):
+        row = lde.GetSurfaceAt(index)
+        radius = _surface_double(row, surface_column, "Radius", "Radius")
+        thickness = _surface_double(row, surface_column, "Thickness", "Thickness")
+        semidiameter = _surface_double(
+            row,
+            surface_column,
+            "SemiDiameter",
+            "SemiDiameter",
+            "Semi_Diameter",
+        )
+        conic = _surface_double(row, surface_column, "Conic", "Conic")
+        glass = _surface_text(row, surface_column, "Material", "Glass")
+        comment = _surface_text(row, surface_column, "Comment", "Comment")
+        surface_type = _surface_text(row, surface_column, "Type", "Type")
+        if not surface_type:
+            surface_type = str(getattr(row, "TypeName", "") or getattr(row, "SurfaceType", "") or "")
+
+        is_stop = False
+        try:
+            is_stop = bool(getattr(row, "IsStop", False))
+        except Exception:
+            pass
+        if stop_surface is not None and index == stop_surface:
+            is_stop = True
+
+        if index > 0:
+            prev_thickness = surfaces[-1].get("thickness")
+            if isinstance(prev_thickness, (int, float)):
+                cumulative_z += float(prev_thickness)
+
+        surfaces.append(
+            {
+                "index": index,
+                "label": "OBJ" if index == 0 else ("IMG" if index == surface_count - 1 else str(index)),
+                "type": surface_type,
+                "comment": comment,
+                "radius": radius,
+                "thickness": thickness,
+                "semi_diameter": semidiameter,
+                "diameter": semidiameter * 2.0 if isinstance(semidiameter, (int, float)) else None,
+                "glass": glass,
+                "conic": conic,
+                "is_stop": is_stop,
+                "z": cumulative_z,
+            }
+        )
+
+    glasses = sorted(
+        {
+            str(surface.get("glass")).strip()
+            for surface in surfaces
+            if str(surface.get("glass") or "").strip()
+        }
+    )
+    return {
+        "surfaces": surfaces,
+        "surface_count": surface_count,
+        "optical_surface_count": max(0, surface_count - 2),
+        "glass_count": len(glasses),
+        "glasses": glasses,
+        "stop_surface": stop_surface,
+        "units": "mm",
+    }
+
+
+def _surface_cell(row: Any, surface_column: Any, *names: str) -> Any:
+    if surface_column is None:
+        return None
+    get_cell = getattr(row, "GetSurfaceCell", None)
+    if not callable(get_cell):
+        return None
+    for name in names:
+        column = getattr(surface_column, name, None)
+        if column is None:
+            continue
+        try:
+            return get_cell(column)
+        except Exception:
+            continue
+    return None
+
+
+def _surface_double(row: Any, surface_column: Any, *names: str) -> float | None:
+    cell = _surface_cell(row, surface_column, *names)
+    sources: list[Any] = []
+    if cell is not None:
+        sources.extend(
+            [
+                _safe_attr(cell, "DoubleValue"),
+                _safe_attr(cell, "IntegerValue"),
+                _safe_attr(cell, "Value"),
+            ]
+        )
+    sources.extend(_safe_attr(row, name) for name in names)
+    for source in sources:
+        try:
+            return float(source)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _surface_text(row: Any, surface_column: Any, *names: str) -> str:
+    cell = _surface_cell(row, surface_column, *names)
+    sources: list[Any] = []
+    if cell is not None:
+        sources.extend(
+            [
+                _safe_attr(cell, "StringValue"),
+                _safe_attr(cell, "Value"),
+                _safe_attr(cell, "DoubleValue"),
+                _safe_attr(cell, "IntegerValue"),
+            ]
+        )
+    sources.extend(_safe_attr(row, name) for name in names)
+    for source in sources:
+        if source is None:
+            continue
+        text = str(source).strip()
+        if text:
+            return text
+    return ""
+
+
+def _safe_attr(obj: Any, name: str) -> Any:
+    try:
+        return getattr(obj, name, None)
+    except Exception:
+        return None
 
 
 def _extract_scatter_points(scatter: Any) -> dict[str, Any]:

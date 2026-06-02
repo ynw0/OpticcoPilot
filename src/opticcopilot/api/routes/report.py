@@ -59,20 +59,19 @@ def report(request: dict | None = None) -> dict:
             ).model_dump(),
         }
 
-    output_path = None
-    if fmt == "html":
-        safe_id = Path(str(system_id)).stem.replace(" ", "_")
-        output_dir = Path(get_settings().web.outputs_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = str(output_dir / f"{safe_id}_report.html")
-    elif fmt == "pdf":
-        safe_id = Path(str(system_id)).stem.replace(" ", "_")
-        output_dir = Path(get_settings().web.outputs_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = str(output_dir / f"{safe_id}_report.pdf")
+    safe_id = Path(str(system_id)).stem.replace(" ", "_")
+    output_dir = Path(get_settings().web.outputs_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    extension = {"markdown": "md", "html": "html", "pdf": "pdf"}[fmt]
+    output_path = str(output_dir / f"{safe_id}_report.{extension}")
 
     analyses = request.get("analyses")
     system_data = request.get("system_data")
+    merged_analyses: dict[str, object] = {}
+    if isinstance(analyses, dict):
+        merged_analyses.update(analyses)
+    if isinstance(system_data, dict):
+        merged_analyses.update(system_data)
 
     tool_params: dict[str, object] = {"system_id": system_id}
     if output_path is not None:
@@ -112,7 +111,7 @@ def report(request: dict | None = None) -> dict:
 
             report_result = _gen_report(
                 system_name=system_id,
-                analyses=analyses or {},
+                analyses=merged_analyses,
                 output_path=output_path,
                 format=fmt,
             )
@@ -143,7 +142,7 @@ def report(request: dict | None = None) -> dict:
         data = {
             "report_text": data.get("report_text", ""),
             "enhanced_report": enhanced_report,
-            "path": data.get("path"),
+            "path": data.get("path") or output_path,
             "format": fmt,
         }
 

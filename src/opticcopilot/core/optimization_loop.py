@@ -233,6 +233,34 @@ class OptimizationLoop:
                     "history": self.history,
                     "error": self._format_invalid_metrics_error(post_error, diagnostic),
                 }
+            manufacturing_limits = self._manufacturing_limits(specs, merit_config)
+            if manufacturing_limits:
+                manufacturing = self._validate_manufacturing(system, manufacturing_limits)
+                post_metrics["manufacturability"] = manufacturing
+                if not manufacturing.get("passed", False):
+                    self._restore_rollback_point(system, rollback_path)
+                    self.history.append(
+                        {
+                            "iteration": iteration,
+                            "action": "rollback_manufacturing_violation",
+                            "pre_metrics": pre_metrics,
+                            "post_metrics": post_metrics,
+                            "optimization": opt_result,
+                            "rollback_path": str(rollback_path) if rollback_path else None,
+                            "manufacturability": manufacturing,
+                        }
+                    )
+                    return {
+                        "success": False,
+                        "best_metrics": best_metrics or {},
+                        "best_iteration": best_iteration,
+                        "best_snapshot_path": best_snapshot_path,
+                        "history": self.history,
+                        "error": (
+                            "Optimization violated manufacturability constraints: "
+                            f"{manufacturing.get('violations', [])[:5]}"
+                        ),
+                    }
             logger.info(
                 "post_optimization_metrics", iteration=iteration, metrics=post_metrics
             )
@@ -302,16 +330,25 @@ class OptimizationLoop:
 
     def _analyze_system(self, system: Any) -> dict[str, Any]:
         """Run analyses and extract metrics from the system."""
+        from opticcopilot.core.aberration_diagnosis import diagnose_aberrations
         from opticcopilot.zemax.analysis import (
             get_system_metrics,
+            run_full_field_aberration,
             run_mtf,
+            run_optical_path_fan,
+            run_ray_fan,
+            run_seidel_coefficients,
             run_spot_diagram,
+            run_wavefront_map,
+            run_zernike_standard_coefficients,
         )
 
         metrics: dict[str, Any] = {}
+        analysis_errors: dict[str, str] = {}
         try:
             metrics.update(get_system_metrics(system))
         except Exception as exc:
+            analysis_errors["system_metrics"] = str(exc)
             logger.warning("get_system_metrics_failed", error=str(exc))
 
         try:
@@ -324,6 +361,7 @@ class OptimizationLoop:
             metrics["average_mtf"] = self._compute_average_mtf(mtf)
             metrics.update(self._compute_field_mtf_metrics(mtf))
         except Exception as exc:
+            analysis_errors["mtf"] = str(exc)
             logger.warning("run_mtf_failed", error=str(exc))
 
         try:
@@ -343,16 +381,40 @@ class OptimizationLoop:
             )
             metrics.update(self._compute_field_spot_metrics(rms_values))
         except Exception as exc:
+            analysis_errors["spot"] = str(exc)
             logger.warning("run_spot_diagram_failed", error=str(exc))
+
+        for key, runner in (
+            ("seidel", run_seidel_coefficients),
+            ("zernike", run_zernike_standard_coefficients),
+            ("full_field_aberration", run_full_field_aberration),
+            ("wavefront", run_wavefront_map),
+            ("ray_fan", run_ray_fan),
+            ("optical_path_fan", run_optical_path_fan),
+        ):
+            try:
+                result = runner(system)
+                metrics[key] = (
+                    result.model_dump(mode="json")
+                    if hasattr(result, "model_dump")
+                    else {"data": getattr(result, "data", {})}
+                )
+            except Exception as exc:
+                analysis_errors[key] = str(exc)
+                logger.warning("run_aberration_analysis_failed", analysis=key, error=str(exc))
 
         try:
             from opticcopilot.zemax.merit import get_merit_function_value
 
             metrics["zemax_merit_value"] = get_merit_function_value(system)
         except Exception as exc:
+            analysis_errors["zemax_merit"] = str(exc)
             logger.warning("get_zemax_merit_failed", error=str(exc))
 
         # Derive a composite merit value for comparison
+        if analysis_errors:
+            metrics["analysis_errors"] = analysis_errors
+        metrics["aberration_diagnosis"] = diagnose_aberrations(metrics)
         metrics["merit_value"] = self._derive_merit_value(metrics)
         metrics["acceptance"] = self._acceptance_summary(metrics)
         return metrics
@@ -742,6 +804,28 @@ class OptimizationLoop:
                 }
             )
 
+        diagnosis = metrics.get("aberration_diagnosis")
+        if isinstance(diagnosis, dict) and diagnosis.get("status") == "ok":
+            for item in diagnosis.get("dominant", [])[:3]:
+                if not isinstance(item, dict):
+                    continue
+                operand = item.get("operand")
+                aberration = item.get("type")
+                if not operand or not aberration:
+                    continue
+                issues.append(
+                    {
+                        "type": "dominant_aberration",
+                        "aberration": aberration,
+                        "operand": operand,
+                        "severity": "warning",
+                        "detail": (
+                            f"Dominant aberration {aberration} from "
+                            f"{item.get('source')}: {item.get('value')}"
+                        ),
+                    }
+                )
+
         return issues
 
     def _modify_variables(
@@ -787,6 +871,8 @@ class OptimizationLoop:
             "high_distortion": {"DIMX": 2.0, "DISA": 2.0},
             "high_cra": {"RAID": 2.0, "ANAR": 1.5},
         }.get(issue_type, {})
+        if issue_type == "dominant_aberration" and issue.get("operand"):
+            weight_boost = {str(issue["operand"]).upper(): 1.8}
 
         if self.optimization_agent and self.tool_registry:
             try:
@@ -875,8 +961,19 @@ class OptimizationLoop:
             or strategy.get("name")
             or "global"
         ).lower()
-        global_timeout = int(os.environ.get("OPTICCOPILOT_GLOBAL_TIMEOUT", "10"))
-        hammer_timeout = int(os.environ.get("OPTICCOPILOT_HAMMER_TIMEOUT", "10"))
+        strategy_timeouts = strategy.get("timeouts", {}) if isinstance(strategy, dict) else {}
+        global_timeout = int(
+            os.environ.get(
+                "OPTICCOPILOT_GLOBAL_TIMEOUT",
+                str(strategy_timeouts.get("global", 10)),
+            )
+        )
+        hammer_timeout = int(
+            os.environ.get(
+                "OPTICCOPILOT_HAMMER_TIMEOUT",
+                str(strategy_timeouts.get("hammer", 10)),
+            )
+        )
         local_cycles = int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5"))
 
         result: dict[str, Any] = {}
@@ -1098,6 +1195,37 @@ class OptimizationLoop:
                 "analysis_not_improved": True,
             }
         return {"phase": phase, "accepted": True, "data": phase_data}
+
+    def _manufacturing_limits(
+        self,
+        specs: dict[str, Any],
+        merit_config: dict[str, Any],
+    ) -> dict[str, Any]:
+        for source in (
+            specs.get("manufacturing_limits"),
+            specs.get("manufacturing_constraints"),
+            merit_config.get("manufacturing_limits"),
+            merit_config.get("manufacturing_constraints"),
+        ):
+            if isinstance(source, dict) and source:
+                return dict(source)
+        return {}
+
+    def _validate_manufacturing(
+        self,
+        system: Any,
+        limits: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            from opticcopilot.zemax.manufacturability import validate_manufacturability
+
+            return validate_manufacturability(system, limits)
+        except Exception as exc:
+            return {
+                "passed": False,
+                "error": f"Manufacturability validation failed: {exc}",
+                "violations": [{"source": "validation", "error": str(exc)}],
+            }
 
     def _apply_quick_focus(self, system: Any) -> dict[str, Any]:
         """Apply OpticStudio QuickFocus before validating optimized image quality."""

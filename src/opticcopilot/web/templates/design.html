@@ -13,6 +13,29 @@
     </div>
   </div>
 
+  <div class="design-workflow-menu glass-panel">
+    <a class="design-workflow-action" href="/chat">
+      <span class="design-workflow-title">一句话 AI 设计</span>
+      <span class="design-workflow-desc">输入自然语言需求，进入交互确认和真实 Zemax 闭环。</span>
+    </a>
+    <button type="button" class="design-workflow-action" @click="document.getElementById('design-name')?.focus()">
+      <span class="design-workflow-title">参数化设计</span>
+      <span class="design-workflow-desc">填写 EFL、F/#、视场、波长、传感器等参数。</span>
+    </button>
+    <a class="design-workflow-action" href="/viewer">
+      <span class="design-workflow-title">分析查看</span>
+      <span class="design-workflow-desc">上传外部 .zmx/.zos 或选择项目，查看真实分析。</span>
+    </a>
+    <a class="design-workflow-action" href="/projects">
+      <span class="design-workflow-title">项目管理</span>
+      <span class="design-workflow-desc">管理生成与上传的光学系统。</span>
+    </a>
+    <a class="design-workflow-action" href="/report">
+      <span class="design-workflow-title">报告导出</span>
+      <span class="design-workflow-desc">基于综合 ZOSAPI 分析生成工程报告。</span>
+    </a>
+  </div>
+
   <!-- Two-Column Layout -->
   <div class="design-layout">
 

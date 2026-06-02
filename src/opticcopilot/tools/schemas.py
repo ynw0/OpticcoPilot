@@ -307,7 +307,9 @@ class AnalyzeLensInput(BaseModel):
         default_factory=list,
         description=(
             "Analysis types: mtf, spot, ray_fan, field_curvature, "
-            "distortion, wavefront, seidel, relative_illumination, cra"
+            "distortion, wavefront, seidel, relative_illumination, cra, "
+            "zernike, full_field_aberration, optical_path_fan, system_layout, "
+            "encircled_energy"
         )
     )
 

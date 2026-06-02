@@ -34,12 +34,7 @@
     </div>
 
     <!-- 项目卡片网格 -->
-    <div id="project-list"
-         hx-get="/api/projects"
-         hx-trigger="load"
-         hx-target="#project-list"
-         hx-swap="none"
-         hx-on::after-request="handleHtmxResponse(event)">
+    <div id="project-list">
 
         <!-- 加载中 -->
         <div x-show="loading && projects.length === 0" class="projects-loading">
@@ -229,20 +224,6 @@ function projectsApp() {
                 this.filteredProjects = this.projects.filter(p =>
                     (p.name || p.id || '').toLowerCase().includes(q)
                 );
-            }
-        },
-
-        handleHtmxResponse(event) {
-            try {
-                const data = JSON.parse(event.detail.xhr.responseText);
-                if (Array.isArray(data)) {
-                    this.projects = data;
-                    this.filterProjects();
-                    this.loading = false;
-                    this.error = null;
-                }
-            } catch (e) {
-                // Alpine fetch already handled it
             }
         },
 

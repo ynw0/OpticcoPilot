@@ -98,3 +98,5 @@ dy
 .env.tmp
 
 *.whl
+.sisyphus/
+ZEBASE/

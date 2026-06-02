@@ -1,76 +1,83 @@
 <!DOCTYPE html>
-<html lang="zh-CN" x-data="themeApp()">
+<html lang="zh-CN" x-data="themeApp()" x-init="init()">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}OpticCopilot{% endblock %}</title>
-  <!-- Self-hosted fonts -->
   <link rel="stylesheet" href="/static/fonts/fonts.css">
-  <!-- Self-hosted vendor JS -->
   <script src="/static/vendor/htmx.min.js"></script>
   <script defer src="/static/vendor/alpinejs.min.js"></script>
   <script src="/static/vendor/chart.js"></script>
   <link rel="stylesheet" href="/static/style.css">
+  {% block head %}{% endblock %}
 </head>
-<body class="dark-theme" :class="{ 'dark-theme': dark, 'light-theme': !dark }">
-  <!-- Optical coating background -->
-  <div class="coating-bg"></div>
-  <div class="grid-bg"></div>
-
+<body :class="{ 'dark-theme': dark, 'light-theme': !dark }">
   <div class="app-layout">
-    <!-- Sidebar -->
-    <aside class="sidebar glass-panel">
+    <aside class="sidebar">
       <div class="sidebar-brand">
         <h1>OpticCopilot</h1>
         <span class="brand-tag">光学设计助手</span>
       </div>
-      <nav class="sidebar-nav">
+      <nav class="sidebar-nav" aria-label="主导航">
         <a href="/" class="nav-link {% if request.path == '/' %}active{% endif %}">
-          <span class="nav-icon">🏠</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>
+          </span>
           <span class="nav-label">首页</span>
         </a>
         <a href="/design" class="nav-link {% if request.path == '/design' %}active{% endif %}">
-          <span class="nav-icon">🔬</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/></svg>
+          </span>
           <span class="nav-label">光学设计</span>
         </a>
         <a href="/chat" class="nav-link {% if request.path == '/chat' %}active{% endif %}">
-          <span class="nav-icon">💬</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
+          </span>
           <span class="nav-label">AI 对话</span>
         </a>
         <a href="/viewer" class="nav-link {% if request.path == '/viewer' %}active{% endif %}">
-          <span class="nav-icon">📊</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-7"/></svg>
+          </span>
           <span class="nav-label">分析查看</span>
         </a>
         <a href="/report" class="nav-link {% if request.path == '/report' %}active{% endif %}">
-          <span class="nav-icon">📄</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
+          </span>
           <span class="nav-label">报告导出</span>
+        </a>
+        <a href="/projects" class="nav-link {% if request.path == '/projects' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          </span>
+          <span class="nav-label">项目管理</span>
         </a>
       </nav>
       <div class="sidebar-footer">
-        <button class="theme-toggle" @click="dark = !dark" title="切换主题">
-          <span x-show="dark">☀️</span>
-          <span x-show="!dark">🌙</span>
+        <button class="theme-toggle" @click="dark = !dark" :title="dark ? '切换浅色主题' : '切换深色主题'">
+          <span x-text="dark ? '浅色' : '深色'"></span>
         </button>
         <span class="version">v0.3.0</span>
       </div>
     </aside>
 
-    <!-- Workspace -->
     <main class="workspace">
       {% block content %}{% endblock %}
     </main>
   </div>
 
-  <!-- Status Bar -->
   <div class="status-bar">
     <div class="status-left">
-      <span class="status-indicator" id="zemax-status">
+      <span class="status-indicator" id="zemax-status" data-state="unknown">
         <span class="status-dot"></span>
-        <span class="status-label">Zemax: 未连接</span>
+        <span class="status-label">Zemax：检测中</span>
       </span>
-      <span class="status-indicator" id="llm-status">
+      <span class="status-indicator" id="llm-status" data-state="ready">
         <span class="status-dot"></span>
-        <span class="status-label">AI: 就绪</span>
+        <span class="status-label">AI：就绪</span>
       </span>
     </div>
     <div class="status-right">
@@ -81,18 +88,33 @@
   <script>
     function themeApp() {
       return {
-        dark: localStorage.getItem('theme') === 'light' ? false : true,
+        dark: localStorage.getItem('theme') === 'dark',
         init() {
-          this.$watch('dark', val => {
-            localStorage.setItem('theme', val ? 'dark' : 'light');
-            document.documentElement.classList.toggle('dark-theme', val);
-            document.documentElement.classList.toggle('light-theme', !val);
-          });
-          // Initialize theme on load
-          document.documentElement.classList.toggle('dark-theme', this.dark);
-          document.documentElement.classList.toggle('light-theme', !this.dark);
+          this.$watch('dark', val => localStorage.setItem('theme', val ? 'dark' : 'light'));
+          this.updateZemaxStatus();
+          window.setInterval(() => this.updateZemaxStatus(), 5000);
+        },
+        async updateZemaxStatus() {
+          const root = document.getElementById('zemax-status');
+          if (!root) return;
+          const label = root.querySelector('.status-label');
+          try {
+            const response = await fetch('/api/zemax/status', { cache: 'no-store' });
+            const data = await response.json();
+            if (data.connected) {
+              const mode = data.mode === 'interactive' ? '扩展 interactive' : '无头 standalone';
+              root.dataset.state = 'connected';
+              label.textContent = 'Zemax：已连接（' + mode + '）';
+            } else {
+              root.dataset.state = 'disconnected';
+              label.textContent = 'Zemax：未连接';
+            }
+          } catch (error) {
+            root.dataset.state = 'disconnected';
+            label.textContent = 'Zemax：未连接';
+          }
         }
-      }
+      };
     }
   </script>
   {% block scripts %}{% endblock %}

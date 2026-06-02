@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
+from opticcopilot.config import get_settings
 from opticcopilot.tools.registry import ToolRegistry, register_all
 from opticcopilot.tools.schemas import StructuredError, format_not_supported
 from opticcopilot.tools.tool_router import ToolRouter
@@ -59,9 +61,15 @@ def report(request: dict | None = None) -> dict:
 
     output_path = None
     if fmt == "html":
-        output_path = f"/tmp/{system_id}_report.html"
+        safe_id = Path(str(system_id)).stem.replace(" ", "_")
+        output_dir = Path(get_settings().web.outputs_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = str(output_dir / f"{safe_id}_report.html")
     elif fmt == "pdf":
-        output_path = f"/tmp/{system_id}_report.pdf"
+        safe_id = Path(str(system_id)).stem.replace(" ", "_")
+        output_dir = Path(get_settings().web.outputs_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = str(output_dir / f"{safe_id}_report.pdf")
 
     analyses = request.get("analyses")
     system_data = request.get("system_data")

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -18,7 +18,7 @@ from opticcopilot.agents.base import TaskContext
 from opticcopilot.agents.chief_designer import ChiefDesigner
 from opticcopilot.agents.knowledge import KnowledgeAgent
 from opticcopilot.agents.review import ReviewAgent
-from opticcopilot.api.routes import analyze, chat, design, optimize, report
+from opticcopilot.api.routes import analyze, chat, design, optimize, projects, report
 from opticcopilot.config import get_settings
 from opticcopilot.core.llm import get_llm_client
 from opticcopilot.tools.helpers import create_tool_router
@@ -69,6 +69,10 @@ def create_app() -> FastAPI:
     def index(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(request, "index.html")
 
+    @app.get("/favicon.ico")
+    def favicon() -> Response:
+        return Response(status_code=204)
+
     @app.get("/design", response_class=HTMLResponse)
     def design_page(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(request, "design.html")
@@ -84,6 +88,10 @@ def create_app() -> FastAPI:
     @app.get("/report", response_class=HTMLResponse)
     def report_page(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(request, "report.html")
+
+    @app.get("/projects", response_class=HTMLResponse)
+    def projects_page(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(request, "projects.html")
 
     def _chat_sync(message: str) -> dict[str, object]:
         """Run the 8-agent pipeline synchronously, returning a structured dict."""
@@ -489,19 +497,46 @@ def create_app() -> FastAPI:
             logger.error("multi-config failed: %s", e)
             return {"ok": False, "error": str(e)}
 
+    @app.get("/api/projects")
+    def api_projects_list() -> list[dict[str, object]]:
+        """List real local projects discovered from outputs and metadata."""
+        return projects.list_projects()
+
+    @app.post("/api/projects")
+    def api_projects_create(request: dict[str, object]) -> dict[str, object]:
+        """Create a real local project metadata entry."""
+        return projects.create_project(request)
+
+    @app.delete("/api/projects/{project_id}")
+    def api_projects_delete(project_id: str) -> dict[str, object]:
+        """Delete a real local project metadata entry."""
+        return projects.delete_project(project_id)
+
     @app.get("/api/zemax/status")
     def api_zemax_status() -> dict:
         """Check Zemax connection status."""
         try:
             from opticcopilot.zemax.helpers import get_zemax_connection
             conn = get_zemax_connection()
+            connected = bool(conn.is_connected)
+            mode = conn.connection_mode if connected else None
+            version = ""
+            if connected and conn.application is not None:
+                version = str(getattr(conn.application, "Version", "") or "")
             return {
                 "ok": True,
-                "connected": conn.is_connected,
-                "version": "2024 R2" if conn.is_connected else "",
+                "connected": connected,
+                "mode": mode,
+                "version": version,
             }
         except Exception as e:
-            return {"ok": True, "connected": False, "version": "", "error": str(e)}
+            return {
+                "ok": True,
+                "connected": False,
+                "mode": None,
+                "version": "",
+                "error": str(e),
+            }
 
     @app.post("/api/zemax/connect")
     def api_zemax_connect(request: dict) -> dict:
@@ -513,7 +548,8 @@ def create_app() -> FastAPI:
             if conn.is_connected:
                 conn.disconnect()
             conn.connect(mode=mode)
-            return {"ok": True, "connected": True, "version": "2024 R2", "mode": mode}
+            version = str(getattr(conn.application, "Version", "") or "")
+            return {"ok": True, "connected": True, "version": version, "mode": mode}
         except Exception as e:
             return {"ok": False, "connected": False, "error": str(e)}
 

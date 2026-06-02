@@ -69,7 +69,39 @@ def analyze(request: dict | None = None) -> dict:
         analysis_types = []
 
     if not analysis_types:
-        analysis_types = ["mtf"]
+        analysis_types = [
+            "mtf",
+            "spot",
+            "seidel",
+            "wavefront",
+            "field_curvature",
+            "distortion",
+            "longitudinal_aberration",
+            "lateral_color",
+            "zernike",
+            "full_field_aberration",
+            "relative_illumination",
+            "cra",
+            "ray_fan",
+        ]
+    elif len(analysis_types) == 1 and analysis_types[0].lower() in {"full", "all", "comprehensive"}:
+        analysis_types = [
+            "mtf",
+            "spot",
+            "seidel",
+            "wavefront",
+            "field_curvature",
+            "distortion",
+            "longitudinal_aberration",
+            "lateral_color",
+            "zernike",
+            "full_field_aberration",
+            "polarization_pupil_map",
+            "relative_illumination",
+            "cra",
+            "ray_fan",
+            "optical_path_fan",
+        ]
 
     tool_params = {
         "system_id": system_id,
@@ -93,5 +125,105 @@ def analyze(request: dict | None = None) -> dict:
         }
 
     if result.success:
+        _attach_ai_interpretation(result.data)
         return {"ok": True, "data": result.data}
     return {"ok": False, "error": result.error}
+
+
+def _attach_ai_interpretation(data: dict) -> None:
+    """Attach LLM interpretation when available; keep failures explicit."""
+    try:
+        from opticcopilot.agents.analysis import AnalysisAgent
+        from opticcopilot.agents.base import TaskContext
+
+        agent = AnalysisAgent()
+        task = TaskContext(
+            goal="Interpret real Zemax optical analysis results for the user.",
+            context={
+                "analysis_results": _compact_analysis_for_ai(data),
+                "specs": data.get("params", {}),
+            },
+            llm_context={
+                "system_prompt": (
+                    "你是一名资深光学设计师，正在解读真实 Zemax/ZOS-API 分析结果。"
+                    "只允许基于输入中存在的真实数据判断，不得编造未提供的指标。"
+                    "请用中文回答，说明当前系统像质如何、主导像差是什么、"
+                    "哪些视场/波长最差、可能原因和下一步优化建议。"
+                    "如果某项分析失败或缺失，要明确说缺失，不能假装已经分析。"
+                )
+            },
+            use_llm=True,
+        )
+        ai_result = agent.execute(task)
+        if ai_result.success:
+            data["ai_interpretation"] = ai_result.data
+        else:
+            data["ai_interpretation_error"] = {
+                "message": "AI optical interpretation did not complete.",
+                "errors": ai_result.errors,
+                "draft": data.get("interpretation", {}),
+            }
+    except Exception as exc:
+        data["ai_interpretation_error"] = {
+            "message": f"AI optical interpretation failed: {exc}",
+            "draft": data.get("interpretation", {}),
+        }
+
+
+def _compact_analysis_for_ai(data: dict) -> dict:
+    """Keep only real summary values and small samples for LLM interpretation."""
+    results = data.get("results", {}) or {}
+    compact: dict[str, Any] = {
+        "params": data.get("params", {}),
+        "analysis_errors": data.get("analysis_errors", {}),
+    }
+    mtf = results.get("mtf") or {}
+    if mtf:
+        values = mtf.get("mtf_values") or {}
+        compact["mtf"] = {
+            "frequencies": mtf.get("frequencies", [])[:20],
+            "series_terminal": {
+                key: (series[-1] if isinstance(series, list) and series else None)
+                for key, series in values.items()
+            },
+            "series_min": {
+                key: min(series) if isinstance(series, list) and series else None
+                for key, series in values.items()
+            },
+        }
+    spot = results.get("spot") or {}
+    if spot:
+        compact["spot"] = {
+            "rms_radius": spot.get("rms_radius", {}),
+            "geo_radius": spot.get("geo_radius", {}),
+            "field_positions": spot.get("field_positions", []),
+            "coordinate_source": (spot.get("data") or {}).get("coordinate_source"),
+            "ray_count": (spot.get("data") or {}).get("ray_count"),
+            "wavelengths": (spot.get("data") or {}).get("wavelengths", []),
+        }
+    for key in (
+        "seidel",
+        "field_curvature",
+        "distortion",
+        "wavefront",
+        "longitudinal_aberration",
+        "lateral_color",
+        "zernike",
+        "full_field_aberration",
+        "polarization_pupil_map",
+        "relative_illumination",
+        "cra",
+    ):
+        value = results.get(key)
+        if not value:
+            continue
+        payload = value.get("data", {}) if isinstance(value, dict) else {}
+        compact[key] = {
+            "parsed": payload.get("parsed", {}),
+            "properties": payload.get("properties", {}),
+            "series_count": len(payload.get("series", []) or []),
+            "grid_count": len(payload.get("grids", []) or []),
+            "scatter_count": len(payload.get("scatter", []) or []),
+            "text_excerpt": (payload.get("text") or "")[:600],
+        }
+    return compact

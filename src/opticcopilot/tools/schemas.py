@@ -319,6 +319,8 @@ class AnalyzeLensOutput(BaseModel):
 
     results: dict = Field(description="Analysis results keyed by type")
     params: dict = Field(default_factory=dict, description="Real system and quality summary")
+    analysis_errors: dict = Field(default_factory=dict, description="Per-analysis real ZOS-API failures")
+    interpretation: dict = Field(default_factory=dict, description="Optical interpretation from real analysis data")
     success: bool = Field(description="Whether analysis succeeded")
 
 

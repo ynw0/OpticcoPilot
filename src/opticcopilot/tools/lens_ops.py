@@ -27,6 +27,7 @@ from opticcopilot.tools.schemas import (
     ToolResult,
 )
 from opticcopilot.tools.error_handler import requires_zemax
+from opticcopilot.zemax.exceptions import ZemaxAnalysisError
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def _generic_result_has_data(result: dict[str, Any]) -> bool:
     data = result.get("data") or {}
     if not isinstance(data, dict):
         return False
-    if data.get("series") or data.get("grids"):
+    if data.get("series") or data.get("grids") or data.get("scatter"):
         return True
     if data.get("parsed") or data.get("text"):
         return True
@@ -193,8 +194,108 @@ def _build_analysis_params(system: Any, results: dict[str, Any]) -> dict[str, An
     if mtf_50 is not None:
         params["mtf_50"] = mtf_50
 
+    seidel = (
+        (results.get("seidel") or {})
+        .get("data", {})
+        .get("parsed", {})
+        .get("seidel", {})
+    )
+    if seidel:
+        params["seidel"] = seidel
+        dominant_key, dominant_value = max(
+            seidel.items(),
+            key=lambda item: abs(_safe_float(item[1]) or 0.0),
+        )
+        params["dominant_aberration"] = {
+            "code": dominant_key,
+            "name": _SEIDEL_LABELS.get(dominant_key, dominant_key),
+            "value": dominant_value,
+        }
+
     params["strehl"] = None
     return params
+
+
+_SEIDEL_LABELS = {
+    "SPHA": "球差",
+    "COMA": "慧差",
+    "ASTI": "像散",
+    "FCUR": "场曲",
+    "DIST": "畸变",
+    "CLA": "轴向色差/位置色差",
+    "CTR": "垂轴色差/倍率色差",
+}
+
+
+def _build_optical_interpretation(
+    params: dict[str, Any],
+    results: dict[str, Any],
+    analysis_errors: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a transparent deterministic draft from real analysis values."""
+    issues: list[dict[str, Any]] = []
+    recommendations: list[str] = []
+    evidence: list[str] = []
+
+    rms = _safe_float(params.get("rms_spot"))
+    worst_rms = _safe_float(params.get("worst_rms_spot"))
+    mtf_50 = _safe_float(params.get("mtf_50"))
+    if rms is not None:
+        evidence.append(f"平均 RMS 点列半径 {rms:.4g} um")
+    if worst_rms is not None:
+        evidence.append(f"最差视场 RMS 点列半径 {worst_rms:.4g} um")
+        if worst_rms > 20:
+            issues.append({"severity": "high", "metric": "worst_rms_spot", "message": "边缘/最差视场点列明显偏大"})
+            recommendations.append("优先检查场曲、像散与慧差；优化时加入 worst-field RMS/MTF 约束，避免平均值掩盖边缘崩坏。")
+        elif worst_rms > 5:
+            issues.append({"severity": "medium", "metric": "worst_rms_spot", "message": "最差视场点列偏大"})
+            recommendations.append("增加边缘视场权重，检查光阑位置、空气间隔和后组像差平衡。")
+    if mtf_50 is not None:
+        evidence.append(f"MTF@50 lp/mm 平均值 {mtf_50:.4g}")
+        if mtf_50 < 0.15:
+            issues.append({"severity": "high", "metric": "mtf_50", "message": "中高频 MTF 偏低"})
+            recommendations.append("用真实 MTF operand 或 Zemax contrast merit 加强 50 lp/mm 附近约束，并观察是否牺牲边缘点列。")
+        elif mtf_50 < 0.3:
+            issues.append({"severity": "medium", "metric": "mtf_50", "message": "MTF 仍有提升空间"})
+
+    dominant = params.get("dominant_aberration") or {}
+    if dominant:
+        code = dominant.get("code")
+        name = dominant.get("name")
+        value = _safe_float(dominant.get("value"))
+        if value is not None:
+            evidence.append(f"主导 Seidel 项为 {name}({code})={value:.4g}")
+            if code == "FCUR":
+                recommendations.append("主导项偏场曲：尝试调整 Petzval 和、像面位置或引入场镜/后组曲率平衡。")
+            elif code == "ASTI":
+                recommendations.append("主导项偏像散：提高离轴子午/弧矢约束，检查光阑位置与前后组功率分配。")
+            elif code == "COMA":
+                recommendations.append("主导项偏慧差：调整光阑位置、弯月形状和前组曲率，避免离轴彗尾。")
+            elif code == "SPHA":
+                recommendations.append("主导项偏球差：调整高孔径面曲率或考虑非球面/玻璃组合。")
+            elif code in {"CLA", "CTR"}:
+                recommendations.append("色差项明显：检查 crown/flint 搭配、阿贝数差和三色波长权重。")
+
+    if analysis_errors:
+        issues.append(
+            {
+                "severity": "info",
+                "metric": "analysis_coverage",
+                "message": f"{len(analysis_errors)} 项分析未返回真实数据，已列入失败清单。",
+            }
+        )
+
+    if not recommendations:
+        recommendations.append("当前未从已返回的真实指标中发现明确主导问题；建议继续查看全视场、Zernike 和波前数据确认。")
+
+    return {
+        "source": "deterministic_draft_from_real_zosapi_data",
+        "status": "draft_requires_ai_review",
+        "summary": "；".join(evidence) if evidence else "真实分析数据已返回，但关键摘要指标不足。",
+        "dominant_aberration": dominant,
+        "issues": issues,
+        "recommendations": recommendations,
+    }
 
 
 @requires_zemax("create_lens_system")
@@ -280,11 +381,37 @@ def save_lens_file(**kwargs: Any) -> ToolResult:
 def analyze_lens(**kwargs: Any) -> ToolResult:
     """Run lens analysis."""
     inp = AnalyzeLensInput(**kwargs)
+    analysis_aliases = {
+        "spherical_aberration": "seidel",
+        "coma": "seidel",
+        "astigmatism": "seidel",
+        "field_curvature": "field_curvature",
+        "distortion": "distortion",
+        "axial_chromatic": "longitudinal_aberration",
+        "longitudinal_aberration": "longitudinal_aberration",
+        "lateral_color": "lateral_color",
+        "transverse_chromatic": "lateral_color",
+        "magnification_chromatic": "lateral_color",
+        "zernike": "zernike",
+        "zernike_coefficients": "zernike",
+        "full_field": "full_field_aberration",
+        "full_field_aberration": "full_field_aberration",
+        "polarization": "polarization_pupil_map",
+        "polarization_aberration": "polarization_pupil_map",
+        "seidel_diagram": "seidel_diagram",
+        "optical_path_fan": "optical_path_fan",
+        "opd_fan": "optical_path_fan",
+    }
+    requested_types = [analysis_aliases.get(atype, atype) for atype in inp.analysis_types]
+    requested_types = list(dict.fromkeys(requested_types))
     valid_types = {
         "mtf", "spot", "ray_fan", "field_curvature",
         "distortion", "wavefront", "seidel", "relative_illumination", "cra",
+        "longitudinal_aberration", "lateral_color", "zernike",
+        "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
+        "optical_path_fan",
     }
-    invalid = set(inp.analysis_types) - valid_types
+    invalid = set(requested_types) - valid_types
     if invalid:
         return ToolResult.fail(
             ToolError(
@@ -295,8 +422,11 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
     implemented_types = {
         "mtf", "spot", "ray_fan", "field_curvature",
         "distortion", "wavefront", "seidel", "relative_illumination", "cra",
+        "longitudinal_aberration", "lateral_color", "zernike",
+        "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
+        "optical_path_fan",
     }
-    unsupported = set(inp.analysis_types) - implemented_types
+    unsupported = set(requested_types) - implemented_types
     if unsupported:
         return ToolResult.fail(
             ToolError(
@@ -311,13 +441,20 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
     from opticcopilot.zemax.analysis import (
         get_system_metrics,
         run_field_curvature_distortion,
+        run_full_field_aberration,
         run_grid_distortion,
+        run_lateral_color,
+        run_longitudinal_aberration,
         run_mtf,
+        run_optical_path_fan,
+        run_polarization_pupil_map,
         run_ray_fan,
         run_relative_illumination,
         run_seidel_coefficients,
+        run_seidel_diagram,
         run_spot_diagram,
         run_wavefront_map,
+        run_zernike_standard_coefficients,
     )
 
     system, error = _load_requested_system("analyze_lens", inp.system_id)
@@ -325,99 +462,127 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         return error
 
     results: dict[str, Any] = {}
-    for atype in inp.analysis_types:
-        if atype == "mtf":
-            mtf = run_mtf(system).model_dump(mode="json")
-            if not _mtf_result_has_data(mtf):
-                return ToolResult.fail(
-                    ToolError(
-                        tool_name="analyze_lens",
-                        message="MTF analysis returned no real data from ZOS-API.",
-                    )
-                )
-            results["mtf"] = mtf
-        elif atype == "spot":
-            spot = run_spot_diagram(system).model_dump(mode="json")
-            if not _spot_result_has_data(spot):
-                return ToolResult.fail(
-                    ToolError(
-                        tool_name="analyze_lens",
-                        message="Spot analysis returned no real spot data from ZOS-API.",
-                    )
-                )
-            results["spot"] = spot
-        elif atype == "ray_fan":
-            analysis = run_ray_fan(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="Ray fan returned no real ZOS-API data.")
-                )
-            results["ray_fan"] = analysis
-        elif atype == "field_curvature":
-            analysis = run_field_curvature_distortion(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="Field curvature returned no real ZOS-API data.")
-                )
-            results["field_curvature"] = analysis
-        elif atype == "distortion":
-            analysis = run_grid_distortion(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
+    analysis_errors: dict[str, Any] = {}
+    for atype in requested_types:
+        try:
+            if atype == "mtf":
+                mtf = run_mtf(system).model_dump(mode="json")
+                if not _mtf_result_has_data(mtf):
+                    raise ZemaxAnalysisError("MTF analysis returned no real data from ZOS-API.")
+                results["mtf"] = mtf
+            elif atype == "spot":
+                spot = run_spot_diagram(system).model_dump(mode="json")
+                if not _spot_result_has_data(spot):
+                    raise ZemaxAnalysisError("Spot analysis returned no real spot data from ZOS-API.")
+                results["spot"] = spot
+            elif atype == "ray_fan":
+                analysis = run_ray_fan(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Ray fan returned no real ZOS-API data.")
+                results["ray_fan"] = analysis
+            elif atype == "field_curvature":
+                analysis = run_field_curvature_distortion(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Field curvature returned no real ZOS-API data.")
+                results["field_curvature"] = analysis
+            elif atype == "distortion":
+                analysis = run_grid_distortion(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    metrics = get_system_metrics(system)
+                    distortion = metrics.get("distortion", {})
+                    if not distortion:
+                        raise ZemaxAnalysisError("Distortion returned no real ZOS-API data.")
+                    analysis = {"analysis_type": "DistortionMetrics", "data": {"distortion": distortion}}
+                results["distortion"] = analysis
+            elif atype == "wavefront":
+                analysis = run_wavefront_map(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Wavefront map returned no real ZOS-API data.")
+                results["wavefront"] = analysis
+            elif atype == "seidel":
+                analysis = run_seidel_coefficients(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Seidel coefficients returned no real ZOS-API data.")
+                results["seidel"] = analysis
+            elif atype == "relative_illumination":
+                analysis = run_relative_illumination(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Relative illumination returned no real ZOS-API data.")
+                results["relative_illumination"] = analysis
+            elif atype == "longitudinal_aberration":
+                analysis = run_longitudinal_aberration(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Longitudinal aberration returned no real ZOS-API data.")
+                results["longitudinal_aberration"] = analysis
+            elif atype == "lateral_color":
+                analysis = run_lateral_color(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Lateral color returned no real ZOS-API data.")
+                results["lateral_color"] = analysis
+            elif atype == "zernike":
+                analysis = run_zernike_standard_coefficients(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Zernike coefficients returned no real ZOS-API data.")
+                results["zernike"] = analysis
+            elif atype == "full_field_aberration":
+                analysis = run_full_field_aberration(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Full field aberration returned no real ZOS-API data.")
+                results["full_field_aberration"] = analysis
+            elif atype == "polarization_pupil_map":
+                analysis = run_polarization_pupil_map(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Polarization pupil map returned no real ZOS-API data.")
+                results["polarization_pupil_map"] = analysis
+            elif atype == "seidel_diagram":
+                analysis = run_seidel_diagram(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Seidel diagram returned no real ZOS-API data.")
+                results["seidel_diagram"] = analysis
+            elif atype == "optical_path_fan":
+                analysis = run_optical_path_fan(system).model_dump(mode="json")
+                if not _generic_result_has_data(analysis):
+                    raise ZemaxAnalysisError("Optical path fan returned no real ZOS-API data.")
+                results["optical_path_fan"] = analysis
+            elif atype == "cra":
                 metrics = get_system_metrics(system)
-                distortion = metrics.get("distortion", {})
-                if not distortion:
-                    return ToolResult.fail(
-                        ToolError(tool_name="analyze_lens", message="Distortion returned no real ZOS-API data.")
-                    )
-                analysis = {"analysis_type": "DistortionMetrics", "data": {"distortion": distortion}}
-            results["distortion"] = analysis
-        elif atype == "wavefront":
-            analysis = run_wavefront_map(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="Wavefront map returned no real ZOS-API data.")
-                )
-            results["wavefront"] = analysis
-        elif atype == "seidel":
-            analysis = run_seidel_coefficients(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="Seidel coefficients returned no real ZOS-API data.")
-                )
-            results["seidel"] = analysis
-        elif atype == "relative_illumination":
-            analysis = run_relative_illumination(system).model_dump(mode="json")
-            if not _generic_result_has_data(analysis):
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="Relative illumination returned no real ZOS-API data.")
-                )
-            results["relative_illumination"] = analysis
-        elif atype == "cra":
-            metrics = get_system_metrics(system)
-            cra = metrics.get("cra", [])
-            if not cra:
-                return ToolResult.fail(
-                    ToolError(tool_name="analyze_lens", message="CRA returned no real ZOS-API data.")
-                )
-            results["cra"] = {"analysis_type": "ChiefRayAngle", "data": {"cra": cra}}
-        else:
-            return ToolResult.fail(
-                ToolError(
-                    tool_name="analyze_lens",
-                    message=f"Analysis type did not produce a result: {atype}",
-                )
+                cra = metrics.get("cra", [])
+                if not cra:
+                    raise ZemaxAnalysisError("CRA returned no real ZOS-API data.")
+                results["cra"] = {"analysis_type": "ChiefRayAngle", "data": {"cra": cra}}
+            else:
+                raise ZemaxAnalysisError(f"Analysis type did not produce a result: {atype}")
+        except Exception as exc:
+            analysis_errors[atype] = str(exc)
+            continue
+
+    if not results:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="analyze_lens",
+                message="No requested analysis returned real ZOS-API data.",
+                details={"analysis_errors": analysis_errors},
             )
-    if set(results) != set(inp.analysis_types):
-        missing = sorted(set(inp.analysis_types) - set(results))
+        )
+    missing = sorted(set(requested_types) - set(results))
+    if missing and len(requested_types) == 1:
         return ToolResult.fail(
             ToolError(
                 tool_name="analyze_lens",
                 message=f"Analysis did not produce requested results: {missing}",
+                details={"analysis_errors": analysis_errors},
             )
         )
     params = _build_analysis_params(system, results)
+    interpretation = _build_optical_interpretation(params, results, analysis_errors)
     return ToolResult.ok(
-        AnalyzeLensOutput(results=results, params=params, success=True).model_dump()
+        AnalyzeLensOutput(
+            results=results,
+            params=params,
+            analysis_errors=analysis_errors,
+            interpretation=interpretation,
+            success=True,
+        ).model_dump()
     )
 
 

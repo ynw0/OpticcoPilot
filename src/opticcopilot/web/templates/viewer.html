@@ -81,6 +81,8 @@
                 @click="activeTab = 'spot'">点列图</button>
         <button class="tab-btn" :class="{ 'active': activeTab === 'info' }"
                 @click="activeTab = 'info'">系统信息</button>
+        <button class="tab-btn" :class="{ 'active': activeTab === 'aberration' }"
+                @click="activeTab = 'aberration'">像差与 AI 解读</button>
     </div>
 
     <!-- Main Layout: Chart + Info Panel -->
@@ -205,6 +207,60 @@
                     </div>
                 </div>
             </div>
+
+            <div id="aberration-tab" class="tab-content" :class="{ 'active': activeTab === 'aberration' }">
+                <div class="chart-card">
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">像差诊断与优化建议</span>
+                        <span class="chart-card-badge" x-text="hasData ? '已分析' : '待分析'"></span>
+                    </div>
+                    <div class="chart-area">
+                        <div class="empty-state" x-show="!hasData && !loading">
+                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行综合分析</span>
+                        </div>
+                        <div class="spinner-wrap" x-show="loading">
+                            <div class="spinner-ring"></div>
+                        </div>
+                        <div x-show="hasData && !loading" class="system-info-content">
+                            <div class="info-group">
+                                <div class="info-group-label">AI 解读</div>
+                                <div class="info-row">
+                                    <span class="info-label">状态</span>
+                                    <span class="info-value" x-text="aiStatus"></span>
+                                </div>
+                                <div class="analysis-text" x-text="aiSummary"></div>
+                            </div>
+                            <div class="info-group" x-show="seidelRows.length">
+                                <div class="info-group-label">Seidel 像差系数</div>
+                                <template x-for="row in seidelRows" :key="row.code">
+                                    <div class="info-row">
+                                        <span class="info-label" x-text="row.name"></span>
+                                        <span class="info-value" x-text="row.value"></span>
+                                    </div>
+                                </template>
+                            </div>
+                            <div class="info-group" x-show="analysisInventory.length">
+                                <div class="info-group-label">已返回真实分析</div>
+                                <template x-for="item in analysisInventory" :key="item">
+                                    <div class="info-row">
+                                        <span class="info-label" x-text="item"></span>
+                                        <span class="info-value">ZOSAPI</span>
+                                    </div>
+                                </template>
+                            </div>
+                            <div class="info-group" x-show="analysisErrorRows.length">
+                                <div class="info-group-label">未返回真实数据的分析</div>
+                                <template x-for="row in analysisErrorRows" :key="row.type">
+                                    <div class="info-row">
+                                        <span class="info-label" x-text="row.type"></span>
+                                        <span class="info-value" x-text="row.message"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- System Parameters Panel -->
@@ -267,6 +323,11 @@ function viewerApp() {
         mtfChart: null,
         spotChart: null,
         analysisTimestamp: '',
+        analysisInventory: [],
+        analysisErrorRows: [],
+        seidelRows: [],
+        aiStatus: '未运行',
+        aiSummary: '',
 
         params: {
             focalLength: '—',
@@ -388,7 +449,7 @@ function viewerApp() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         system_id: systemId,
-                        analysis_type: 'mtf,spot',
+                        analysis_type: 'comprehensive',
                     }),
                 });
 
@@ -415,6 +476,32 @@ function viewerApp() {
         renderResults(data) {
             const results = data.results || data || {};
             const params = data.params || {};
+            const analysisErrors = data.analysis_errors || {};
+            this.analysisInventory = Object.keys(results);
+            this.analysisErrorRows = Object.entries(analysisErrors).map(([type, message]) => ({ type, message }));
+            this.seidelRows = this.buildSeidelRows(params.seidel || results.seidel?.data?.parsed?.seidel || {});
+            const ai = data.ai_interpretation;
+            const aiError = data.ai_interpretation_error;
+            if (ai && ai.summary) {
+                this.aiStatus = `AI 已完成${ai.tokens_used ? ' · ' + ai.tokens_used + ' tokens' : ''}`;
+                this.aiSummary = ai.summary;
+            } else if (aiError) {
+                this.aiStatus = 'AI 解读失败，显示自动诊断草稿';
+                this.aiSummary = [
+                    aiError.message || 'AI 未返回有效解读。',
+                    aiError.draft?.summary || '',
+                    ...(aiError.draft?.recommendations || []),
+                ].filter(Boolean).join('\n');
+            } else if (data.interpretation) {
+                this.aiStatus = '自动诊断草稿';
+                this.aiSummary = [
+                    data.interpretation.summary || '',
+                    ...(data.interpretation.recommendations || []),
+                ].filter(Boolean).join('\n');
+            } else {
+                this.aiStatus = '未返回';
+                this.aiSummary = '没有 AI 解读或自动诊断数据。';
+            }
 
             // Update chart data
             if (results.mtf) {
@@ -457,6 +544,23 @@ function viewerApp() {
             const n = Number(value);
             if (!Number.isFinite(n)) return String(value);
             return Math.abs(n) >= 100 ? n.toFixed(2) : n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+        },
+
+        buildSeidelRows(seidel) {
+            const labels = {
+                SPHA: '球差',
+                COMA: '慧差',
+                ASTI: '像散',
+                FCUR: '场曲',
+                DIST: '畸变',
+                CLA: '轴向色差 / 位置色差',
+                CTR: '垂轴色差 / 倍率色差',
+            };
+            return Object.entries(seidel || {}).map(([code, value]) => ({
+                code,
+                name: `${labels[code] || code} (${code})`,
+                value: this.formatNumber(value),
+            }));
         },
 
         _chartScales() {
@@ -634,28 +738,39 @@ function viewerApp() {
 
             if (typeof coordinates === 'object') {
                 for (const [fieldKey, points] of Object.entries(coordinates)) {
-                    const color = spotPalette[colorIdx % spotPalette.length];
+                    const fallbackColor = spotPalette[colorIdx % spotPalette.length];
                     let scatterData = [];
                     if (Array.isArray(points)) {
                         scatterData = points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 });
                     } else if (points && Array.isArray(points.x) && Array.isArray(points.y)) {
                         const count = Math.min(points.x.length, points.y.length);
                         for (let i = 0; i < count; i++) {
-                            scatterData.push({ x: Number(points.x[i]) || 0, y: Number(points.y[i]) || 0 });
+                            const error = Array.isArray(points.error_code) ? Number(points.error_code[i] || 0) : 0;
+                            if (error !== 0) continue;
+                            scatterData.push({
+                                x: Number(points.x[i]) || 0,
+                                y: Number(points.y[i]) || 0,
+                                wavelength: Array.isArray(points.wavelength) ? Number(points.wavelength[i]) : null,
+                                vignette: Array.isArray(points.vignette_code) ? Number(points.vignette_code[i] || 0) : 0,
+                            });
                         }
                     }
 
                     const label = fieldKey.replace(/_/g, ' ')
                         .replace(/field/gi, '视场')
                         .replace(/\b\w/g, c => c.toUpperCase());
-                    datasets.push({
-                        label: label,
-                        data: scatterData,
-                        backgroundColor: color + 'cc',
-                        borderColor: color,
-                        pointRadius: 3,
-                        pointHoverRadius: 5,
-                    });
+                    const grouped = this.groupSpotByWavelength(scatterData);
+                    for (const [waveLabel, data] of Object.entries(grouped)) {
+                        const color = waveLabel === 'all' ? fallbackColor : this.wavelengthColor(Number(waveLabel));
+                        datasets.push({
+                            label: waveLabel === 'all' ? label : `${label} · ${waveLabel} nm`,
+                            data,
+                            backgroundColor: color + 'cc',
+                            borderColor: color,
+                            pointRadius: data.length > 200 ? 2 : 3,
+                            pointHoverRadius: 5,
+                        });
+                    }
                     colorIdx++;
                 }
             }
@@ -681,6 +796,23 @@ function viewerApp() {
                     scales,
                 },
             });
+        },
+
+        groupSpotByWavelength(points) {
+            const groups = {};
+            points.forEach(point => {
+                const key = Number.isFinite(point.wavelength) ? String(Math.round(point.wavelength)) : 'all';
+                if (!groups[key]) groups[key] = [];
+                groups[key].push({ x: point.x, y: point.y });
+            });
+            return groups;
+        },
+
+        wavelengthColor(wavelengthNm) {
+            if (!Number.isFinite(wavelengthNm)) return '#2563a8';
+            if (wavelengthNm < 500) return '#2563a8';
+            if (wavelengthNm < 590) return '#2e7d56';
+            return '#c2412d';
         },
     };
 }

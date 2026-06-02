@@ -380,6 +380,12 @@ def _run_ray_fan_zosapi(
     except Exception:
         logger.warning("Failed to extract ray fan data series", exc_info=True)
 
+    if not raw["series"]:
+        try:
+            raw = _run_generic_zosapi_analysis(system, "RayFan")
+        except Exception:
+            pass
+
     return raw
 
 
@@ -417,6 +423,76 @@ def run_field_curvature_distortion(system: Any, output_dir: str | None = None) -
         system,
         analysis_id_name="FieldCurvatureAndDistortion",
         analysis_type="FieldCurvatureAndDistortion",
+        output_dir=output_dir,
+    )
+
+
+def run_longitudinal_aberration(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Longitudinal Aberration analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="LongitudinalAberration",
+        analysis_type="LongitudinalAberration",
+        output_dir=output_dir,
+    )
+
+
+def run_lateral_color(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Lateral Color analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="LateralColor",
+        analysis_type="LateralColor",
+        output_dir=output_dir,
+    )
+
+
+def run_zernike_standard_coefficients(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Zernike Standard Coefficients analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="ZernikeStandardCoefficients",
+        analysis_type="ZernikeStandardCoefficients",
+        output_dir=output_dir,
+    )
+
+
+def run_full_field_aberration(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Full Field Aberration analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="FullFieldAberration",
+        analysis_type="FullFieldAberration",
+        output_dir=output_dir,
+    )
+
+
+def run_polarization_pupil_map(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Polarization Pupil Map analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="PolarizationPupilMap",
+        analysis_type="PolarizationPupilMap",
+        output_dir=output_dir,
+    )
+
+
+def run_seidel_diagram(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Seidel Diagram analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="SeidelDiagram",
+        analysis_type="SeidelDiagram",
+        output_dir=output_dir,
+    )
+
+
+def run_optical_path_fan(system: Any, output_dir: str | None = None) -> AnalysisResult:
+    """Run real Optical Path Fan analysis through ZOS-API."""
+    return _run_named_zosapi_analysis(
+        system,
+        analysis_id_name="OpticalPathFan",
+        analysis_type="OpticalPathFan",
         output_dir=output_dir,
     )
 
@@ -510,7 +586,7 @@ def _run_generic_zosapi_analysis(system: Any, analysis_id_name: str) -> dict[str
 
 
 def _extract_generic_results(results: Any) -> dict[str, Any]:
-    raw: dict[str, Any] = {"series": [], "grids": [], "properties": {}}
+    raw: dict[str, Any] = {"series": [], "grids": [], "scatter": [], "properties": {}}
     try:
         count = int(getattr(results, "NumberOfDataSeries", 0) or 0)
         for index in range(count):
@@ -533,6 +609,28 @@ def _extract_generic_results(results: Any) -> dict[str, Any]:
                 raw["grids"].append(_extract_data_grid(grid))
         except Exception:
             pass
+
+    try:
+        count = int(getattr(results, "NumberOfDataScatterPoints", 0) or 0)
+        for index in range(count):
+            raw["scatter"].append(_extract_scatter_points(results.GetDataScatterPoint(index)))
+    except Exception:
+        pass
+
+    data_scatter = getattr(results, "DataScatterPoints", None)
+    if data_scatter is not None and not raw["scatter"]:
+        try:
+            for scatter in data_scatter:
+                raw["scatter"].append(_extract_scatter_points(scatter))
+        except Exception:
+            pass
+
+    try:
+        count = int(getattr(results, "NumberOfDataScatterPointsRgb", 0) or 0)
+        for index in range(count):
+            raw["scatter"].append(_extract_scatter_points(results.GetDataScatterPointRgb(index)))
+    except Exception:
+        pass
 
     for name in dir(results):
         if name.startswith("_") or name in {"DataSeries", "DataGrids"}:
@@ -635,11 +733,43 @@ def _extract_data_grid(grid: Any) -> dict[str, Any]:
     }
 
 
+def _extract_scatter_points(scatter: Any) -> dict[str, Any]:
+    points: list[dict[str, float | str | None]] = []
+    count = int(getattr(scatter, "NumPoints", 0) or 0)
+    for index in range(count):
+        point = None
+        try:
+            point = scatter.GetPoint(index)
+        except Exception:
+            try:
+                point = scatter.Points[index]
+            except Exception:
+                point = None
+        if point is None:
+            continue
+        item: dict[str, float | str | None] = {}
+        for key in ("X", "Y", "Value"):
+            value = getattr(point, key, None)
+            try:
+                item[key.lower()] = float(value)
+            except (TypeError, ValueError):
+                item[key.lower()] = str(value) if value is not None else None
+        points.append(item)
+    return {
+        "description": str(getattr(scatter, "Description", "") or ""),
+        "x_label": str(getattr(scatter, "XLabel", "") or ""),
+        "y_label": str(getattr(scatter, "YLabel", "") or ""),
+        "value_label": str(getattr(scatter, "ValueLabel", "") or ""),
+        "num_points": count,
+        "points": points,
+    }
+
+
 def _generic_analysis_has_data(result: AnalysisResult) -> bool:
     data = getattr(result, "data", {}) or {}
     if not isinstance(data, dict):
         return False
-    if data.get("series") or data.get("grids"):
+    if data.get("series") or data.get("grids") or data.get("scatter"):
         return True
     if data.get("parsed") or data.get("text"):
         return True
@@ -735,12 +865,36 @@ def _run_spot_diagram_zosapi(
         settings.Wavelength = wavelength + 1
     if hasattr(settings, "Reference"):
         _set_spot_reference(settings, reference)
+    if hasattr(settings, "ReferTo"):
+        _set_spot_reference(settings, reference)
+    try:
+        settings.ColorRaysBy = ZOSAPI.Analysis.Settings.Spot.ColorRaysBy.Wavelength
+    except Exception:
+        try:
+            settings.ColorRaysBy = ZOSAPI.Analysis.Settings.Spot.ColorRaysBy.Waves
+        except Exception:
+            pass
+    try:
+        settings.Pattern = ZOSAPI.Analysis.Settings.Spot.Patterns.Hexapolar
+    except Exception:
+        pass
+    try:
+        if hasattr(settings, "RayDensity"):
+            settings.RayDensity = max(int(getattr(settings, "RayDensity", 6) or 6), 12)
+    except Exception:
+        pass
+    try:
+        if hasattr(settings, "UseSymbols"):
+            settings.UseSymbols = True
+    except Exception:
+        pass
 
     analysis.ApplyAndWaitForCompletion()
     results = analysis.GetResults()
 
     raw: dict[str, Any] = {
         "coordinates": {},
+        "scatter": [],
         "rms_radius": {},
         "geo_radius": {},
         "field_positions": [],
@@ -767,16 +921,24 @@ def _run_spot_diagram_zosapi(
                 raw["geo_radius"][field_key] = float(
                     spot_data.GetGeoSpotSizeFor(field_idx, 1)
                 )
-                raw["coordinates"][field_key] = {
-                    "x": [float(spot_data.GetReferenceCoordinate_X_For(field_idx, 1))],
-                    "y": [float(spot_data.GetReferenceCoordinate_Y_For(field_idx, 1))],
-                }
+                if field_key not in raw["coordinates"]:
+                    raw["coordinates"][field_key] = {"x": [], "y": [], "value": []}
         except Exception:
             logger.warning("Failed to extract spot diagram SpotData", exc_info=True)
 
+    try:
+        scatter_sets = _extract_result_scatter_sets(results)
+        raw["scatter"] = scatter_sets
+        if scatter_sets:
+            raw["coordinates"] = _spot_coordinates_from_scatter(scatter_sets)
+    except Exception:
+        logger.warning("Failed to extract spot diagram scatter point data", exc_info=True)
+
     # Extract ray intersection data from results DataGrids when OpticStudio returns them.
     data_grids = getattr(results, "DataGrids", None)
-    if data_grids is not None:
+    if data_grids is not None and not any(
+        (item.get("x") or item.get("points")) for item in raw["coordinates"].values()
+    ):
         try:
             for grid_idx, grid in enumerate(data_grids):
                 field_key = f"field_{grid_idx + 1}"
@@ -808,7 +970,229 @@ def _run_spot_diagram_zosapi(
         except Exception:
             logger.warning("Failed to extract spot diagram ray intersection data", exc_info=True)
 
+    if not any((item.get("x") or []) for item in raw["coordinates"].values()):
+        try:
+            cloud = _trace_spot_cloud_zosapi(system)
+            if cloud:
+                raw["coordinates"] = cloud["coordinates"]
+                raw["data_source"] = "ZOS-API BatchRayTrace"
+                raw["ray_count"] = cloud["ray_count"]
+                raw["wavelengths"] = cloud["wavelengths"]
+        except Exception:
+            logger.warning("Failed to generate spot cloud with BatchRayTrace", exc_info=True)
+
     return raw
+
+
+def _trace_spot_cloud_zosapi(system: Any, pupil_steps: int = 7) -> dict[str, Any]:
+    """Generate a real spot cloud by tracing rays to the image surface."""
+    import ZOSAPI  # type: ignore[import-not-found]
+
+    fields = system.SystemData.Fields
+    wavelengths = system.SystemData.Wavelengths
+    max_field = 0.0
+    field_rows: list[dict[str, float | int]] = []
+    for field_idx in range(1, int(fields.NumberOfFields) + 1):
+        field_obj = fields.GetField(field_idx)
+        x = float(getattr(field_obj, "X", 0.0) or 0.0)
+        y = float(getattr(field_obj, "Y", 0.0) or 0.0)
+        max_field = max(max_field, abs(x), abs(y))
+        field_rows.append({"index": field_idx, "x": x, "y": y})
+    if max_field <= 0:
+        max_field = 1.0
+
+    wave_rows: list[dict[str, float | int]] = []
+    for wave_idx in range(1, int(wavelengths.NumberOfWavelengths) + 1):
+        wave = wavelengths.GetWavelength(wave_idx)
+        wave_rows.append({"index": wave_idx, "wavelength": float(wave.Wavelength)})
+
+    pupil = _hexapolar_pupil_points(pupil_steps)
+    image_surface = max(0, int(system.LDE.NumberOfSurfaces) - 1)
+    max_rays = max(1, len(field_rows) * len(wave_rows) * len(pupil))
+
+    batch = system.Tools.OpenBatchRayTrace()
+    ray_data = batch.CreateNormUnpol(
+        max_rays,
+        ZOSAPI.Tools.RayTrace.RaysType.Real,
+        image_surface,
+    )
+    records: list[dict[str, Any]] = []
+    for field_row in field_rows:
+        hx = float(field_row["x"]) / max_field
+        hy = float(field_row["y"]) / max_field
+        for wave_row in wave_rows:
+            wave_idx = int(wave_row["index"])
+            for px, py in pupil:
+                ray_data.AddRay(
+                    wave_idx,
+                    hx,
+                    hy,
+                    px,
+                    py,
+                    getattr(ZOSAPI.Tools.RayTrace.OPDMode, "None"),
+                )
+                records.append(
+                    {
+                        "field": int(field_row["index"]),
+                        "field_x": float(field_row["x"]),
+                        "field_y": float(field_row["y"]),
+                        "wavelength_index": wave_idx,
+                        "wavelength": float(wave_row["wavelength"]),
+                        "pupil_x": px,
+                        "pupil_y": py,
+                    }
+                )
+
+    batch.RunAndWaitForCompletion()
+    ray_data.StartReadingResults()
+    coordinates: dict[str, Any] = {}
+    ray_count = 0
+    while True:
+        read = ray_data.ReadNextResult(
+            0,
+            0,
+            0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        )
+        if not isinstance(read, tuple):
+            break
+        has_next = bool(read[0])
+        if not has_next:
+            break
+        (
+            _,
+            ray_number,
+            error_code,
+            vignette_code,
+            x,
+            y,
+            _z,
+            _l,
+            _m,
+            _n,
+            _l2,
+            _m2,
+            _n2,
+            _opd,
+            intensity,
+        ) = read
+        idx = int(ray_number) - 1
+        if idx < 0 or idx >= len(records):
+            continue
+        record = records[idx]
+        field_key = f"field_{record['field']}"
+        entry = coordinates.setdefault(
+            field_key,
+            {
+                "label": f"Field {record['field']} ({record['field_x']}, {record['field_y']})",
+                "x": [],
+                "y": [],
+                "wavelength": [],
+                "wavelength_index": [],
+                "pupil_x": [],
+                "pupil_y": [],
+                "intensity": [],
+                "error_code": [],
+                "vignette_code": [],
+                "num_points": 0,
+            },
+        )
+        entry["x"].append(float(x))
+        entry["y"].append(float(y))
+        entry["wavelength"].append(float(record["wavelength"]) * 1000.0)
+        entry["wavelength_index"].append(int(record["wavelength_index"]))
+        entry["pupil_x"].append(float(record["pupil_x"]))
+        entry["pupil_y"].append(float(record["pupil_y"]))
+        entry["intensity"].append(float(intensity))
+        entry["error_code"].append(int(error_code))
+        entry["vignette_code"].append(int(vignette_code))
+        entry["num_points"] += 1
+        ray_count += 1
+
+    try:
+        batch.Close()
+    except Exception:
+        pass
+    return {
+        "coordinates": coordinates,
+        "ray_count": ray_count,
+        "wavelengths": [float(row["wavelength"]) * 1000.0 for row in wave_rows],
+    }
+
+
+def _hexapolar_pupil_points(steps: int) -> list[tuple[float, float]]:
+    points: list[tuple[float, float]] = [(0.0, 0.0)]
+    steps = max(3, int(steps))
+    for ix in range(-steps, steps + 1):
+        for iy in range(-steps, steps + 1):
+            px = ix / steps
+            py = iy / steps
+            if px * px + py * py <= 1.0 and (ix or iy):
+                points.append((px, py))
+    return points
+
+
+def _extract_result_scatter_sets(results: Any) -> list[dict[str, Any]]:
+    scatter_sets: list[dict[str, Any]] = []
+    try:
+        count = int(getattr(results, "NumberOfDataScatterPoints", 0) or 0)
+        for index in range(count):
+            scatter_sets.append(_extract_scatter_points(results.GetDataScatterPoint(index)))
+    except Exception:
+        pass
+    if not scatter_sets:
+        data_scatter = getattr(results, "DataScatterPoints", None)
+        if data_scatter is not None:
+            try:
+                for scatter in data_scatter:
+                    scatter_sets.append(_extract_scatter_points(scatter))
+            except Exception:
+                pass
+    try:
+        count = int(getattr(results, "NumberOfDataScatterPointsRgb", 0) or 0)
+        for index in range(count):
+            scatter_sets.append(_extract_scatter_points(results.GetDataScatterPointRgb(index)))
+    except Exception:
+        pass
+    return [item for item in scatter_sets if item.get("points")]
+
+
+def _spot_coordinates_from_scatter(scatter_sets: list[dict[str, Any]]) -> dict[str, Any]:
+    coordinates: dict[str, Any] = {}
+    for index, scatter in enumerate(scatter_sets, start=1):
+        label = str(scatter.get("description") or f"field_{index}").strip() or f"field_{index}"
+        key = _safe_key(label, fallback=f"field_{index}")
+        points = scatter.get("points") or []
+        coordinates[key] = {
+            "label": label,
+            "x": [float(point.get("x", 0.0) or 0.0) for point in points],
+            "y": [float(point.get("y", 0.0) or 0.0) for point in points],
+            "value": [
+                point.get("value")
+                for point in points
+                if point.get("value") is not None
+            ],
+            "x_label": scatter.get("x_label", ""),
+            "y_label": scatter.get("y_label", ""),
+            "value_label": scatter.get("value_label", ""),
+            "num_points": int(scatter.get("num_points", len(points)) or len(points)),
+        }
+    return coordinates
+
+
+def _safe_key(label: str, fallback: str) -> str:
+    token = re.sub(r"[^0-9A-Za-z]+", "_", label).strip("_").lower()
+    return token or fallback
 
 
 def _set_spot_reference(settings: Any, reference: str) -> None:
@@ -826,12 +1210,18 @@ def _set_spot_reference(settings: Any, reference: str) -> None:
             ZOSAPI.Analysis.SpotDiagram.Reference, ref_val, None
         )
         if enum_val is not None:
-            settings.Reference = enum_val
+            if hasattr(settings, "Reference"):
+                settings.Reference = enum_val
+            elif hasattr(settings, "ReferTo"):
+                settings.ReferTo = enum_val
             return
     except Exception:
         logger.warning("Failed to set spot diagram reference via ZOSAPI enum", exc_info=True)
 
-    settings.Reference = ref_val
+    if hasattr(settings, "Reference"):
+        settings.Reference = ref_val
+    elif hasattr(settings, "ReferTo"):
+        settings.ReferTo = ref_val
 
 
 def _parse_spot_diagram_result(raw: Any, system: Any) -> SpotDiagramResult:
@@ -857,7 +1247,13 @@ def _parse_spot_diagram_result(raw: Any, system: Any) -> SpotDiagramResult:
 
     return SpotDiagramResult(
         analysis_type="SpotDiagram",
-        data={"source": "ZOS-API"},
+        data={
+            "source": "ZOS-API",
+            "coordinate_source": raw.get("data_source", "ZOS-API analysis results"),
+            "ray_count": raw.get("ray_count"),
+            "wavelengths": raw.get("wavelengths", []),
+            "scatter": raw.get("scatter", []),
+        },
         timestamp=datetime.now(timezone.utc),
         system_name=_get_system_name(system),
         coordinates=dict(coordinates),

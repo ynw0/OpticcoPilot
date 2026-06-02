@@ -79,10 +79,25 @@
                 @click="activeTab = 'mtf'">MTF 曲线</button>
         <button class="tab-btn" :class="{ 'active': activeTab === 'spot' }"
                 @click="activeTab = 'spot'">点列图</button>
+        <button class="tab-btn" :class="{ 'active': activeTab === 'fan' }"
+                @click="activeTab = 'fan'; $nextTick(() => renderFan())">光扇图</button>
         <button class="tab-btn" :class="{ 'active': activeTab === 'info' }"
                 @click="activeTab = 'info'">系统信息</button>
         <button class="tab-btn" :class="{ 'active': activeTab === 'aberration' }"
                 @click="activeTab = 'aberration'">像差与 AI 解读</button>
+        <div class="analysis-more-menu">
+            <button class="tab-btn tab-btn-more" :class="{ 'active': moreAnalysesOpen || extraAnalysisTabs.some(item => item.key === activeTab) }"
+                    @click="moreAnalysesOpen = !moreAnalysesOpen">更多分析</button>
+            <div class="analysis-more-dropdown" x-show="moreAnalysesOpen" x-cloak x-transition @click.outside="moreAnalysesOpen = false">
+                <template x-for="item in extraAnalysisTabs" :key="item.key">
+                    <button class="analysis-more-item"
+                            :class="{ 'active': activeTab === item.key }"
+                            @click="activeTab = item.key; selectedExtraAnalysis = item.key; moreAnalysesOpen = false"
+                            x-text="item.label"></button>
+                </template>
+                <div class="analysis-more-empty" x-show="!extraAnalysisTabs.length">暂无更多分析</div>
+            </div>
+        </div>
     </div>
 
     <!-- Main Layout: Chart + Info Panel -->
@@ -108,6 +123,7 @@
                         </div>
                         <canvas x-show="hasData && !loading && chartData.mtf" id="mtfChart"></canvas>
                     </div>
+                    <div class="analysis-text analysis-note" x-show="hasData" x-text="analysisText('mtf')"></div>
                 </div>
             </div>
 
@@ -129,8 +145,29 @@
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
                         </div>
-                        <canvas x-show="hasData && !loading && chartData.spot" id="spotChart"></canvas>
+                        <div x-show="hasData && !loading && chartData.spot" id="spotGrid" class="spot-grid"></div>
                     </div>
+                    <div class="analysis-text analysis-note" x-show="hasData" x-text="analysisText('spot')"></div>
+                </div>
+            </div>
+
+            <div id="fan-tab" class="tab-content" :class="{ 'active': activeTab === 'fan' }">
+                <div class="chart-card">
+                    <div class="chart-card-header">
+                        <span class="chart-card-title">光线光扇 / 光程差光扇</span>
+                        <span class="chart-card-badge" x-text="hasData ? '已分析' : '待分析'"></span>
+                    </div>
+                    <div class="chart-area">
+                        <div class="empty-state" x-show="!hasData && !loading">
+                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                        </div>
+                        <div class="spinner-wrap" x-show="loading">
+                            <div class="spinner-ring"></div>
+                        </div>
+                        <div x-show="hasData && !loading && (chartData.rayFan || chartData.opdFan)" id="fanGrid" class="fan-grid"></div>
+                        <div class="analysis-text" x-show="hasData && !loading && fanText" x-text="fanText"></div>
+                    </div>
+                    <div class="analysis-text analysis-note" x-show="hasData" x-text="analysisText('ray_fan')"></div>
                 </div>
             </div>
 
@@ -205,6 +242,7 @@
                             </div>
                         </div>
                     </div>
+                    <div class="analysis-text analysis-note" x-show="hasData" x-text="analysisText('system_info')"></div>
                 </div>
             </div>
 
@@ -261,6 +299,23 @@
                     </div>
                 </div>
             </div>
+            <template x-for="item in extraAnalysisTabs" :key="'panel-' + item.key">
+                <div class="tab-content" :class="{ 'active': activeTab === item.key }">
+                    <div class="chart-card">
+                        <div class="chart-card-header">
+                            <span class="chart-card-title" x-text="item.label"></span>
+                            <span class="chart-card-badge" x-text="chartData.extra[item.key] ? '已分析' : '待分析'"></span>
+                        </div>
+                        <div class="chart-area">
+                            <div class="empty-state" x-show="!chartData.extra[item.key]">
+                                <span class="empty-state-text">该分析未返回真实 ZOSAPI 数据</span>
+                            </div>
+                            <pre class="analysis-raw-text" x-show="chartData.extra[item.key]" x-text="analysisRawText(item.key)"></pre>
+                        </div>
+                        <div class="analysis-text analysis-note" x-show="chartData.extra[item.key]" x-text="analysisText(item.key)"></div>
+                    </div>
+                </div>
+            </template>
         </div>
 
         <!-- System Parameters Panel -->
@@ -319,9 +374,14 @@ function viewerApp() {
         projects: [],
         isDragOver: false,
         hasData: false,
-        chartData: { mtf: null, spot: null },
+        chartData: { mtf: null, spot: null, rayFan: null, opdFan: null, extra: {} },
         mtfChart: null,
-        spotChart: null,
+        spotCharts: [],
+        fanCharts: [],
+        moreAnalysesOpen: false,
+        selectedExtraAnalysis: '',
+        perAnalysisNotes: {},
+        fanText: '',
         analysisTimestamp: '',
         analysisInventory: [],
         analysisErrorRows: [],
@@ -366,9 +426,10 @@ function viewerApp() {
                 const res = await fetch('/api/projects');
                 if (!res.ok) return;
                 const data = await res.json();
-                this.projects = Array.isArray(data)
-                    ? data.filter(project => project.has_file && project.system_id)
-                    : [];
+                const rows = Array.isArray(data)
+                    ? data
+                    : (Array.isArray(data.value) ? data.value : (Array.isArray(data.projects) ? data.projects : []));
+                this.projects = rows.filter(project => project.has_file && project.system_id);
             } catch {
                 this.projects = [];
             }
@@ -416,6 +477,10 @@ function viewerApp() {
             this.loading = true;
             this.error = null;
             this.hasData = false;
+            this.chartData = { mtf: null, spot: null, rayFan: null, opdFan: null, extra: {} };
+            this.perAnalysisNotes = {};
+            this.fanText = '';
+            this.destroyDynamicCharts();
 
             try {
                 let systemId = this.selectedSystemId;
@@ -477,6 +542,7 @@ function viewerApp() {
             const results = data.results || data || {};
             const params = data.params || {};
             const analysisErrors = data.analysis_errors || {};
+            this.perAnalysisNotes = data.per_analysis_interpretation || {};
             this.analysisInventory = Object.keys(results);
             this.analysisErrorRows = Object.entries(analysisErrors).map(([type, message]) => ({ type, message }));
             this.seidelRows = this.buildSeidelRows(params.seidel || results.seidel?.data?.parsed?.seidel || {});
@@ -513,6 +579,18 @@ function viewerApp() {
                 this.chartData.spot = results.spot;
                 this.$nextTick(() => this.renderSpot());
             }
+            if (results.ray_fan || results.optical_path_fan) {
+                this.chartData.rayFan = results.ray_fan || null;
+                this.chartData.opdFan = results.optical_path_fan || null;
+                this.fanText = this.buildFanText(results.ray_fan, results.optical_path_fan);
+                this.$nextTick(() => this.renderFan());
+            }
+            this.chartData.extra = {};
+            Object.entries(results).forEach(([key, value]) => {
+                if (!['mtf', 'spot', 'ray_fan', 'optical_path_fan', 'system_layout'].includes(key)) {
+                    this.chartData.extra[key] = value;
+                }
+            });
 
             // Update parameters
             const rmsSpot = params.rms_spot ?? params.worst_rms_spot;
@@ -538,6 +616,111 @@ function viewerApp() {
 
             this.analysisTimestamp = new Date().toLocaleString('zh-CN');
             this.hasData = true;
+        },
+
+        get extraAnalysisTabs() {
+            const labels = {
+                seidel: '塞德尔系数',
+                seidel_diagram: '塞德尔图',
+                wavefront: '波前图',
+                zernike: '泽尼克系数',
+                field_curvature: '场曲畸变',
+                distortion: '畸变',
+                longitudinal_aberration: '轴向色差',
+                lateral_color: '倍率色差',
+                full_field_aberration: '全视场像差',
+                polarization_pupil_map: '偏振像差',
+                relative_illumination: '相对照度',
+                encircled_energy: '圈入能量',
+                diffraction_encircled_energy: '衍射圈入能量',
+                cra: '主光线角',
+            };
+            const keys = Object.keys(this.chartData.extra || {});
+            return keys.map(key => ({ key, label: labels[key] || key }));
+        },
+
+        analysisRawText(key) {
+            const item = this.chartData.extra?.[key];
+            const data = item?.data || item || {};
+            if (data.text) return String(data.text);
+            if (data.parsed) return JSON.stringify(data.parsed, null, 2);
+            if (data.series || data.grids || data.scatter || data.properties) {
+                return JSON.stringify({
+                    series: (data.series || []).slice(0, 8),
+                    grids: (data.grids || []).slice(0, 4),
+                    scatter: (data.scatter || []).slice(0, 4),
+                    properties: data.properties || {},
+                }, null, 2);
+            }
+            return JSON.stringify(data, null, 2);
+        },
+
+        analysisText(key) {
+            const named = this.perAnalysisNotes?.[key];
+            if (named?.summary) return named.summary;
+            const snippets = {
+                mtf: this.mtfInterpretation(),
+                spot: this.spotInterpretation(),
+                ray_fan: this.fanInterpretation(),
+                system_info: this.infoInterpretation(),
+                seidel: this.seidelInterpretation(),
+                zernike: this.zernikeInterpretation(),
+                wavefront: this.wavefrontInterpretation(),
+                field_curvature: this.genericAnalysisInterpretation(key),
+                distortion: this.genericAnalysisInterpretation(key),
+                longitudinal_aberration: this.genericAnalysisInterpretation(key),
+                lateral_color: this.genericAnalysisInterpretation(key),
+                full_field_aberration: this.genericAnalysisInterpretation(key),
+                optical_path_fan: this.fanInterpretation(),
+                encircled_energy: this.genericAnalysisInterpretation(key),
+            };
+            return snippets[key] || this.genericAnalysisInterpretation(key);
+        },
+
+        mtfInterpretation() {
+            const values = this.chartData.mtf?.mtf_values || {};
+            const all = Object.values(values).flatMap(v => Array.isArray(v) ? v : Object.values(v || {})).map(Number).filter(Number.isFinite);
+            if (!all.length) return 'MTF 未返回可量化曲线，不能判断分辨率。';
+            const avg = all.reduce((a, b) => a + b, 0) / all.length;
+            const worst = Math.min(...all);
+            return `MTF 由真实 ZOSAPI 曲线生成。平均值约 ${this.formatNumber(avg)}，最差采样约 ${this.formatNumber(worst)}；若边缘曲线明显低于轴上，后续应优先检查场曲、像散和离轴彗差。`;
+        },
+
+        spotInterpretation() {
+            const spot = this.chartData.spot || {};
+            const rms = Object.values(spot.rms_radius || {}).map(Number).filter(Number.isFinite);
+            if (!rms.length) return '点列图未返回 RMS 半径，不能判断弥散斑大小。';
+            return `点列图按 Zemax 返回的真实光线交点绘制，并以每个视场参考中心显示局部点列。平均 RMS 约 ${this.formatNumber(rms.reduce((a, b) => a + b, 0) / rms.length)} μm，最差视场 RMS 约 ${this.formatNumber(Math.max(...rms))} μm。`;
+        },
+
+        fanInterpretation() {
+            return '光线光扇/OPD 光扇来自真实 ZOSAPI DataSeries。曲线若呈奇对称通常提示彗差或倾斜项；若呈偶对称且两端抬高，常见于球差或高阶孔径像差。';
+        },
+
+        infoInterpretation() {
+            return `系统信息从真实系统参数和分析结果汇总：焦距 ${this.params.focalLength}，F 数 ${this.params.fNumber}，视场 ${this.params.fieldAngle}，Strehl ${this.params.strehl}。`;
+        },
+
+        seidelInterpretation() {
+            const first = this.seidelRows[0];
+            if (!first) return 'Seidel 系数未返回可解析数据。';
+            return `Seidel 系数用于判断低阶像差来源。当前最大项可在表格中查看；若球差、彗差或像散占主导，优化应把相应 operand 权重和变量面选择联动。`;
+        },
+
+        zernikeInterpretation() {
+            const z = this.chartData.extra?.zernike?.data?.parsed?.zernike || {};
+            if (!z.rms_wavefront_waves && !z.strehl_estimated) return 'Zernike 未返回 RMS/Strehl 摘要。';
+            return `Zernike 结果显示 RMS 波前约 ${this.formatNumber(z.rms_wavefront_waves)} waves，估算 Strehl 约 ${this.formatNumber(z.strehl_estimated)}。主要非零 Z 项可用于判断离焦、像散和高阶球差。`;
+        },
+
+        wavefrontInterpretation() {
+            return '波前图显示真实 OPD 分布。中心到边缘若有环形梯度，通常与球差/离焦相关；若呈鞍形或单侧偏斜，需要结合 Zernike 和光扇确认像散、彗差或装调偏差。';
+        },
+
+        genericAnalysisInterpretation(key) {
+            const item = this.chartData.extra?.[key];
+            if (!item) return '该分析尚未返回真实数据。';
+            return `${key} 已由真实 ZOSAPI 返回。请结合上方原始文本/序列判断该项是否异常，以及是否需要把对应像差加入优化目标。`;
         },
 
         formatNumber(value) {
@@ -602,6 +785,22 @@ function viewerApp() {
             };
         },
 
+        _compactChartPlugins() {
+            return {
+                legend: {
+                    labels: {
+                        color: '#1a2230',
+                        font: { size: 11, family: "'Segoe UI', sans-serif" },
+                        usePointStyle: true,
+                        boxWidth: 7,
+                        boxHeight: 7,
+                        padding: 8,
+                    },
+                },
+                tooltip: this._chartPlugins('').tooltip,
+            };
+        },
+
         _chartDefaults() {
             return {
                 responsive: true,
@@ -611,6 +810,40 @@ function viewerApp() {
                     easing: 'easeOutQuart',
                 },
             };
+        },
+
+        attachWheelZoom(chart) {
+            const canvas = chart?.canvas;
+            if (!canvas) return;
+            canvas.onwheel = (event) => {
+                event.preventDefault();
+                const factor = event.deltaY < 0 ? 0.82 : 1.22;
+                ['x', 'y'].forEach(axis => {
+                    const scale = chart.scales[axis];
+                    if (!scale) return;
+                    const currentMin = Number(chart.options.scales[axis].min ?? scale.min);
+                    const currentMax = Number(chart.options.scales[axis].max ?? scale.max);
+                    if (!Number.isFinite(currentMin) || !Number.isFinite(currentMax) || currentMax <= currentMin) return;
+                    const centerValue = scale.getValueForPixel(axis === 'x' ? event.offsetX : event.offsetY);
+                    const center = Number.isFinite(centerValue) ? centerValue : (currentMin + currentMax) / 2;
+                    const newMin = center - (center - currentMin) * factor;
+                    const newMax = center + (currentMax - center) * factor;
+                    chart.options.scales[axis].min = newMin;
+                    chart.options.scales[axis].max = newMax;
+                });
+                chart.update('none');
+            };
+        },
+
+        destroyDynamicCharts() {
+            this.spotCharts.forEach(chart => chart.destroy());
+            this.spotCharts = [];
+            this.fanCharts.forEach(chart => chart.destroy());
+            this.fanCharts = [];
+            if (this.mtfChart) {
+                this.mtfChart.destroy();
+                this.mtfChart = null;
+            }
         },
 
         /* ── MTF Chart ───────────────────────────────────────────────────────── */
@@ -713,89 +946,168 @@ function viewerApp() {
                     scales,
                 },
             });
+            this.attachWheelZoom(this.mtfChart);
         },
 
         /* ── Spot Diagram ───────────────────────────────────────────────────── */
 
         renderSpot() {
-            const canvas = document.getElementById('spotChart');
-            if (!canvas) return;
+            const grid = document.getElementById('spotGrid');
+            if (!grid) return;
 
-            if (this.spotChart) {
-                this.spotChart.destroy();
-                this.spotChart = null;
-            }
+            this.spotCharts.forEach(chart => chart.destroy());
+            this.spotCharts = [];
+            grid.innerHTML = '';
 
             const spot = this.chartData.spot;
             if (!spot) return;
 
             const coordinates = spot.coordinates || {};
 
-            const spotPalette = ['#2563a8', '#2e7d56', '#b5791f', '#5a6573', '#1d4e85', '#8b95a3'];
-
-            const datasets = [];
-            let colorIdx = 0;
-
             if (typeof coordinates === 'object') {
                 for (const [fieldKey, points] of Object.entries(coordinates)) {
-                    const fallbackColor = spotPalette[colorIdx % spotPalette.length];
-                    let scatterData = [];
-                    if (Array.isArray(points)) {
-                        scatterData = points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 });
-                    } else if (points && Array.isArray(points.x) && Array.isArray(points.y)) {
-                        const count = Math.min(points.x.length, points.y.length);
-                        for (let i = 0; i < count; i++) {
-                            const error = Array.isArray(points.error_code) ? Number(points.error_code[i] || 0) : 0;
-                            if (error !== 0) continue;
-                            scatterData.push({
-                                x: Number(points.x[i]) || 0,
-                                y: Number(points.y[i]) || 0,
-                                wavelength: Array.isArray(points.wavelength) ? Number(points.wavelength[i]) : null,
-                                vignette: Array.isArray(points.vignette_code) ? Number(points.vignette_code[i] || 0) : 0,
-                            });
-                        }
-                    }
+                    const scatterData = this.normalizeSpotPoints(points);
+                    if (!scatterData.length) continue;
 
-                    const label = fieldKey.replace(/_/g, ' ')
+                    const label = String(points.label || fieldKey).replace(/_/g, ' ')
                         .replace(/field/gi, '视场')
                         .replace(/\b\w/g, c => c.toUpperCase());
                     const grouped = this.groupSpotByWavelength(scatterData);
-                    for (const [waveLabel, data] of Object.entries(grouped)) {
-                        const color = waveLabel === 'all' ? fallbackColor : this.wavelengthColor(Number(waveLabel));
-                        datasets.push({
-                            label: waveLabel === 'all' ? label : `${label} · ${waveLabel} nm`,
+                    const datasets = Object.entries(grouped).map(([waveLabel, data]) => {
+                        const color = waveLabel === 'all' ? '#2563a8' : this.wavelengthColor(Number(waveLabel));
+                        return {
+                            label: waveLabel === 'all' ? '全部波长' : `${waveLabel} nm`,
                             data,
-                            backgroundColor: color + 'cc',
+                            backgroundColor: color,
                             borderColor: color,
-                            pointRadius: data.length > 200 ? 2 : 3,
-                            pointHoverRadius: 5,
-                        });
-                    }
-                    colorIdx++;
+                            borderWidth: 0,
+                            pointRadius: data.length > 300 ? 0.35 : 0.55,
+                            pointHoverRadius: 2,
+                            pointStyle: 'circle',
+                        };
+                    });
+                    const bounds = this.spotBounds(scatterData);
+                    const rms = spot.rms_radius?.[fieldKey];
+                    const geo = spot.geo_radius?.[fieldKey];
+                    const imageHeight = this.spotImageHeight(spot, fieldKey);
+                    const panel = document.createElement('div');
+                    panel.className = 'spot-panel';
+                    const title = document.createElement('div');
+                    title.className = 'spot-panel-title';
+                    title.textContent = label;
+                    const meta = document.createElement('div');
+                    meta.className = 'spot-panel-meta';
+                    meta.textContent = [
+                        rms != null ? `RMS ${this.formatNumber(rms)} μm` : null,
+                        geo != null ? `Geo ${this.formatNumber(geo)} μm` : null,
+                        imageHeight != null ? `像高 ${this.formatNumber(imageHeight)} mm` : null,
+                        `${scatterData.length} rays`,
+                    ].filter(Boolean).join(' · ');
+                    const canvas = document.createElement('canvas');
+                    panel.appendChild(title);
+                    panel.appendChild(canvas);
+                    panel.appendChild(meta);
+                    grid.appendChild(panel);
+
+                    const scales = this._chartScales();
+                    scales.x.title = { display: true, text: 'X (μm)', color: '#5a6573', font: { family: "'Consolas', monospace" } };
+                    scales.y.title = { display: true, text: 'Y (μm)', color: '#5a6573', font: { family: "'Consolas', monospace" } };
+                    scales.x.min = bounds.minX;
+                    scales.x.max = bounds.maxX;
+                    scales.y.min = bounds.minY;
+                    scales.y.max = bounds.maxY;
+
+                    const spotChart = new Chart(canvas, {
+                        type: 'scatter',
+                        data: { datasets },
+                        options: {
+                            ...this._chartDefaults(),
+                            aspectRatio: 1.05,
+                            plugins: this._compactChartPlugins(),
+                            scales,
+                        },
+                    });
+                    this.attachWheelZoom(spotChart);
+                    this.spotCharts.push(spotChart);
                 }
             }
 
-            if (datasets.length === 0) {
-                datasets.push({
-                    label: '无数据',
-                    data: [{ x: 0, y: 0 }],
-                    backgroundColor: '#4a5578',
-                });
+            if (!this.spotCharts.length) {
+                grid.innerHTML = '<div class="empty-state-text">Zemax 未返回可绘制的真实点列坐标。</div>';
             }
+        },
 
-            const scales = this._chartScales();
-            scales.x.title = { display: true, text: 'X (μm)', color: '#5a6573', font: { family: "'Consolas', monospace" } };
-            scales.y.title = { display: true, text: 'Y (μm)', color: '#5a6573', font: { family: "'Consolas', monospace" } };
+        normalizeSpotPoints(points) {
+            const scatterData = [];
+            if (Array.isArray(points)) {
+                const rows = points.map(p => (typeof p === 'object' && p !== null) ? p : { x: 0, y: 0 });
+                return this.toZemaxLocalSpot(rows);
+            }
+            if (points && Array.isArray(points.x) && Array.isArray(points.y)) {
+                const count = Math.min(points.x.length, points.y.length);
+                for (let i = 0; i < count; i++) {
+                    const error = Array.isArray(points.error_code) ? Number(points.error_code[i] || 0) : 0;
+                    if (error !== 0) continue;
+                    scatterData.push({
+                        x: Number(points.x[i]) || 0,
+                        y: Number(points.y[i]) || 0,
+                        wavelength: Array.isArray(points.wavelength) ? Number(points.wavelength[i]) : null,
+                        vignette: Array.isArray(points.vignette_code) ? Number(points.vignette_code[i] || 0) : 0,
+                    });
+                }
+            }
+            return this.toZemaxLocalSpot(scatterData);
+        },
 
-            this.spotChart = new Chart(canvas, {
-                type: 'scatter',
-                data: { datasets },
-                options: {
-                    ...this._chartDefaults(),
-                    plugins: this._chartPlugins('点列图'),
-                    scales,
-                },
-            });
+        toZemaxLocalSpot(rows) {
+            const xs = rows.map(p => Number(p.x)).filter(Number.isFinite);
+            const ys = rows.map(p => Number(p.y)).filter(Number.isFinite);
+            if (!xs.length || !ys.length) return rows;
+            const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+            const cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+            const local = rows.map(point => ({
+                ...point,
+                rawX: point.x,
+                rawY: point.y,
+                x: Number(point.x) - cx,
+                y: Number(point.y) - cy,
+            }));
+            return local;
+        },
+
+        spotImageHeight(spot, fieldKey) {
+            const match = String(fieldKey).match(/(\d+)/);
+            const index = match ? Number(match[1]) - 1 : -1;
+            const pos = Array.isArray(spot.field_positions) ? spot.field_positions[index] : null;
+            if (Array.isArray(pos)) {
+                const x = Number(pos[0] || 0);
+                const y = Number(pos[1] || 0);
+                return Math.sqrt(x * x + y * y);
+            }
+            if (pos && typeof pos === 'object') {
+                const x = Number(pos.x || pos.X || 0);
+                const y = Number(pos.y || pos.Y || 0);
+                return Math.sqrt(x * x + y * y);
+            }
+            return null;
+        },
+
+        spotBounds(points) {
+            const xs = points.map(p => Number(p.x)).filter(Number.isFinite);
+            const ys = points.map(p => Number(p.y)).filter(Number.isFinite);
+            const cx = 0;
+            const cy = 0;
+            const span = Math.max(
+                0.05,
+                ...xs.map(v => Math.abs(v - cx)),
+                ...ys.map(v => Math.abs(v - cy)),
+            ) * 1.25;
+            return {
+                minX: cx - span,
+                maxX: cx + span,
+                minY: cy - span,
+                maxY: cy + span,
+            };
         },
 
         groupSpotByWavelength(points) {
@@ -809,11 +1121,107 @@ function viewerApp() {
         },
 
         wavelengthColor(wavelengthNm) {
-            if (!Number.isFinite(wavelengthNm)) return '#2563a8';
-            if (wavelengthNm < 500) return '#2563a8';
-            if (wavelengthNm < 590) return '#2e7d56';
-            return '#c2412d';
+            if (!Number.isFinite(wavelengthNm)) return '#1d4ed8';
+            if (wavelengthNm < 500) return '#1d4ed8';
+            if (wavelengthNm < 590) return '#008f5a';
+            return '#d81e3c';
         },
+
+        /* ── Ray Fan / OPD Fan ──────────────────────────────────────────────── */
+
+        buildFanText(rayFan, opdFan) {
+            const parts = [];
+            for (const item of [rayFan, opdFan]) {
+                const text = item?.data?.text;
+                if (text) parts.push(text.slice(0, 1200));
+            }
+            return parts.join('\n\n');
+        },
+
+        renderFan() {
+            const grid = document.getElementById('fanGrid');
+            if (!grid) return;
+            this.fanCharts.forEach(chart => chart.destroy());
+            this.fanCharts = [];
+            grid.innerHTML = '';
+            this.renderFanGroup(grid, this.chartData.rayFan, '光线光扇', '像差 (μm)');
+            this.renderFanGroup(grid, this.chartData.opdFan, 'OPD 光扇', 'OPD (waves)');
+            if (!this.fanCharts.length) {
+                grid.innerHTML = '<div class="empty-state-text">Zemax 未返回可绘制的真实光扇序列。</div>';
+            }
+        },
+
+        renderFanGroup(grid, result, prefix, yTitle) {
+            const series = result?.data?.series || [];
+            series.forEach((entry, seriesIndex) => {
+                const datasets = this.fanDatasets(entry, seriesIndex, prefix);
+                if (!datasets.length) return;
+                const panel = document.createElement('div');
+                panel.className = 'fan-panel';
+                const title = document.createElement('div');
+                title.className = 'spot-panel-title';
+                title.textContent = `${prefix} · ${this.cleanFanLabel(entry.description || `序列 ${seriesIndex + 1}`)}`;
+                const canvas = document.createElement('canvas');
+                panel.appendChild(title);
+                panel.appendChild(canvas);
+                grid.appendChild(panel);
+
+                const scales = this._chartScales();
+                scales.x.type = 'linear';
+                scales.x.min = -1;
+                scales.x.max = 1;
+                scales.x.title = { display: true, text: '归一化光瞳坐标', color: '#5a6573', font: { family: "'Consolas', monospace" } };
+                scales.y.type = 'linear';
+                scales.y.title = { display: true, text: yTitle, color: '#5a6573', font: { family: "'Consolas', monospace" } };
+                const fanChart = new Chart(canvas, {
+                    type: 'line',
+                    data: { datasets },
+                    options: {
+                        ...this._chartDefaults(),
+                        aspectRatio: 1.55,
+                        interaction: { mode: 'nearest', intersect: false },
+                        plugins: this._compactChartPlugins(),
+                        scales,
+                    },
+                });
+                this.attachWheelZoom(fanChart);
+                this.fanCharts.push(fanChart);
+            });
+        },
+
+        fanDatasets(entry, seriesIndex, prefix) {
+            const palette = ['#2563a8', '#2e7d56', '#c2412d', '#b5791f', '#5a6573', '#7c3aed'];
+            const datasets = [];
+            const x = entry?.x || [];
+            const yRows = entry?.y || [];
+            const labels = entry?.labels || [];
+            yRows.forEach((row, rowIndex) => {
+                if (!Array.isArray(row) || !row.length) return;
+                const color = palette[rowIndex % palette.length];
+                const rawLabel = labels[rowIndex] || `${rowIndex + 1}`;
+                datasets.push({
+                    label: this.cleanFanLabel(rawLabel),
+                    data: row.map((y, i) => ({ x: Number(x[i]), y: Number(y) })).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)),
+                    borderColor: color,
+                    backgroundColor: color + '18',
+                    pointRadius: 0,
+                    pointHoverRadius: 2,
+                    borderWidth: 1.3,
+                    tension: 0,
+                    borderDash: prefix.includes('OPD') ? [4, 3] : [],
+                });
+            });
+            return datasets;
+        },
+
+        cleanFanLabel(label) {
+            return String(label || '')
+                .replace(/\s+/g, ' ')
+                .replace(/光线光扇，/g, '')
+                .replace(/光程差光扇，/g, '')
+                .trim();
+        },
+
     };
 }
 </script>

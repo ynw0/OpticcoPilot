@@ -36,7 +36,7 @@
 
       <div class="home-actions">
         <button class="btn btn-primary btn-connect-zemax"
-                @click="showModal = true"
+                @click="openConnectModal()"
                 :disabled="zemaxStatus === 'connecting'">
           <span x-show="zemaxStatus !== 'connecting'">连接 Zemax</span>
           <span x-show="zemaxStatus === 'connecting'">
@@ -99,8 +99,41 @@
         <button class="modal-close" @click="showModal = false">&times;</button>
       </div>
 
+      <!-- Step: mode choice -->
+      <div x-show="(zemaxStatus === 'disconnected' || zemaxStatus === 'error') && !showExtensionHint" class="modal-step">
+        <p class="modal-instruction">请选择 Zemax 连接方式</p>
+        <p class="modal-hint">无论哪种模式，后续设计、优化和分析都必须走真实 ZOS-API。</p>
+        <div x-show="zemaxStatus === 'error'" class="form-error" x-text="errorMessage"></div>
+        <div class="zemax-mode-grid">
+          <button type="button" class="zemax-mode-card" @click="connectZemax('standalone')">
+            <span class="zemax-mode-title">无头模式</span>
+            <span class="zemax-mode-desc">由系统直接启动并连接 OpticStudio，适合批量设计、长时间优化和后台分析。</span>
+          </button>
+          <button type="button" class="zemax-mode-card" @click="showExtensionHint = true">
+            <span class="zemax-mode-title">扩展模式</span>
+            <span class="zemax-mode-desc">连接你已经打开的 OpticStudio GUI，适合边看 Zemax 界面边让系统接管分析和优化。</span>
+          </button>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" @click="showModal = false">取消</button>
+        </div>
+      </div>
+
+      <!-- Step: interactive extension hint -->
+      <div x-show="(zemaxStatus === 'disconnected' || zemaxStatus === 'error') && showExtensionHint" class="modal-step zemax-extension-hint">
+        <p class="modal-instruction">请先打开 Zemax 的 Interactive Extension</p>
+        <p>在 Zemax OpticStudio GUI 中进入 <strong>编程 / Programming</strong>，启动 <strong>Interactive Extension</strong>，保持 Zemax 窗口打开后再继续连接。</p>
+        <div x-show="zemaxStatus === 'error'" class="form-error" x-text="errorMessage"></div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" @click="connectZemax('interactive')">我已打开扩展模式</button>
+          <button class="btn btn-secondary" @click="showExtensionHint = false">返回</button>
+        </div>
+      </div>
+
+      <!-- Legacy Interactive-only copy kept hidden because the source text is encoding-damaged. -->
+      <div x-show="false" hidden>
       <!-- Step: Instructions (disconnected or error) -->
-      <div x-show="zemaxStatus === 'disconnected' || zemaxStatus === 'error'" class="modal-step">
+      <div x-show="false" class="modal-step">
         <p class="modal-instruction">请先打开 Zemax OpticStudio 的交互扩展（Interactive Extension）</p>
         <p class="modal-hint">在 Zemax OpticStudio 中：编程 → 交互扩展</p>
         <div x-show="zemaxStatus === 'error'" class="form-error" x-text="errorMessage"></div>
@@ -108,6 +141,8 @@
           <button class="btn btn-primary" @click="connectZemax()">我已准备好</button>
           <button class="btn btn-secondary" @click="showModal = false">取消</button>
         </div>
+      </div>
+
       </div>
 
       <!-- Step: Connecting -->
@@ -138,6 +173,7 @@ function homeApp() {
   return {
     zemaxStatus: 'disconnected',
     showModal: false,
+    showExtensionHint: false,
     zemaxVersion: '',
     errorMessage: '',
 
@@ -160,14 +196,19 @@ function homeApp() {
       }
     },
 
-    async connectZemax() {
+    openConnectModal() {
+      this.showExtensionHint = false;
+      this.showModal = true;
+    },
+
+    async connectZemax(mode = 'interactive') {
       this.zemaxStatus = 'connecting';
       this.errorMessage = '';
       try {
         const res = await fetch('/api/zemax/connect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'interactive' }),
+          body: JSON.stringify({ mode }),
         });
         const data = await res.json();
         if (data.ok) {

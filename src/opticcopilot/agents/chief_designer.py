@@ -139,24 +139,16 @@ class ChiefDesigner:
             ChiefDesignResult with full design, reasoning, and metrics.
         """
         result = ChiefDesignResult()
-        active_mode = normalize_interaction_mode(interaction_mode or self.interaction_mode)
-        active_timeout = (
-            int(decision_timeout_seconds)
-            if decision_timeout_seconds is not None
-            else self.decision_timeout_seconds
-        )
-        parsed_confirmed_decisions = _parse_confirmed_decisions(requirements_text)
-        if confirmed_decisions:
-            parsed_confirmed_decisions.update(
-                {
-                    str(key): str(value)
-                    for key, value in confirmed_decisions.items()
-                    if value is not None
-                }
-            )
-        confirmed_decisions = parsed_confirmed_decisions
-        requirements_confirmed = _confirmed_bool(
-            confirmed_decisions.get("requirements")
+        (
+            active_mode,
+            active_timeout,
+            confirmed_decisions,
+            requirements_confirmed,
+        ) = self._prepare_design_interaction(
+            requirements_text,
+            interaction_mode=interaction_mode,
+            decision_timeout_seconds=decision_timeout_seconds,
+            confirmed_decisions=confirmed_decisions,
         )
 
         # Stage 1: Parse requirements
@@ -272,17 +264,7 @@ class ChiefDesigner:
 
         # Stage 2: Search memory for similar designs
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
-        db = self.memory._db
-        similar = find_similar(db, req_dict, top_k=3)
-        result.similar_designs = [
-            {"id": r.id, "efl": r.requirements.get("efl"), "status": r.status}
-            for r, _ in similar
-            if r.id
-        ]
-        if result.similar_designs:
-            result.reasoning_trace.append(
-                f"找到 {len(result.similar_designs)} 个相似历史设计可供参考"
-            )
+        self._load_similar_designs(result, req_dict)
 
         # Stage 3 & 4: Reason about lens form and glass selection.
         # If the user explicitly named the lens form, treat that as confirmed
@@ -853,14 +835,25 @@ class ChiefDesigner:
                 "reason": f"Real Zemax design loop failed: {exc}",
             })
 
+        self._finalize_design_result(result, loop, req_dict)
+        return result
+
+    def _finalize_design_result(
+        self,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        req_dict: dict[str, Any],
+    ) -> None:
         result.loop_summary = loop.summary()
         result.loop_summary["history"] = loop.history
         result.performance_metrics = getattr(loop, "_current_metrics", {})
+
         acceptance_passed = _acceptance_passed(result.performance_metrics)
         user_finished = bool(result.design.get("finish_requested"))
         result.loop_summary["acceptance_passed"] = acceptance_passed
         result.loop_summary["user_finished"] = user_finished
         result.success = loop.is_complete() and (acceptance_passed or user_finished)
+
         if loop.is_complete() and not acceptance_passed:
             result.loop_summary["completed_with_issues"] = True
             result.loop_summary["reason"] = "真实 Zemax 设计结果未通过验收。"
@@ -869,7 +862,6 @@ class ChiefDesigner:
                 "不标记为成功。"
             )
 
-        # Stage 9: Save to memory
         record = DesignRecord(
             requirements=req_dict,
             lens_structure=result.design,
@@ -880,12 +872,63 @@ class ChiefDesigner:
             merit_config=result.merit_function_config,
         )
         result.memory_id = self.memory.remember(record)
-
         result.reasoning_trace.append(
             f"设计已保存至记忆库（ID: {result.memory_id[:8]}...）"
         )
 
-        return result
+    def _load_similar_designs(
+        self,
+        result: ChiefDesignResult,
+        req_dict: dict[str, Any],
+    ) -> None:
+        db = self.memory._db
+        similar = find_similar(db, req_dict, top_k=3)
+        result.similar_designs = [
+            {
+                "id": record.id,
+                "efl": record.requirements.get("efl"),
+                "status": record.status,
+            }
+            for record, _ in similar
+            if record.id
+        ]
+        if result.similar_designs:
+            result.reasoning_trace.append(
+                f"找到 {len(result.similar_designs)} 个相似历史设计可供参考"
+            )
+
+    def _prepare_design_interaction(
+        self,
+        requirements_text: str,
+        *,
+        interaction_mode: str | None,
+        decision_timeout_seconds: int | None,
+        confirmed_decisions: dict[str, Any] | None,
+    ) -> tuple[str, int, dict[str, str], bool]:
+        active_mode = normalize_interaction_mode(interaction_mode or self.interaction_mode)
+        active_timeout = (
+            int(decision_timeout_seconds)
+            if decision_timeout_seconds is not None
+            else self.decision_timeout_seconds
+        )
+        parsed_confirmed_decisions = _parse_confirmed_decisions(requirements_text)
+        if confirmed_decisions:
+            parsed_confirmed_decisions.update(
+                {
+                    str(key): str(value)
+                    for key, value in confirmed_decisions.items()
+                    if value is not None
+                }
+            )
+        requirements_confirmed = _confirmed_bool(
+            parsed_confirmed_decisions.get("requirements")
+        )
+        return (
+            active_mode,
+            active_timeout,
+            parsed_confirmed_decisions,
+            requirements_confirmed,
+        )
 
     def execute(self, task: TaskContext) -> AgentResult:
         """Execute the Chief Designer as an AgentProtocol adapter.

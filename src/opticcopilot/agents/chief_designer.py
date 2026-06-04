@@ -152,115 +152,20 @@ class ChiefDesigner:
         )
 
         # Stage 1: Parse requirements
-        req = parse_requirements_ai_first(requirements_text)
-        if starting_point_path:
-            req.starting_point_path = str(starting_point_path)
-        result.requirements = req
-        real_starting_point_supplied = _is_existing_zemax_path(req.starting_point_path)
-        result.reasoning_trace.append(f"已解析需求：EFL={req.efl}mm, F/{req.f_number}")
-        if req.assumptions:
-            result.reasoning_trace.extend(f"假设：{item}" for item in req.assumptions)
-        unsupported_capability = _unsupported_requested_capability(req)
-        if unsupported_capability:
-            result.clarification_required = True
-            result.clarification_question = unsupported_capability["message"]
-            result.clarification_options = unsupported_capability["options"]
-            result.reasoning_trace.append(
-                f"设计终止：{unsupported_capability['message']}"
-            )
-            result.loop_summary = {
-                "state": "unsupported_capability",
-                "capability": unsupported_capability["capability"],
-                "subtype": req.capability_subtype,
-                "terminal": True,
-            }
+        (
+            req,
+            real_starting_point_supplied,
+            requirements_paused,
+        ) = self._parse_and_confirm_requirements(
+            requirements_text,
+            result,
+            starting_point_path=starting_point_path,
+            active_mode=active_mode,
+            confirmed_decisions=confirmed_decisions,
+            requirements_confirmed=requirements_confirmed,
+        )
+        if requirements_paused:
             return result
-        if req.fallback_warnings and real_starting_point_supplied:
-            result.reasoning_trace.extend(req.fallback_warnings)
-            result.reasoning_trace.append(
-                "用户已提供真实 Zemax 文件，需求解析降级不阻塞；系统将从该文件读取真实参数并继续。"
-            )
-        elif req.fallback_warnings:
-            result.reasoning_trace.extend(req.fallback_warnings)
-            if requirements_confirmed:
-                result.decision_history.append(
-                    _decision_history_entry(
-                        decision_id="requirements",
-                        stage="requirements",
-                        question="确认规则解析的需求参数。",
-                        chosen_value=req.model_dump(),
-                        source=_confirmed_source(confirmed_decisions),
-                        rationale=_confirmed_rationale(
-                            confirmed_decisions,
-                            "用户已确认规则解析结果，继续真实 Zemax 设计流程。",
-                        ),
-                    )
-                )
-                result.reasoning_trace.append(
-                    "用户已确认规则解析结果，继续真实 Zemax 设计流程。"
-                )
-            elif active_mode != "auto":
-                result.clarification_required = True
-                result.clarification_question = (
-                    "AI 需求提取降级为规则解析器。"
-                    "请确认以下解析值或提供修正值后继续设计。"
-                )
-                result.clarification_options = [
-                    {
-                        "label": "确认解析值",
-                        "value": {
-                            "decision_id": "requirements",
-                            **req.model_dump(),
-                        },
-                        "rationale": "确认后将使用规则解析的参数继续设计。",
-                    }
-                ]
-                result.reasoning_trace.append(
-                    "设计暂停：规则解析降级，等待用户确认。"
-                )
-                result.loop_summary = {
-                    "state": "needs_clarification",
-                    "missing": [],
-                    "fallback_warnings": req.fallback_warnings,
-                    "terminal": False,
-                }
-                return result
-            else:
-                result.reasoning_trace.append(
-                    "自动模式：规则解析降级，自动采用解析值继续。"
-                )
-
-        missing = _missing_required_design_inputs(req)
-        if missing:
-            if active_mode == "auto":
-                _fill_default_missing_inputs(req, missing)
-                result.reasoning_trace.append(
-                    f"自动模式：缺少 {missing}，已自动填充默认值继续设计。"
-                )
-                result.decision_history.append(
-                    _decision_history_entry(
-                        decision_id="missing_inputs",
-                        stage="missing_inputs",
-                        question="缺少必要参数",
-                        chosen_value={"filled_defaults": missing},
-                        source="auto",
-                        rationale="自动模式下使用默认值填充缺失参数。",
-                    )
-                )
-            else:
-                clarification = _build_clarification_request(req, missing)
-                result.clarification_required = True
-                result.clarification_question = clarification["question"]
-                result.clarification_options = clarification["options"]
-                result.reasoning_trace.append(
-                    "设计暂停：缺少必要参数，等待用户确认。"
-                )
-                result.loop_summary = {
-                    "state": "needs_clarification",
-                    "missing": missing,
-                    "terminal": False,
-                }
-                return result
 
         # Stage 2: Search memory for similar designs
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
@@ -837,6 +742,171 @@ class ChiefDesigner:
 
         self._finalize_design_result(result, loop, req_dict)
         return result
+
+    def _parse_and_confirm_requirements(
+        self,
+        requirements_text: str,
+        result: ChiefDesignResult,
+        *,
+        starting_point_path: str | None,
+        active_mode: InteractionMode,
+        confirmed_decisions: dict[str, str],
+        requirements_confirmed: bool,
+    ) -> tuple[DesignRequirements, bool, bool]:
+        req = parse_requirements_ai_first(requirements_text)
+        if starting_point_path:
+            req.starting_point_path = str(starting_point_path)
+        result.requirements = req
+
+        real_starting_point_supplied = _is_existing_zemax_path(req.starting_point_path)
+        result.reasoning_trace.append(f"已解析需求：EFL={req.efl}mm, F/{req.f_number}")
+        if req.assumptions:
+            result.reasoning_trace.extend(f"假设：{item}" for item in req.assumptions)
+
+        unsupported_capability = _unsupported_requested_capability(req)
+        if unsupported_capability:
+            result.clarification_required = True
+            result.clarification_question = unsupported_capability["message"]
+            result.clarification_options = unsupported_capability["options"]
+            result.reasoning_trace.append(
+                f"设计终止：{unsupported_capability['message']}"
+            )
+            result.loop_summary = {
+                "state": "unsupported_capability",
+                "capability": unsupported_capability["capability"],
+                "subtype": req.capability_subtype,
+                "terminal": True,
+            }
+            return req, real_starting_point_supplied, True
+
+        requirements_paused = self._handle_requirement_fallback(
+            req,
+            result,
+            real_starting_point_supplied=real_starting_point_supplied,
+            active_mode=active_mode,
+            confirmed_decisions=confirmed_decisions,
+            requirements_confirmed=requirements_confirmed,
+        )
+        if requirements_paused:
+            return req, real_starting_point_supplied, True
+
+        missing_paused = self._handle_missing_required_inputs(
+            req,
+            result,
+            active_mode=active_mode,
+        )
+        return req, real_starting_point_supplied, missing_paused
+
+    def _handle_requirement_fallback(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        real_starting_point_supplied: bool,
+        active_mode: InteractionMode,
+        confirmed_decisions: dict[str, str],
+        requirements_confirmed: bool,
+    ) -> bool:
+        if req.fallback_warnings and real_starting_point_supplied:
+            result.reasoning_trace.extend(req.fallback_warnings)
+            result.reasoning_trace.append(
+                "用户已提供真实 Zemax 文件，需求解析降级不阻塞；"
+                "系统将从该文件读取真实参数并继续。"
+            )
+            return False
+
+        if not req.fallback_warnings:
+            return False
+
+        result.reasoning_trace.extend(req.fallback_warnings)
+        if requirements_confirmed:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="requirements",
+                    stage="requirements",
+                    question="确认规则解析的需求参数。",
+                    chosen_value=req.model_dump(),
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户已确认规则解析结果，继续真实 Zemax 设计流程。",
+                    ),
+                )
+            )
+            result.reasoning_trace.append(
+                "用户已确认规则解析结果，继续真实 Zemax 设计流程。"
+            )
+            return False
+
+        if active_mode == "auto":
+            result.reasoning_trace.append(
+                "自动模式：规则解析降级，自动采用解析值继续。"
+            )
+            return False
+
+        result.clarification_required = True
+        result.clarification_question = (
+            "AI 需求提取降级为规则解析器。"
+            "请确认以下解析值或提供修正值后继续设计。"
+        )
+        result.clarification_options = [
+            {
+                "label": "确认解析值",
+                "value": {
+                    "decision_id": "requirements",
+                    **req.model_dump(),
+                },
+                "rationale": "确认后将使用规则解析的参数继续设计。",
+            }
+        ]
+        result.reasoning_trace.append("设计暂停：规则解析降级，等待用户确认。")
+        result.loop_summary = {
+            "state": "needs_clarification",
+            "missing": [],
+            "fallback_warnings": req.fallback_warnings,
+            "terminal": False,
+        }
+        return True
+
+    def _handle_missing_required_inputs(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        active_mode: InteractionMode,
+    ) -> bool:
+        missing = _missing_required_design_inputs(req)
+        if not missing:
+            return False
+
+        if active_mode == "auto":
+            _fill_default_missing_inputs(req, missing)
+            result.reasoning_trace.append(
+                f"自动模式：缺少 {missing}，已自动填充默认值继续设计。"
+            )
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="missing_inputs",
+                    stage="missing_inputs",
+                    question="缺少必要参数",
+                    chosen_value={"filled_defaults": missing},
+                    source="auto",
+                    rationale="自动模式下使用默认值填充缺失参数。",
+                )
+            )
+            return False
+
+        clarification = _build_clarification_request(req, missing)
+        result.clarification_required = True
+        result.clarification_question = clarification["question"]
+        result.clarification_options = clarification["options"]
+        result.reasoning_trace.append("设计暂停：缺少必要参数，等待用户确认。")
+        result.loop_summary = {
+            "state": "needs_clarification",
+            "missing": missing,
+            "terminal": False,
+        }
+        return True
 
     def _finalize_design_result(
         self,

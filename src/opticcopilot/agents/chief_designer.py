@@ -418,12 +418,44 @@ class ChiefDesigner:
         ):
             return result
 
-        # Stage 6: Build merit function config
+        if self._configure_merit_strategy_and_asphere(
+            req,
+            result,
+            form_result=form_result,
+            real_starting_point_supplied=real_starting_point_supplied,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        ):
+            return result
+
+        loop = self._run_real_design_loop(
+            req,
+            result,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        )
+        self._finalize_design_result(result, loop, req_dict)
+        return result
+
+    def _configure_merit_strategy_and_asphere(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        form_result: dict[str, Any],
+        real_starting_point_supplied: bool,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
         result.merit_function_config = _build_initial_merit(req, form_result["form"])
         result.reasoning_trace.append(
             "默认采用固定结构局部优化：加载真实 Zemax 起点后只调整受保护变量，"
             "不运行全局结构搜索、不自动加入非球面。"
         )
+
         optimization_decision = _build_optimization_strategy_decision(
             result.merit_function_config,
             timeout_seconds=active_timeout,
@@ -489,7 +521,7 @@ class ChiefDesigner:
                 optimization_decision,
                 state="needs_optimization_strategy_confirmation",
             )
-            return result
+            return True
         else:
             result.decision_history.append(
                 _decision_history_entry(
@@ -502,6 +534,23 @@ class ChiefDesigner:
                 )
             )
 
+        return self._handle_asphere_policy(
+            req,
+            result,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        )
+
+    def _handle_asphere_policy(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
         asphere_decision = _build_asphere_policy_decision(
             req,
             timeout_seconds=active_timeout,
@@ -528,7 +577,9 @@ class ChiefDesigner:
                     ),
                 )
             )
-        elif (
+            return False
+
+        if (
             req.allow_aspheres is None
             and active_mode == "full"
             and should_pause_decision("asphere", active_mode)
@@ -538,8 +589,9 @@ class ChiefDesigner:
                 asphere_decision,
                 state="needs_asphere_policy_confirmation",
             )
-            return result
-        elif req.allow_aspheres is None:
+            return True
+
+        if req.allow_aspheres is None:
             recommended = asphere_decision.recommended_option.value
             req.allow_aspheres = bool(recommended.get("allow_aspheres", False))
             req.max_asphere_surfaces = int(recommended.get("max_asphere_surfaces", 0) or 0)
@@ -553,16 +605,7 @@ class ChiefDesigner:
                     rationale=asphere_decision.recommended_option.rationale,
                 )
             )
-
-        loop = self._run_real_design_loop(
-            req,
-            result,
-            active_mode=active_mode,
-            active_timeout=active_timeout,
-            confirmed_decisions=confirmed_decisions,
-        )
-        self._finalize_design_result(result, loop, req_dict)
-        return result
+        return False
 
     def _build_design_structure_and_select_starting_point(
         self,

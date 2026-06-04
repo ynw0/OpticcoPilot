@@ -595,61 +595,16 @@ class ChiefDesigner:
         )
         confirmed_strategy = confirmed_decisions.get("optimization_strategy")
         if confirmed_strategy:
-            strategy_config = _strategy_from_confirmation(str(confirmed_strategy))
-            result.merit_function_config["strategy"] = strategy_config
-            result.merit_function_config["optimization_type"] = strategy_config[
-                "optimization_type"
-            ]
-            _apply_optimization_focus_to_merit(
-                result.merit_function_config,
-                strategy_config,
+            self._apply_confirmed_optimization_strategy(
+                result,
+                optimization_decision=optimization_decision,
+                confirmed_strategy=str(confirmed_strategy),
+                confirmed_decisions=confirmed_decisions,
             )
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="optimization_strategy",
-                    stage="optimization_strategy",
-                    question=optimization_decision.question,
-                    chosen_value=strategy_config,
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "用户在请求中确认了优化策略。",
-                    ),
-                )
-            )
-            if confirmed_decisions.get("optimization_next_step"):
-                result.decision_history.append(
-                    _decision_history_entry(
-                        decision_id="optimization_next_step",
-                        stage="optimization_next_step",
-                        question="上一轮真实 Zemax 优化后，用户选择下一步工作。",
-                        chosen_value={
-                            "next_step": confirmed_decisions["optimization_next_step"],
-                            "optimization_strategy": str(confirmed_strategy),
-                        },
-                        source=_confirmed_source(confirmed_decisions),
-                        rationale=_confirmed_rationale(
-                            confirmed_decisions,
-                            "用户确认上一轮真实分析后的下一步优化侧重点。",
-                        ),
-                    )
-                )
             return False
 
         if real_starting_point_supplied:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="optimization_strategy",
-                    stage="optimization_strategy",
-                    question=optimization_decision.question,
-                    chosen_value=result.merit_function_config.get("strategy", {}),
-                    source="auto",
-                    rationale=(
-                        "优化已有真实 Zemax 文件时先读取当前真实分析结果，"
-                        "再询问用户本轮优化侧重点。"
-                    ),
-                )
-            )
+            self._record_existing_file_strategy_default(result, optimization_decision)
             return False
 
         if should_pause_decision("optimization_strategy", active_mode):
@@ -671,6 +626,73 @@ class ChiefDesigner:
             )
         )
         return False
+
+    def _apply_confirmed_optimization_strategy(
+        self,
+        result: ChiefDesignResult,
+        *,
+        optimization_decision: DecisionPoint,
+        confirmed_strategy: str,
+        confirmed_decisions: dict[str, str],
+    ) -> None:
+        strategy_config = _strategy_from_confirmation(confirmed_strategy)
+        result.merit_function_config["strategy"] = strategy_config
+        result.merit_function_config["optimization_type"] = strategy_config[
+            "optimization_type"
+        ]
+        _apply_optimization_focus_to_merit(
+            result.merit_function_config,
+            strategy_config,
+        )
+        result.decision_history.append(
+            _decision_history_entry(
+                decision_id="optimization_strategy",
+                stage="optimization_strategy",
+                question=optimization_decision.question,
+                chosen_value=strategy_config,
+                source=_confirmed_source(confirmed_decisions),
+                rationale=_confirmed_rationale(
+                    confirmed_decisions,
+                    "用户在请求中确认了优化策略。",
+                ),
+            )
+        )
+        if confirmed_decisions.get("optimization_next_step"):
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="optimization_next_step",
+                    stage="optimization_next_step",
+                    question="上一轮真实 Zemax 优化后，用户选择下一步工作。",
+                    chosen_value={
+                        "next_step": confirmed_decisions["optimization_next_step"],
+                        "optimization_strategy": confirmed_strategy,
+                    },
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户确认上一轮真实分析后的下一步优化侧重点。",
+                    ),
+                )
+            )
+
+    def _record_existing_file_strategy_default(
+        self,
+        result: ChiefDesignResult,
+        optimization_decision: DecisionPoint,
+    ) -> None:
+        result.decision_history.append(
+            _decision_history_entry(
+                decision_id="optimization_strategy",
+                stage="optimization_strategy",
+                question=optimization_decision.question,
+                chosen_value=result.merit_function_config.get("strategy", {}),
+                source="auto",
+                rationale=(
+                    "优化已有真实 Zemax 文件时先读取当前真实分析结果，"
+                    "再询问用户本轮优化侧重点。"
+                ),
+            )
+        )
 
     def _handle_asphere_policy(
         self,

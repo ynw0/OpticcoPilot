@@ -48,6 +48,7 @@ from opticcopilot.core.decisions import (
 )
 from opticcopilot.core.design_loop import DesignLoop, LoopState
 from opticcopilot.core.llm import get_llm_client
+from opticcopilot.core.messages import message_text
 from opticcopilot.core.requirements import DesignRequirements, parse_requirements_ai_first
 from opticcopilot.memory.design_record import DesignRecord
 from opticcopilot.memory.similarity import find_similar
@@ -445,20 +446,20 @@ class ChiefDesigner:
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         form_result = {
             "form": explicit_form,
-            "rationale": f"需求明确指定了 {explicit_form}。",
+            "rationale": message_text(
+                "architect.explicit_form_rationale",
+                form=explicit_form,
+            ),
             "confidence": 0.98,
         }
         glass_result = [
             {
                 "source": "starting_point",
-                "reason": (
-                    "使用选定 ZOS-API 起点文件中的玻璃处方，"
-                    "除非后续玻璃库优化对其进行更改。"
-                ),
+                "reason": message_text("architect.starting_point_glass_reason"),
             }
         ]
         result.reasoning_trace.append(
-            f"需求已指定镜头结构：{explicit_form}；未使用镜头结构回退。"
+            message_text("architect.explicit_form", form=explicit_form)
         )
         return form_result, glass_result
 
@@ -469,22 +470,16 @@ class ChiefDesigner:
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         form_result = {
             "form": req.lens_type or "user_zemax_file",
-            "rationale": (
-                "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，"
-                "不让 AI 重新猜测镜片形状或数量。"
-            ),
+            "rationale": message_text("architect.existing_file_rationale"),
             "confidence": 1.0,
         }
         glass_result = [
             {
                 "source": "starting_point",
-                "reason": "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。",
+                "reason": message_text("architect.existing_file_glass_reason"),
             }
         ]
-        result.reasoning_trace.append(
-            "已识别用户指定的真实 Zemax 文件；跳过镜头结构/玻璃猜测，"
-            "直接进入真实文件加载与分析优化。"
-        )
+        result.reasoning_trace.append(message_text("architect.existing_file_trace"))
         return form_result, glass_result
 
     def _lens_form_from_llm_response(
@@ -508,7 +503,7 @@ class ChiefDesigner:
             form,
         )
         result.reasoning_trace.append(
-            f"LLM 镜头架构师推荐镜头结构：{form}"
+            message_text("architect.llm_recommended_form", form=form)
         )
         return form_result, glass_result
 
@@ -523,7 +518,7 @@ class ChiefDesigner:
             req_dict, form_result["form"]
         )
         result.reasoning_trace.append(
-            f"LLM 不可用（{exc}）；使用未确认的规则镜头结构和玻璃选择"
+            message_text("architect.llm_fallback_trace", error=exc)
         )
         return form_result, glass_result
 
@@ -543,7 +538,7 @@ class ChiefDesigner:
                 glass_result.append(glass)
             elif isinstance(glass, str):
                 glass_result.append(
-                    {"glass": glass, "reason": "由 LLM 镜头架构师推荐"}
+                    {"glass": glass, "reason": message_text("architect.llm_glass_reason")}
                 )
         return glass_result
 
@@ -1809,16 +1804,11 @@ class ChiefDesigner:
         loop: DesignLoop,
     ) -> bool:
         if req.allow_aspheres is not True:
-            result.reasoning_trace.append(
-                "非球面优化已跳过：当前生产默认保持球面固定结构；"
-                "只有用户明确允许非球面时才会启用。"
-            )
+            result.reasoning_trace.append(message_text("asphere.skip_not_allowed"))
             return True
 
         if result.design.get("finish_requested"):
-            result.reasoning_trace.append(
-                "用户已选择保持当前快照并生成报告；跳过后续非球面优化。"
-            )
+            result.reasoning_trace.append(message_text("asphere.skip_finish_requested"))
             return True
 
         current_metrics = getattr(loop, "_current_metrics", {}) or {}
@@ -1826,8 +1816,7 @@ class ChiefDesigner:
         avg_mtf = current_metrics.get("average_mtf", 0)
         if acceptance.get("passed") and avg_mtf > 0.5:
             result.reasoning_trace.append(
-                f"非球面优化已跳过：设计已满足验收标准"
-                f"（平均 MTF {avg_mtf:.3f} > 0.5）。"
+                message_text("asphere.skip_already_accepted", avg_mtf=avg_mtf)
             )
             return True
 

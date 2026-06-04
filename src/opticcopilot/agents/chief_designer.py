@@ -178,41 +178,14 @@ class ChiefDesigner:
         architect_fallback_warning = ""
         explicit_form = _explicit_lens_form(req)
         if explicit_form:
-            form_result = {
-                "form": explicit_form,
-                "rationale": f"需求明确指定了 {explicit_form}。",
-                "confidence": 0.98,
-            }
-            glass_result = [
-                {
-                    "source": "starting_point",
-                    "reason": (
-                        "使用选定 ZOS-API 起点文件中的玻璃处方，"
-                        "除非后续玻璃库优化对其进行更改。"
-                    ),
-                }
-            ]
-            result.reasoning_trace.append(
-                f"需求已指定镜头结构：{explicit_form}；未使用镜头结构回退。"
+            form_result, glass_result = self._lens_form_from_explicit_request(
+                result,
+                explicit_form,
             )
         elif real_starting_point_supplied:
-            form_result = {
-                "form": req.lens_type or "user_zemax_file",
-                "rationale": (
-                    "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，"
-                    "不让 AI 重新猜测镜片形状或数量。"
-                ),
-                "confidence": 1.0,
-            }
-            glass_result = [
-                {
-                    "source": "starting_point",
-                    "reason": "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。",
-                }
-            ]
-            result.reasoning_trace.append(
-                "已识别用户指定的真实 Zemax 文件；跳过镜头结构/玻璃猜测，"
-                "直接进入真实文件加载与分析优化。"
+            form_result, glass_result = self._lens_form_from_existing_zemax_file(
+                req,
+                result,
             )
         else:
             try:
@@ -224,33 +197,20 @@ class ChiefDesigner:
                         if architect_result.warnings
                         else f"错误：LensArchitect 降级为 {architect_result.execution_mode}。"
                     )
-                form = _normalize_lens_form(parsed.get("recommended_form", ""))
-                if not form:
-                    raise ValueError("No recommended_form in LLM response")
-                form_result = {
-                    "form": form,
-                    "rationale": parsed.get("reasoning", ""),
-                    "confidence": 0.9,
-                }
-                glass_result = self._glass_result_from_architect_response(
+                form_result, glass_result = self._lens_form_from_llm_response(
+                    result,
                     parsed,
                     req_dict,
-                    form,
-                )
-                result.reasoning_trace.append(
-                    f"LLM 镜头架构师推荐镜头结构：{form}"
                 )
             except Exception as exc:
                 architect_used_fallback = True
                 architect_fallback_warning = (
                     f"错误：镜头架构 AI 失败；规则镜头结构/玻璃回退未确认。详情：{exc}"
                 )
-                form_result = self.lens_architect._reason_lens_form(req_dict)
-                glass_result = self.lens_architect._reason_glass(
-                    req_dict, form_result["form"]
-                )
-                result.reasoning_trace.append(
-                    f"LLM 不可用（{exc}）；使用未确认的规则镜头结构和玻璃选择"
+                form_result, glass_result = self._lens_form_from_architect_fallback(
+                    result,
+                    req_dict,
+                    exc,
                 )
 
         if architect_used_fallback:
@@ -477,6 +437,95 @@ class ChiefDesigner:
             llm_client=get_llm_client(),
         )
         return architect_result, json.loads(architect_result.final_response)
+
+    def _lens_form_from_explicit_request(
+        self,
+        result: ChiefDesignResult,
+        explicit_form: str,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        form_result = {
+            "form": explicit_form,
+            "rationale": f"需求明确指定了 {explicit_form}。",
+            "confidence": 0.98,
+        }
+        glass_result = [
+            {
+                "source": "starting_point",
+                "reason": (
+                    "使用选定 ZOS-API 起点文件中的玻璃处方，"
+                    "除非后续玻璃库优化对其进行更改。"
+                ),
+            }
+        ]
+        result.reasoning_trace.append(
+            f"需求已指定镜头结构：{explicit_form}；未使用镜头结构回退。"
+        )
+        return form_result, glass_result
+
+    def _lens_form_from_existing_zemax_file(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        form_result = {
+            "form": req.lens_type or "user_zemax_file",
+            "rationale": (
+                "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，"
+                "不让 AI 重新猜测镜片形状或数量。"
+            ),
+            "confidence": 1.0,
+        }
+        glass_result = [
+            {
+                "source": "starting_point",
+                "reason": "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。",
+            }
+        ]
+        result.reasoning_trace.append(
+            "已识别用户指定的真实 Zemax 文件；跳过镜头结构/玻璃猜测，"
+            "直接进入真实文件加载与分析优化。"
+        )
+        return form_result, glass_result
+
+    def _lens_form_from_llm_response(
+        self,
+        result: ChiefDesignResult,
+        parsed: dict[str, Any],
+        req_dict: dict[str, Any],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        form = _normalize_lens_form(parsed.get("recommended_form", ""))
+        if not form:
+            raise ValueError("No recommended_form in LLM response")
+
+        form_result = {
+            "form": form,
+            "rationale": parsed.get("reasoning", ""),
+            "confidence": 0.9,
+        }
+        glass_result = self._glass_result_from_architect_response(
+            parsed,
+            req_dict,
+            form,
+        )
+        result.reasoning_trace.append(
+            f"LLM 镜头架构师推荐镜头结构：{form}"
+        )
+        return form_result, glass_result
+
+    def _lens_form_from_architect_fallback(
+        self,
+        result: ChiefDesignResult,
+        req_dict: dict[str, Any],
+        exc: Exception,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        form_result = self.lens_architect._reason_lens_form(req_dict)
+        glass_result = self.lens_architect._reason_glass(
+            req_dict, form_result["form"]
+        )
+        result.reasoning_trace.append(
+            f"LLM 不可用（{exc}）；使用未确认的规则镜头结构和玻璃选择"
+        )
+        return form_result, glass_result
 
     def _glass_result_from_architect_response(
         self,

@@ -407,166 +407,16 @@ class ChiefDesigner:
         )
         result.reasoning_trace.append(glass_explanation)
 
-        # Stage 5: Build design structure
-        result.design = {
-            "name": req.raw_text[:60] or "未命名设计",
-            "lens_form": form_result["form"],
-            "glasses": [g.get("glass", "") for g in glass_result],
-            "efl": req.efl,
-            "f_number": req.f_number,
-            "fov": req.fov,
-            "surfaces": _estimate_surface_count(form_result["form"]),
-        }
-
-        try:
-            from opticcopilot.knowledge.starting_point import select_starting_point
-
-            starting_point, starting_candidates = select_starting_point(
-                req,
-                form_result["form"],
-            )
-            if starting_point is None and req.lens_type:
-                alternate_starting_point, alternate_candidates = select_starting_point(
-                    req,
-                    req.lens_type,
-                )
-                if alternate_starting_point is not None:
-                    result.reasoning_trace.append(
-                        "LLM 镜头结构没有对应的 Zemax 起点文件；"
-                        f"使用用户解析的 lens_type '{req.lens_type}' 进行起点选择。"
-                    )
-                    starting_point = alternate_starting_point
-                    starting_candidates = alternate_candidates
-                    result.design["lens_form"] = req.lens_type
-        except Exception as exc:
-            result.clarification_required = True
-            result.clarification_question = (
-                f"请求的 Zemax 起点文件无法使用：{exc}。"
-                "请提供有效的 .zmx/.zos starting_point_path。"
-            )
-            result.clarification_options = []
-            result.reasoning_trace.append(
-                "设计暂停：无效或不可用的 Zemax 起点文件。"
-            )
-            result.loop_summary = {
-                "state": "needs_clarification",
-                "missing": ["starting_point_path"],
-                "terminal": False,
-            }
-            return result
-
-        if starting_point is None:
-            result.clarification_required = True
-            result.clarification_question = (
-                "未找到适合所选镜头结构 "
-                f"'{form_result['form']}' 的 Zemax 起点 .zmx/.zos 文件。"
-                "请在设计开始前提供 starting_point_path 指向有效的 Zemax 文件。"
-            )
-            result.clarification_options = [
-                candidate.to_dict() for candidate in starting_candidates[:3]
-            ]
-            result.reasoning_trace.append(
-                "设计暂停：缺少起点文件，未替换为硬编码处方。"
-            )
-            result.loop_summary = {
-                "state": "needs_clarification",
-                "missing": ["starting_point_path"],
-                "terminal": False,
-            }
-            return result
-
-        candidate_options = [
-            _starting_point_option(candidate, recommended=(index == 0))
-            for index, candidate in enumerate(starting_candidates[:8])
-            if candidate.path.suffix.lower() in {".zmx", ".zos"}
-        ]
-        result.design["starting_point_candidates"] = [
-            option["value"] for option in candidate_options
-        ]
-        if not req.starting_point_path:
-            question = (
-                "请在优化开始前选择 Zemax 起点文件。"
-                "推荐选项基于镜头结构兼容性和数值匹配度，"
-                "但 OpticCopilot 不会加载或优化任何候选文件，"
-                "直到您确认一个或提供自定义 starting_point_path。"
-            )
-            decision = DecisionPoint(
-                id="starting_point",
-                stage="starting_point",
-                question=question,
-                options=[
-                    DecisionOption(
-                        label=str(option["label"]),
-                        value=option["value"],
-                        rationale=str(option.get("rationale", "")),
-                        recommended=bool(option.get("recommended")),
-                    )
-                    for option in candidate_options
-                ],
-                allow_custom=True,
-                custom_hint="请粘贴 .zmx 或 .zos 起点文件路径。",
-                timeout_seconds=active_timeout,
-            )
-            clarification_payload = decision.to_clarification_payload()
-            result.decision_points = [clarification_payload["decision_point"]]
-            result.design["decision_point"] = clarification_payload["decision_point"]
-            if should_pause_decision("starting_point", active_mode):
-                result.clarification_required = True
-                result.clarification_question = clarification_payload["clarification_question"]
-                result.clarification_options = clarification_payload["clarification_options"]
-                result.reasoning_trace.append(
-                    "设计暂停：已找到起点候选文件，等待用户确认。"
-                )
-                result.loop_summary = {
-                    "state": "needs_starting_point_confirmation",
-                    "missing": ["starting_point_path"],
-                    "interaction_mode": active_mode,
-                    "terminal": False,
-                }
-                return result
-            result.decision_history.append(
-                {
-                    "decision_id": decision.id,
-                    "stage": decision.stage,
-                    "question": decision.question,
-                    "chosen_value": decision.recommended_option.value,
-                    "source": "auto",
-                    "rationale": decision.recommended_option.rationale,
-                }
-            )
-            result.reasoning_trace.append(
-                "决策 starting_point：自动模式采用推荐的 "
-                f"Zemax 起点 {decision.recommended_option.value.get('path')}，"
-                f"原因：{decision.recommended_option.rationale}"
-            )
-
-        result.design["starting_point_path"] = str(starting_point.path)
-        result.design["starting_point_source"] = starting_point.source
-        result.design["starting_point_rationale"] = starting_point.rationale
-        result.design["starting_point_candidates"] = [
-            candidate.to_dict()
-            for candidate in starting_candidates
-            if candidate.path.suffix.lower() in {".zmx", ".zos"}
-        ][:32]
-        if req.starting_point_path and not any(
-            entry.get("stage") == "starting_point" for entry in result.decision_history
+        if self._build_design_structure_and_select_starting_point(
+            req,
+            result,
+            form_result=form_result,
+            glass_result=glass_result,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
         ):
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="starting_point",
-                    stage="starting_point",
-                    question="请在优化开始前选择 Zemax 起点文件。",
-                    chosen_value={"path": str(starting_point.path)},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "用户在请求中确认了起点文件路径。",
-                    ),
-                )
-            )
-        result.reasoning_trace.append(
-            f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
-        )
+            return result
 
         # Stage 6: Build merit function config
         result.merit_function_config = _build_initial_merit(req, form_result["form"])
@@ -713,6 +563,203 @@ class ChiefDesigner:
         )
         self._finalize_design_result(result, loop, req_dict)
         return result
+
+    def _build_design_structure_and_select_starting_point(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        form_result: dict[str, Any],
+        glass_result: list[dict[str, Any]],
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
+        result.design = {
+            "name": req.raw_text[:60] or "未命名设计",
+            "lens_form": form_result["form"],
+            "glasses": [g.get("glass", "") for g in glass_result],
+            "efl": req.efl,
+            "f_number": req.f_number,
+            "fov": req.fov,
+            "surfaces": _estimate_surface_count(form_result["form"]),
+        }
+
+        try:
+            from opticcopilot.knowledge.starting_point import select_starting_point
+
+            starting_point, starting_candidates = select_starting_point(
+                req,
+                form_result["form"],
+            )
+            if starting_point is None and req.lens_type:
+                alternate_starting_point, alternate_candidates = select_starting_point(
+                    req,
+                    req.lens_type,
+                )
+                if alternate_starting_point is not None:
+                    result.reasoning_trace.append(
+                        "LLM 镜头结构没有对应的 Zemax 起点文件；"
+                        f"使用用户解析的 lens_type '{req.lens_type}' 进行起点选择。"
+                    )
+                    starting_point = alternate_starting_point
+                    starting_candidates = alternate_candidates
+                    result.design["lens_form"] = req.lens_type
+        except Exception as exc:
+            result.clarification_required = True
+            result.clarification_question = (
+                f"请求的 Zemax 起点文件无法使用：{exc}。"
+                "请提供有效的 .zmx/.zos starting_point_path。"
+            )
+            result.clarification_options = []
+            result.reasoning_trace.append(
+                "设计暂停：无效或不可用的 Zemax 起点文件。"
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": ["starting_point_path"],
+                "terminal": False,
+            }
+            return True
+
+        if starting_point is None:
+            result.clarification_required = True
+            result.clarification_question = (
+                "未找到适合所选镜头结构 "
+                f"'{form_result['form']}' 的 Zemax 起点 .zmx/.zos 文件。"
+                "请在设计开始前提供 starting_point_path 指向有效的 Zemax 文件。"
+            )
+            result.clarification_options = [
+                candidate.to_dict() for candidate in starting_candidates[:3]
+            ]
+            result.reasoning_trace.append(
+                "设计暂停：缺少起点文件，未替换为硬编码处方。"
+            )
+            result.loop_summary = {
+                "state": "needs_clarification",
+                "missing": ["starting_point_path"],
+                "terminal": False,
+            }
+            return True
+
+        candidate_options = [
+            _starting_point_option(candidate, recommended=(index == 0))
+            for index, candidate in enumerate(starting_candidates[:8])
+            if candidate.path.suffix.lower() in {".zmx", ".zos"}
+        ]
+        result.design["starting_point_candidates"] = [
+            option["value"] for option in candidate_options
+        ]
+
+        if not req.starting_point_path:
+            starting_point_paused = self._handle_starting_point_decision(
+                result,
+                candidate_options=candidate_options,
+                active_mode=active_mode,
+                active_timeout=active_timeout,
+            )
+            if starting_point_paused:
+                return True
+
+        result.design["starting_point_path"] = str(starting_point.path)
+        result.design["starting_point_source"] = starting_point.source
+        result.design["starting_point_rationale"] = starting_point.rationale
+        result.design["starting_point_candidates"] = [
+            candidate.to_dict()
+            for candidate in starting_candidates
+            if candidate.path.suffix.lower() in {".zmx", ".zos"}
+        ][:32]
+        if req.starting_point_path and not any(
+            entry.get("stage") == "starting_point" for entry in result.decision_history
+        ):
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="starting_point",
+                    stage="starting_point",
+                    question="请在优化开始前选择 Zemax 起点文件。",
+                    chosen_value={"path": str(starting_point.path)},
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户在请求中确认了起点文件路径。",
+                    ),
+                )
+            )
+        result.reasoning_trace.append(
+            f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
+        )
+        return False
+
+    def _handle_starting_point_decision(
+        self,
+        result: ChiefDesignResult,
+        *,
+        candidate_options: list[dict[str, Any]],
+        active_mode: InteractionMode,
+        active_timeout: int,
+    ) -> bool:
+        question = (
+            "请在优化开始前选择 Zemax 起点文件。"
+            "推荐选项基于镜头结构兼容性和数值匹配度，"
+            "但 OpticCopilot 不会加载或优化任何候选文件，"
+            "直到您确认一个或提供自定义 starting_point_path。"
+        )
+        decision = DecisionPoint(
+            id="starting_point",
+            stage="starting_point",
+            question=question,
+            options=[
+                DecisionOption(
+                    label=str(option["label"]),
+                    value=option["value"],
+                    rationale=str(option.get("rationale", "")),
+                    recommended=bool(option.get("recommended")),
+                )
+                for option in candidate_options
+            ],
+            allow_custom=True,
+            custom_hint="请粘贴 .zmx 或 .zos 起点文件路径。",
+            timeout_seconds=active_timeout,
+        )
+        clarification_payload = decision.to_clarification_payload()
+        result.decision_points = [clarification_payload["decision_point"]]
+        result.design["decision_point"] = clarification_payload["decision_point"]
+
+        if should_pause_decision("starting_point", active_mode):
+            result.clarification_required = True
+            result.clarification_question = clarification_payload[
+                "clarification_question"
+            ]
+            result.clarification_options = clarification_payload[
+                "clarification_options"
+            ]
+            result.reasoning_trace.append(
+                "设计暂停：已找到起点候选文件，等待用户确认。"
+            )
+            result.loop_summary = {
+                "state": "needs_starting_point_confirmation",
+                "missing": ["starting_point_path"],
+                "interaction_mode": active_mode,
+                "terminal": False,
+            }
+            return True
+
+        result.decision_history.append(
+            {
+                "decision_id": decision.id,
+                "stage": decision.stage,
+                "question": decision.question,
+                "chosen_value": decision.recommended_option.value,
+                "source": "auto",
+                "rationale": decision.recommended_option.rationale,
+            }
+        )
+        result.reasoning_trace.append(
+            "决策 starting_point：自动模式采用推荐的 "
+            f"Zemax 起点 {decision.recommended_option.value.get('path')}，"
+            f"原因：{decision.recommended_option.rationale}"
+        )
+        return False
 
     def _run_real_design_loop(
         self,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from opticcopilot.api.routes.design import (
+    design,
     _decision_controls_from_request,
     _requirements_from_request,
 )
@@ -49,3 +50,16 @@ def test_post_iteration_payload_resumes_checkpoint_with_selected_focus() -> None
     assert controls["starting_point_path"] == "C:/outputs/checkpoint.zmx"
     assert controls["confirmed_decisions"]["optimization_next_step"] == "continue"
     assert controls["confirmed_decisions"]["optimization_strategy"] == "mtf_locked"
+
+
+def test_invalid_decision_payload_is_not_treated_as_plain_design_text() -> None:
+    result = design(
+        {
+            "message": "继续优化：侧重 MTF",
+            "decision_payload": "{not valid json",
+        }
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_error"
+    assert "决策确认数据格式错误" in result["error"]["message"]

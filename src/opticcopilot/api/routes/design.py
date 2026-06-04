@@ -15,9 +15,9 @@ def design(request: dict | None = None) -> dict:
     """Run the real autonomous lens-design pipeline.
 
     Natural-language requests can use ``requirements``, ``message``, or
-    ``prompt``. Structured UI payloads are converted into an explicit
-    requirements sentence and then passed through ChiefDesigner, so the API
-    uses the same AI -> ZOS-API -> optimization -> analysis path as chat.
+    ``prompt``. Structured UI decision payloads are passed as explicit
+    controls into ChiefDesigner; the WebUI must not encode decisions by
+    concatenating confirmation strings into the user's natural-language prompt.
 
     Args:
         request: Dict containing ``name``, ``efl`` (or ``focal_length``),
@@ -28,6 +28,15 @@ def design(request: dict | None = None) -> dict:
         ``{"ok": False, "error": {...}}``.
     """
     request = request or {}
+    payload_error = _decision_payload_error(request)
+    if payload_error:
+        return {
+            "ok": False,
+            "error": StructuredError(
+                code="validation_error",
+                message=payload_error,
+            ).model_dump(),
+        }
 
     requirements = _requirements_from_request(request)
     decision_controls = _decision_controls_from_request(request)
@@ -178,6 +187,22 @@ def _decision_payload_from_request(request: dict) -> dict | None:
             return None
         return parsed if isinstance(parsed, dict) else None
     return None
+
+
+def _decision_payload_error(request: dict) -> str | None:
+    if "decision_payload" not in request or request.get("decision_payload") in (None, ""):
+        return None
+    payload = request.get("decision_payload")
+    if isinstance(payload, dict):
+        return None
+    if isinstance(payload, str):
+        try:
+            parsed = json.loads(payload)
+        except json.JSONDecodeError:
+            return "决策确认数据格式错误，请重新选择一次当前确认项。"
+        if isinstance(parsed, dict):
+            return None
+    return "决策确认数据必须是结构化对象，不能作为普通文本继续设计。"
 
 
 def _requirements_from_decision_payload(payload: dict) -> str:

@@ -72,6 +72,193 @@ class OptimizationLoop:
         self.tool_registry = tool_registry
         self.history: list[dict[str, Any]] = []
 
+    def _result(
+        self,
+        *,
+        success: bool,
+        best_metrics: dict[str, Any] | None = None,
+        best_iteration: int = -1,
+        best_snapshot_path: str | None = None,
+        error: str | None = None,
+        convergence: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        result = {
+            "success": success,
+            "best_metrics": best_metrics or {},
+            "best_iteration": best_iteration,
+            "best_snapshot_path": best_snapshot_path,
+            "history": self.history,
+            "error": error,
+        }
+        if convergence is not None:
+            result["convergence"] = convergence
+        return result
+
+    def _halt_invalid_pre_metrics(
+        self,
+        system: Any,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        pre_error: str,
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> dict[str, Any]:
+        diagnostic = self._invalid_metrics_diagnostic(
+            system, "pre-optimization", pre_metrics, pre_error
+        )
+        self.history.append(
+            {
+                "iteration": iteration,
+                "action": "halt_invalid_pre_metrics",
+                "pre_metrics": pre_metrics,
+                "diagnostic": diagnostic,
+                "error": pre_error,
+            }
+        )
+        return self._result(
+            success=False,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            error=self._format_invalid_metrics_error(pre_error, diagnostic),
+        )
+
+    def _halt_failed_optimization(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        opt_result: dict[str, Any],
+        *,
+        error: str,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> dict[str, Any]:
+        self._restore_rollback_point(system, rollback_path)
+        self.history.append(
+            {
+                "iteration": iteration,
+                "action": "halt_optimization_failed",
+                "pre_metrics": pre_metrics,
+                "optimization": opt_result,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+                "error": error,
+            }
+        )
+        return self._result(
+            success=False,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            error=error,
+        )
+
+    def _halt_invalid_post_metrics(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        post_metrics: dict[str, Any],
+        opt_result: dict[str, Any],
+        post_error: str,
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> dict[str, Any]:
+        diagnostic = self._invalid_metrics_diagnostic(
+            system, "post-optimization", post_metrics, post_error
+        )
+        self._restore_rollback_point(system, rollback_path)
+        self.history.append(
+            {
+                "iteration": iteration,
+                "action": "rollback_invalid_post_metrics",
+                "pre_metrics": pre_metrics,
+                "post_metrics": post_metrics,
+                "optimization": opt_result,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+                "diagnostic": diagnostic,
+                "error": post_error,
+            }
+        )
+        return self._result(
+            success=False,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            error=self._format_invalid_metrics_error(post_error, diagnostic),
+        )
+
+    def _halt_manufacturing_violation(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        post_metrics: dict[str, Any],
+        opt_result: dict[str, Any],
+        manufacturing: dict[str, Any],
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+        error: str,
+    ) -> dict[str, Any]:
+        self._restore_rollback_point(system, rollback_path)
+        self.history.append(
+            {
+                "iteration": iteration,
+                "action": "rollback_manufacturing_violation",
+                "pre_metrics": pre_metrics,
+                "post_metrics": post_metrics,
+                "optimization": opt_result,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+                "manufacturability": manufacturing,
+            }
+        )
+        return self._result(
+            success=False,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            error=error,
+        )
+
+    def _final_manufacturing_failure(
+        self,
+        system: Any,
+        manufacturing_limits: dict[str, Any],
+        best_metrics: dict[str, Any],
+        *,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+        convergence: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        final_manufacturing = self._validate_manufacturing(
+            system,
+            manufacturing_limits,
+        )
+        best_metrics["manufacturability"] = final_manufacturing
+        if final_manufacturing.get("passed", False):
+            return None
+        return self._result(
+            success=False,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            convergence=convergence,
+            error=(
+                "Final design violates manufacturability constraints: "
+                f"{final_manufacturing.get('violations', [])[:5]}"
+            ),
+        )
+
     def run(
         self,
         system: Any,
@@ -99,14 +286,10 @@ class OptimizationLoop:
                 - error: str | None
         """
         if not _zemax_available():
-            return {
-                "success": False,
-                "best_metrics": {},
-                "best_iteration": -1,
-                "best_snapshot_path": None,
-                "history": [],
-                "error": "Zemax not connected. Run on Windows with OpticStudio.",
-            }
+            return self._result(
+                success=False,
+                error="Zemax not connected. Run on Windows with OpticStudio.",
+            )
 
         specs = specs or {}
         merit_config = merit_config or {}
@@ -131,26 +314,15 @@ class OptimizationLoop:
             pre_metrics = self._analyze_system(system)
             pre_error = self._invalid_metrics_reason(pre_metrics)
             if pre_error:
-                diagnostic = self._invalid_metrics_diagnostic(
-                    system, "pre-optimization", pre_metrics, pre_error
+                return self._halt_invalid_pre_metrics(
+                    system,
+                    iteration,
+                    pre_metrics,
+                    pre_error,
+                    best_metrics=best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
                 )
-                self.history.append(
-                    {
-                        "iteration": iteration,
-                        "action": "halt_invalid_pre_metrics",
-                        "pre_metrics": pre_metrics,
-                        "diagnostic": diagnostic,
-                        "error": pre_error,
-                    }
-                )
-                return {
-                    "success": False,
-                    "best_metrics": best_metrics or {},
-                    "best_iteration": best_iteration,
-                    "best_snapshot_path": best_snapshot_path,
-                    "history": self.history,
-                    "error": self._format_invalid_metrics_error(pre_error, diagnostic),
-                }
             logger.info(
                 "pre_optimization_metrics", iteration=iteration, metrics=pre_metrics
             )
@@ -195,81 +367,54 @@ class OptimizationLoop:
             logger.info("optimization_result", iteration=iteration, result=opt_result)
             if opt_result.get("local_error") and not opt_result.get("local"):
                 error = str(opt_result["local_error"])
-                self._restore_rollback_point(system, rollback_path)
-                self.history.append(
-                    {
-                        "iteration": iteration,
-                        "action": "halt_optimization_failed",
-                        "pre_metrics": pre_metrics,
-                        "optimization": opt_result,
-                        "rollback_path": str(rollback_path) if rollback_path else None,
-                        "error": error,
-                    }
+                return self._halt_failed_optimization(
+                    system,
+                    rollback_path,
+                    iteration,
+                    pre_metrics,
+                    opt_result,
+                    error=error,
+                    best_metrics=best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
                 )
-                return {
-                    "success": False,
-                    "best_metrics": best_metrics or {},
-                    "best_iteration": best_iteration,
-                    "best_snapshot_path": best_snapshot_path,
-                    "history": self.history,
-                    "error": error,
-                }
 
             # 6. Re-analyze
             post_metrics = self._analyze_system(system)
             post_error = self._invalid_metrics_reason(post_metrics)
             if post_error:
-                diagnostic = self._invalid_metrics_diagnostic(
-                    system, "post-optimization", post_metrics, post_error
+                return self._halt_invalid_post_metrics(
+                    system,
+                    rollback_path,
+                    iteration,
+                    pre_metrics,
+                    post_metrics,
+                    opt_result,
+                    post_error,
+                    best_metrics=best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
                 )
-                self._restore_rollback_point(system, rollback_path)
-                self.history.append(
-                    {
-                        "iteration": iteration,
-                        "action": "rollback_invalid_post_metrics",
-                        "pre_metrics": pre_metrics,
-                        "post_metrics": post_metrics,
-                        "optimization": opt_result,
-                        "rollback_path": str(rollback_path) if rollback_path else None,
-                        "diagnostic": diagnostic,
-                        "error": post_error,
-                    }
-                )
-                return {
-                    "success": False,
-                    "best_metrics": best_metrics or {},
-                    "best_iteration": best_iteration,
-                    "best_snapshot_path": best_snapshot_path,
-                    "history": self.history,
-                    "error": self._format_invalid_metrics_error(post_error, diagnostic),
-                }
             if manufacturing_limits:
                 manufacturing = self._validate_manufacturing(system, manufacturing_limits)
                 post_metrics["manufacturability"] = manufacturing
                 if not manufacturing.get("passed", False):
-                    self._restore_rollback_point(system, rollback_path)
-                    self.history.append(
-                        {
-                            "iteration": iteration,
-                            "action": "rollback_manufacturing_violation",
-                            "pre_metrics": pre_metrics,
-                            "post_metrics": post_metrics,
-                            "optimization": opt_result,
-                            "rollback_path": str(rollback_path) if rollback_path else None,
-                            "manufacturability": manufacturing,
-                        }
-                    )
-                    return {
-                        "success": False,
-                        "best_metrics": best_metrics or {},
-                        "best_iteration": best_iteration,
-                        "best_snapshot_path": best_snapshot_path,
-                        "history": self.history,
-                        "error": (
+                    return self._halt_manufacturing_violation(
+                        system,
+                        rollback_path,
+                        iteration,
+                        pre_metrics,
+                        post_metrics,
+                        opt_result,
+                        manufacturing,
+                        best_metrics=best_metrics,
+                        best_iteration=best_iteration,
+                        best_snapshot_path=best_snapshot_path,
+                        error=(
                             "Optimization violated manufacturability constraints: "
                             f"{manufacturing.get('violations', [])[:5]}"
                         ),
-                    }
+                    )
             logger.info(
                 "post_optimization_metrics", iteration=iteration, metrics=post_metrics
             )
@@ -320,24 +465,16 @@ class OptimizationLoop:
         convergence = self._convergence_summary(self.history, best_iteration)
         if best_metrics is not None:
             if manufacturing_limits:
-                final_manufacturing = self._validate_manufacturing(
+                final_failure = self._final_manufacturing_failure(
                     system,
                     manufacturing_limits,
+                    best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
+                    convergence=convergence,
                 )
-                best_metrics["manufacturability"] = final_manufacturing
-                if not final_manufacturing.get("passed", False):
-                    return {
-                        "success": False,
-                        "best_metrics": best_metrics,
-                        "best_iteration": best_iteration,
-                        "best_snapshot_path": best_snapshot_path,
-                        "history": self.history,
-                        "convergence": convergence,
-                        "error": (
-                            "Final design violates manufacturability constraints: "
-                            f"{final_manufacturing.get('violations', [])[:5]}"
-                        ),
-                    }
+                if final_failure:
+                    return final_failure
             best_metrics.setdefault("convergence", convergence)
             best_metrics.setdefault(
                 "aberration_balance_history",
@@ -348,15 +485,13 @@ class OptimizationLoop:
                 ],
             )
 
-        return {
-            "success": best_iteration >= 0,
-            "best_metrics": best_metrics or {},
-            "best_iteration": best_iteration,
-            "best_snapshot_path": best_snapshot_path,
-            "history": self.history,
-            "convergence": convergence,
-            "error": None,
-        }
+        return self._result(
+            success=best_iteration >= 0,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            convergence=convergence,
+        )
 
     def _ensure_agents(self) -> None:
         """Lazy-initialize agent instances if not injected."""

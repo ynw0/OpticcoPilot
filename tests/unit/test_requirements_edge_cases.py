@@ -203,3 +203,15 @@ def test_ai_first_merge_keeps_llm_fields_when_rules_do_not_parse_them() -> None:
     assert req.object_na == 0.1
     assert req.working_f_number == 15.0
     assert req.field_points == [0.0, 7.0, 10.0]
+
+
+def test_bare_windows_zemax_path_with_fullwidth_colon_is_extracted() -> None:
+    req = parse_requirements(
+        "C\uff1a\\Users\\24388\\Documents\\Zemax\\Samples\\Physical Optics\\"
+        "Aplanatic Lens.ZMX\u201d\u4f18\u5316\u8be5\u955c\u50cf\u5dee\u3002"
+    )
+
+    assert req.starting_point_path == (
+        "C:\\Users\\24388\\Documents\\Zemax\\Samples\\Physical Optics\\"
+        "Aplanatic Lens.ZMX"
+    )

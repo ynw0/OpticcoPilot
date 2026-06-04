@@ -55,6 +55,15 @@ def test_post_iteration_payload_resumes_checkpoint_with_selected_focus() -> None
     assert controls["confirmed_decisions"]["optimization_strategy"] == "mtf_locked"
 
 
+def test_direct_starting_point_path_is_passed_as_control() -> None:
+    controls = _decision_controls_from_request(
+        {"starting_point_path": "C:/Users/24388/Documents/Zemax/Samples/test.zmx"}
+    )
+
+    assert controls["starting_point_path"] == "C:/Users/24388/Documents/Zemax/Samples/test.zmx"
+    assert controls["confirmed_decisions"] == {}
+
+
 def test_invalid_decision_payload_is_not_treated_as_plain_design_text() -> None:
     result = design(
         {

@@ -230,7 +230,15 @@ def _requirements_from_decision_payload(payload: dict) -> str:
 def _decision_controls_from_request(request: dict) -> dict[str, object]:
     payload = _decision_payload_from_request(request)
     if not payload:
-        return {"confirmed_decisions": {}, "starting_point_path": None}
+        starting_point_path = request.get("starting_point_path")
+        return {
+            "confirmed_decisions": {},
+            "starting_point_path": (
+                str(starting_point_path).strip()
+                if isinstance(starting_point_path, str) and starting_point_path.strip()
+                else None
+            ),
+        }
     value = payload.get("value")
     value = value if isinstance(value, dict) else {}
     decision_id = str(payload.get("decision_id") or value.get("decision_id") or "").strip()

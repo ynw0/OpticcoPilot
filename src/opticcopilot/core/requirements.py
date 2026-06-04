@@ -201,7 +201,12 @@ _RE_FIELD_VALUES = re.compile(
 
 _RE_STARTING_POINT_PATH: Pattern[str] = re.compile(
     r"(?:starting[_\s-]?point(?:[_\s-]?path)?|start(?:ing)?[_\s-]?file)"
-    r"\s*[=:]\s*(\"[^\"]+\"|'[^']+'|[^,;\n]+)",
+    r"\s*[=:\uff1a]\s*(\"[^\"]+\"|'[^']+'|[^,;\n]+)",
+    re.IGNORECASE,
+)
+
+_RE_BARE_ZEMAX_PATH: Pattern[str] = re.compile(
+    r"([A-Za-z][:\uff1a][\\/][^\r\n\"'\u201c\u201d\u2018\u2019<>|?*]*?\.(?:zmx|zos))",
     re.IGNORECASE,
 )
 
@@ -545,9 +550,7 @@ def parse_requirements(text: str) -> DesignRequirements:
             "Derived finite-conjugate EFL from transverse magnification and total conjugate distance."
         )
 
-    m = _RE_STARTING_POINT_PATH.search(text)
-    if m:
-        starting_point_path = m.group(1).strip().strip("\"'")
+    starting_point_path = _extract_starting_point_path(text)
 
     # ── 10b. Asphere / manufacturing parsing ──────────────────────────
     allow_aspheres: bool | None = None
@@ -879,12 +882,31 @@ def _infer_reflective_subtype(text_lower: str) -> str:
     return "reflective"
 
 
+def _extract_starting_point_path(text: str) -> str | None:
+    explicit = _RE_STARTING_POINT_PATH.search(text)
+    if explicit:
+        return _normalize_zemax_path_text(explicit.group(1))
+    bare = _RE_BARE_ZEMAX_PATH.search(text)
+    if bare:
+        return _normalize_zemax_path_text(bare.group(1))
+    return None
+
+
+def _normalize_zemax_path_text(path_text: str) -> str:
+    return (
+        path_text.strip()
+        .strip("\"'\u201c\u201d\u2018\u2019")
+        .replace("\uff1a", ":")
+        .strip()
+    )
+
+
 def _valid_real_starting_point_path(path_text: str) -> bool:
     """Accept only explicit real Zemax files as AI-extracted starting points."""
     from pathlib import Path
 
     try:
-        path = Path(path_text.strip().strip("\"'")).expanduser()
+        path = Path(_normalize_zemax_path_text(path_text)).expanduser()
     except Exception:
         return False
     return path.exists() and path.suffix.lower() in {".zmx", ".zos"}

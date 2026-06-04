@@ -84,6 +84,10 @@
           <span class="ai-mode-card-title">设计</span>
           <span class="ai-mode-card-desc">镜头设计、优化、分析、读取 .zmx/.zos，进入真实 Zemax 工作流。</span>
         </button>
+        <button type="button" class="ai-mode-card" @click="chooseAiMode('optimize')">
+          <span class="ai-mode-card-title">优化</span>
+          <span class="ai-mode-card-desc">打开已有 .zmx 文件，先分析当前像差，再进入真实 Zemax 优化工作流。</span>
+        </button>
         <button type="button" class="ai-mode-card" @click="chooseAiMode('chat')">
           <span class="ai-mode-card-title">对话</span>
           <span class="ai-mode-card-desc">普通中文问答、概念解释、方案讨论，不触发设计流程。</span>
@@ -159,6 +163,10 @@
         },
         chooseAiMode(mode) {
           this.aiModeChooserOpen = false;
+          if (mode === 'optimize') {
+            window.location.href = '/chat?mode=design&intent=optimize&new=1';
+            return;
+          }
           const selected = mode === 'chat' ? 'chat' : 'design';
           window.location.href = '/chat?mode=' + encodeURIComponent(selected) + '&new=1';
         }

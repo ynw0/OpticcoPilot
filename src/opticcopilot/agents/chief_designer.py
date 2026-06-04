@@ -144,6 +144,7 @@ class ChiefDesigner:
         if starting_point_path:
             req.starting_point_path = str(starting_point_path)
         result.requirements = req
+        real_starting_point_supplied = _is_existing_zemax_path(req.starting_point_path)
         result.reasoning_trace.append(f"已解析需求：EFL={req.efl}mm, F/{req.f_number}")
         if req.assumptions:
             result.reasoning_trace.extend(f"假设：{item}" for item in req.assumptions)
@@ -162,7 +163,12 @@ class ChiefDesigner:
                 "terminal": True,
             }
             return result
-        if req.fallback_warnings:
+        if req.fallback_warnings and real_starting_point_supplied:
+            result.reasoning_trace.extend(req.fallback_warnings)
+            result.reasoning_trace.append(
+                "用户已提供真实 Zemax 文件，需求解析降级不阻塞；系统将从该文件读取真实参数并继续。"
+            )
+        elif req.fallback_warnings:
             result.reasoning_trace.extend(req.fallback_warnings)
             if requirements_confirmed:
                 result.decision_history.append(
@@ -281,6 +287,21 @@ class ChiefDesigner:
             ]
             result.reasoning_trace.append(
                 f"需求已指定镜头结构：{explicit_form}；未使用镜头结构回退。"
+            )
+        elif real_starting_point_supplied:
+            form_result = {
+                "form": req.lens_type or "user_zemax_file",
+                "rationale": "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，不让 AI 重新猜测镜片形状或数量。",
+                "confidence": 1.0,
+            }
+            glass_result = [
+                {
+                    "source": "starting_point",
+                    "reason": "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。",
+                }
+            ]
+            result.reasoning_trace.append(
+                "已识别用户指定的真实 Zemax 文件；跳过镜头结构/玻璃猜测，直接进入真实文件加载与分析优化。"
             )
         else:
             try:
@@ -1850,6 +1871,11 @@ def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:
 
 
 def _missing_required_design_inputs(req: DesignRequirements) -> list[str]:
+    if req.starting_point_path:
+        if _is_existing_zemax_path(req.starting_point_path):
+            return []
+        return ["starting_point_path"]
+
     missing: list[str] = []
     if req.efl is None:
         missing.append("efl")
@@ -1860,6 +1886,13 @@ def _missing_required_design_inputs(req: DesignRequirements) -> list[str]:
     if not req.wavelengths and not req.wavelength_range:
         missing.append("wavelengths")
     return missing
+
+
+def _is_existing_zemax_path(path_text: str | None) -> bool:
+    if not path_text:
+        return False
+    path = Path(str(path_text)).expanduser()
+    return path.exists() and path.suffix.lower() in {".zmx", ".zos"}
 
 
 def _fill_default_missing_inputs(req: DesignRequirements, missing: list[str]) -> None:
@@ -2481,7 +2514,9 @@ def _build_clarification_request(
     question = "请求缺少必要的光学输入参数。请补充一个参数后继续。"
     options: list[dict[str, Any]] = []
 
-    if missing_key == "efl":
+    if missing_key == "starting_point_path":
+        question = "请提供一个存在的 Zemax 镜头文件路径（.zmx 或 .zos），系统将打开该文件并基于真实分析结果继续优化。"
+    elif missing_key == "efl":
         question = "请确认系统有效焦距 EFL。若已给出倍率和总共轭距，系统会优先使用确定的有限共轭关系推导。"
         options = [
             {

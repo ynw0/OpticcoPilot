@@ -948,18 +948,15 @@ def create_app() -> FastAPI:
 
     @app.post("/api/upload")
     async def api_upload(file: UploadFile) -> dict[str, object]:
-        """Accept .zmx or .zos file upload and save to data/outputs/ with timestamp prefix."""
+        """Accept .zmx file upload and save to data/outputs/ with timestamp prefix."""
         outputs_dir = Path(settings.web.outputs_dir)
         outputs_dir.mkdir(parents=True, exist_ok=True)
 
         # Validate file extension
-        if not file.filename or not (
-            file.filename.lower().endswith(".zmx")
-            or file.filename.lower().endswith(".zos")
-        ):
+        if not file.filename or not file.filename.lower().endswith(".zmx"):
             raise HTTPException(
                 status_code=400,
-                detail="Only real Zemax lens files (.zmx or .zos) are allowed",
+                detail="只允许上传真实 Zemax .zmx 镜头文件。",
             )
 
         max_size = 50 * 1024 * 1024

@@ -17,6 +17,15 @@
             <h2 class="viewer-title">分析查看</h2>
             <span class="viewer-subtitle">光学系统分析 · MTF / 点列图 / 系统信息</span>
         </div>
+        <div class="viewer-header-actions">
+            <button type="button"
+                    class="btn btn-primary"
+                    x-show="hasData && selectedSystemId"
+                    :disabled="loading"
+                    @click="optimizeCurrentDesign()">
+                优化该设计
+            </button>
+        </div>
     </div>
 
     <!-- File Upload Section -->
@@ -27,7 +36,7 @@
              @drop.prevent="handleDrop($event)">
             <input type="file" class="file-input-hidden"
                    x-ref="fileInput"
-                   accept=".zmx,.zos"
+                   accept=".zmx"
                    @change="fileSelected($event)">
             <button class="upload-btn"
                     @click="triggerFileInput()"
@@ -37,7 +46,7 @@
                     <polyline points="17 8 12 3 7 8"/>
                     <line x1="12" y1="3" x2="12" y2="15"/>
                 </svg>
-                <span x-text="selectedFileName ? '重新选择文件' : '选择 .zmx 或 .zos 文件'"></span>
+                <span x-text="selectedFileName ? '重新选择文件' : '选择 .zmx 文件'"></span>
             </button>
             <div class="file-name-display" x-show="selectedFileName">
                 已选择: <strong x-text="selectedFileName"></strong>
@@ -58,7 +67,7 @@
                 <select class="design-input"
                         x-model="selectedProjectSystemId"
                         :disabled="loading || projects.length === 0">
-                    <option value="">选择已有 .zmx/.zos 项目</option>
+                    <option value="">选择已有 .zmx 项目</option>
                     <template x-for="project in projects" :key="project.id">
                         <option :value="project.system_id" x-text="project.name || project.id"></option>
                     </template>
@@ -116,7 +125,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                                 <path d="M3 12h4l3-9 4 18 3-9h4"/>
                             </svg>
-                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                            <span class="empty-state-text">选择 .zmx 文件进行分析</span>
                         </div>
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
@@ -140,7 +149,7 @@
                                 <circle cx="12" cy="12" r="3"/>
                                 <circle cx="12" cy="12" r="8" stroke-dasharray="2 2"/>
                             </svg>
-                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                            <span class="empty-state-text">选择 .zmx 文件进行分析</span>
                         </div>
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
@@ -159,7 +168,7 @@
                     </div>
                     <div class="chart-area">
                         <div class="empty-state" x-show="!hasData && !loading">
-                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                            <span class="empty-state-text">选择 .zmx 文件进行分析</span>
                         </div>
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
@@ -185,7 +194,7 @@
                                 <line x1="12" y1="8" x2="12" y2="12"/>
                                 <line x1="12" y1="16" x2="12.01" y2="16"/>
                             </svg>
-                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行分析</span>
+                            <span class="empty-state-text">选择 .zmx 文件进行分析</span>
                         </div>
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
@@ -254,7 +263,7 @@
                     </div>
                     <div class="chart-area">
                         <div class="empty-state" x-show="!hasData && !loading">
-                            <span class="empty-state-text">选择 .zmx 或 .zos 文件进行综合分析</span>
+                            <span class="empty-state-text">选择 .zmx 文件进行综合分析</span>
                         </div>
                         <div class="spinner-wrap" x-show="loading">
                             <div class="spinner-ring"></div>
@@ -451,6 +460,10 @@ function viewerApp() {
         fileSelected(event) {
             const file = event.target.files && event.target.files[0];
             if (file) {
+                if (!file.name.toLowerCase().endsWith('.zmx')) {
+                    this.error = '请选择 .zmx 文件';
+                    return;
+                }
                 this.selectedFile = file;
                 this.selectedFileName = file.name;
                 this.startAnalysis();
@@ -462,14 +475,40 @@ function viewerApp() {
             const file = event.dataTransfer.files && event.dataTransfer.files[0];
             if (file) {
                 const ext = file.name.toLowerCase();
-                if (ext.endsWith('.zmx') || ext.endsWith('.zos')) {
+                if (ext.endsWith('.zmx')) {
                     this.selectedFile = file;
                     this.selectedFileName = file.name;
                     this.startAnalysis();
                 } else {
-                    this.error = '请选择 .zmx 或 .zos 文件';
+                    this.error = '请选择 .zmx 文件';
                 }
             }
+        },
+
+        optimizeCurrentDesign() {
+            if (!this.selectedSystemId) {
+                this.error = '缺少当前 .zmx 文件路径，无法进入优化。';
+                return;
+            }
+            const summary = this.buildOptimizationPrompt();
+            const url = new URL('/chat', window.location.origin);
+            url.searchParams.set('mode', 'design');
+            url.searchParams.set('intent', 'optimize');
+            url.searchParams.set('new', '1');
+            url.searchParams.set('system', this.selectedSystemId);
+            url.searchParams.set('prompt', summary);
+            window.location.href = url.toString();
+        },
+
+        buildOptimizationPrompt() {
+            const pieces = [
+                `优化该 Zemax 镜头文件：${this.selectedSystemId}`,
+                '请先基于当前真实分析结果诊断主导像差，再询问下一步优化侧重点，然后只通过真实 ZOS-API/Zemax 优化器执行优化。',
+            ];
+            if (this.aiSummary) pieces.push(`当前分析解读：${this.aiSummary}`);
+            if (this.params.rmsSpot && this.params.rmsSpot !== '—') pieces.push(`当前 RMS 点列图：${this.params.rmsSpot}`);
+            if (this.params.mtf50 && this.params.mtf50 !== '—') pieces.push(`当前 MTF @50 lp/mm：${this.params.mtf50}`);
+            return pieces.join('\n');
         },
 
         async startAnalysis() {

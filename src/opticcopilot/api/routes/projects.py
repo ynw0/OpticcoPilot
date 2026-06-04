@@ -288,11 +288,12 @@ def get_project(project_id: str) -> dict[str, Any]:
 
 
 def delete_project(project_id: str) -> dict[str, Any]:
-    """Delete a project's metadata entry.
+    """Delete a project's metadata and associated managed Zemax file.
 
-    Removes the JSON metadata file from ``data/projects/``. Does not
-    delete the associated .zmx file on disk — only the metadata is
-    removed so the project no longer appears in listings.
+    Files are only deleted when they are discovered from configured project
+    scan directories. This avoids deleting arbitrary paths supplied by a
+    request while still making Project Management remove the real .zmx file
+    it lists.
 
     Args:
         project_id: The project identifier to delete.
@@ -308,39 +309,48 @@ def delete_project(project_id: str) -> dict[str, Any]:
             "error": {"code": "not_found", "message": f"Project '{project_id}' not found."},
         }
 
+    deleted_file: str | None = None
     try:
-        now = datetime.now(timezone.utc).isoformat()
-        meta.update(
-            {
-                "id": project_id,
-                "name": meta.get("name", project_id),
-                "hidden": True,
-                "deleted_at": now,
-                "updated": now,
-            }
-        )
         if project_id in lens_files:
-            path = lens_files[project_id]
-            meta.update(
-                {
-                    "file_path": str(path.resolve()),
-                    "system_id": str(path.resolve()),
-                    "extension": path.suffix.lower(),
-                    "has_file": True,
+            path = lens_files[project_id].resolve()
+            if not _is_managed_lens_path(path):
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": "delete_forbidden",
+                        "message": "Project file is outside managed project directories.",
+                    },
                 }
-            )
-        _save_meta(project_id, meta)
+            path.unlink()
+            deleted_file = str(path)
+
+        meta_path = _meta_path(project_id)
+        if meta_path.exists():
+            meta_path.unlink()
     except OSError as exc:
-        logger.warning("Failed to delete project metadata for %s: %s", project_id, exc)
+        logger.warning("Failed to delete project %s: %s", project_id, exc)
         return {
             "ok": False,
-            "error": {"code": "delete_failed", "message": f"Could not delete project '{project_id}'."},
+            "error": {"code": "delete_failed", "message": f"Could not delete project '{project_id}' and its file."},
         }
 
     return {
         "ok": True,
         "deleted": project_id,
         "removed_from_list": True,
-        "file_preserved": project_id in lens_files,
-        "message": "Project was removed from the list. The real .zmx/.zos file was preserved.",
+        "file_deleted": deleted_file is not None,
+        "deleted_file": deleted_file,
+        "message": "项目和对应的真实 Zemax 文件已删除。" if deleted_file else "项目元数据已删除。",
     }
+
+
+def _is_managed_lens_path(path: Path) -> bool:
+    resolved = path.resolve()
+    for directory in _get_scan_dirs():
+        root = directory.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            continue
+        return resolved.suffix.lower() in {".zmx", ".zos"}
+    return False

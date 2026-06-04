@@ -13,6 +13,7 @@ from opticcopilot.agents.chief_designer import (
     _build_optimization_strategy_decision,
     _build_post_iteration_optimization_decision,
     _apply_optimization_focus_to_merit,
+    _missing_required_design_inputs,
     _parse_confirmed_decisions,
     _starting_point_probe_paths,
     _strategy_from_confirmation,
@@ -177,3 +178,24 @@ def test_missing_input_clarification_is_deterministic_chinese_and_single_topic()
     assert "色差" not in clarification["question"]
     assert len(clarification["options"]) == 1
     assert clarification["options"][0]["value"] == {"field_points": [0.0, 0.7, 1.0]}
+
+def test_existing_zemax_file_skips_new_design_required_inputs(tmp_path) -> None:
+    lens_path = tmp_path / "Aplanatic Lens.ZMX"
+    lens_path.write_text("real test placeholder", encoding="utf-8")
+
+    missing = _missing_required_design_inputs(
+        DesignRequirements(starting_point_path=str(lens_path))
+    )
+
+    assert missing == []
+
+
+def test_invalid_zemax_file_reference_asks_for_path_not_efl(tmp_path) -> None:
+    missing = _missing_required_design_inputs(
+        DesignRequirements(starting_point_path=str(tmp_path / "missing.zmx"))
+    )
+
+    assert missing == ["starting_point_path"]
+    clarification = _build_clarification_request(DesignRequirements(), missing)
+    assert "EFL" not in clarification["question"]
+    assert ".zmx" in clarification["question"]

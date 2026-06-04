@@ -238,12 +238,42 @@ function chatApp() {
       const requestedMode = this.normalizeMode(params.get('mode'));
       if (requestedMode) this.chatMode = requestedMode;
       this.loadConversationList();
+      const startupPrompt = this.buildStartupPrompt(params);
       if (params.get('new') === '1') {
         this.newConversation(this.chatMode);
+        if (startupPrompt) {
+          this.$nextTick(() => {
+            this.input = startupPrompt;
+            this.sendMessage();
+          });
+        }
+        return;
+      }
+      if (startupPrompt) {
+        this.newConversation(this.chatMode);
+        this.$nextTick(() => {
+          this.input = startupPrompt;
+          this.sendMessage();
+        });
         return;
       }
       const lastId = localStorage.getItem(this.activeConversationKey());
       if (lastId) this.loadConversation(lastId);
+    },
+
+    buildStartupPrompt(params) {
+      const prompt = (params.get('prompt') || '').trim();
+      const system = (params.get('system') || '').trim();
+      const intent = (params.get('intent') || '').trim();
+      if (prompt && system && !prompt.includes(system)) {
+        return prompt + '\nstarting_point_path="' + system + '"';
+      }
+      if (prompt) return prompt;
+      if (system) {
+        const action = intent === 'optimize' ? '优化该 Zemax 镜头文件' : '分析该 Zemax 镜头文件';
+        return action + '：' + system;
+      }
+      return '';
     },
 
     async loadConversationList() {
@@ -300,7 +330,7 @@ function chatApp() {
     normalizeMode(mode) {
       const value = String(mode || '').toLowerCase();
       if (value === 'chat' || value === 'conversation' || value === '对话') return 'chat';
-      if (value === 'design' || value === 'designer' || value === '设计') return 'design';
+      if (value === 'design' || value === 'designer' || value === 'optimize' || value === 'optimization' || value === '设计' || value === '优化') return 'design';
       return null;
     },
 

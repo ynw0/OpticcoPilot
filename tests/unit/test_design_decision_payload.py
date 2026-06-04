@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from fastapi.testclient import TestClient
+
+from opticcopilot.api import create_app
 from opticcopilot.api.routes.design import (
     design,
     _decision_controls_from_request,
@@ -63,3 +66,19 @@ def test_invalid_decision_payload_is_not_treated_as_plain_design_text() -> None:
     assert result["ok"] is False
     assert result["error"]["code"] == "validation_error"
     assert "决策确认数据格式错误" in result["error"]["message"]
+
+
+def test_chat_api_does_not_let_generic_clarification_swallow_decision_payload() -> None:
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "继续优化：侧重 MTF",
+            "chat_mode": "design",
+            "decision_payload": "{not valid json",
+        },
+    )
+
+    data = response.json()
+    assert data["halted_stage"] == "design"
+    assert "决策确认数据格式错误" in data["errors"][0]

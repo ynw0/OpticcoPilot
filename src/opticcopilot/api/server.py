@@ -62,6 +62,11 @@ def _chief_design_error(data: dict[str, object]) -> str:
 
 def _localize_message(message: object) -> str:
     """Return user-facing errors in Chinese for the WebUI."""
+    if isinstance(message, dict):
+        for key in ("message", "detail", "error"):
+            value = message.get(key)
+            if value:
+                return _localize_message(value)
     text = repair_mojibake_text(str(message or "")).strip()
     if not text:
         return "操作没有完成。"
@@ -195,10 +200,11 @@ def create_app() -> FastAPI:
         chat_mode = str(request.get("chat_mode") or request.get("module") or "auto").strip().lower()
         force_design = chat_mode in {"design", "designer", "lens_design", "设计"}
         force_conversation = chat_mode in {"chat", "conversation", "dialog", "对话"}
+        has_decision_payload = request.get("decision_payload") not in (None, "")
         if not force_design and force_conversation:
             return _chat_sync(str(message))
         if force_design or chat._looks_like_design_request(str(message)):
-            generic_clarification = _generic_design_clarification(str(message))
+            generic_clarification = None if has_decision_payload else _generic_design_clarification(str(message))
             if generic_clarification is not None:
                 return {
                     "ok": False,

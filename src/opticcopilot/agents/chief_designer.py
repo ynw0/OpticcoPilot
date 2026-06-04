@@ -1231,6 +1231,93 @@ class ChiefDesigner:
             "已完成优化前真实 Zemax 分析；等待用户选择本轮优化侧重点。"
         )
 
+    def _finish_from_user_checkpoint(
+        self,
+        conn: Any,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+    ) -> None:
+        from opticcopilot.core.optimization_loop import OptimizationLoop
+
+        analysis_loop = OptimizationLoop(max_iterations=1)
+        final_metrics = analysis_loop._analyze_system(conn)
+        final_error = analysis_loop._invalid_metrics_reason(final_metrics)
+        if final_error:
+            raise RuntimeError(f"Final real Zemax analysis is invalid: {final_error}")
+
+        loop.history = [
+            {
+                "action": "finish_from_user_checkpoint",
+                "metrics": deepcopy(final_metrics),
+            }
+        ]
+        loop._current_metrics = deepcopy(final_metrics)
+        loop.iteration = 0
+        loop.state = LoopState.COMPLETE
+        result.design["finish_requested"] = True
+        result.reasoning_trace.append(
+            "用户选择完成；已从当前真实 Zemax 快照重新分析并准备生成报告。"
+        )
+
+    def _optimization_specs(self, targets: dict[str, float]) -> dict[str, float]:
+        return {
+            key: value
+            for key, value in {
+                "mtf_target": targets.get("mtf"),
+                "distortion_limit": targets.get("distortion"),
+                "cra_max": targets.get("cra"),
+            }.items()
+            if value is not None
+        }
+
+    def _apply_successful_optimization_result(
+        self,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        opt_result: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        result.reasoning_trace.append(
+            f"优化循环完成 {opt_result['best_iteration']} 次迭代"
+        )
+        if opt_result.get("best_snapshot_path"):
+            result.reasoning_trace.append(
+                f"最佳版本已保存至 {opt_result['best_snapshot_path']}"
+            )
+
+        optimization_history = opt_result.get("history", [])
+        loop.history = optimization_history
+        loop._current_metrics = deepcopy(opt_result.get("best_metrics", {}))
+        if isinstance(loop._current_metrics, dict):
+            loop._current_metrics["optimization_history"] = deepcopy(
+                optimization_history
+            )
+            loop._current_metrics["starting_point_path"] = result.design.get(
+                "starting_point_path"
+            )
+            loop._current_metrics["starting_point_source"] = result.design.get(
+                "starting_point_source"
+            )
+            loop._current_metrics["starting_point_name"] = result.design.get(
+                "starting_point_name"
+            )
+            loop._current_metrics["starting_point_rationale"] = result.design.get(
+                "starting_point_rationale"
+            )
+            loop._current_metrics["starting_point_probe"] = deepcopy(
+                result.design.get("starting_point_probe")
+            )
+            loop._current_metrics["starting_point_screening"] = deepcopy(
+                result.design.get("starting_point_screening")
+            )
+            if optimization_history:
+                last_entry = optimization_history[-1]
+                if isinstance(last_entry, dict) and last_entry.get("optimization"):
+                    loop._current_metrics["optimization"] = deepcopy(
+                        last_entry["optimization"]
+                    )
+        loop.iteration = opt_result.get("best_iteration", 0)
+        return optimization_history
+
     def _run_real_optimization_stage(
         self,
         conn: Any,
@@ -1252,41 +1339,14 @@ class ChiefDesigner:
             ).strip().lower() in {"finish", "done", "complete", "report"}
             opt_result = None
             if finish_requested:
-                analysis_loop = OptimizationLoop(max_iterations=1)
-                final_metrics = analysis_loop._analyze_system(conn)
-                final_error = analysis_loop._invalid_metrics_reason(final_metrics)
-                if final_error:
-                    raise RuntimeError(
-                        f"Final real Zemax analysis is invalid: {final_error}"
-                    )
-                loop.history = [
-                    {
-                        "action": "finish_from_user_checkpoint",
-                        "metrics": deepcopy(final_metrics),
-                    }
-                ]
-                loop._current_metrics = deepcopy(final_metrics)
-                loop.iteration = 0
-                loop.state = LoopState.COMPLETE
-                result.design["finish_requested"] = True
-                result.reasoning_trace.append(
-                    "用户选择完成；已从当前真实 Zemax 快照重新分析并准备生成报告。"
-                )
+                self._finish_from_user_checkpoint(conn, result, loop)
 
             should_pause_after_iteration = should_pause_decision(
                 "optimization_next_step", interaction_mode
             )
             run_iterations = 1 if should_pause_after_iteration else self.max_iterations
             opt_loop = OptimizationLoop(max_iterations=run_iterations)
-            opt_specs = {
-                key: value
-                for key, value in {
-                    "mtf_target": targets.get("mtf"),
-                    "distortion_limit": targets.get("distortion"),
-                    "cra_max": targets.get("cra"),
-                }.items()
-                if value is not None
-            }
+            opt_specs = self._optimization_specs(targets)
             if opt_result is None and not finish_requested:
                 opt_result = opt_loop.run(
                     system=conn,
@@ -1297,45 +1357,11 @@ class ChiefDesigner:
                     optimization_strategy=result.merit_function_config.get("strategy", {}),
                 )
             if not finish_requested and opt_result.get("success"):
-                result.reasoning_trace.append(
-                    f"优化循环完成 {opt_result['best_iteration']} 次迭代"
+                optimization_history = self._apply_successful_optimization_result(
+                    result,
+                    loop,
+                    opt_result,
                 )
-                if opt_result.get("best_snapshot_path"):
-                    result.reasoning_trace.append(
-                        f"最佳版本已保存至 {opt_result['best_snapshot_path']}"
-                    )
-                optimization_history = opt_result.get("history", [])
-                loop.history = optimization_history
-                loop._current_metrics = deepcopy(opt_result.get("best_metrics", {}))
-                if isinstance(loop._current_metrics, dict):
-                    loop._current_metrics["optimization_history"] = deepcopy(
-                        optimization_history
-                    )
-                    loop._current_metrics["starting_point_path"] = result.design.get(
-                        "starting_point_path"
-                    )
-                    loop._current_metrics["starting_point_source"] = result.design.get(
-                        "starting_point_source"
-                    )
-                    loop._current_metrics["starting_point_name"] = result.design.get(
-                        "starting_point_name"
-                    )
-                    loop._current_metrics["starting_point_rationale"] = result.design.get(
-                        "starting_point_rationale"
-                    )
-                    loop._current_metrics["starting_point_probe"] = deepcopy(
-                        result.design.get("starting_point_probe")
-                    )
-                    loop._current_metrics["starting_point_screening"] = deepcopy(
-                        result.design.get("starting_point_screening")
-                    )
-                    if optimization_history:
-                        last_entry = optimization_history[-1]
-                        if isinstance(last_entry, dict) and last_entry.get("optimization"):
-                            loop._current_metrics["optimization"] = deepcopy(
-                                last_entry["optimization"]
-                            )
-                loop.iteration = opt_result.get("best_iteration", 0)
                 if (
                     should_pause_after_iteration
                     and optimization_history

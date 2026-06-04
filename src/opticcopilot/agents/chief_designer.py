@@ -298,107 +298,29 @@ class ChiefDesigner:
             return result
 
         _enforce_requirement_lens_form(req, form_result, result)
-        confirmed_lens_form = confirmed_decisions.get("lens_form")
-        if confirmed_lens_form:
-            form_result["form"] = _normalize_lens_form(str(confirmed_lens_form))
-            form_result["rationale"] = (
-                f"用户确认镜头结构 {form_result['form']}。"
-            )
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="lens_form",
-                    stage="lens_form",
-                    question="选择镜头结构。",
-                    chosen_value={"lens_form": form_result["form"]},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "用户在请求中确认了镜头结构。",
-                    ),
-                )
-            )
-        elif not explicit_form:
-            lens_form_decision = _build_lens_form_decision(
-                req,
-                form_result,
-                timeout_seconds=active_timeout,
-            )
-            if should_pause_decision("lens_form", active_mode):
-                _pause_for_decision(
-                    result,
-                    lens_form_decision,
-                    state="needs_lens_form_confirmation",
-                )
-                return result
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id=lens_form_decision.id,
-                    stage=lens_form_decision.stage,
-                    question=lens_form_decision.question,
-                    chosen_value=lens_form_decision.recommended_option.value,
-                    source="auto",
-                    rationale=lens_form_decision.recommended_option.rationale,
-                )
-            )
-            result.reasoning_trace.append(
-                "决策 lens_form：自动模式采用 "
-                f"{form_result['form']}，原因：{form_result.get('rationale', '')}"
-            )
+        if self._confirm_lens_form_decision(
+            req,
+            result,
+            form_result=form_result,
+            explicit_form=explicit_form,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        ):
+            return result
 
         form_explanation = explain_decision("lens_form", req_dict, form_result)
         result.reasoning_trace.append(form_explanation)
 
-        glass_decision = _build_glass_decision(
-            glass_result,
-            timeout_seconds=active_timeout,
-        )
-        confirmed_glass_policy = confirmed_decisions.get("glass_policy")
-        if real_starting_point_supplied and not confirmed_glass_policy:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="glass",
-                    stage="glass",
-                    question=glass_decision.question,
-                    chosen_value={"glass_policy": "starting_point_prescription"},
-                    source="auto",
-                    rationale=(
-                        "优化已有真实 Zemax 文件时默认保留起点玻璃处方；"
-                        "不让 AI 在优化前重新猜测玻璃。"
-                    ),
-                )
-            )
-        elif confirmed_glass_policy:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="glass",
-                    stage="glass",
-                    question=glass_decision.question,
-                    chosen_value={"glass_policy": confirmed_glass_policy},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "用户在请求中确认了玻璃策略。",
-                    ),
-                )
-            )
-        elif should_pause_decision("glass", active_mode):
-            _pause_for_decision(
-                result,
-                glass_decision,
-                state="needs_glass_confirmation",
-            )
+        if self._confirm_glass_decision(
+            result,
+            glass_result=glass_result,
+            real_starting_point_supplied=real_starting_point_supplied,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        ):
             return result
-        else:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id=glass_decision.id,
-                    stage=glass_decision.stage,
-                    question=glass_decision.question,
-                    chosen_value=glass_decision.recommended_option.value,
-                    source="auto",
-                    rationale=glass_decision.recommended_option.rationale,
-                )
-            )
 
         glass_explanation = explain_decision(
             "glass_choice",
@@ -492,6 +414,137 @@ class ChiefDesigner:
         result.reasoning_trace.append(
             f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
         )
+
+    def _confirm_lens_form_decision(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        form_result: dict[str, Any],
+        explicit_form: str,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
+        confirmed_lens_form = confirmed_decisions.get("lens_form")
+        if confirmed_lens_form:
+            form_result["form"] = _normalize_lens_form(str(confirmed_lens_form))
+            form_result["rationale"] = (
+                f"用户确认镜头结构 {form_result['form']}。"
+            )
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="lens_form",
+                    stage="lens_form",
+                    question="选择镜头结构。",
+                    chosen_value={"lens_form": form_result["form"]},
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户在请求中确认了镜头结构。",
+                    ),
+                )
+            )
+            return False
+
+        if explicit_form:
+            return False
+
+        lens_form_decision = _build_lens_form_decision(
+            req,
+            form_result,
+            timeout_seconds=active_timeout,
+        )
+        if should_pause_decision("lens_form", active_mode):
+            _pause_for_decision(
+                result,
+                lens_form_decision,
+                state="needs_lens_form_confirmation",
+            )
+            return True
+
+        result.decision_history.append(
+            _decision_history_entry(
+                decision_id=lens_form_decision.id,
+                stage=lens_form_decision.stage,
+                question=lens_form_decision.question,
+                chosen_value=lens_form_decision.recommended_option.value,
+                source="auto",
+                rationale=lens_form_decision.recommended_option.rationale,
+            )
+        )
+        result.reasoning_trace.append(
+            "决策 lens_form：自动模式采用 "
+            f"{form_result['form']}，原因：{form_result.get('rationale', '')}"
+        )
+        return False
+
+    def _confirm_glass_decision(
+        self,
+        result: ChiefDesignResult,
+        *,
+        glass_result: list[dict[str, Any]],
+        real_starting_point_supplied: bool,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
+        glass_decision = _build_glass_decision(
+            glass_result,
+            timeout_seconds=active_timeout,
+        )
+        confirmed_glass_policy = confirmed_decisions.get("glass_policy")
+        if real_starting_point_supplied and not confirmed_glass_policy:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="glass",
+                    stage="glass",
+                    question=glass_decision.question,
+                    chosen_value={"glass_policy": "starting_point_prescription"},
+                    source="auto",
+                    rationale=(
+                        "优化已有真实 Zemax 文件时默认保留起点玻璃处方；"
+                        "不让 AI 在优化前重新猜测玻璃。"
+                    ),
+                )
+            )
+            return False
+
+        if confirmed_glass_policy:
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="glass",
+                    stage="glass",
+                    question=glass_decision.question,
+                    chosen_value={"glass_policy": confirmed_glass_policy},
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户在请求中确认了玻璃策略。",
+                    ),
+                )
+            )
+            return False
+
+        if should_pause_decision("glass", active_mode):
+            _pause_for_decision(
+                result,
+                glass_decision,
+                state="needs_glass_confirmation",
+            )
+            return True
+
+        result.decision_history.append(
+            _decision_history_entry(
+                decision_id=glass_decision.id,
+                stage=glass_decision.stage,
+                question=glass_decision.question,
+                chosen_value=glass_decision.recommended_option.value,
+                source="auto",
+                rationale=glass_decision.recommended_option.rationale,
+            )
+        )
+        return False
 
     def _configure_merit_strategy_and_asphere(
         self,

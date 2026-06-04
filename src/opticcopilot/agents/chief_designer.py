@@ -216,15 +216,7 @@ class ChiefDesigner:
             )
         else:
             try:
-                architect_result = self.lens_architect.execute_with_llm(
-                    TaskContext(
-                        goal="recommend lens form",
-                        use_llm=True,
-                        context=req_dict,
-                        tool_registry=self.tool_registry,
-                    ),
-                    llm_client=get_llm_client(),
-                )
+                architect_result, parsed = self._run_lens_architect_llm(req_dict)
                 if architect_result.warnings or architect_result.execution_mode != "llm":
                     architect_used_fallback = True
                     architect_fallback_warning = (
@@ -232,7 +224,6 @@ class ChiefDesigner:
                         if architect_result.warnings
                         else f"错误：LensArchitect 降级为 {architect_result.execution_mode}。"
                     )
-                parsed = json.loads(architect_result.final_response)
                 form = _normalize_lens_form(parsed.get("recommended_form", ""))
                 if not form:
                     raise ValueError("No recommended_form in LLM response")
@@ -241,18 +232,11 @@ class ChiefDesigner:
                     "rationale": parsed.get("reasoning", ""),
                     "confidence": 0.9,
                 }
-                raw_glasses = parsed.get("glasses", [])
-                if raw_glasses:
-                    glass_result = []
-                    for g in raw_glasses:
-                        if isinstance(g, dict):
-                            glass_result.append(g)
-                        elif isinstance(g, str):
-                            glass_result.append(
-                                {"glass": g, "reason": "由 LLM 镜头架构师推荐"}
-                            )
-                else:
-                    glass_result = self.lens_architect._reason_glass(req_dict, form)
+                glass_result = self._glass_result_from_architect_response(
+                    parsed,
+                    req_dict,
+                    form,
+                )
                 result.reasoning_trace.append(
                     f"LLM 镜头架构师推荐镜头结构：{form}"
                 )
@@ -478,6 +462,41 @@ class ChiefDesigner:
             f"{form_result['form']}，原因：{form_result.get('rationale', '')}"
         )
         return False
+
+    def _run_lens_architect_llm(
+        self,
+        req_dict: dict[str, Any],
+    ) -> tuple[AgentResult, dict[str, Any]]:
+        architect_result = self.lens_architect.execute_with_llm(
+            TaskContext(
+                goal="recommend lens form",
+                use_llm=True,
+                context=req_dict,
+                tool_registry=self.tool_registry,
+            ),
+            llm_client=get_llm_client(),
+        )
+        return architect_result, json.loads(architect_result.final_response)
+
+    def _glass_result_from_architect_response(
+        self,
+        parsed: dict[str, Any],
+        req_dict: dict[str, Any],
+        form: str,
+    ) -> list[dict[str, Any]]:
+        raw_glasses = parsed.get("glasses", [])
+        if not raw_glasses:
+            return self.lens_architect._reason_glass(req_dict, form)
+
+        glass_result: list[dict[str, Any]] = []
+        for glass in raw_glasses:
+            if isinstance(glass, dict):
+                glass_result.append(glass)
+            elif isinstance(glass, str):
+                glass_result.append(
+                    {"glass": glass, "reason": "由 LLM 镜头架构师推荐"}
+                )
+        return glass_result
 
     def _confirm_glass_decision(
         self,

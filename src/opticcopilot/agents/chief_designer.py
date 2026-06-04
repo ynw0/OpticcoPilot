@@ -1117,30 +1117,14 @@ class ChiefDesigner:
             messages=result.reasoning_trace,
         )
 
-    def _zemax_design_loop(
+    def _open_and_prepare_zemax_starting_point(
         self,
         req: DesignRequirements,
         result: ChiefDesignResult,
-        loop: DesignLoop,
-        targets: dict[str, float],
-        *,
-        interaction_mode: InteractionMode,
-        decision_timeout_seconds: int,
-        confirmed_decisions: dict[str, str],
-    ) -> None:
-        """Execute real Zemax design via ZOS-API.
-
-        Loads a real Zemax starting point or creates a real ZOS-API system,
-        builds a merit function, then runs optimization and analysis. Failures
-        halt the design; no simulated optical result is substituted.
-        """
+    ) -> tuple[Any, str, Any, int]:
         from opticcopilot.zemax.aperture import apply_aperture_from_requirements
         from opticcopilot.zemax.connection import ZemaxConnection
         from opticcopilot.zemax.fields import set_fields
-        from opticcopilot.zemax.merit import build_merit_function
-        from opticcopilot.zemax.surfaces import (
-            configure_optimization_variables,
-        )
         from opticcopilot.zemax.system import (
             set_material_catalog,
             set_wavelength_preset,
@@ -1175,6 +1159,7 @@ class ChiefDesigner:
                 )
         except Exception as exc:
             result.reasoning_trace.append(f"自动添加玻璃库失败：{exc}")
+
         result.reasoning_trace.append(
             f"已加载 Zemax 起点文件：{starting_point_path}"
         )
@@ -1194,85 +1179,86 @@ class ChiefDesigner:
             lens_form=lens_form,
             result=result,
         )
-        feasibility = _validate_pre_merit_feasibility(conn)
+        return conn, lens_form, starting_point_path, initial_surface_count
+
+    def _pause_for_pre_optimization_focus(
+        self,
+        conn: Any,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        *,
+        decision_timeout_seconds: int,
+    ) -> None:
+        from opticcopilot.core.optimization_loop import OptimizationLoop
+
+        analysis_loop = OptimizationLoop(max_iterations=1)
+        current_metrics = analysis_loop._analyze_system(conn)
+        current_error = analysis_loop._invalid_metrics_reason(current_metrics)
+        if current_error:
+            raise RuntimeError(
+                f"Pre-optimization real Zemax analysis is invalid: {current_error}"
+            )
+
+        checkpoint_dir = Path("data/outputs/interactive_checkpoints")
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = (
+            checkpoint_dir / f"{_safe_output_stem(req.raw_text)}_pre_focus.zmx"
+        ).resolve()
+        conn.save_system(str(checkpoint_path))
+        loop.history = [
+            {
+                "action": "pre_optimization_analysis",
+                "metrics": deepcopy(current_metrics),
+                "snapshot_path": str(checkpoint_path),
+            }
+        ]
+        loop._current_metrics = deepcopy(current_metrics)
+        loop._current_metrics["continue_from_snapshot"] = str(checkpoint_path)
+
+        decision = _build_pre_optimization_focus_decision(
+            loop._current_metrics,
+            snapshot_path=str(checkpoint_path),
+            timeout_seconds=decision_timeout_seconds,
+        )
+        _pause_for_decision(
+            result,
+            decision,
+            state="needs_pre_optimization_focus_decision",
+        )
+        loop.state = LoopState.REFINING
         result.reasoning_trace.append(
-            f"评价函数前光线可行性检查通过：{feasibility}"
+            "已完成优化前真实 Zemax 分析；等待用户选择本轮优化侧重点。"
         )
 
-        needs_pre_optimization_focus = (
-            _is_existing_zemax_path(starting_point_path)
-            and not confirmed_decisions.get("optimization_strategy")
-            and not confirmed_decisions.get("optimization_next_step")
-            and should_pause_decision("optimization_next_step", interaction_mode)
-        )
-        if needs_pre_optimization_focus:
-            from opticcopilot.core.optimization_loop import OptimizationLoop
-
-            analysis_loop = OptimizationLoop(max_iterations=1)
-            current_metrics = analysis_loop._analyze_system(conn)
-            current_error = analysis_loop._invalid_metrics_reason(current_metrics)
-            if current_error:
-                raise RuntimeError(
-                    f"Pre-optimization real Zemax analysis is invalid: {current_error}"
-                )
-            checkpoint_dir = Path("data/outputs/interactive_checkpoints")
-            checkpoint_dir.mkdir(parents=True, exist_ok=True)
-            checkpoint_path = (
-                checkpoint_dir / f"{_safe_output_stem(req.raw_text)}_pre_focus.zmx"
-            ).resolve()
-            conn.save_system(str(checkpoint_path))
-            loop.history = [
-                {
-                    "action": "pre_optimization_analysis",
-                    "metrics": deepcopy(current_metrics),
-                    "snapshot_path": str(checkpoint_path),
-                }
-            ]
-            loop._current_metrics = deepcopy(current_metrics)
-            loop._current_metrics["continue_from_snapshot"] = str(checkpoint_path)
-            decision = _build_pre_optimization_focus_decision(
-                loop._current_metrics,
-                snapshot_path=str(checkpoint_path),
-                timeout_seconds=decision_timeout_seconds,
-            )
-            _pause_for_decision(
-                result,
-                decision,
-                state="needs_pre_optimization_focus_decision",
-            )
-            loop.state = LoopState.REFINING
-            result.reasoning_trace.append(
-                "已完成优化前真实 Zemax 分析；等待用户选择本轮优化侧重点。"
-            )
-            conn.disconnect()
-            return
-
-        # Build Merit Function from intelligent config
-        build_merit_function(conn, result.merit_function_config)
-
-        variables = configure_optimization_variables(
-            conn,
-            lens_form=lens_form,
-            allow_air_gap_thickness=True,
-        )
-        result.reasoning_trace.append(
-            f"已设置受保护的优化变量：{variables}"
-        )
-
-        # Run the real Zemax optimization loop. If it cannot improve the real
-        # merit function, stop honestly instead of switching to a weaker path.
+    def _run_real_optimization_stage(
+        self,
+        conn: Any,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        targets: dict[str, float],
+        *,
+        lens_form: str,
+        interaction_mode: InteractionMode,
+        decision_timeout_seconds: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
         try:
             from opticcopilot.core.optimization_loop import OptimizationLoop
 
             finish_requested = str(
                 confirmed_decisions.get("optimization_next_step") or ""
             ).strip().lower() in {"finish", "done", "complete", "report"}
+            opt_result = None
             if finish_requested:
                 analysis_loop = OptimizationLoop(max_iterations=1)
                 final_metrics = analysis_loop._analyze_system(conn)
                 final_error = analysis_loop._invalid_metrics_reason(final_metrics)
                 if final_error:
-                    raise RuntimeError(f"Final real Zemax analysis is invalid: {final_error}")
+                    raise RuntimeError(
+                        f"Final real Zemax analysis is invalid: {final_error}"
+                    )
                 loop.history = [
                     {
                         "action": "finish_from_user_checkpoint",
@@ -1286,9 +1272,6 @@ class ChiefDesigner:
                 result.reasoning_trace.append(
                     "用户选择完成；已从当前真实 Zemax 快照重新分析并准备生成报告。"
                 )
-                opt_result = None
-            else:
-                opt_result = None
 
             should_pause_after_iteration = should_pause_decision(
                 "optimization_next_step", interaction_mode
@@ -1325,7 +1308,9 @@ class ChiefDesigner:
                 loop.history = optimization_history
                 loop._current_metrics = deepcopy(opt_result.get("best_metrics", {}))
                 if isinstance(loop._current_metrics, dict):
-                    loop._current_metrics["optimization_history"] = deepcopy(optimization_history)
+                    loop._current_metrics["optimization_history"] = deepcopy(
+                        optimization_history
+                    )
                     loop._current_metrics["starting_point_path"] = result.design.get(
                         "starting_point_path"
                     )
@@ -1349,42 +1334,23 @@ class ChiefDesigner:
                         if isinstance(last_entry, dict) and last_entry.get("optimization"):
                             loop._current_metrics["optimization"] = deepcopy(
                                 last_entry["optimization"]
-                )
+                            )
                 loop.iteration = opt_result.get("best_iteration", 0)
                 if (
                     should_pause_after_iteration
                     and optimization_history
                     and not _acceptance_passed(loop._current_metrics)
                 ):
-                    snapshot_path = str(opt_result.get("best_snapshot_path") or "")
-                    if not snapshot_path:
-                        checkpoint_dir = Path("data/outputs/interactive_checkpoints")
-                        checkpoint_dir.mkdir(parents=True, exist_ok=True)
-                        checkpoint_path = (
-                            checkpoint_dir
-                            / f"{_safe_output_stem(req.raw_text)}_{loop.iteration}_next_step.zmx"
-                        ).resolve()
-                        conn.save_system(str(checkpoint_path))
-                        snapshot_path = str(checkpoint_path)
-                    if snapshot_path:
-                        loop._current_metrics["continue_from_snapshot"] = snapshot_path
-                    decision = _build_post_iteration_optimization_decision(
-                        loop._current_metrics,
-                        optimization_history,
-                        snapshot_path=snapshot_path,
-                        timeout_seconds=decision_timeout_seconds,
-                    )
-                    _pause_for_decision(
+                    self._pause_for_post_iteration_focus(
+                        conn,
+                        req,
                         result,
-                        decision,
-                        state="needs_post_iteration_optimization_decision",
+                        loop,
+                        opt_result,
+                        optimization_history,
+                        decision_timeout_seconds=decision_timeout_seconds,
                     )
-                    loop.state = LoopState.REFINING
-                    result.reasoning_trace.append(
-                        "Zemax 已完成一轮真实优化并保存快照，等待用户选择下一轮优化侧重点。"
-                    )
-                    conn.disconnect()
-                    return
+                    return True
                 loop.state = LoopState.COMPLETE
             elif not finish_requested:
                 error_msg = opt_result.get("error") or "优化循环未能改善"
@@ -1397,6 +1363,123 @@ class ChiefDesigner:
                 f"优化循环已停止：{exc}"
             )
             raise
+        return False
+
+    def _pause_for_post_iteration_focus(
+        self,
+        conn: Any,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        opt_result: dict[str, Any],
+        optimization_history: list[dict[str, Any]],
+        *,
+        decision_timeout_seconds: int,
+    ) -> None:
+        snapshot_path = str(opt_result.get("best_snapshot_path") or "")
+        if not snapshot_path:
+            checkpoint_dir = Path("data/outputs/interactive_checkpoints")
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            checkpoint_path = (
+                checkpoint_dir
+                / f"{_safe_output_stem(req.raw_text)}_{loop.iteration}_next_step.zmx"
+            ).resolve()
+            conn.save_system(str(checkpoint_path))
+            snapshot_path = str(checkpoint_path)
+        if snapshot_path:
+            loop._current_metrics["continue_from_snapshot"] = snapshot_path
+
+        decision = _build_post_iteration_optimization_decision(
+            loop._current_metrics,
+            optimization_history,
+            snapshot_path=snapshot_path,
+            timeout_seconds=decision_timeout_seconds,
+        )
+        _pause_for_decision(
+            result,
+            decision,
+            state="needs_post_iteration_optimization_decision",
+        )
+        loop.state = LoopState.REFINING
+        result.reasoning_trace.append(
+            "Zemax 已完成一轮真实优化并保存快照，等待用户选择下一轮优化侧重点。"
+        )
+
+    def _zemax_design_loop(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+        targets: dict[str, float],
+        *,
+        interaction_mode: InteractionMode,
+        decision_timeout_seconds: int,
+        confirmed_decisions: dict[str, str],
+    ) -> None:
+        """Execute real Zemax design via ZOS-API.
+
+        Loads a real Zemax starting point or creates a real ZOS-API system,
+        builds a merit function, then runs optimization and analysis. Failures
+        halt the design; no simulated optical result is substituted.
+        """
+        from opticcopilot.zemax.merit import build_merit_function
+        from opticcopilot.zemax.surfaces import (
+            configure_optimization_variables,
+        )
+
+        (
+            conn,
+            lens_form,
+            starting_point_path,
+            initial_surface_count,
+        ) = self._open_and_prepare_zemax_starting_point(req, result)
+
+        result.reasoning_trace.append(
+            f"评价函数前光线可行性检查通过：{_validate_pre_merit_feasibility(conn)}"
+        )
+
+        needs_pre_optimization_focus = (
+            _is_existing_zemax_path(starting_point_path)
+            and not confirmed_decisions.get("optimization_strategy")
+            and not confirmed_decisions.get("optimization_next_step")
+            and should_pause_decision("optimization_next_step", interaction_mode)
+        )
+        if needs_pre_optimization_focus:
+            self._pause_for_pre_optimization_focus(
+                conn,
+                req,
+                result,
+                loop,
+                decision_timeout_seconds=decision_timeout_seconds,
+            )
+            conn.disconnect()
+            return
+
+        # Build Merit Function from intelligent config
+        build_merit_function(conn, result.merit_function_config)
+
+        variables = configure_optimization_variables(
+            conn,
+            lens_form=lens_form,
+            allow_air_gap_thickness=True,
+        )
+        result.reasoning_trace.append(
+            f"已设置受保护的优化变量：{variables}"
+        )
+
+        if self._run_real_optimization_stage(
+            conn,
+            req,
+            result,
+            loop,
+            targets,
+            lens_form=lens_form,
+            interaction_mode=interaction_mode,
+            decision_timeout_seconds=decision_timeout_seconds,
+            confirmed_decisions=confirmed_decisions,
+        ):
+            conn.disconnect()
+            return
 
         _assert_surface_count_unchanged(
             conn,

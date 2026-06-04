@@ -137,7 +137,8 @@ def validate_manufacturability(
         if key not in limits:
             continue
         try:
-            value = _evaluate_boundary_operand(sys, operand_type)
+            target = limits[key]
+            value = _evaluate_boundary_operand(sys, operand_type, target)
         except Exception as exc:
             evidence = {
                 "operand": operand_type,
@@ -150,7 +151,6 @@ def validate_manufacturability(
             if key in explicit_keys:
                 violations.append(evidence)
             continue
-        target = limits[key]
         invalid = not math.isfinite(value)
         if operand_type.startswith("MN"):
             invalid = invalid or value < target
@@ -263,7 +263,7 @@ def _validate_surface_geometry(
     return violations
 
 
-def _evaluate_boundary_operand(sys: Any, operand_type: str) -> float:
+def _evaluate_boundary_operand(sys: Any, operand_type: str, target: float) -> float:
     try:
         import ZOSAPI  # type: ignore[import-not-found]
     except ImportError as exc:
@@ -275,7 +275,7 @@ def _evaluate_boundary_operand(sys: Any, operand_type: str) -> float:
     operand = mfe.AddOperand()
     try:
         operand.ChangeType(_resolve_operand_type(ZOSAPI, operand_type))
-        operand.Target = 0.0
+        operand.Target = float(target)
         operand.Weight = 0.0
         if hasattr(mfe, "CalculateMeritFunction"):
             mfe.CalculateMeritFunction()

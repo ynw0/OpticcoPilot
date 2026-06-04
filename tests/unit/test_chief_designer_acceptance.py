@@ -9,6 +9,8 @@ from opticcopilot.agents.chief_designer import (
     _acceptance_passed,
     _assert_surface_count_unchanged,
     _build_asphere_policy_decision,
+    _build_optimization_strategy_decision,
+    _apply_optimization_focus_to_merit,
     _parse_confirmed_decisions,
     _starting_point_probe_paths,
     _strategy_from_confirmation,
@@ -50,6 +52,50 @@ def test_locked_strategy_confirmation_preserves_local_only_execution() -> None:
     assert strategy["optimization_type"] == "local_locked_structure"
     assert strategy["phase_order"] == ["local"]
     assert strategy["focus"] == "mtf"
+
+
+def test_optimization_strategy_decision_exposes_focus_options() -> None:
+    decision = _build_optimization_strategy_decision(
+        {"strategy": {"name": "local_locked_structure", "focus": "balanced"}},
+        timeout_seconds=30,
+    )
+    strategies = {
+        option.value["optimization_strategy"]
+        for option in decision.options
+        if isinstance(option.value, dict)
+    }
+
+    assert "balanced_locked" in strategies
+    assert "edge_locked" in strategies
+    assert "center_locked" in strategies
+    assert "dominant_aberration_locked" in strategies
+    assert sum(1 for option in decision.options if option.recommended) == 1
+
+
+def test_specific_aberration_strategy_maps_to_fixed_structure_focus() -> None:
+    strategy = _strategy_from_confirmation("coma_locked")
+
+    assert strategy["optimization_type"] == "local_locked_structure"
+    assert strategy["phase_order"] == ["local"]
+    assert strategy["focus"] == "coma"
+
+
+def test_focus_weight_scaling_supports_dict_keyed_operands() -> None:
+    merit = {
+        "default_image_quality": {"criterion": "spot", "overall_weight": 1.0},
+        "operands": {
+            "MTFT": {"target": 0.4, "weight": 1.0},
+            "MTFS": {"target": 0.4, "weight": 1.0},
+            "EFFL": {"target": 50.0, "weight": 1.0},
+        },
+    }
+
+    _apply_optimization_focus_to_merit(merit, _strategy_from_confirmation("mtf_locked"))
+
+    assert merit["default_image_quality"]["criterion"] == "angular"
+    assert merit["operands"]["MTFT"]["weight"] == pytest.approx(2.0)
+    assert merit["operands"]["MTFS"]["weight"] == pytest.approx(2.0)
+    assert merit["operands"]["EFFL"]["weight"] == pytest.approx(1.2)
 
 
 def test_surface_count_guard_fails_when_structure_changes() -> None:

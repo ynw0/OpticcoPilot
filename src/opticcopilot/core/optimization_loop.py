@@ -116,6 +116,7 @@ class OptimizationLoop:
         lens_form = lens_form or str(merit_config.get("lens_form", "") or "")
         optimization_strategy = optimization_strategy or merit_config.get("strategy") or {}
         max_iter = max_iterations if max_iterations is not None else self.max_iterations
+        manufacturing_limits = self._manufacturing_limits(specs, merit_config)
 
         # Initialize agents if not provided
         self._ensure_agents()
@@ -243,7 +244,6 @@ class OptimizationLoop:
                     "history": self.history,
                     "error": self._format_invalid_metrics_error(post_error, diagnostic),
                 }
-            manufacturing_limits = self._manufacturing_limits(specs, merit_config)
             if manufacturing_limits:
                 manufacturing = self._validate_manufacturing(system, manufacturing_limits)
                 post_metrics["manufacturability"] = manufacturing
@@ -320,6 +320,25 @@ class OptimizationLoop:
 
         convergence = self._convergence_summary(self.history, best_iteration)
         if best_metrics is not None:
+            if manufacturing_limits:
+                final_manufacturing = self._validate_manufacturing(
+                    system,
+                    manufacturing_limits,
+                )
+                best_metrics["manufacturability"] = final_manufacturing
+                if not final_manufacturing.get("passed", False):
+                    return {
+                        "success": False,
+                        "best_metrics": best_metrics,
+                        "best_iteration": best_iteration,
+                        "best_snapshot_path": best_snapshot_path,
+                        "history": self.history,
+                        "convergence": convergence,
+                        "error": (
+                            "Final design violates manufacturability constraints: "
+                            f"{final_manufacturing.get('violations', [])[:5]}"
+                        ),
+                    }
             best_metrics.setdefault("convergence", convergence)
             best_metrics.setdefault(
                 "aberration_balance_history",
@@ -918,6 +937,10 @@ class OptimizationLoop:
         }.get(issue_type, {})
         if issue_type == "dominant_aberration" and issue.get("operand"):
             weight_boost = {str(issue["operand"]).upper(): 1.8}
+        focus = self._selected_optimization_focus(merit_config)
+        focus_boost = self._focus_weight_boost(focus, issue)
+        if focus_boost:
+            weight_boost = self._merge_weight_boosts(weight_boost, focus_boost)
 
         if self.optimization_agent and self.tool_registry:
             try:
@@ -952,7 +975,7 @@ class OptimizationLoop:
                 for operand_type, boost in weight_boost.items():
                     matched = False
                     for op in operands:
-                        if op.get("type") == operand_type:
+                        if str(op.get("type", "")).upper() == operand_type:
                             op["weight"] = op.get("weight", 1.0) * boost
                             matched = True
                     if not matched:
@@ -983,6 +1006,47 @@ class OptimizationLoop:
                 build_merit_function(system, merit_config)
             except Exception as exc:
                 logger.warning("apply_adjusted_merit_failed", error=str(exc))
+
+    @staticmethod
+    def _selected_optimization_focus(merit_config: dict[str, Any]) -> str:
+        strategy = merit_config.get("strategy") if isinstance(merit_config, dict) else {}
+        if not isinstance(strategy, dict):
+            return "balanced"
+        return str(strategy.get("focus") or "balanced").strip().lower()
+
+    @staticmethod
+    def _focus_weight_boost(
+        focus: str,
+        issue: dict[str, Any],
+    ) -> dict[str, float]:
+        if focus == "dominant_aberration":
+            operand = issue.get("operand")
+            return {str(operand).upper(): 2.2} if operand else {"RWRE": 1.5}
+        boosts = {
+            "mtf": {"MTFT": 1.5, "MTFS": 1.5},
+            "spot": {"RSCE": 1.5, "RWRE": 1.2},
+            "distortion": {"DIMX": 1.8, "FCUR": 1.3, "FCGS": 1.3, "FCGT": 1.3},
+            "chromatic": {"AXCL": 1.8, "LACL": 1.8},
+            "edge": {"MTFT": 1.4, "MTFS": 1.4, "RSCE": 1.3, "RWRE": 1.2},
+            "center": {"RSCE": 1.4, "RWRE": 1.3, "SPHA": 1.2},
+            "spherical": {"SPHA": 2.0, "RWRE": 1.3},
+            "coma": {"COMA": 2.0, "RWRE": 1.2},
+            "astigmatism": {"ASTI": 2.0, "FCGS": 1.3, "FCGT": 1.3},
+            "field_curvature": {"FCUR": 2.0, "FCGS": 1.5, "FCGT": 1.5},
+            "wavefront": {"RWRE": 2.0},
+        }
+        return boosts.get(focus, {})
+
+    @staticmethod
+    def _merge_weight_boosts(
+        base: dict[str, float],
+        focus: dict[str, float],
+    ) -> dict[str, float]:
+        merged = dict(base)
+        for operand, multiplier in focus.items():
+            key = str(operand).upper()
+            merged[key] = float(merged.get(key, 1.0)) * float(multiplier)
+        return merged
 
     def _run_optimization(
         self,

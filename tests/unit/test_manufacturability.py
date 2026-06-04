@@ -35,7 +35,7 @@ def test_explicit_unavailable_operand_is_hard_violation(monkeypatch) -> None:
         def __init__(self) -> None:
             self.LDE = LDE()
 
-    def fake_evaluate(_sys, operand_type):  # noqa: ANN001
+    def fake_evaluate(_sys, operand_type, _target):  # noqa: ANN001
         if operand_type == "MNEG":
             raise RuntimeError("operand unavailable")
         return 10.0
@@ -77,7 +77,7 @@ def test_default_unavailable_operand_is_evidence_not_hard_violation(monkeypatch)
         def __init__(self) -> None:
             self.LDE = LDE()
 
-    def fake_evaluate(_sys, operand_type):  # noqa: ANN001
+    def fake_evaluate(_sys, operand_type, _target):  # noqa: ANN001
         if operand_type == "MNEG":
             raise RuntimeError("operand unavailable")
         return 10.0

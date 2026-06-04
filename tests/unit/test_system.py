@@ -13,6 +13,7 @@ from opticcopilot.zemax.system import (
     set_aperture,
     set_system_title,
     set_units,
+    set_wavelength_preset,
 )
 
 
@@ -21,8 +22,10 @@ def _make_mock_system():
     system = MagicMock()
     system.primary_system = None
     system.SystemData.Aperture.Type = "EntrancePupilDiameter"
+    system.SystemData.Aperture.ApertureType = "EntrancePupilDiameter"
     system.SystemData.Aperture.ApertureValue = 10.0
     system.SystemData.Title = "Test Lens"
+    system.SystemData.TitleNotes = None
     system.SystemData.Units = "MM"
     system.SystemData.Fields.NumberOfFields = 2
     system.SystemData.Fields.GetFieldType.return_value = "Angle"
@@ -159,3 +162,21 @@ class TestSetUnits:
         with patch.dict("sys.modules", mock_modules, clear=False):
             set_units(system, "mm")
         assert system.SystemData.Units == "REAL_MM"
+
+
+class TestSetWavelengthPreset:
+    def test_visible_preset_uses_standard_fdc_wavelengths(self):
+        system = _make_mock_system()
+
+        set_wavelength_preset(system, "visible")
+
+        first = system.SystemData.Wavelengths.GetWavelength.return_value
+        assert first.Wavelength == pytest.approx(0.48613270)
+        system.SystemData.Wavelengths.AddWavelength.assert_any_call(0.58756180, 1.0)
+        system.SystemData.Wavelengths.AddWavelength.assert_any_call(0.65627250, 1.0)
+
+    def test_unknown_wavelength_preset_raises(self):
+        system = _make_mock_system()
+
+        with pytest.raises(ZemaxSystemError, match="Unknown wavelength preset"):
+            set_wavelength_preset(system, "bad-preset")

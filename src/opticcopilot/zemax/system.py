@@ -45,18 +45,23 @@ def set_material_catalog(system: ZemaxSystemProtocol, catalog_name: str = "SCHOT
 
 def set_wavelength_preset(system: ZemaxSystemProtocol, preset: str = "d_0p587") -> None:
     """Select a wavelength preset (e.g. 'd_0p587', 'FdC', 'visible')."""
-    sys = _unwrap_system(system)
-    try:
-        import ZOSAPI  # type: ignore[import-not-found]
-        preset_map = {
-            "d_0p587": ZOSAPI.SystemData.WavelengthPreset.d_0p587,
-            "FdC": ZOSAPI.SystemData.WavelengthPreset.FdC_visible,
-            "visible": ZOSAPI.SystemData.WavelengthPreset.FdC_visible,
-        }
-        zos_preset = preset_map.get(preset, ZOSAPI.SystemData.WavelengthPreset.d_0p587)
-        sys.SystemData.Wavelengths.SelectWavelengthPreset(zos_preset)
-    except ImportError:
-        logger.warning("ZOS-API not available, skipping wavelength preset")
+    from opticcopilot.zemax.wavelengths import set_wavelengths
+
+    normalized = str(preset or "d_0p587").strip().lower().replace("_", "-")
+    preset_wavelengths = {
+        "d-0p587": [0.58756180],
+        "d-line": [0.58756180],
+        "d": [0.58756180],
+        "fdc": [0.48613270, 0.58756180, 0.65627250],
+        "fdc-visible": [0.48613270, 0.58756180, 0.65627250],
+        "visible": [0.48613270, 0.58756180, 0.65627250],
+    }
+    wavelengths = preset_wavelengths.get(normalized)
+    if wavelengths is None:
+        raise ZemaxSystemError(
+            f"Unknown wavelength preset: {preset}. Supported: {sorted(preset_wavelengths)}"
+        )
+    set_wavelengths(system, wavelengths)
 
 def get_system_data(system: ZemaxSystemProtocol) -> dict[str, Any]:
     """Return a summary of system data.
@@ -140,8 +145,9 @@ def set_system_title(system: ZemaxSystemProtocol, title: str) -> None:
     sys = _unwrap_system(system)
     try:
         data = sys.SystemData
-        if hasattr(data, "TitleNotes"):
-            data.TitleNotes.Title = title
+        title_notes = getattr(data, "TitleNotes", None)
+        if title_notes is not None and hasattr(title_notes, "Title"):
+            title_notes.Title = title
         else:
             data.Title = title
         logger.info("Set system title", title=title)

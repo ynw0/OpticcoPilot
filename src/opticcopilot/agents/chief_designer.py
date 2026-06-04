@@ -2075,6 +2075,7 @@ def _build_optimization_strategy_decision(
             rationale="实验策略：可能加载全局候选状态，只有明确选择才启用。",
         ),
     ]
+    _extend_optimization_strategy_options(strategy_options)
     return DecisionPoint(
         id="optimization_strategy",
         stage="optimization_strategy",
@@ -2086,10 +2087,51 @@ def _build_optimization_strategy_decision(
         allow_custom=True,
         custom_hint=(
             "输入 confirmed_optimization_strategy=\"balanced_locked\"、"
-            "\"mtf_locked\"、\"spot_locked\"、\"distortion_locked\" 或 \"chromatic_locked\"。"
+            "\"mtf_locked\"、\"spot_locked\"、\"distortion_locked\"、\"chromatic_locked\"、"
+            "\"edge_locked\"、\"center_locked\"、\"dominant_aberration_locked\"，或指定 "
+            "\"spherical_locked\"、\"coma_locked\"、\"astigmatism_locked\"、"
+            "\"field_curvature_locked\"、\"wavefront_locked\"。"
         ),
         timeout_seconds=timeout_seconds,
     )
+
+
+def _extend_optimization_strategy_options(options: list[DecisionOption]) -> None:
+    existing = {
+        str(option.value.get("optimization_strategy"))
+        for option in options
+        if isinstance(option.value, dict)
+    }
+    additions = [
+        (
+            "侧重边缘视场",
+            "edge_locked",
+            "固定结构，优先压低边缘视场弥散斑并提高边缘视场 MTF。",
+        ),
+        (
+            "侧重中心视场",
+            "center_locked",
+            "固定结构，优先中心视场 RMS spot、波前和轴上像差。",
+        ),
+        (
+            "侧重主导像差",
+            "dominant_aberration_locked",
+            "固定结构，由每轮真实 Zemax 像差诊断选择主导像差并提高对应 operand 权重。",
+        ),
+    ]
+    for label, strategy, rationale in additions:
+        if strategy in existing:
+            continue
+        options.append(
+            DecisionOption(
+                label=label,
+                value={
+                    "decision_id": "optimization_strategy",
+                    "optimization_strategy": strategy,
+                },
+                rationale=rationale,
+            )
+        )
 
 
 def _build_asphere_policy_decision(
@@ -2321,6 +2363,29 @@ def _strategy_from_confirmation(value: str) -> dict[str, Any]:
         "chromatic": "chromatic",
         "chromatic_locked": "chromatic",
         "color": "chromatic",
+        "edge": "edge",
+        "edge_locked": "edge",
+        "edge_field": "edge",
+        "edge_field_locked": "edge",
+        "center": "center",
+        "center_locked": "center",
+        "on_axis": "center",
+        "axis": "center",
+        "dominant_aberration": "dominant_aberration",
+        "dominant_aberration_locked": "dominant_aberration",
+        "aberration": "dominant_aberration",
+        "aberration_locked": "dominant_aberration",
+        "spherical": "spherical",
+        "spherical_locked": "spherical",
+        "spherical_aberration": "spherical",
+        "coma": "coma",
+        "coma_locked": "coma",
+        "astigmatism": "astigmatism",
+        "astigmatism_locked": "astigmatism",
+        "field_curvature": "field_curvature",
+        "field_curvature_locked": "field_curvature",
+        "wavefront": "wavefront",
+        "wavefront_locked": "wavefront",
     }
     focus = focus_map.get(normalized, "balanced")
     return {
@@ -2359,6 +2424,38 @@ def _apply_optimization_focus_to_merit(
         default_image_quality["criterion"] = "spot"
         default_image_quality["overall_weight"] = 1.4
         _scale_operand_weights(operands, {"AXCL": 2.5, "LACL": 2.5, "MTFT": 1.2, "MTFS": 1.2})
+    elif focus == "edge":
+        default_image_quality["criterion"] = "angular"
+        default_image_quality["overall_weight"] = 1.5
+        _scale_operand_weights(operands, {"MTFT": 1.7, "MTFS": 1.7, "RSCE": 1.5, "RWRE": 1.3})
+    elif focus == "center":
+        default_image_quality["criterion"] = "spot"
+        default_image_quality["overall_weight"] = 1.35
+        _scale_operand_weights(operands, {"RSCE": 1.7, "RWRE": 1.5, "SPHA": 1.3})
+    elif focus == "dominant_aberration":
+        default_image_quality["criterion"] = "wavefront"
+        default_image_quality["overall_weight"] = 1.45
+        _scale_operand_weights(operands, {"RWRE": 1.7, "RSCE": 1.3})
+    elif focus == "spherical":
+        default_image_quality["criterion"] = "wavefront"
+        default_image_quality["overall_weight"] = 1.45
+        _scale_operand_weights(operands, {"SPHA": 2.2, "RWRE": 1.5, "RSCE": 1.2})
+    elif focus == "coma":
+        default_image_quality["criterion"] = "wavefront"
+        default_image_quality["overall_weight"] = 1.45
+        _scale_operand_weights(operands, {"COMA": 2.2, "MTFT": 1.3, "MTFS": 1.3, "RWRE": 1.2})
+    elif focus == "astigmatism":
+        default_image_quality["criterion"] = "wavefront"
+        default_image_quality["overall_weight"] = 1.45
+        _scale_operand_weights(operands, {"ASTI": 2.2, "FCGS": 1.4, "FCGT": 1.4, "RWRE": 1.2})
+    elif focus == "field_curvature":
+        default_image_quality["criterion"] = "spot"
+        default_image_quality["overall_weight"] = 1.35
+        _scale_operand_weights(operands, {"FCUR": 2.2, "FCGS": 1.8, "FCGT": 1.8})
+    elif focus == "wavefront":
+        default_image_quality["criterion"] = "wavefront"
+        default_image_quality["overall_weight"] = 1.6
+        _scale_operand_weights(operands, {"RWRE": 2.2, "SPHA": 1.2, "COMA": 1.2, "ASTI": 1.2})
     else:
         default_image_quality["criterion"] = default_image_quality.get("criterion") or "spot"
         default_image_quality["overall_weight"] = default_image_quality.get("overall_weight") or 1.0
@@ -2369,15 +2466,15 @@ def _scale_operand_weights(
     multipliers: dict[str, float],
 ) -> None:
     if isinstance(operands, dict):
-        iterable = operands.values()
+        iterable = operands.items()
     elif isinstance(operands, list):
-        iterable = operands
+        iterable = [(None, operand) for operand in operands]
     else:
         return
-    for operand in iterable:
+    for operand_key, operand in iterable:
         if not isinstance(operand, dict):
             continue
-        operand_type = str(operand.get("type", "")).upper()
+        operand_type = str(operand.get("type") or operand_key or "").upper()
         multiplier = multipliers.get(operand_type)
         if multiplier is None:
             continue

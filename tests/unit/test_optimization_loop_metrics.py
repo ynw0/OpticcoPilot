@@ -157,3 +157,16 @@ def test_aberration_balance_refuses_missing_real_diagnosis() -> None:
     summary = loop._aberration_balance_summary({})
 
     assert summary["status"] == "insufficient_real_data"
+
+
+def test_user_focus_weight_boost_is_merged_with_real_issue_boost() -> None:
+    loop = OptimizationLoop()
+    focus_boost = loop._focus_weight_boost(
+        "dominant_aberration",
+        {"type": "dominant_aberration", "operand": "COMA"},
+    )
+
+    merged = loop._merge_weight_boosts({"COMA": 1.8, "RSCE": 1.2}, focus_boost)
+
+    assert merged["COMA"] == pytest.approx(3.96)
+    assert merged["RSCE"] == pytest.approx(1.2)

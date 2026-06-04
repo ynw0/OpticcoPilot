@@ -35,6 +35,18 @@ _ZH_MESSAGES: dict[str, str] = {
     "architect.llm_fallback_trace": (
         "LLM 不可用（{error}）；使用未确认的规则镜头结构和玻璃选择"
     ),
+    "architect.degraded_warning": "错误：LensArchitect 降级为 {mode}。",
+    "architect.fallback_question": (
+        "镜头架构 AI 已降级为规则推荐。"
+        "请确认建议的镜头结构/玻璃后再开始 Zemax 设计。"
+    ),
+    "architect.fallback_option_label": "确认建议的架构",
+    "architect.fallback_option_rationale": (
+        "用户确认后将使用回退推荐继续设计。"
+    ),
+    "architect.fallback_pause_trace": (
+        "设计暂停：镜头架构回退需要用户确认。"
+    ),
     "asphere.skip_not_allowed": (
         "非球面优化已跳过：当前生产默认保持球面固定结构；"
         "只有用户明确允许非球面时才会启用。"

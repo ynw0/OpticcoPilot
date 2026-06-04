@@ -196,7 +196,10 @@ class ChiefDesigner:
                     architect_fallback_warning = (
                         architect_result.warnings[0]
                         if architect_result.warnings
-                        else f"错误：LensArchitect 降级为 {architect_result.execution_mode}。"
+                        else message_text(
+                            "architect.degraded_warning",
+                            mode=architect_result.execution_mode,
+                        )
                     )
                 form_result, glass_result = self._lens_form_from_llm_response(
                     result,
@@ -205,8 +208,9 @@ class ChiefDesigner:
                 )
             except Exception as exc:
                 architect_used_fallback = True
-                architect_fallback_warning = (
-                    f"错误：镜头架构 AI 失败；规则镜头结构/玻璃回退未确认。详情：{exc}"
+                architect_fallback_warning = message_text(
+                    "architect.llm_fallback_warning",
+                    error=exc,
                 )
                 form_result, glass_result = self._lens_form_from_architect_fallback(
                     result,
@@ -215,31 +219,12 @@ class ChiefDesigner:
                 )
 
         if architect_used_fallback:
-            result.clarification_required = True
-            result.clarification_question = (
-                "镜头架构 AI 已降级为规则推荐。"
-                "请确认建议的镜头结构/玻璃后再开始 Zemax 设计。"
+            self._pause_for_architect_fallback(
+                result,
+                form_result=form_result,
+                glass_result=glass_result,
+                architect_fallback_warning=architect_fallback_warning,
             )
-            result.clarification_options = [
-                {
-                    "label": "确认建议的架构",
-                    "value": {
-                        "form": form_result.get("form", ""),
-                        "glasses": glass_result,
-                    },
-                    "rationale": "用户确认后将使用回退推荐继续设计。",
-                }
-            ]
-            result.reasoning_trace.append(architect_fallback_warning)
-            result.reasoning_trace.append(
-                "设计暂停：镜头架构回退需要用户确认。"
-            )
-            result.loop_summary = {
-                "state": "needs_clarification",
-                "missing": [],
-                "fallback_warnings": [architect_fallback_warning],
-                "terminal": False,
-            }
             return result
 
         _enforce_requirement_lens_form(req, form_result, result)
@@ -521,6 +506,35 @@ class ChiefDesigner:
             message_text("architect.llm_fallback_trace", error=exc)
         )
         return form_result, glass_result
+
+    def _pause_for_architect_fallback(
+        self,
+        result: ChiefDesignResult,
+        *,
+        form_result: dict[str, Any],
+        glass_result: list[dict[str, Any]],
+        architect_fallback_warning: str,
+    ) -> None:
+        result.clarification_required = True
+        result.clarification_question = message_text("architect.fallback_question")
+        result.clarification_options = [
+            {
+                "label": message_text("architect.fallback_option_label"),
+                "value": {
+                    "form": form_result.get("form", ""),
+                    "glasses": glass_result,
+                },
+                "rationale": message_text("architect.fallback_option_rationale"),
+            }
+        ]
+        result.reasoning_trace.append(architect_fallback_warning)
+        result.reasoning_trace.append(message_text("architect.fallback_pause_trace"))
+        result.loop_summary = {
+            "state": "needs_clarification",
+            "missing": [],
+            "fallback_warnings": [architect_fallback_warning],
+            "terminal": False,
+        }
 
     def _glass_result_from_architect_response(
         self,

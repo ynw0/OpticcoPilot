@@ -704,7 +704,25 @@ class ChiefDesigner:
                 )
             )
 
-        # Stage 7: Set up design loop
+        loop = self._run_real_design_loop(
+            req,
+            result,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        )
+        self._finalize_design_result(result, loop, req_dict)
+        return result
+
+    def _run_real_design_loop(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> DesignLoop:
         targets = {}
         if req.mtf_target:
             targets["mtf"] = req.mtf_target
@@ -716,7 +734,6 @@ class ChiefDesigner:
         loop = DesignLoop(max_iterations=self.max_iterations, targets=targets)
         loop.start()
 
-        # Stage 8: Run real Zemax design loop
         try:
             self._zemax_design_loop(
                 req,
@@ -728,9 +745,7 @@ class ChiefDesigner:
                 confirmed_decisions=confirmed_decisions,
             )
         except Exception as exc:
-            result.reasoning_trace.append(
-                f"Zemax 设计循环失败：{exc}"
-            )
+            result.reasoning_trace.append(f"Zemax 设计循环失败：{exc}")
             result.reasoning_trace.append(
                 "设计终止：未替换为规则或模拟光学结果。"
             )
@@ -739,9 +754,7 @@ class ChiefDesigner:
                 "action": "halt",
                 "reason": f"Real Zemax design loop failed: {exc}",
             })
-
-        self._finalize_design_result(result, loop, req_dict)
-        return result
+        return loop
 
     def _parse_and_confirm_requirements(
         self,

@@ -9,6 +9,7 @@ from opticcopilot.agents.chief_designer import (
     _acceptance_passed,
     _assert_surface_count_unchanged,
     _build_asphere_policy_decision,
+    _build_clarification_request,
     _build_optimization_strategy_decision,
     _build_post_iteration_optimization_decision,
     _apply_optimization_focus_to_merit,
@@ -163,3 +164,16 @@ def test_asphere_confirmation_markers_are_parsed() -> None:
 
     assert markers["allow_aspheres"] == "true"
     assert markers["max_asphere_surfaces"] == "1"
+
+
+def test_missing_input_clarification_is_deterministic_chinese_and_single_topic() -> None:
+    clarification = _build_clarification_request(
+        DesignRequirements(raw_text="设计一个镜头"),
+        ["field", "wavelengths"],
+    )
+
+    assert "视场" in clarification["question"]
+    assert "MTF" not in clarification["question"]
+    assert "色差" not in clarification["question"]
+    assert len(clarification["options"]) == 1
+    assert clarification["options"][0]["value"] == {"field_points": [0.0, 0.7, 1.0]}

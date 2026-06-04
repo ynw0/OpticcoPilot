@@ -2476,99 +2476,58 @@ def _build_clarification_request(
     req: DesignRequirements,
     missing: list[str],
 ) -> dict[str, Any]:
-    try:
-        llm = get_llm_client()
-        response = llm.complete(messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are an optical design assistant. A design request is "
-                    "missing required Zemax inputs. Return JSON only with keys "
-                    "question and options. options must be a list of objects "
-                    "with label, value, and rationale. Do not invent that the "
-                    "user confirmed any value."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Original request: {req.raw_text}\n"
-                    f"Parsed requirements: {req.model_dump()}\n"
-                    f"Missing fields: {missing}\n"
-                    "Suggest two or three reasonable engineering choices and "
-                    "allow a custom user reply."
-                ),
-            },
-        ])
-        content = response.get("content", "") if isinstance(response, dict) else ""
-        parsed = _parse_json_object(content)
-        if parsed.get("question") and isinstance(parsed.get("options"), list):
-            return parsed
-    except Exception:
-        pass
-
+    """Build a deterministic one-topic Chinese clarification request."""
+    missing_key = missing[0] if missing else ""
+    question = "请求缺少必要的光学输入参数。请补充一个参数后继续。"
     options: list[dict[str, Any]] = []
-    if "efl" in missing:
-        options.extend([
+
+    if missing_key == "efl":
+        question = "请确认系统有效焦距 EFL。若已给出倍率和总共轭距，系统会优先使用确定的有限共轭关系推导。"
+        options = [
             {
                 "label": "100 mm EFL",
                 "value": {"efl": 100.0},
-                "rationale": "小型消色差望远物镜的常用起始焦距。",
+                "rationale": "作为常规折射式起点的中等焦距；仅在用户确认后采用。",
             },
             {
                 "label": "150 mm EFL",
                 "value": {"efl": 150.0},
-                "rationale": "较长焦距提供更慢的角比例尺，有助于像差校正。",
+                "rationale": "较长焦距给优化更多结构空间；仅在用户确认后采用。",
             },
-        ])
-    if "f_number" in missing:
-        options.append({
-            "label": "F/4",
-            "value": {"f_number": 4.0},
-            "rationale": "首次 Zemax 设计的适中起始光圈。",
-        })
-    if "field" in missing:
-        options.append({
-            "label": "0、0.7、1.0 度视场",
-            "value": {"field_points": [0.0, 0.7, 1.0]},
-            "rationale": "基本的轴上、中间视场和边缘视场采样。",
-        })
-    if "wavelengths" in missing:
-        options.append({
-            "label": "F/d/C 可见光波长",
-            "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
-            "rationale": "标准可见光消色差波长。",
-        })
+        ]
+    elif missing_key == "f_number":
+        question = "请确认系统 F 数或工作 F 数。"
+        options = [
+            {
+                "label": "F/4",
+                "value": {"f_number": 4.0},
+                "rationale": "通用成像镜头的中等起点；显微物镜若已给工作 F 数，应优先输入工作 F 数。",
+            }
+        ]
+    elif missing_key == "field":
+        question = "请确认视场定义。本轮只确认视场本身。"
+        options = [
+            {
+                "label": "0、0.7、1.0 度视场",
+                "value": {"field_points": [0.0, 0.7, 1.0]},
+                "rationale": "角度视场的轴上、中间和边缘采样；物方视场请自定义输入物高点。",
+            }
+        ]
+    elif missing_key == "wavelengths":
+        question = "请确认设计波段或波长。"
+        options = [
+            {
+                "label": "F/d/C 可见光波长",
+                "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
+                "rationale": "标准可见光消色差波长组。",
+            }
+        ]
 
     return {
-        "question": (
-            "请求缺少必要的光学输入参数。请选择一个建议值"
-            "或在 Zemax 设计开始前提供自定义值。"
-        ),
+        "question": question,
         "options": options,
         "custom_allowed": True,
     }
-
-
-def _parse_json_object(content: str) -> dict[str, Any]:
-    import json
-
-    stripped = content.strip()
-    if "```" in stripped:
-        for part in stripped.split("```"):
-            candidate = part.strip()
-            if candidate.startswith("json"):
-                candidate = candidate[4:].strip()
-            if candidate.startswith("{"):
-                stripped = candidate
-                break
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start >= 0 and end > start:
-        stripped = stripped[start : end + 1]
-    data = json.loads(stripped)
-    return data if isinstance(data, dict) else {}
-
 
 def _build_initial_merit(
     req: DesignRequirements,

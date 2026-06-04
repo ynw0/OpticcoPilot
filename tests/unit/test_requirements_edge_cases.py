@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 
-from opticcopilot.core.requirements import parse_requirements, parse_requirements_ai_first
+from opticcopilot.core.requirements import (
+    _merge_llm_requirement_result,
+    parse_requirements,
+    parse_requirements_ai_first,
+)
 
 
 def test_fov_value_before_keyword_is_preserved() -> None:
@@ -39,6 +43,32 @@ def test_chinese_finite_conjugate_microscope_objective_is_structured() -> None:
     assert req.object_na == 0.1
     assert req.conjugate_distance == 195.0
     assert req.object_height == 10.0
+    assert req.efl == 36.5625
+    assert req.wavelength_range == "400-700nm"
+
+
+def test_chinese_microscope_objective_with_working_f_number_and_object_fields() -> None:
+    req = parse_requirements(
+        "\u8bbe\u8ba1\u4f18\u5316\u4e00\u4e2a\u4f4e\u500d\u6d88\u8272\u5dee"
+        "\u663e\u5fae\u7269\u955c\uff0c\u5176\u5782\u8f74\u653e\u5927\u7387"
+        "\u4e3a3X\uff0c\u6570\u503c\u5b54\u5f84NA=0.1\uff0c\u6709\u9650"
+        "\u5171\u8f6d\u7269\u955c\uff0c\u5176\u5171\u8f6d\u8ddd\u79bb\u4e3a"
+        "195mm\uff0c\u53ef\u89c1\u5149\u6ce2\u6bb5\uff0c\u89c6\u573a"
+        "\u8bbe\u7f6e\u4e3a\u7269\u9ad810mm\u5de5\u4f5c F \u6570"
+        "\u8bbe\u4e3a 15\uff1b\u89c6\u573a\u91c7\u7528\u7269\u9ad8 "
+        "10mm\uff0c\u8bbe\u7f6e 0\u30017\u300110 mm \u4e09\u4e2a"
+        "\u7269\u65b9\u89c6\u573a\u70b9\uff0c\u7c7b\u578b\u4e3a Object Height\u3002"
+    )
+
+    assert req.lens_type == "microscope"
+    assert req.conjugate == "finite"
+    assert req.magnification == 3.0
+    assert req.object_na == 0.1
+    assert req.working_f_number == 15.0
+    assert req.f_number == 15.0
+    assert req.conjugate_distance == 195.0
+    assert req.object_height == 10.0
+    assert req.field_points == [0.0, 7.0, 10.0]
     assert req.efl == 36.5625
     assert req.wavelength_range == "400-700nm"
 
@@ -150,3 +180,26 @@ def test_ai_extraction_repairs_schema_invalid_fields_before_fallback() -> None:
     assert client.calls == 2
     assert req.wavelengths == [0.486, 0.588, 0.656]
     assert req.fallback_warnings == []
+
+
+def test_ai_first_merge_keeps_llm_fields_when_rules_do_not_parse_them() -> None:
+    rule_result = parse_requirements("设计一个语义复杂的物镜需求")
+
+    req = _merge_llm_requirement_result(
+        rule_result,
+        {
+            "lens_type": "microscope",
+            "magnification": 3.0,
+            "object_na": 0.1,
+            "working_f_number": 15.0,
+            "field_points": [0, 7, 10],
+            "assumptions": ["由 AI 结构化提取，规则解析未覆盖该表达。"],
+        },
+        rule_result.raw_text,
+    )
+
+    assert req.lens_type == "microscope"
+    assert req.magnification == 3.0
+    assert req.object_na == 0.1
+    assert req.working_f_number == 15.0
+    assert req.field_points == [0.0, 7.0, 10.0]

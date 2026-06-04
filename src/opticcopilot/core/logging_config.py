@@ -29,6 +29,8 @@ def _configure_stdlib_logging(environment: str, log_level: str | None) -> None:
     if log_level is None:
         log_level = _default_log_level(environment)
 
+    _configure_stream_encoding(sys.stdout)
+
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
@@ -47,6 +49,13 @@ def _default_log_level(environment: str) -> str:
         "production": "INFO",
         "test": "WARNING",
     }.get(environment, "INFO")
+
+
+def _configure_stream_encoding(stream: Any) -> None:
+    """Prefer UTF-8 logs on Windows consoles without failing on legacy code pages."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
 
 
 def _configure_structlog(environment: str, log_level: str | None) -> None:

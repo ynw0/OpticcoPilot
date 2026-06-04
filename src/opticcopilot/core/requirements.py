@@ -219,8 +219,16 @@ _RE_OBJECT_CONE_ANGLE: Pattern[str] = re.compile(
 )
 
 _RE_WORKING_F_NUMBER: Pattern[str] = re.compile(
-    r"(?:working\s*f(?:/?#|number|num)?|paraxial\s*working\s*f(?:/?#|number|num)?)"
-    r"\s*[=:]?\s*(\d+\.?\d*)",
+    r"(?:working\s*f(?:/?#|number|num)?|paraxial\s*working\s*f(?:/?#|number|num)?|"
+    r"\u5de5\u4f5c\s*[fF]\s*(?:/?#|number|num|\u6570)?)"
+    r"\s*(?:\u8bbe\u4e3a|\u8a2d\u70ba|\u4e3a|\u70ba|=|:|\uff1a)?\s*(\d+\.?\d*)",
+    re.IGNORECASE,
+)
+
+_RE_OBJECT_HEIGHT_FIELD_VALUES: Pattern[str] = re.compile(
+    r"(?:\u8bbe\u7f6e|\u8a2d\u7f6e|set)\s*([0-9.,;\uff0c\u3001\s]+)\s*mm"
+    r"(?:[^\n,;\uff0c\u3002]{0,16})?"
+    r"(?:\u7269\u65b9\u89c6\u573a\u70b9|\u7269\u65b9\u8996\u5834\u9ede|object\s*height)",
     re.IGNORECASE,
 )
 
@@ -402,6 +410,8 @@ def parse_requirements(text: str) -> DesignRequirements:
     m = _RE_WORKING_F_NUMBER.search(text)
     if m:
         working_f_number = float(m.group(1))
+        if f_number is None:
+            f_number = working_f_number
         conjugate = "finite"
 
     m = _RE_MAGNIFICATION.search(text)
@@ -459,6 +469,14 @@ def parse_requirements(text: str) -> DesignRequirements:
         field_points = [float(v) for v in values]
         if field_points:
             fov = max(field_points) * 2.0
+    object_field_match = _RE_OBJECT_HEIGHT_FIELD_VALUES.search(text)
+    if object_field_match:
+        values = re.findall(r"\d+\.?\d*", object_field_match.group(1))
+        parsed_object_fields = [float(v) for v in values]
+        if parsed_object_fields:
+            field_points = parsed_object_fields
+            object_height = max(parsed_object_fields)
+            conjugate = "finite"
 
     # ── 4. CRA ─────────────────────────────────────────────────────────
     m = _RE_CRA.search(text)
@@ -703,24 +721,6 @@ def _merge_llm_requirement_result(
     clean.pop("raw_text", None)
     clean.pop("fallback_warnings", None)
     clean = _normalize_llm_requirement_values(clean)
-    if rule_result.efl is None:
-        clean.pop("efl", None)
-    if rule_result.f_number is None:
-        clean.pop("f_number", None)
-    if rule_result.object_na is None:
-        clean.pop("object_na", None)
-    if rule_result.object_cone_angle is None:
-        clean.pop("object_cone_angle", None)
-    if rule_result.working_f_number is None:
-        clean.pop("working_f_number", None)
-    if rule_result.magnification is None:
-        clean.pop("magnification", None)
-    if rule_result.conjugate_distance is None:
-        clean.pop("conjugate_distance", None)
-    if rule_result.object_height is None:
-        clean.pop("object_height", None)
-    if rule_result.fov is None:
-        clean.pop("fov", None)
     if isinstance(clean.get("assumptions"), str):
         clean["assumptions"] = [clean["assumptions"]]
     if clean.get("starting_point_path") and not _valid_real_starting_point_path(

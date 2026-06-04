@@ -563,6 +563,32 @@ class ChiefDesigner:
             "不运行全局结构搜索、不自动加入非球面。"
         )
 
+        if self._confirm_optimization_strategy(
+            result,
+            real_starting_point_supplied=real_starting_point_supplied,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        ):
+            return True
+
+        return self._handle_asphere_policy(
+            req,
+            result,
+            active_mode=active_mode,
+            active_timeout=active_timeout,
+            confirmed_decisions=confirmed_decisions,
+        )
+
+    def _confirm_optimization_strategy(
+        self,
+        result: ChiefDesignResult,
+        *,
+        real_starting_point_supplied: bool,
+        active_mode: InteractionMode,
+        active_timeout: int,
+        confirmed_decisions: dict[str, str],
+    ) -> bool:
         optimization_decision = _build_optimization_strategy_decision(
             result.merit_function_config,
             timeout_seconds=active_timeout,
@@ -608,7 +634,9 @@ class ChiefDesigner:
                         ),
                     )
                 )
-        elif real_starting_point_supplied:
+            return False
+
+        if real_starting_point_supplied:
             result.decision_history.append(
                 _decision_history_entry(
                     decision_id="optimization_strategy",
@@ -622,32 +650,27 @@ class ChiefDesigner:
                     ),
                 )
             )
-        elif should_pause_decision("optimization_strategy", active_mode):
+            return False
+
+        if should_pause_decision("optimization_strategy", active_mode):
             _pause_for_decision(
                 result,
                 optimization_decision,
                 state="needs_optimization_strategy_confirmation",
             )
             return True
-        else:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id=optimization_decision.id,
-                    stage=optimization_decision.stage,
-                    question=optimization_decision.question,
-                    chosen_value=optimization_decision.recommended_option.value,
-                    source="auto",
-                    rationale=optimization_decision.recommended_option.rationale,
-                )
-            )
 
-        return self._handle_asphere_policy(
-            req,
-            result,
-            active_mode=active_mode,
-            active_timeout=active_timeout,
-            confirmed_decisions=confirmed_decisions,
+        result.decision_history.append(
+            _decision_history_entry(
+                decision_id=optimization_decision.id,
+                stage=optimization_decision.stage,
+                question=optimization_decision.question,
+                chosen_value=optimization_decision.recommended_option.value,
+                source="auto",
+                rationale=optimization_decision.recommended_option.rationale,
+            )
         )
+        return False
 
     def _handle_asphere_policy(
         self,

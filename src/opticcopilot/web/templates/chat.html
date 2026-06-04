@@ -4,10 +4,39 @@
 
 
 {% block content %}
-<div class="chat-container" x-data="chatApp()">
+<div class="chat-page-layout" x-data="chatApp()" x-init="init()">
+  <!-- History Sidebar -->
+  <div class="chat-history-sidebar" :class="{ open: historyOpen }">
+    <div class="chat-history-header">
+      <span x-text="chatMode === 'design' ? '历史项目' : '历史对话'">历史对话</span>
+      <button class="chat-history-new" @click="newConversation(chatMode)" :title="chatMode === 'design' ? '新建设计项目' : '新建对话'">+</button>
+    </div>
+    <div class="chat-history-list">
+      <template x-for="conv in conversations" :key="conv.id">
+        <div class="chat-history-item" :class="{ active: conv.id === conversationId }"
+             @click="loadConversation(conv.id)">
+          <div class="chat-history-item-main">
+            <div class="chat-history-item-title" x-text="conv.title"></div>
+            <div class="chat-history-item-meta">
+              <span x-text="conv.message_count + ' 条消息'"></span>
+            </div>
+          </div>
+          <button type="button" class="chat-history-delete" @click.stop="deleteConversation(conv.id)" title="删除历史">×</button>
+        </div>
+      </template>
+      <div class="chat-history-empty" x-show="conversations.length === 0" x-text="chatMode === 'design' ? '暂无历史项目' : '暂无历史对话'">暂无历史对话</div>
+    </div>
+  </div>
+
+  <div class="chat-container">
   <!-- Header -->
   <div class="chat-header">
     <div class="chat-header-left">
+      <button class="chat-history-toggle" @click="historyOpen = !historyOpen" :title="historyOpen ? '隐藏历史' : '显示历史'">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18M3 12h18M3 18h18"/>
+        </svg>
+      </button>
       <div class="chat-header-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"/>
@@ -15,14 +44,16 @@
         </svg>
       </div>
       <div>
-        <h2>AI 对话</h2>
-        <div class="chat-header-subtitle">光学设计智能助手</div>
+        <h2 x-text="chatMode === 'design' ? 'AI 设计' : 'AI 对话'">AI 对话</h2>
+        <div class="chat-header-subtitle" x-text="chatMode === 'design' ? '真实 Zemax 镜头设计工作流' : '中文问答与方案讨论'">光学设计智能助手</div>
       </div>
     </div>
-    <div class="chat-mode-control" role="group" aria-label="交互模式">
-      <button type="button" :class="interactionMode === 'full' ? 'active' : ''" @click="interactionMode='full'">Full</button>
-      <button type="button" :class="interactionMode === 'key' ? 'active' : ''" @click="interactionMode='key'">Key</button>
-      <button type="button" :class="interactionMode === 'auto' ? 'active' : ''" @click="interactionMode='auto'">Auto</button>
+    <div class="chat-header-controls">
+      <div class="chat-mode-control" role="group" aria-label="设计确认模式" x-show="chatMode === 'design'">
+        <button type="button" :class="interactionMode === 'full' ? 'active' : ''" @click="interactionMode='full'">完整</button>
+        <button type="button" :class="interactionMode === 'key' ? 'active' : ''" @click="interactionMode='key'">关键</button>
+        <button type="button" :class="interactionMode === 'auto' ? 'active' : ''" @click="interactionMode='auto'">自动</button>
+      </div>
     </div>
   </div>
 
@@ -34,7 +65,7 @@
   <!-- Messages Area -->
   <div class="chat-messages" id="chat-messages">
     <div class="chat-welcome" x-show="messages.length === 0 && !loading">
-      <p>向光学设计助手提问</p>
+      <p x-text="chatMode === 'design' ? '描述镜头设计、优化或分析需求' : '开始一段普通中文对话'">向光学设计助手提问</p>
     </div>
     <template x-for="msg in messages" :key="msg.id">
       <div :class="msg.role === 'user' ? 'message-user' : 'message-assistant'">
@@ -70,20 +101,28 @@
   <div class="chat-input-area">
     <form @submit.prevent="sendMessage" class="chat-input-form">
       <input type="text" x-model="input" :disabled="loading"
-             placeholder="输入光学设计问题…" class="input-field" autocomplete="off">
+             :placeholder="chatMode === 'design' ? '输入镜头设计、优化或分析需求…' : '输入普通对话或光学问题…'"
+             class="input-field" autocomplete="off">
       <button type="submit" :disabled="loading" class="btn-send">发送</button>
     </form>
   </div>
-</div>
+  </div><!-- .chat-container -->
+</div><!-- .chat-page-layout -->
 
 <script>
 function chatApp() {
   return {
     messages: [], input: '', loading: false, error: null,
     clarification: null, pendingDesignRequest: '', customClarification: '',
-    interactionMode: 'key', decisionTimeoutSeconds: 600,
+    chatMode: 'design', interactionMode: 'key', decisionTimeoutSeconds: 600,
+    // Conversation persistence
+    conversationId: null, conversations: [], historyOpen: true, _saveTimer: null,
     clarificationCountdown: null, clarificationTimer: null,
     msgIdCounter: 0,
+
+    activeConversationKey(mode = null) {
+      return 'opticcopilot_active_conv_' + (this.normalizeMode(mode) || this.chatMode || 'design');
+    },
 
     sendMessage() {
       const text = this.input.trim();
@@ -94,8 +133,13 @@ function chatApp() {
       this.customClarification = '';
       this.pendingDesignRequest = text;
 
+      if (!this.conversationId) {
+        this.conversationId = 'conv_' + Date.now();
+        localStorage.setItem(this.activeConversationKey(), this.conversationId);
+      }
       this.messages.push({id: ++this.msgIdCounter, role: 'user', content: text});
       this.loading = true;
+      this.scheduleAutoSave();
 
       this.connectStream(text);
     },
@@ -105,6 +149,7 @@ function chatApp() {
 
       const params = new URLSearchParams({
         message: text,
+        chat_mode: this.chatMode,
         interaction_mode: this.interactionMode,
         decision_timeout_seconds: String(this.decisionTimeoutSeconds),
       });
@@ -121,10 +166,13 @@ function chatApp() {
       // Also track in Alpine for history
       const msgData = {id: ++this.msgIdCounter, role: 'assistant', content: ''};
       this.messages.push(msgData);
+      let streamDone = false;
+      let receivedEvent = false;
 
       this.es.onmessage = (event) => {
         let p;
         try { p = JSON.parse(event.data); } catch(e) { return; }
+        receivedEvent = true;
 
         const { stage, status, data } = p;
 
@@ -147,16 +195,22 @@ function chatApp() {
           contentEl.textContent += '\n' + data;
           msgData.content += '\n' + data;
         } else if (stage === 'complete') {
+          streamDone = true;
           this.loading = false;
           this.es.close(); this.es = null;
+          this.scheduleAutoSave();
         }
       };
 
       this.es.onerror = () => {
+        if (streamDone || !this.loading) return;
         this.loading = false;
         if (this.es) { this.es.close(); this.es = null; }
-        if (!contentEl.textContent.trim()) {
+        if (!receivedEvent && !contentEl.textContent.trim()) {
           contentEl.textContent = '连接失败，请重试';
+          msgData.content = '连接失败，请重试';
+        } else {
+          this.scheduleAutoSave();
         }
       };
 
@@ -169,7 +223,127 @@ function chatApp() {
       window.addEventListener('beforeunload', () => {
         if (this.es) this.es.close();
         this.clearClarificationTimer();
+        this.saveConversationNow();
       });
+      const params = new URLSearchParams(window.location.search);
+      const requestedMode = this.normalizeMode(params.get('mode'));
+      if (requestedMode) this.chatMode = requestedMode;
+      this.loadConversationList();
+      if (params.get('new') === '1') {
+        this.newConversation(this.chatMode);
+        return;
+      }
+      const lastId = localStorage.getItem(this.activeConversationKey());
+      if (lastId) this.loadConversation(lastId);
+    },
+
+    async loadConversationList() {
+      try {
+        const res = await fetch('/api/conversations?mode=' + encodeURIComponent(this.chatMode));
+        const data = await res.json();
+        if (data.ok) this.conversations = data.conversations || [];
+      } catch (e) {}
+    },
+
+    async loadConversation(id) {
+      try {
+        const res = await fetch('/api/conversations/' + encodeURIComponent(id));
+        const data = await res.json();
+        if (data.ok && data.data) {
+          this.conversationId = id;
+          this.messages = data.data.messages || [];
+          this.msgIdCounter = this.messages.length;
+          this.chatMode = this.normalizeMode(data.data.chatMode || data.data.mode) || this.chatMode || 'design';
+          this.interactionMode = data.data.interactionMode || 'key';
+          localStorage.setItem(this.activeConversationKey(), id);
+          this.loadConversationList();
+        }
+      } catch (e) {}
+    },
+
+    newConversation(mode = null) {
+      this.saveConversationNow();
+      this.conversationId = 'conv_' + Date.now();
+      this.messages = [];
+      this.msgIdCounter = 0;
+      this.error = null;
+      this.clarification = null;
+      this.chatMode = this.normalizeMode(mode) || this.chatMode || 'design';
+      this.interactionMode = 'key';
+      localStorage.setItem(this.activeConversationKey(), this.conversationId);
+      this.loadConversationList();
+    },
+
+    switchModule(mode) {
+      const nextMode = this.normalizeMode(mode) || 'design';
+      if (nextMode === this.chatMode) return;
+      if (this.messages.length > 0) {
+        this.newConversation(nextMode);
+      } else {
+        this.chatMode = nextMode;
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', nextMode);
+      url.searchParams.delete('new');
+      window.history.replaceState({}, '', url);
+    },
+
+    normalizeMode(mode) {
+      const value = String(mode || '').toLowerCase();
+      if (value === 'chat' || value === 'conversation' || value === '对话') return 'chat';
+      if (value === 'design' || value === 'designer' || value === '设计') return 'design';
+      return null;
+    },
+
+    formatModeLabel(mode) {
+      return this.normalizeMode(mode) === 'chat' ? '对话' : '设计';
+    },
+
+    async deleteConversation(id) {
+      if (!id) return;
+      if (!window.confirm('删除这条历史记录？')) return;
+      try {
+        const res = await fetch('/api/conversations/' + encodeURIComponent(id), { method: 'DELETE' });
+        const data = await res.json();
+        if (!data.ok) {
+          this.error = data.error || '删除历史失败。';
+          return;
+        }
+        if (id === this.conversationId) {
+          this.conversationId = null;
+          this.messages = [];
+          this.msgIdCounter = 0;
+          this.error = null;
+          this.clarification = null;
+          localStorage.removeItem(this.activeConversationKey());
+        }
+        this.loadConversationList();
+      } catch (e) {
+        this.error = '删除历史失败：' + e.message;
+      }
+    },
+
+    scheduleAutoSave() {
+      if (this._saveTimer) clearTimeout(this._saveTimer);
+      this._saveTimer = setTimeout(() => this.saveConversationNow(), 2000);
+    },
+
+    async saveConversationNow() {
+      if (!this.conversationId || this.messages.length === 0) return;
+      const title = (this.messages[0]?.content || '未命名对话').slice(0, 40);
+      try {
+        await fetch('/api/conversations/' + encodeURIComponent(this.conversationId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            messages: this.messages,
+            chatMode: this.chatMode,
+            interactionMode: this.interactionMode,
+          }),
+        });
+        this.loadConversationList();
+      } catch (e) {}
     },
 
     confirmClarification(option, source = 'user') {
@@ -209,9 +383,29 @@ function chatApp() {
       if (option?.value?.decision_id === 'optimization_strategy' && option.value.optimization_strategy) {
         return [base, `confirmed_optimization_strategy="${option.value.optimization_strategy}"`, sourceTag].filter(Boolean).join(', ');
       }
+      if (option?.value?.decision_id === 'asphere') {
+        const allow = option.value.allow_aspheres ? 'true' : 'false';
+        const max = Number.isFinite(Number(option.value.max_asphere_surfaces)) ? Number(option.value.max_asphere_surfaces) : 0;
+        return [base, `confirmed_allow_aspheres="${allow}"`, `confirmed_max_asphere_surfaces="${max}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      if (this.isRequirementsConfirmation(option)) {
+        return [base, 'confirmed_requirements="true"', sourceTag].filter(Boolean).join(', ');
+      }
       const value = this.formatOptionValue(option?.value);
       const rationale = option?.rationale || option?.description || '';
       return [base, 'User confirmed:', label, value, rationale].filter(Boolean).join(' ');
+    },
+
+    isRequirementsConfirmation(option) {
+      const value = option?.value;
+      const label = String(option?.label || '');
+      const question = String(this.clarification?.clarification_question || '');
+      if (value?.decision_id === 'requirements') return true;
+      if (value && typeof value === 'object' && (
+        Object.prototype.hasOwnProperty.call(value, 'fallback_warnings') ||
+        Object.prototype.hasOwnProperty.call(value, 'raw_text')
+      )) return true;
+      return /规则解析|需求提取降级|确认解析值/.test(label + question);
     },
 
     buildCustomConfirmedRequest(base, custom) {
@@ -232,8 +426,14 @@ function chatApp() {
       if (stage === 'optimization_strategy') {
         return [base, `confirmed_optimization_strategy="${custom}"`, sourceTag].filter(Boolean).join(', ');
       }
+      if (stage === 'asphere') {
+        return [base, custom, sourceTag].filter(Boolean).join(', ');
+      }
       if (stage === 'starting_point') {
         return [base, `starting_point_path="${custom}"`, sourceTag].filter(Boolean).join(', ');
+      }
+      if (stage === 'requirements' || /规则解析|需求提取降级|确认解析值/.test(String(this.clarification?.clarification_question || ''))) {
+        return [base, custom, 'confirmed_requirements="true"', sourceTag].filter(Boolean).join(', ');
       }
       return [base, 'User confirmed custom values:', custom].filter(Boolean).join(' ');
     },
@@ -411,6 +611,11 @@ function chatApp() {
         if (value.glass_policy) return value.glass_policy;
         if (value.strategy) return value.strategy;
         if (value.optimization_strategy) return value.optimization_strategy;
+        if (Object.prototype.hasOwnProperty.call(value, 'allow_aspheres')) {
+          return value.allow_aspheres
+            ? `允许非球面，最多 ${value.max_asphere_surfaces || 1} 面`
+            : '保持球面固定结构';
+        }
         try { return JSON.stringify(value); } catch(e) { return String(value); }
       }
       return String(value);

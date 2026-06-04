@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from opticcopilot.core.requirements import parse_requirements
+import json
+
+from opticcopilot.core.requirements import parse_requirements, parse_requirements_ai_first
 
 
 def test_fov_value_before_keyword_is_preserved() -> None:
@@ -21,6 +23,26 @@ def test_finite_conjugate_na_is_parsed() -> None:
     assert req.object_na == 0.95
 
 
+def test_chinese_finite_conjugate_microscope_objective_is_structured() -> None:
+    req = parse_requirements(
+        "\u8bbe\u8ba1\u4f18\u5316\u4e00\u4e2a\u4f4e\u500d\u6d88\u8272\u5dee"
+        "\u663e\u5fae\u7269\u955c\uff0c\u5176\u5782\u8f74\u653e\u5927\u7387"
+        "\u4e3a3X\uff0c\u6570\u503c\u5b54\u5f84NA=0.1\uff0c\u6709\u9650"
+        "\u5171\u8f6d\u7269\u955c\uff0c\u5176\u5171\u8f6d\u8ddd\u79bb\u4e3a"
+        "195mm\uff0c\u53ef\u89c1\u5149\u6ce2\u6bb5\uff0c\u89c6\u573a"
+        "\u8bbe\u7f6e\u4e3a\u7269\u9ad810mm"
+    )
+
+    assert req.lens_type == "microscope"
+    assert req.conjugate == "finite"
+    assert req.magnification == 3.0
+    assert req.object_na == 0.1
+    assert req.conjugate_distance == 195.0
+    assert req.object_height == 10.0
+    assert req.efl == 36.5625
+    assert req.wavelength_range == "400-700nm"
+
+
 def test_zoom_range_requests_zoom_capability() -> None:
     req = parse_requirements("Design a 24-70mm F/2.8 zoom lens")
 
@@ -35,3 +57,96 @@ def test_cassegrain_requests_reflective_capability() -> None:
     assert req.lens_type == "cassegrain"
     assert req.requested_capabilities == ["reflective"]
     assert req.capability_subtype == "cassegrain"
+
+
+def test_manufacturing_constraints_are_parsed_from_english() -> None:
+    req = parse_requirements(
+        "Design a 50mm F/4 lens, minimum edge thickness 0.5mm, "
+        "maximum center thickness 15mm, minimum air gap 0.2mm"
+    )
+
+    assert req.manufacturing_constraints == {
+        "min_edge_thickness_mm": 0.5,
+        "max_center_thickness_mm": 15.0,
+        "min_air_gap_mm": 0.2,
+    }
+
+
+def test_manufacturing_constraints_are_parsed_from_chinese() -> None:
+    req = parse_requirements(
+        "\u8bbe\u8ba1\u4e00\u4e2a50mm F/4\u955c\u5934\uff0c"
+        "\u6700\u5c0f\u8fb9\u7f18\u539a\u5ea60.5mm\uff0c"
+        "\u6700\u5927\u4e2d\u5fc3\u539a\u5ea615mm\uff0c"
+        "\u6700\u5c0f\u7a7a\u6c14\u95f4\u96990.2mm"
+    )
+
+    assert req.manufacturing_constraints == {
+        "min_edge_thickness_mm": 0.5,
+        "max_center_thickness_mm": 15.0,
+        "min_air_gap_mm": 0.2,
+    }
+
+
+def test_ai_extraction_accepts_per_field_mtf_target_shape() -> None:
+    class Client:
+        def complete(self, messages):  # noqa: ANN001
+            return {
+                "content": json.dumps(
+                    {
+                        "efl": 50,
+                        "f_number": 4,
+                        "field_points": [0, 7, 10],
+                        "mtf_target": {
+                            "field_point_0mm": {"axial": ">= 0.5", "radial": ">= 0.5"},
+                            "field_point_7mm": {"axial": ">= 0.4", "radial": ">= 0.4"},
+                            "field_point_10mm": {"axial": ">= 0.3", "radial": ">= 0.3"},
+                        },
+                    }
+                )
+            }
+
+    req = parse_requirements_ai_first(
+        "Design a 50mm F/4 lens with MTF 0.5 center, 0.4 mid, 0.3 edge",
+        llm_client=Client(),
+    )
+
+    assert req.mtf_target == 0.3
+    assert req.fallback_warnings == []
+
+
+def test_ai_extraction_repairs_schema_invalid_fields_before_fallback() -> None:
+    class Client:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, messages):  # noqa: ANN001
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "content": json.dumps(
+                        {
+                            "efl": 50,
+                            "f_number": 4,
+                            "wavelengths": {"primary": 0.55},
+                        }
+                    )
+                }
+            return {
+                "content": json.dumps(
+                    {
+                        "efl": 50,
+                        "f_number": 4,
+                        "wavelengths": [0.486, 0.588, 0.656],
+                    }
+                )
+            }
+
+    client = Client()
+    req = parse_requirements_ai_first(
+        "Design a 50mm F/4 visible lens",
+        llm_client=client,
+    )
+
+    assert client.calls == 2
+    assert req.wavelengths == [0.486, 0.588, 0.656]
+    assert req.fallback_warnings == []

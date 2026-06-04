@@ -94,8 +94,26 @@ def build_intelligent_merit(
     if manufacturing_limits:
         from opticcopilot.zemax.manufacturability import (
             build_manufacturing_constraint_operands,
+            normalize_manufacturing_limits,
         )
 
+        normalized_limits = normalize_manufacturing_limits(manufacturing_limits)
+        default_image_quality["air_min"] = normalized_limits.get(
+            "min_air_gap_mm",
+            default_image_quality["air_min"],
+        )
+        default_image_quality["air_edge_thickness"] = normalized_limits.get(
+            "min_edge_air_mm",
+            default_image_quality["air_edge_thickness"],
+        )
+        default_image_quality["glass_min"] = normalized_limits.get(
+            "min_center_thickness_mm",
+            default_image_quality["glass_min"],
+        )
+        default_image_quality["glass_edge_thickness"] = normalized_limits.get(
+            "min_edge_glass_mm",
+            default_image_quality["glass_edge_thickness"],
+        )
         for item in build_manufacturing_constraint_operands(manufacturing_limits, weight=1.0):
             operands[item["type"]] = {
                 "target": item["target"],

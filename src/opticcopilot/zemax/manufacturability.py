@@ -22,6 +22,19 @@ DEFAULT_MANUFACTURING_LIMITS: dict[str, float] = {
     "min_edge_glass_mm": 0.4,
 }
 
+MANUFACTURING_LIMIT_ALIASES: dict[str, tuple[str, ...]] = {
+    "min_edge_thickness_mm": ("min_edge_glass_mm", "min_edge_air_mm"),
+    "minimum_edge_thickness_mm": ("min_edge_glass_mm", "min_edge_air_mm"),
+    "min_glass_edge_thickness_mm": ("min_edge_glass_mm",),
+    "min_air_edge_thickness_mm": ("min_edge_air_mm",),
+    "min_center_glass_mm": ("min_center_thickness_mm",),
+    "minimum_center_glass_mm": ("min_center_thickness_mm",),
+    "max_center_glass_mm": ("max_center_thickness_mm",),
+    "maximum_center_glass_mm": ("max_center_thickness_mm",),
+    "min_air_center_mm": ("min_air_gap_mm",),
+    "minimum_air_center_mm": ("min_air_gap_mm",),
+}
+
 CONSTRAINT_OPERANDS: dict[str, tuple[str, str]] = {
     "min_center_thickness_mm": ("MNCG", "Minimum glass center thickness"),
     "max_center_thickness_mm": ("MXCG", "Maximum glass center thickness"),
@@ -34,7 +47,7 @@ CONSTRAINT_OPERANDS: dict[str, tuple[str, str]] = {
 def normalize_manufacturing_limits(raw: dict[str, Any] | None = None) -> dict[str, float]:
     """Merge user manufacturing limits with conservative defaults."""
     limits = dict(DEFAULT_MANUFACTURING_LIMITS)
-    for key, value in (raw or {}).items():
+    for key, value in _expand_manufacturing_limit_aliases(raw or {}).items():
         if value in (None, ""):
             continue
         try:
@@ -45,6 +58,21 @@ def normalize_manufacturing_limits(raw: dict[str, Any] | None = None) -> dict[st
             raise ZemaxSystemError(f"Manufacturing limit {key!r} must be finite and non-negative")
         limits[str(key)] = number
     return limits
+
+
+def explicit_manufacturing_limit_keys(raw: dict[str, Any] | None = None) -> set[str]:
+    """Return canonical limit keys explicitly supplied by the user/request."""
+    return set(_expand_manufacturing_limit_aliases(raw or {}).keys())
+
+
+def _expand_manufacturing_limit_aliases(raw: dict[str, Any]) -> dict[str, Any]:
+    expanded: dict[str, Any] = {}
+    for key, value in raw.items():
+        canonical_key = str(key)
+        targets = MANUFACTURING_LIMIT_ALIASES.get(canonical_key, (canonical_key,))
+        for target in targets:
+            expanded[target] = value
+    return expanded
 
 
 def build_manufacturing_constraint_operands(
@@ -99,6 +127,7 @@ def validate_manufacturability(
     real MFE operands when OpticStudio exposes the corresponding operand type.
     """
     limits = normalize_manufacturing_limits(raw_limits)
+    explicit_keys = explicit_manufacturing_limit_keys(raw_limits)
     sys = _unwrap_system(system)
     surfaces = _read_surface_geometry(sys)
     violations = _validate_surface_geometry(surfaces, limits)
@@ -110,14 +139,16 @@ def validate_manufacturability(
         try:
             value = _evaluate_boundary_operand(sys, operand_type)
         except Exception as exc:
-            operand_evidence.append(
-                {
-                    "operand": operand_type,
-                    "description": description,
-                    "status": "unavailable",
-                    "error": str(exc),
-                }
-            )
+            evidence = {
+                "operand": operand_type,
+                "description": description,
+                "status": "unavailable",
+                "error": str(exc),
+                "explicit": key in explicit_keys,
+            }
+            operand_evidence.append(evidence)
+            if key in explicit_keys:
+                violations.append(evidence)
             continue
         target = limits[key]
         invalid = not math.isfinite(value)
@@ -131,6 +162,7 @@ def validate_manufacturability(
             "value": value,
             "target": target,
             "status": "violation" if invalid else "ok",
+            "explicit": key in explicit_keys,
         }
         operand_evidence.append(evidence)
         if invalid:

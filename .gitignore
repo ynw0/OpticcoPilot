@@ -89,6 +89,8 @@ data/diagnostics/
 data/logs/
 data/outputs/
 data/versions/
+data/conversations/
+logs/
 test/
 *.zmx_report.md
 

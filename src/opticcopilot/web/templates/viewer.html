@@ -820,14 +820,17 @@ function viewerApp() {
                 const factor = event.deltaY < 0 ? 0.82 : 1.22;
                 ['x', 'y'].forEach(axis => {
                     const scale = chart.scales[axis];
-                    if (!scale) return;
+                    if (!scale || scale.type === 'category') return;
                     const currentMin = Number(chart.options.scales[axis].min ?? scale.min);
                     const currentMax = Number(chart.options.scales[axis].max ?? scale.max);
                     if (!Number.isFinite(currentMin) || !Number.isFinite(currentMax) || currentMax <= currentMin) return;
+                    const range = currentMax - currentMin;
+                    if (range < 1e-10 || range > 1e10) return;
                     const centerValue = scale.getValueForPixel(axis === 'x' ? event.offsetX : event.offsetY);
                     const center = Number.isFinite(centerValue) ? centerValue : (currentMin + currentMax) / 2;
                     const newMin = center - (center - currentMin) * factor;
                     const newMax = center + (currentMax - center) * factor;
+                    if (!Number.isFinite(newMin) || !Number.isFinite(newMax) || newMax <= newMin) return;
                     chart.options.scales[axis].min = newMin;
                     chart.options.scales[axis].max = newMax;
                 });
@@ -868,13 +871,15 @@ function viewerApp() {
             const datasets = [];
             let colorIdx = 0;
 
+            const freqNumbers = frequencies.map(Number).filter(Number.isFinite);
+
             if (Array.isArray(mtfValues)) {
                 mtfValues.forEach((fieldEntry, i) => {
                     const fieldLabel = `视场 ${i}`;
                     if (fieldEntry.tangential) {
                         datasets.push({
                             label: `${fieldLabel} 子午`,
-                            data: fieldEntry.tangential,
+                            data: fieldEntry.tangential.map((v, j) => ({ x: freqNumbers[j] ?? j, y: v })),
                             borderColor: palette[colorIdx % palette.length],
                             backgroundColor: palette[colorIdx % palette.length] + '20',
                             tension: 0.3,
@@ -886,7 +891,7 @@ function viewerApp() {
                     if (fieldEntry.sagittal) {
                         datasets.push({
                             label: `${fieldLabel} 弧矢`,
-                            data: fieldEntry.sagittal,
+                            data: fieldEntry.sagittal.map((v, j) => ({ x: freqNumbers[j] ?? j, y: v })),
                             borderColor: palette[colorIdx % palette.length],
                             backgroundColor: palette[colorIdx % palette.length] + '20',
                             tension: 0.3,
@@ -907,7 +912,7 @@ function viewerApp() {
                         .replace(/\b\w/g, c => c.toUpperCase());
                     datasets.push({
                         label: label,
-                        data: values,
+                        data: (Array.isArray(values) ? values : []).map((v, j) => ({ x: freqNumbers[j] ?? j, y: v })),
                         borderColor: palette[colorIdx % palette.length],
                         backgroundColor: palette[colorIdx % palette.length] + '20',
                         tension: 0.3,
@@ -922,26 +927,27 @@ function viewerApp() {
             if (datasets.length === 0) {
                 datasets.push({
                     label: '无数据',
-                    data: frequencies.length ? frequencies.map(() => 0) : [0],
+                    data: freqNumbers.length ? freqNumbers.map(f => ({ x: f, y: 0 })) : [{ x: 0, y: 0 }],
                     borderColor: '#4a5578',
                 });
             }
 
             const scales = this._chartScales();
+            scales.x.type = 'linear';
             scales.x.title = { display: true, text: '空间频率 (lp/mm)', color: '#5a6573', font: { family: "'Consolas', monospace" } };
+            scales.x.min = freqNumbers.length ? Math.min(...freqNumbers) : 0;
+            scales.x.max = freqNumbers.length ? Math.max(...freqNumbers) : 100;
+            scales.y.type = 'linear';
             scales.y.title = { display: true, text: 'MTF', color: '#5a6573', font: { family: "'Consolas', monospace" } };
             scales.y.min = 0;
             scales.y.max = 1;
 
             this.mtfChart = new Chart(canvas, {
                 type: 'line',
-                data: {
-                    labels: frequencies.map(f => String(f)),
-                    datasets,
-                },
+                data: { datasets },
                 options: {
                     ...this._chartDefaults(),
-                    interaction: { mode: 'index', intersect: false },
+                    interaction: { mode: 'nearest', intersect: false },
                     plugins: this._chartPlugins('MTF 调制传递函数'),
                     scales,
                 },

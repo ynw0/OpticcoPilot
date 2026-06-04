@@ -73,7 +73,9 @@ def _generate_markdown_report(
     _append_mtf_results(lines, analyses)
     _append_spot_results(lines, analyses)
     _append_optimization_history(lines, optimization)
+    _append_real_optimization_iterations(lines, analyses)
     _append_decision_history(lines, analyses)
+    _append_manufacturability(lines, analyses)
     _append_analysis_summary(lines, analyses, optimization)
     _append_recommendations(lines, analyses)
 
@@ -407,6 +409,76 @@ def _append_optimization_history(
     lines.append("")
 
 
+def _append_real_optimization_iterations(lines: list[str], analyses: dict[str, Any]) -> None:
+    history = analyses.get("optimization_history")
+    if not isinstance(history, list) or not history:
+        return
+
+    rows: list[tuple[str, str, str, str, str]] = []
+    for entry in history:
+        if not isinstance(entry, dict) or not isinstance(entry.get("comparison"), dict):
+            continue
+        iteration = str(entry.get("iteration", ""))
+        comparison = entry.get("comparison", {})
+        phases = _format_phase_history(entry.get("optimization", {}).get("phase_history"))
+        balance = _format_aberration_balance(entry.get("aberration_balance"))
+        rows.append(
+            (
+                iteration,
+                "yes" if comparison.get("improved") else "no",
+                _format_report_value(comparison.get("best")),
+                phases,
+                balance,
+            )
+        )
+
+    if not rows:
+        return
+
+    lines.append("## Real Optimization Iterations")
+    lines.append("")
+    lines.append("| Iteration | Accepted by Analysis | Best | Zemax Phases | Aberration Balance |")
+    lines.append("| --- | --- | --- | --- | --- |")
+    for row in rows:
+        cells = [_markdown_cell(item) for item in row]
+        lines.append("| " + " | ".join(cells) + " |")
+    lines.append("")
+
+
+def _format_phase_history(value: Any) -> str:
+    if not isinstance(value, list):
+        return ""
+    parts: list[str] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        phase = str(item.get("phase") or "")
+        if item.get("skipped"):
+            state = "skipped"
+        elif item.get("accepted"):
+            state = "accepted"
+        else:
+            state = "rejected"
+        parts.append(f"{phase}:{state}")
+    return ", ".join(parts)
+
+
+def _format_aberration_balance(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    if value.get("status") != "ok":
+        return str(value.get("status") or "")
+    post = value.get("post") if isinstance(value.get("post"), dict) else {}
+    dominant = post.get("dominant_type") or ""
+    share = post.get("dominant_share")
+    balanced = "balanced" if value.get("balanced") else "not balanced"
+    try:
+        share_text = f"{float(share):.3f}"
+    except (TypeError, ValueError):
+        share_text = ""
+    return f"{dominant} share={share_text} ({balanced})".strip()
+
+
 def _append_decision_history(lines: list[str], analyses: dict[str, Any]) -> None:
     decisions = analyses.get("decision_history") or []
     if not decisions:
@@ -425,6 +497,49 @@ def _append_decision_history(lines: list[str], analyses: dict[str, Any]) -> None
         rationale = _markdown_cell(decision.get("rationale") or "")
         lines.append(f"| {stage} | {source} | {chosen} | {rationale} |")
     lines.append("")
+
+
+def _append_manufacturability(lines: list[str], analyses: dict[str, Any]) -> None:
+    manufacturing = analyses.get("manufacturability")
+    if not isinstance(manufacturing, dict):
+        return
+
+    lines.append("## Manufacturability Constraints")
+    lines.append("")
+    lines.append(f"- **Passed:** {'Yes' if manufacturing.get('passed') else 'No'}")
+    limits = manufacturing.get("limits")
+    if isinstance(limits, dict) and limits:
+        limit_text = ", ".join(
+            f"{key}={value}" for key, value in sorted(limits.items())
+        )
+        lines.append(f"- **Limits:** {limit_text}")
+    lines.append("")
+
+    evidence = manufacturing.get("operand_evidence")
+    if isinstance(evidence, list) and evidence:
+        lines.append("| Operand | Status | Value | Target | Explicit | Description |")
+        lines.append("| --- | --- | --- | --- | --- | --- |")
+        for row in evidence:
+            if not isinstance(row, dict):
+                continue
+            cells = [
+                row.get("operand", ""),
+                row.get("status", ""),
+                _format_report_value(row.get("value", "")),
+                _format_report_value(row.get("target", "")),
+                "yes" if row.get("explicit") else "no",
+                row.get("description", "") or row.get("error", ""),
+            ]
+            lines.append("| " + " | ".join(_markdown_cell(cell) for cell in cells) + " |")
+        lines.append("")
+
+    violations = manufacturing.get("violations")
+    if isinstance(violations, list) and violations:
+        lines.append("### Violations")
+        lines.append("")
+        for item in violations[:20]:
+            lines.append(f"- {_format_report_value(item)}")
+        lines.append("")
 
 
 def _format_report_value(value: Any) -> str:

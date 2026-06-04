@@ -29,7 +29,7 @@ def test_zoom_design_halts_when_zoom_capability_is_disabled(monkeypatch, tmp_pat
     assert result.clarification_required is True
     assert result.loop_summary["state"] == "unsupported_capability"
     assert result.loop_summary["capability"] == "zoom"
-    assert "Zoom lens design is not enabled yet" in result.clarification_question
+    assert "变焦镜头设计尚未启用" in result.clarification_question
     assert result.design.get("zmx_path") is None
 
 
@@ -58,7 +58,7 @@ def test_reflective_design_halts_when_reflective_capability_is_disabled(
     assert result.clarification_required is True
     assert result.loop_summary["state"] == "unsupported_capability"
     assert result.loop_summary["capability"] == "reflective"
-    assert "Reflective/catadioptric design is not enabled yet" in result.clarification_question
+    assert "反射/折反射设计尚未启用" in result.clarification_question
     assert result.design.get("zmx_path") is None
 
 

@@ -40,6 +40,8 @@ SENSOR_SIZES: set[str] = {
 
 WAVELENGTH_RANGES: dict[str, str] = {
     "visible":  "400-700nm",
+    "\u53ef\u89c1": "400-700nm",
+    "\u53ef\u898b": "400-700nm",
     "nir":      "700-1400nm",
     "swir":     "1400-3000nm",
     "mwir":     "3000-5000nm",
@@ -118,6 +120,25 @@ _RE_MM_VALUE: Pattern[str] = re.compile(
     r"(\d+\.?\d*)\s*mm", re.IGNORECASE
 )
 
+_RE_MAGNIFICATION: Pattern[str] = re.compile(
+    r"(?:\u5782\u8f74\u653e\u5927\u7387|\u653e\u5927\u7387|\u500d\u7387|"
+    r"transverse\s*magnification|magnification)"
+    r"\s*(?:\u4e3a|=|:|\uff1a)?\s*([-+]?\d+\.?\d*)\s*[xX\u00d7]?",
+    re.IGNORECASE,
+)
+
+_RE_CONJUGATE_DISTANCE: Pattern[str] = re.compile(
+    r"(?:\u5171\u8f6d\u8ddd\u79bb|total\s*conjugate|conjugate\s*distance)"
+    r"\s*(?:\u4e3a|=|:|\uff1a)?\s*(\d+\.?\d*)\s*mm",
+    re.IGNORECASE,
+)
+
+_RE_OBJECT_HEIGHT: Pattern[str] = re.compile(
+    r"(?:\u7269\u9ad8|object\s*height|object\s*field\s*height)"
+    r"\s*(?:\u4e3a|=|:|\uff1a)?\s*(\d+\.?\d*)\s*mm",
+    re.IGNORECASE,
+)
+
 # Field of view: "fov=N°" or "FOV N deg"
 _RE_FOV: Pattern[str] = re.compile(
     r"[fF][oO][vV]\s*[=:<]?\s*(\d+\.?\d*)\s*°?", re.IGNORECASE
@@ -185,7 +206,8 @@ _RE_STARTING_POINT_PATH: Pattern[str] = re.compile(
 )
 
 _RE_OBJECT_NA: Pattern[str] = re.compile(
-    r"(?:object(?:ive)?[_\s-]?na|object\s*space\s*na|\bNA\b|numerical\s*aperture)"
+    r"(?:object(?:ive)?[_\s-]?na|object\s*space\s*na|NA|numerical\s*aperture|"
+    r"\u6570\u503c\u5b54\u5f84|\u6578\u503c\u5b54\u5f91)"
     r"\s*[=:]?\s*(\d*\.?\d+)",
     re.IGNORECASE,
 )
@@ -242,6 +264,15 @@ class DesignRequirements(BaseModel):
     conjugate: str | None = None
     """Conjugate mode, e.g. infinite or finite."""
 
+    magnification: float | None = None
+    """Finite-conjugate transverse magnification magnitude."""
+
+    conjugate_distance: float | None = None
+    """Finite-conjugate object-to-image distance in mm."""
+
+    object_height: float | None = None
+    """Maximum object height field in mm for finite-conjugate systems."""
+
     fov: float | None = None
     """Field of view in degrees."""
 
@@ -287,6 +318,15 @@ class DesignRequirements(BaseModel):
     capability_subtype: str | None = None
     """Requested subtype for a special capability, e.g. cassegrain."""
 
+    allow_aspheres: bool | None = None
+    """Whether aspheric surfaces are permitted. None = not specified (default: do not auto-add)."""
+
+    max_asphere_surfaces: int | None = None
+    """Maximum number of aspheric surfaces allowed. None = not specified."""
+
+    manufacturing_constraints: dict[str, float] = Field(default_factory=dict)
+    """User-specified manufacturing constraints, e.g. min_edge_thickness_mm, max_center_thickness_mm."""
+
     raw_text: str = ""
     """The original input description string."""
 
@@ -314,6 +354,9 @@ def parse_requirements(text: str) -> DesignRequirements:
     object_cone_angle: float | None = None
     working_f_number: float | None = None
     conjugate: str | None = None
+    magnification: float | None = None
+    conjugate_distance: float | None = None
+    object_height: float | None = None
     fov: float | None = None
     sensor_size: str | None = None
     cra_max: float | None = None
@@ -361,6 +404,21 @@ def parse_requirements(text: str) -> DesignRequirements:
         working_f_number = float(m.group(1))
         conjugate = "finite"
 
+    m = _RE_MAGNIFICATION.search(text)
+    if m:
+        magnification = abs(float(m.group(1)))
+        conjugate = "finite"
+
+    m = _RE_CONJUGATE_DISTANCE.search(text)
+    if m:
+        conjugate_distance = float(m.group(1))
+        conjugate = "finite"
+
+    m = _RE_OBJECT_HEIGHT.search(text)
+    if m:
+        object_height = float(m.group(1))
+        conjugate = "finite"
+
     # ── 2. EFL ─────────────────────────────────────────────────────────
     m = _RE_EFL_EXPLICIT.search(text)
     if m:
@@ -373,7 +431,20 @@ def parse_requirements(text: str) -> DesignRequirements:
             val = float(match.group(1))
             # Skip if this "mm" belongs to TTL / length specification
             before = text[max(0, match.start() - 30) : match.start()].lower()
-            if any(kw in before for kw in ("ttl", "length", "thickness", "track")):
+            if any(
+                kw in before
+                for kw in (
+                    "ttl",
+                    "length",
+                    "thickness",
+                    "track",
+                    "conjugate",
+                    "object height",
+                    "object field height",
+                    "\u5171\u8f6d",
+                    "\u7269\u9ad8",
+                )
+            ):
                 continue
             efl = val
             break
@@ -447,9 +518,40 @@ def parse_requirements(text: str) -> DesignRequirements:
     if any(keyword in low for keyword in ("microscope", "objective lens", "relay lens", "endoscope")):
         conjugate = "finite"
 
+    if efl is None and magnification and conjugate_distance:
+        # First-order finite-conjugate estimate:
+        # |m| = image distance / object distance, L = s + s',
+        # f = s*s' / L = L*|m|/(1+|m|)^2.
+        efl = conjugate_distance * magnification / ((1.0 + magnification) ** 2)
+        assumptions.append(
+            "Derived finite-conjugate EFL from transverse magnification and total conjugate distance."
+        )
+
     m = _RE_STARTING_POINT_PATH.search(text)
     if m:
         starting_point_path = m.group(1).strip().strip("\"'")
+
+    # ── 10b. Asphere / manufacturing parsing ──────────────────────────
+    allow_aspheres: bool | None = None
+    max_asphere_surfaces: int | None = None
+    manufacturing_constraints: dict[str, float] = {}
+    if re.search(r"(?:不[允许用]|禁止|no|without|spherical[- ]only|全球面)\s*(?:非球面|aspher)", low):
+        allow_aspheres = False
+    elif re.search(r"(?:允许|使用|加|add|allow|with|用)\s*(?:非球面|aspher)", low):
+        allow_aspheres = True
+    m_asphere_count = re.search(r"(?:最多|max(?:imum)?)\s*(\d+)\s*(?:片|面|个|surfaces?)?\s*(?:非球面|aspher)", low)
+    if m_asphere_count:
+        max_asphere_surfaces = int(m_asphere_count.group(1))
+        allow_aspheres = True
+    for pattern, key in (
+        (r"(?:最小|min(?:imum)?)\s*(?:边缘|edge)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "min_edge_thickness_mm"),
+        (r"(?:最大|max(?:imum)?)\s*(?:中心|center)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "max_center_thickness_mm"),
+        (r"(?:最小|min(?:imum)?)\s*(?:中心|center)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "min_center_thickness_mm"),
+        (r"(?:最小|min(?:imum)?)\s*(?:空气|air)\s*(?:间隙|gap)[^\d]*(\d+\.?\d*)", "min_air_gap_mm"),
+    ):
+        mc = re.search(pattern, low)
+        if mc:
+            manufacturing_constraints[key] = float(mc.group(1))
 
     # ── 11. Keyword-based inference for missing fields ─────────────────
     if lens_type == "wide-angle" and fov is None:
@@ -466,6 +568,9 @@ def parse_requirements(text: str) -> DesignRequirements:
         object_cone_angle=object_cone_angle,
         working_f_number=working_f_number,
         conjugate=conjugate,
+        magnification=magnification,
+        conjugate_distance=conjugate_distance,
+        object_height=object_height,
         fov=fov,
         sensor_size=sensor_size,
         cra_max=cra_max,
@@ -481,6 +586,9 @@ def parse_requirements(text: str) -> DesignRequirements:
         starting_point_path=starting_point_path,
         requested_capabilities=sorted(set(requested_capabilities)),
         capability_subtype=capability_subtype,
+        allow_aspheres=allow_aspheres,
+        max_asphere_surfaces=max_asphere_surfaces,
+        manufacturing_constraints=manufacturing_constraints,
         raw_text=text,
     )
 
@@ -500,21 +608,32 @@ def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> 
             llm_client = get_llm_client()
 
         schema_keys = list(DesignRequirements.model_fields.keys())
+        schema_json = json.dumps(
+            DesignRequirements.model_json_schema(),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         messages = [
             {
                 "role": "system",
                 "content": (
                     "Extract optical design requirements from the user text. "
-                    "Return JSON only. Use null for unspecified scalar values, "
-                    "[] for unspecified arrays, wavelengths in micrometers, "
-                    "field_points as Y field angles in degrees, and include any "
-                    "assumptions you introduce."
+                    "Return exactly one JSON object conforming to the provided "
+                    "DesignRequirements JSON Schema. Use null for unspecified "
+                    "scalar values, [] for unspecified arrays, wavelengths in "
+                    "micrometers, field_points as Y field angles in degrees, "
+                    "do not invent source file data, and include any "
+                    "assumptions you introduce. mtf_target must be one float "
+                    "between 0 and 1; if the user gives per-field MTF targets, "
+                    "use the lowest numeric threshold as the scalar mtf_target "
+                    "and describe the per-field detail in assumptions."
                 ),
             },
             {
                 "role": "user",
                 "content": (
                     f"Allowed keys: {schema_keys}\n"
+                    f"DesignRequirements JSON Schema: {schema_json}\n"
                     f"User text: {text}"
                 ),
             },
@@ -530,14 +649,17 @@ def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> 
                         "role": "system",
                         "content": (
                             "Repair the previous optical requirement extraction. "
-                            "Return one strict JSON object only, using the allowed "
-                            "DesignRequirements keys. Do not include prose or markdown."
+                            "Return one strict JSON object only, conforming to "
+                            "the DesignRequirements JSON Schema. Do not include "
+                            "prose or markdown. Do not include keys outside the "
+                            "schema. mtf_target must be a scalar float, not an object."
                         ),
                     },
                     {
                         "role": "user",
                         "content": (
                             f"Allowed keys: {schema_keys}\n"
+                            f"DesignRequirements JSON Schema: {schema_json}\n"
                             f"Original user text: {text}\n"
                             f"Previous invalid response: {content}\n"
                             f"Previous parse errors: {parse_errors}"
@@ -552,74 +674,93 @@ def parse_requirements_ai_first(text: str, llm_client: object | None = None) -> 
                 parse_errors.append(str(exc))
                 parsed = {}
             if parsed:
-                break
-        if not parsed:
-            raise ValueError(
-                "LLM did not return a JSON object after repair attempt: "
-                f"{parse_errors}"
-            )
-
-        clean = {
-            key: value
-            for key, value in parsed.items()
-            if key in DesignRequirements.model_fields and value not in (None, "", [])
-        }
-        clean = _normalize_llm_requirement_values(clean)
-        if rule_result.efl is None:
-            clean.pop("efl", None)
-        if rule_result.f_number is None:
-            clean.pop("f_number", None)
-        if rule_result.object_na is None:
-            clean.pop("object_na", None)
-        if rule_result.object_cone_angle is None:
-            clean.pop("object_cone_angle", None)
-        if rule_result.working_f_number is None:
-            clean.pop("working_f_number", None)
-        if rule_result.fov is None:
-            clean.pop("fov", None)
-        if isinstance(clean.get("assumptions"), str):
-            clean["assumptions"] = [clean["assumptions"]]
-        if clean.get("starting_point_path") and not _valid_real_starting_point_path(
-            str(clean["starting_point_path"])
-        ):
-            clean.pop("starting_point_path", None)
-        clean["raw_text"] = text
-        merged = DesignRequirements.model_validate(
-            rule_result.model_dump() | clean
+                try:
+                    return _merge_llm_requirement_result(rule_result, parsed, text)
+                except Exception as exc:
+                    parse_errors.append(f"schema validation failed: {exc}")
+                    parsed = {}
+        raise ValueError(
+            "LLM did not return a valid DesignRequirements JSON object after "
+            f"repair attempt: {parse_errors}"
         )
-
-        # Rule extraction is authoritative for exact numeric quantities that
-        # appear explicitly in the text; this prevents LLM unit drift.
-        if rule_result.f_number is not None:
-            merged.f_number = rule_result.f_number
-        if rule_result.object_na is not None:
-            merged.object_na = rule_result.object_na
-        if rule_result.object_cone_angle is not None:
-            merged.object_cone_angle = rule_result.object_cone_angle
-        if rule_result.working_f_number is not None:
-            merged.working_f_number = rule_result.working_f_number
-        if rule_result.conjugate is not None:
-            merged.conjugate = rule_result.conjugate
-        if rule_result.fov is not None:
-            merged.fov = rule_result.fov
-        if rule_result.wavelengths:
-            merged.wavelengths = rule_result.wavelengths
-        if rule_result.field_points:
-            merged.field_points = rule_result.field_points
-        if rule_result.lens_type:
-            merged.lens_type = rule_result.lens_type
-        if rule_result.requested_capabilities:
-            merged.requested_capabilities = rule_result.requested_capabilities
-        if rule_result.capability_subtype:
-            merged.capability_subtype = rule_result.capability_subtype
-        if rule_result.assumptions and not merged.assumptions:
-            merged.assumptions = rule_result.assumptions
-        return merged
     except Exception as exc:
         rule_result.fallback_warnings.append(
             f"ERROR: AI requirement extraction failed; using rule-based parsed values only after confirmation. Detail: {exc}"
         )
         return rule_result
+
+
+def _merge_llm_requirement_result(
+    rule_result: DesignRequirements,
+    parsed: dict,
+    text: str,
+) -> DesignRequirements:
+    clean = {
+        key: value
+        for key, value in parsed.items()
+        if key in DesignRequirements.model_fields and value not in (None, "", [])
+    }
+    clean.pop("raw_text", None)
+    clean.pop("fallback_warnings", None)
+    clean = _normalize_llm_requirement_values(clean)
+    if rule_result.efl is None:
+        clean.pop("efl", None)
+    if rule_result.f_number is None:
+        clean.pop("f_number", None)
+    if rule_result.object_na is None:
+        clean.pop("object_na", None)
+    if rule_result.object_cone_angle is None:
+        clean.pop("object_cone_angle", None)
+    if rule_result.working_f_number is None:
+        clean.pop("working_f_number", None)
+    if rule_result.magnification is None:
+        clean.pop("magnification", None)
+    if rule_result.conjugate_distance is None:
+        clean.pop("conjugate_distance", None)
+    if rule_result.object_height is None:
+        clean.pop("object_height", None)
+    if rule_result.fov is None:
+        clean.pop("fov", None)
+    if isinstance(clean.get("assumptions"), str):
+        clean["assumptions"] = [clean["assumptions"]]
+    if clean.get("starting_point_path") and not _valid_real_starting_point_path(
+        str(clean["starting_point_path"])
+    ):
+        clean.pop("starting_point_path", None)
+    clean["raw_text"] = text
+    merged = DesignRequirements.model_validate(rule_result.model_dump() | clean)
+
+    # Rule extraction is authoritative for exact numeric quantities that
+    # appear explicitly in the text; this prevents LLM unit drift.
+    for field_name in (
+        "efl",
+        "f_number",
+        "object_na",
+        "object_cone_angle",
+        "working_f_number",
+        "magnification",
+        "conjugate_distance",
+        "object_height",
+        "conjugate",
+        "fov",
+        "wavelength_range",
+        "lens_type",
+        "capability_subtype",
+    ):
+        value = getattr(rule_result, field_name)
+        if value is not None:
+            setattr(merged, field_name, value)
+    if rule_result.wavelengths:
+        merged.wavelengths = rule_result.wavelengths
+    if rule_result.field_points:
+        merged.field_points = rule_result.field_points
+    if rule_result.requested_capabilities:
+        merged.requested_capabilities = rule_result.requested_capabilities
+    if rule_result.manufacturing_constraints:
+        merged.manufacturing_constraints = rule_result.manufacturing_constraints
+    if rule_result.assumptions and not merged.assumptions:
+        merged.assumptions = rule_result.assumptions
+    return merged
 
 
 def _normalize_llm_requirement_values(data: dict) -> dict:
@@ -669,6 +810,13 @@ def _normalize_llm_requirement_values(data: dict) -> dict:
         else:
             normalized.pop("fov", None)
 
+    if "mtf_target" in normalized:
+        mtf_target = _coerce_mtf_target(normalized.get("mtf_target"))
+        if mtf_target is None:
+            normalized.pop("mtf_target", None)
+        else:
+            normalized["mtf_target"] = mtf_target
+
     for key in ("efl", "f_number", "fov", "cra_max", "ttl_max", "distortion_limit", "mtf_target"):
         if key in normalized and isinstance(normalized[key], str):
             match = re.search(r"\d+\.?\d*", normalized[key])
@@ -676,6 +824,42 @@ def _normalize_llm_requirement_values(data: dict) -> dict:
                 normalized[key] = float(match.group(0))
 
     return normalized
+
+
+def _coerce_mtf_target(value: object) -> float | None:
+    """Convert common LLM MTF target shapes to the scalar target this version supports."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        numeric = float(value)
+        return numeric if 0.0 <= numeric <= 1.0 else None
+    if isinstance(value, str):
+        numbers = _extract_unit_interval_numbers(value)
+        return min(numbers) if numbers else None
+    if isinstance(value, list):
+        numbers: list[float] = []
+        for item in value:
+            coerced = _coerce_mtf_target(item)
+            if coerced is not None:
+                numbers.append(coerced)
+        return min(numbers) if numbers else None
+    if isinstance(value, dict):
+        numbers = []
+        for item in value.values():
+            coerced = _coerce_mtf_target(item)
+            if coerced is not None:
+                numbers.append(coerced)
+        return min(numbers) if numbers else None
+    return None
+
+
+def _extract_unit_interval_numbers(text: str) -> list[float]:
+    values: list[float] = []
+    for match in re.finditer(r"\d+(?:\.\d+)?", text):
+        value = float(match.group(0))
+        if 0.0 <= value <= 1.0:
+            values.append(value)
+    return values
 
 
 def _infer_reflective_subtype(text_lower: str) -> str:

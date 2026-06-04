@@ -31,7 +31,7 @@
           </span>
           <span class="nav-label">光学设计</span>
         </a>
-        <a href="/chat" class="nav-link {% if request.path == '/chat' %}active{% endif %}">
+        <a href="/chat" class="nav-link {% if request.path == '/chat' %}active{% endif %}" @click.prevent="openAiModeChooser()">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
           </span>
@@ -69,12 +69,38 @@
     </main>
   </div>
 
+  <div class="ai-mode-overlay" x-show="aiModeChooserOpen" x-cloak @keydown.escape.window="aiModeChooserOpen = false">
+    <div class="ai-mode-backdrop" @click="aiModeChooserOpen = false"></div>
+    <div class="ai-mode-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-mode-title">
+      <div class="ai-mode-header">
+        <div>
+          <h2 id="ai-mode-title">选择 AI 模块</h2>
+          <p>请选择本次进入设计流程，还是普通对话。</p>
+        </div>
+        <button type="button" class="ai-mode-close" @click="aiModeChooserOpen = false" title="关闭">×</button>
+      </div>
+      <div class="ai-mode-options">
+        <button type="button" class="ai-mode-card" @click="chooseAiMode('design')">
+          <span class="ai-mode-card-title">设计</span>
+          <span class="ai-mode-card-desc">镜头设计、优化、分析、读取 .zmx/.zos，进入真实 Zemax 工作流。</span>
+        </button>
+        <button type="button" class="ai-mode-card" @click="chooseAiMode('chat')">
+          <span class="ai-mode-card-title">对话</span>
+          <span class="ai-mode-card-desc">普通中文问答、概念解释、方案讨论，不触发设计流程。</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <div class="status-bar">
     <div class="status-left">
       <span class="status-indicator" id="zemax-status" data-state="unknown">
         <span class="status-dot"></span>
         <span class="status-label">Zemax：检测中</span>
       </span>
+      <button class="status-btn" id="zemax-connect-btn" onclick="window._zemaxConnect('standalone')" style="display:none">连接</button>
+      <button class="status-btn" id="zemax-connect-interactive-btn" onclick="window._zemaxConnect('interactive')" style="display:none">扩展</button>
+      <button class="status-btn" id="zemax-disconnect-btn" onclick="window._zemaxDisconnect()" style="display:none">断开</button>
       <span class="status-indicator" id="llm-status" data-state="ready">
         <span class="status-dot"></span>
         <span class="status-label">AI：就绪</span>
@@ -89,33 +115,109 @@
     function themeApp() {
       return {
         dark: localStorage.getItem('theme') === 'dark',
+        aiModeChooserOpen: false,
         init() {
           this.$watch('dark', val => localStorage.setItem('theme', val ? 'dark' : 'light'));
+          window.addEventListener('zemax-status-refresh', () => this.updateZemaxStatus());
           this.updateZemaxStatus();
-          window.setInterval(() => this.updateZemaxStatus(), 5000);
+          window.setInterval(() => this.updateZemaxStatus(), 3000);
         },
         async updateZemaxStatus() {
           const root = document.getElementById('zemax-status');
           if (!root) return;
           const label = root.querySelector('.status-label');
+          const connectBtn = document.getElementById('zemax-connect-btn');
+          const connectInteractiveBtn = document.getElementById('zemax-connect-interactive-btn');
+          const disconnectBtn = document.getElementById('zemax-disconnect-btn');
           try {
             const response = await fetch('/api/zemax/status', { cache: 'no-store' });
             const data = await response.json();
             if (data.connected) {
-              const mode = data.mode === 'interactive' ? '扩展 interactive' : '无头 standalone';
+              const mode = data.mode === 'interactive' ? '扩展模式' : '独立模式';
               root.dataset.state = 'connected';
-              label.textContent = 'Zemax：已连接（' + mode + '）';
+              label.textContent = 'Zemax：已连接（' + mode + (data.version ? ' · ' + data.version : '') + '）';
+              if (connectBtn) connectBtn.style.display = 'none';
+              if (connectInteractiveBtn) connectInteractiveBtn.style.display = 'none';
+              if (disconnectBtn) disconnectBtn.style.display = '';
             } else {
               root.dataset.state = 'disconnected';
               label.textContent = 'Zemax：未连接';
+              if (connectBtn) connectBtn.style.display = '';
+              if (connectInteractiveBtn) connectInteractiveBtn.style.display = '';
+              if (disconnectBtn) disconnectBtn.style.display = 'none';
             }
           } catch (error) {
             root.dataset.state = 'disconnected';
-            label.textContent = 'Zemax：未连接';
+            label.textContent = 'Zemax：连接异常';
+            if (connectBtn) connectBtn.style.display = '';
+            if (connectInteractiveBtn) connectInteractiveBtn.style.display = '';
+            if (disconnectBtn) disconnectBtn.style.display = 'none';
           }
+        },
+        openAiModeChooser() {
+          this.aiModeChooserOpen = true;
+        },
+        chooseAiMode(mode) {
+          this.aiModeChooserOpen = false;
+          const selected = mode === 'chat' ? 'chat' : 'design';
+          window.location.href = '/chat?mode=' + encodeURIComponent(selected) + '&new=1';
         }
       };
     }
+
+    window._zemaxConnect = async function(mode = 'standalone') {
+      if (window._zemaxConnecting) return;
+      window._zemaxConnecting = true;
+      const selectedMode = mode === 'interactive' ? 'interactive' : 'standalone';
+      const msg = document.getElementById('status-message');
+      const connectBtn = document.getElementById('zemax-connect-btn');
+      const connectInteractiveBtn = document.getElementById('zemax-connect-interactive-btn');
+      if (connectBtn) connectBtn.disabled = true;
+      if (connectInteractiveBtn) connectInteractiveBtn.disabled = true;
+      if (msg) msg.textContent = '正在连接 Zemax...';
+      try {
+        const res = await fetch('/api/zemax/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: selectedMode }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (msg) msg.textContent = 'Zemax 已连接';
+        } else {
+          if (msg) msg.textContent = '连接失败：' + (data.error || '未知错误');
+        }
+        window.dispatchEvent(new Event('zemax-status-refresh'));
+      } catch (e) {
+        if (msg) msg.textContent = '连接失败：' + e.message;
+        window.dispatchEvent(new Event('zemax-status-refresh'));
+      } finally {
+        window._zemaxConnecting = false;
+        if (connectBtn) connectBtn.disabled = false;
+        if (connectInteractiveBtn) connectInteractiveBtn.disabled = false;
+      }
+    };
+
+    window._zemaxDisconnect = async function() {
+      const msg = document.getElementById('status-message');
+      if (msg) msg.textContent = '正在断开 Zemax...';
+      try {
+        const res = await fetch('/api/zemax/disconnect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (msg) msg.textContent = 'Zemax 已断开';
+        } else {
+          if (msg) msg.textContent = '断开失败：' + (data.error || '未知错误');
+        }
+        window.dispatchEvent(new Event('zemax-status-refresh'));
+      } catch (e) {
+        if (msg) msg.textContent = '断开失败：' + e.message;
+        window.dispatchEvent(new Event('zemax-status-refresh'));
+      }
+    };
   </script>
   {% block scripts %}{% endblock %}
 </body>

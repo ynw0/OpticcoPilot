@@ -32,6 +32,16 @@ def _zemax_available() -> bool:
         return False
 
 
+def _finite_number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isfinite(number):
+        return number
+    return None
+
+
 class OptimizationLoop:
     """Closed-loop optical design optimization controller.
 
@@ -267,6 +277,9 @@ class OptimizationLoop:
 
             # 7. Compare
             comparison = self._compare_iterations(pre_metrics, post_metrics, specs)
+            aberration_balance = self._compare_aberration_balance(
+                pre_metrics, post_metrics
+            )
             logger.info("comparison", iteration=iteration, comparison=comparison)
 
             # Record iteration
@@ -277,6 +290,7 @@ class OptimizationLoop:
                 "dominant_issue": dominant_issue,
                 "optimization": opt_result,
                 "comparison": comparison,
+                "aberration_balance": aberration_balance,
             }
             self.history.append(entry)
 
@@ -304,12 +318,25 @@ class OptimizationLoop:
                     if snapshot_path:
                         best_snapshot_path = snapshot_path
 
+        convergence = self._convergence_summary(self.history, best_iteration)
+        if best_metrics is not None:
+            best_metrics.setdefault("convergence", convergence)
+            best_metrics.setdefault(
+                "aberration_balance_history",
+                [
+                    entry.get("aberration_balance")
+                    for entry in self.history
+                    if isinstance(entry, dict) and entry.get("aberration_balance")
+                ],
+            )
+
         return {
             "success": best_iteration >= 0,
             "best_metrics": best_metrics or {},
             "best_iteration": best_iteration,
             "best_snapshot_path": best_snapshot_path,
             "history": self.history,
+            "convergence": convergence,
             "error": None,
         }
 
@@ -448,7 +475,7 @@ class OptimizationLoop:
             avg_spot_number = float(avg_spot)
         except (TypeError, ValueError):
             return f"Invalid real metrics: non-numeric average RMS spot {avg_spot!r}"
-        if not math.isfinite(avg_spot_number) or avg_spot_number < 0 or avg_spot_number >= 1000.0:
+        if not math.isfinite(avg_spot_number) or avg_spot_number < 0:
             return f"Invalid real metrics: average RMS spot {avg_spot_number!r}"
 
         worst_spot = metrics.get("worst_field_rms_spot")
@@ -457,7 +484,7 @@ class OptimizationLoop:
                 worst_spot_number = float(worst_spot)
             except (TypeError, ValueError):
                 return f"Invalid real metrics: non-numeric worst-field RMS spot {worst_spot!r}"
-            if not math.isfinite(worst_spot_number) or worst_spot_number < 0 or worst_spot_number >= 1000.0:
+            if not math.isfinite(worst_spot_number) or worst_spot_number < 0:
                 return f"Invalid real metrics: worst-field RMS spot {worst_spot_number!r}"
 
         return None
@@ -624,9 +651,27 @@ class OptimizationLoop:
                     "valid": self._is_finite_number(metrics.get(key)),
                 }
         return {
-            "passed": all(item["valid"] for item in checks.values()) if checks else False,
+            "passed": (
+                all(item["valid"] for item in checks.values())
+                and self._spot_quality_is_acceptable(metrics)
+                if checks
+                else False
+            ),
             "checks": checks,
         }
+
+    def _spot_quality_is_acceptable(self, metrics: dict[str, Any]) -> bool:
+        """Return False for finite but clearly unusable spot metrics."""
+        for key in ("average_rms_spot", "worst_field_rms_spot", "edge_field_rms_spot"):
+            if key not in metrics:
+                continue
+            try:
+                value = float(metrics[key])
+            except (TypeError, ValueError):
+                return False
+            if not math.isfinite(value) or value < 0 or value >= 1000.0:
+                return False
+        return True
 
     def _finite_values(self, data: Any) -> list[float]:
         values: list[float] = []
@@ -976,80 +1021,126 @@ class OptimizationLoop:
         )
         local_cycles = int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5"))
 
-        result: dict[str, Any] = {}
+        phase_order = self._resolve_phase_order(strategy, optimization_type)
+        result: dict[str, Any] = {
+            "phase_order": phase_order,
+            "phase_history": [],
+        }
         variables_count = self._latest_variables_count()
 
-        should_global = optimization_type in {
-            "global",
-            "sequential",
-            "mtf_first",
-            "mtf first",
-            "balanced",
-        }
-        if should_global:
-            global_phase = self._run_optimization_phase(
-                system,
-                phase="global",
-                runner=lambda: run_global_search(
+        for phase in phase_order:
+            if phase in {"global", "hammer"} and not variables_count:
+                skipped = {
+                    "phase": phase,
+                    "accepted": False,
+                    "skipped": True,
+                    "variables_count": variables_count,
+                    "error": (
+                        f"{phase} optimization skipped because no protected "
+                        "Zemax variables were configured."
+                    ),
+                }
+                result["phase_history"].append(skipped)
+                result[f"{phase}_error"] = skipped["error"]
+                continue
+
+            if phase == "local":
+                phase_result = self._run_optimization_phase(
                     system,
+                    phase="local",
+                    runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
+                    timeout_seconds=None,
+                    variables_count=variables_count,
+                )
+            elif phase == "global":
+                phase_result = self._run_optimization_phase(
+                    system,
+                    phase="global",
+                    runner=lambda: run_global_search(
+                        system,
+                        timeout_seconds=global_timeout,
+                    ),
                     timeout_seconds=global_timeout,
-                ),
-                timeout_seconds=global_timeout,
-                variables_count=variables_count,
-            )
-            if global_phase.get("data"):
-                result["global"] = global_phase["data"]
-                self._copy_phase_aliases(result, "global", global_phase["data"])
-            if global_phase.get("error"):
-                result["global_error"] = global_phase["error"]
-
-            hammer_phase = self._run_optimization_phase(
-                system,
-                phase="hammer",
-                runner=lambda: run_hammer_optimization(
+                    variables_count=variables_count,
+                )
+            elif phase == "hammer":
+                phase_result = self._run_optimization_phase(
                     system,
+                    phase="hammer",
+                    runner=lambda: run_hammer_optimization(
+                        system,
+                        timeout_seconds=hammer_timeout,
+                    ),
                     timeout_seconds=hammer_timeout,
-                ),
-                timeout_seconds=hammer_timeout,
-                variables_count=variables_count,
-            )
-            if hammer_phase.get("data"):
-                result["hammer"] = hammer_phase["data"]
-                self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
-            if hammer_phase.get("error"):
-                result["hammer_error"] = hammer_phase["error"]
+                    variables_count=variables_count,
+                )
+            else:
+                continue
 
-        local = self._run_optimization_phase(
-            system,
-            phase="local",
-            runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
-            timeout_seconds=None,
-            variables_count=variables_count,
-        )
-        result["local"] = local.get("data")
-        if local.get("error"):
-            result["local_error"] = local["error"]
-            if not local.get("no_improvement"):
+            self._record_optimization_phase_result(result, phase, phase_result)
+            if (
+                phase == "local"
+                and phase_result.get("error")
+                and not phase_result.get("no_improvement")
+            ):
                 return result
 
-        if not should_global:
-            hammer_phase = self._run_optimization_phase(
-                system,
-                phase="hammer",
-                runner=lambda: run_hammer_optimization(
-                    system,
-                    timeout_seconds=hammer_timeout,
-                ),
-                timeout_seconds=hammer_timeout,
-                variables_count=variables_count,
-            )
-            if hammer_phase.get("data"):
-                result["hammer"] = hammer_phase["data"]
-                self._copy_phase_aliases(result, "hammer", hammer_phase["data"])
-            if hammer_phase.get("error"):
-                result["hammer_error"] = hammer_phase["error"]
-
         return result
+
+    def _resolve_phase_order(
+        self,
+        strategy: dict[str, Any],
+        optimization_type: str,
+    ) -> list[str]:
+        """Resolve the real Zemax optimizer phase order for this strategy."""
+        allowed = {"local", "global", "hammer"}
+        raw_order = strategy.get("phase_order") if isinstance(strategy, dict) else None
+        if isinstance(raw_order, (list, tuple)):
+            phase_order = []
+            for item in raw_order:
+                phase = str(item or "").strip().lower()
+                if phase in allowed and phase not in phase_order:
+                    phase_order.append(phase)
+            if phase_order:
+                return phase_order
+
+        normalized = str(optimization_type or "").strip().lower()
+        if normalized in {
+            "local",
+            "local_only",
+            "local_locked_structure",
+            "locked_structure",
+        }:
+            return ["local"]
+        if normalized in {"global", "global_search", "sequential", "mtf_first", "mtf first", "balanced"}:
+            return ["local", "global", "hammer"]
+        if normalized == "hammer":
+            return ["local", "hammer"]
+        return ["local"]
+
+    def _record_optimization_phase_result(
+        self,
+        result: dict[str, Any],
+        phase: str,
+        phase_result: dict[str, Any],
+    ) -> None:
+        phase_history = result.setdefault("phase_history", [])
+        phase_entry = {
+            "phase": phase,
+            "accepted": bool(phase_result.get("accepted")),
+        }
+        if phase_result.get("data"):
+            result[phase] = phase_result["data"]
+            self._copy_phase_aliases(result, phase, phase_result["data"])
+            phase_entry["data"] = phase_result["data"]
+        if phase_result.get("error"):
+            result[f"{phase}_error"] = phase_result["error"]
+            phase_entry["error"] = phase_result["error"]
+        if phase_result.get("no_improvement"):
+            phase_entry["no_improvement"] = True
+        if phase_result.get("analysis_not_improved"):
+            phase_entry["analysis_not_improved"] = True
+        phase_history.append(phase_entry)
 
     def _run_optimization_phase(
         self,
@@ -1305,6 +1396,118 @@ class OptimizationLoop:
             "pre_score": pre_design.weight_score,
             "post_score": post_design.weight_score,
             "ranked": comparison.get("ranked", []),
+        }
+
+    def _aberration_balance_summary(self, metrics: dict[str, Any]) -> dict[str, Any]:
+        """Summarize balance from real aberration diagnosis data only."""
+        diagnosis = metrics.get("aberration_diagnosis")
+        if not isinstance(diagnosis, dict) or diagnosis.get("status") != "ok":
+            return {
+                "status": "insufficient_real_data",
+                "reason": "No real aberration diagnosis is available.",
+            }
+
+        rows = [
+            item
+            for item in diagnosis.get("dominant", [])
+            if isinstance(item, dict)
+        ]
+        finite_shares: list[float] = []
+        for item in rows:
+            share = _finite_number(item.get("share"))
+            if share is not None:
+                finite_shares.append(share)
+
+        if not finite_shares:
+            return {
+                "status": "insufficient_real_data",
+                "reason": "Real diagnosis did not include comparable shares.",
+                "dominant": rows[:3],
+            }
+
+        dominant = rows[0] if rows else {}
+        dominant_share = max(finite_shares)
+        balance_index = 1.0 - dominant_share
+        return {
+            "status": "ok",
+            "dominant_type": dominant.get("type"),
+            "dominant_operand": dominant.get("operand"),
+            "dominant_share": dominant_share,
+            "balance_index": balance_index,
+            "balanced": dominant_share <= 0.40,
+            "dominant": rows[:3],
+        }
+
+    def _compare_aberration_balance(
+        self,
+        pre: dict[str, Any],
+        post: dict[str, Any],
+    ) -> dict[str, Any]:
+        pre_balance = self._aberration_balance_summary(pre)
+        post_balance = self._aberration_balance_summary(post)
+        result: dict[str, Any] = {
+            "pre": pre_balance,
+            "post": post_balance,
+            "status": "insufficient_real_data",
+        }
+        if pre_balance.get("status") != "ok" or post_balance.get("status") != "ok":
+            return result
+
+        pre_share = float(pre_balance["dominant_share"])
+        post_share = float(post_balance["dominant_share"])
+        improvement = pre_share - post_share
+        result.update(
+            {
+                "status": "ok",
+                "dominant_share_delta": improvement,
+                "improved": improvement > 0,
+                "balanced": bool(post_balance.get("balanced")),
+            }
+        )
+        return result
+
+    def _convergence_summary(
+        self,
+        history: list[dict[str, Any]],
+        best_iteration: int,
+    ) -> dict[str, Any]:
+        real_iterations = [
+            entry
+            for entry in history
+            if isinstance(entry, dict) and isinstance(entry.get("comparison"), dict)
+        ]
+        if not real_iterations:
+            return {
+                "status": "not_evaluated",
+                "best_iteration": best_iteration,
+                "reason": "No completed real optimization iterations.",
+            }
+
+        accepted = [
+            entry
+            for entry in real_iterations
+            if entry.get("comparison", {}).get("improved") is True
+        ]
+        balance_rows = [
+            entry.get("aberration_balance")
+            for entry in real_iterations
+            if isinstance(entry.get("aberration_balance"), dict)
+            and entry.get("aberration_balance", {}).get("status") == "ok"
+        ]
+        last_balance = balance_rows[-1] if balance_rows else None
+        if last_balance and last_balance.get("balanced"):
+            status = "balanced"
+        elif accepted:
+            status = "improving"
+        else:
+            status = "not_improving"
+
+        return {
+            "status": status,
+            "best_iteration": best_iteration,
+            "iterations": len(real_iterations),
+            "accepted_iterations": [entry.get("iteration") for entry in accepted],
+            "last_aberration_balance": last_balance,
         }
 
     def _save_best_version(

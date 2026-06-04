@@ -30,11 +30,36 @@ def add_material_catalog(system: ZemaxSystemProtocol, catalog_name: str) -> None
     """
     sys = _unwrap_system(system)
     try:
-        sys.MaterialsCatalogs.AddCatalog(catalog_name)
+        _material_catalogs(sys).AddCatalog(catalog_name)
         logger.info("Added material catalog", catalog=catalog_name)
     except Exception as exc:
         logger.error("Failed to add material catalog", catalog=catalog_name, error=str(exc))
         raise ZemaxSystemError(f"Failed to add material catalog '{catalog_name}': {exc}") from exc
+
+
+COMMON_GLASS_CATALOGS = (
+    "SCHOTT", "OHARA", "CDGM", "HOYA", "SUMITA", "HIKARI", "NIKON",
+    "CORNING", "INFRARED", "MISC",
+)
+
+
+def ensure_common_glass_catalogs(system: ZemaxSystemProtocol) -> list[str]:
+    """Ensure all common glass catalogs are loaded, returning newly added ones."""
+    try:
+        existing = set(c.upper() for c in get_glass_catalogs(system))
+    except Exception:
+        existing = set()
+    added: list[str] = []
+    for catalog in COMMON_GLASS_CATALOGS:
+        if catalog.upper() not in existing:
+            try:
+                add_material_catalog(system, catalog)
+                added.append(catalog)
+            except Exception:
+                pass  # catalog may not be installed on this machine
+    if added:
+        logger.info("Auto-loaded glass catalogs", catalogs=added)
+    return added
 
 
 def get_glass_catalogs(system: ZemaxSystemProtocol) -> list[str]:
@@ -51,13 +76,30 @@ def get_glass_catalogs(system: ZemaxSystemProtocol) -> list[str]:
     """
     sys = _unwrap_system(system)
     try:
-        catalogs = sys.MaterialsCatalogs
+        catalogs = _material_catalogs(sys)
         result = [str(catalogs.Item(i)) for i in range(catalogs.NumberOfCatalogs)]
         logger.debug("Retrieved glass catalogs", catalogs=result)
         return result
     except Exception as exc:
         logger.error("Failed to get glass catalogs", error=str(exc))
         raise ZemaxSystemError(f"Failed to retrieve glass catalogs: {exc}") from exc
+
+
+def _material_catalogs(system: object) -> object:
+    """Return the ZOS-API material catalog collection for common API variants."""
+    explicit_attrs = getattr(system, "__dict__", {})
+    if "MaterialCatalogs" in explicit_attrs:
+        return explicit_attrs["MaterialCatalogs"]
+    if "MaterialsCatalogs" in explicit_attrs:
+        return explicit_attrs["MaterialsCatalogs"]
+    system_data = getattr(system, "SystemData", None)
+    if system_data is not None and hasattr(system_data, "MaterialCatalogs"):
+        return system_data.MaterialCatalogs
+    if hasattr(system, "MaterialCatalogs"):
+        return system.MaterialCatalogs
+    if hasattr(system, "MaterialsCatalogs"):
+        return system.MaterialsCatalogs
+    raise ZemaxSystemError("ZOS-API material catalog collection is unavailable.")
 
 
 def set_glass(

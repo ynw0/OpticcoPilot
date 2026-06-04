@@ -219,6 +219,72 @@ class TestGenerateReportSections:
         assert "| starting_point | recommended_timeout |" in result
         assert "C:/samples/cooke.zmx" in result
 
+    def test_real_optimization_iterations_section(self):
+        """Report should show real phase acceptance and aberration balance history."""
+        result = generate_report(
+            "Test Lens",
+            {
+                "optimization_history": [
+                    {
+                        "iteration": 1,
+                        "optimization": {
+                            "phase_history": [
+                                {"phase": "local", "accepted": True},
+                                {"phase": "global", "skipped": True},
+                            ]
+                        },
+                        "comparison": {"improved": True, "best": "post"},
+                        "aberration_balance": {
+                            "status": "ok",
+                            "balanced": False,
+                            "post": {
+                                "dominant_type": "spherical",
+                                "dominant_share": 0.55,
+                            },
+                        },
+                    }
+                ]
+            },
+        )
+
+        assert "## Real Optimization Iterations" in result
+        assert "local:accepted, global:skipped" in result
+        assert "spherical share=0.550" in result
+
+    def test_manufacturability_section(self):
+        """Report should include real manufacturability evidence and violations."""
+        result = generate_report(
+            "Test Lens",
+            {
+                "manufacturability": {
+                    "passed": False,
+                    "limits": {"min_edge_glass_mm": 0.5},
+                    "operand_evidence": [
+                        {
+                            "operand": "MNEG",
+                            "status": "violation",
+                            "value": 0.2,
+                            "target": 0.5,
+                            "explicit": True,
+                            "description": "Minimum glass edge thickness",
+                        }
+                    ],
+                    "violations": [
+                        {
+                            "operand": "MNEG",
+                            "value": 0.2,
+                            "target": 0.5,
+                        }
+                    ],
+                }
+            },
+        )
+
+        assert "## Manufacturability Constraints" in result
+        assert "**Passed:** No" in result
+        assert "| MNEG | violation | 0.2 | 0.5 | yes |" in result
+        assert "### Violations" in result
+
 
 class TestGenerateReportFileOutput:
     """Tests for file output behavior."""

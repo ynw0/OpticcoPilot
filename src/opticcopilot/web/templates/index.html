@@ -178,21 +178,33 @@ function homeApp() {
     errorMessage: '',
 
     async init() {
+      window.addEventListener('zemax-status-refresh', () => this.checkConnection());
       await this.checkConnection();
     },
 
     async checkConnection() {
       try {
-        const res = await fetch('/api/zemax/status');
+        const res = await fetch('/api/zemax/status', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (data.connected) {
             this.zemaxStatus = 'connected';
             this.zemaxVersion = data.version || '';
+            this.errorMessage = '';
+          } else {
+            this.zemaxStatus = 'disconnected';
+            this.zemaxVersion = '';
+            this.errorMessage = data.error || '';
           }
+        } else {
+          this.zemaxStatus = 'error';
+          this.zemaxVersion = '';
+          this.errorMessage = 'Zemax 状态检查失败';
         }
-      } catch {
-        // Endpoint may not exist yet — silently ignore
+      } catch (err) {
+        this.zemaxStatus = 'error';
+        this.zemaxVersion = '';
+        this.errorMessage = 'Zemax 状态检查失败：' + err.message;
       }
     },
 
@@ -202,6 +214,7 @@ function homeApp() {
     },
 
     async connectZemax(mode = 'interactive') {
+      if (this.zemaxStatus === 'connecting') return;
       this.zemaxStatus = 'connecting';
       this.errorMessage = '';
       try {
@@ -214,13 +227,19 @@ function homeApp() {
         if (data.ok) {
           this.zemaxStatus = 'connected';
           this.zemaxVersion = data.version || '';
+          this.errorMessage = '';
+          window.dispatchEvent(new Event('zemax-status-refresh'));
         } else {
           this.zemaxStatus = 'error';
           this.errorMessage = data.error || '连接失败';
+          this.zemaxVersion = '';
+          window.dispatchEvent(new Event('zemax-status-refresh'));
         }
       } catch (err) {
         this.zemaxStatus = 'error';
         this.errorMessage = '无法连接到服务器: ' + err.message;
+        this.zemaxVersion = '';
+        window.dispatchEvent(new Event('zemax-status-refresh'));
       }
     }
   };

@@ -112,6 +112,16 @@ def analyze(request: dict | None = None) -> dict:
         "analysis_types": analysis_types,
     }
 
+    # Auto-load common glass catalogs before analysis
+    try:
+        from opticcopilot.zemax.helpers import get_zemax_connection
+        from opticcopilot.zemax.materials import ensure_common_glass_catalogs
+        conn = get_zemax_connection()
+        if conn.is_connected:
+            ensure_common_glass_catalogs(conn)
+    except Exception as exc:
+        logger.warning("Auto-load glass catalogs failed: %s", exc)
+
     registry = ToolRegistry()
     register_all(registry)
     router = ToolRouter(registry=registry)

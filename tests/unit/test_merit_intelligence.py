@@ -65,6 +65,24 @@ class TestBuildIntelligentMerit:
         m = build_intelligent_merit(req)
         assert "TOTR" in m["operands"]
 
+    def test_manufacturing_constraints_drive_wizard_boundaries(self):
+        req = DesignRequirements(
+            efl=50,
+            manufacturing_constraints={
+                "min_edge_thickness_mm": 0.5,
+                "min_center_thickness_mm": 1.2,
+                "min_air_gap_mm": 0.3,
+            },
+        )
+        m = build_intelligent_merit(req)
+
+        assert m["default_image_quality"]["glass_edge_thickness"] == 0.5
+        assert m["default_image_quality"]["air_edge_thickness"] == 0.5
+        assert m["default_image_quality"]["glass_min"] == 1.2
+        assert m["default_image_quality"]["air_min"] == 0.3
+        assert "MNEG" in m["operands"]
+        assert "MNEA" in m["operands"]
+
 
 class TestTuneWeights:
     def test_increase_mtf_weight_when_below_target(self):

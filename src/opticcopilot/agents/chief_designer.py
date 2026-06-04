@@ -124,20 +124,23 @@ class ChiefDesigner:
             else self.decision_timeout_seconds
         )
         confirmed_decisions = _parse_confirmed_decisions(requirements_text)
+        requirements_confirmed = _confirmed_bool(
+            confirmed_decisions.get("requirements")
+        )
 
         # Stage 1: Parse requirements
         req = parse_requirements_ai_first(requirements_text)
         result.requirements = req
-        result.reasoning_trace.append(f"Parsed requirements: EFL={req.efl}mm, F/{req.f_number}")
+        result.reasoning_trace.append(f"已解析需求：EFL={req.efl}mm, F/{req.f_number}")
         if req.assumptions:
-            result.reasoning_trace.extend(f"Assumption: {item}" for item in req.assumptions)
+            result.reasoning_trace.extend(f"假设：{item}" for item in req.assumptions)
         unsupported_capability = _unsupported_requested_capability(req)
         if unsupported_capability:
             result.clarification_required = True
             result.clarification_question = unsupported_capability["message"]
             result.clarification_options = unsupported_capability["options"]
             result.reasoning_trace.append(
-                f"DESIGN HALTED: {unsupported_capability['message']}"
+                f"设计终止：{unsupported_capability['message']}"
             )
             result.loop_summary = {
                 "state": "unsupported_capability",
@@ -147,45 +150,86 @@ class ChiefDesigner:
             }
             return result
         if req.fallback_warnings:
-            result.clarification_required = True
-            result.clarification_question = (
-                "AI requirement extraction degraded to a rule-based parser. "
-                "Please confirm the parsed values or provide corrected values before Zemax design starts."
-            )
-            result.clarification_options = [
-                {
-                    "label": "Confirm parsed values",
-                    "value": req.model_dump(),
-                    "rationale": "Continue only after explicit user confirmation of fallback-parsed parameters.",
-                }
-            ]
             result.reasoning_trace.extend(req.fallback_warnings)
-            result.reasoning_trace.append(
-                "DESIGN PAUSED: fallback parsing requires user confirmation."
-            )
-            result.loop_summary = {
-                "state": "needs_clarification",
-                "missing": [],
-                "fallback_warnings": req.fallback_warnings,
-                "terminal": False,
-            }
-            return result
+            if requirements_confirmed:
+                result.decision_history.append(
+                    _decision_history_entry(
+                        decision_id="requirements",
+                        stage="requirements",
+                        question="确认规则解析的需求参数。",
+                        chosen_value=req.model_dump(),
+                        source=_confirmed_source(confirmed_decisions),
+                        rationale=_confirmed_rationale(
+                            confirmed_decisions,
+                            "用户已确认规则解析结果，继续真实 Zemax 设计流程。",
+                        ),
+                    )
+                )
+                result.reasoning_trace.append(
+                    "用户已确认规则解析结果，继续真实 Zemax 设计流程。"
+                )
+            elif active_mode != "auto":
+                result.clarification_required = True
+                result.clarification_question = (
+                    "AI 需求提取降级为规则解析器。"
+                    "请确认以下解析值或提供修正值后继续设计。"
+                )
+                result.clarification_options = [
+                    {
+                        "label": "确认解析值",
+                        "value": {
+                            "decision_id": "requirements",
+                            **req.model_dump(),
+                        },
+                        "rationale": "确认后将使用规则解析的参数继续设计。",
+                    }
+                ]
+                result.reasoning_trace.append(
+                    "设计暂停：规则解析降级，等待用户确认。"
+                )
+                result.loop_summary = {
+                    "state": "needs_clarification",
+                    "missing": [],
+                    "fallback_warnings": req.fallback_warnings,
+                    "terminal": False,
+                }
+                return result
+            else:
+                result.reasoning_trace.append(
+                    "自动模式：规则解析降级，自动采用解析值继续。"
+                )
 
         missing = _missing_required_design_inputs(req)
         if missing:
-            clarification = _build_clarification_request(req, missing)
-            result.clarification_required = True
-            result.clarification_question = clarification["question"]
-            result.clarification_options = clarification["options"]
-            result.reasoning_trace.append(
-                "DESIGN PAUSED: missing required inputs; waiting for user confirmation."
-            )
-            result.loop_summary = {
-                "state": "needs_clarification",
-                "missing": missing,
-                "terminal": False,
-            }
-            return result
+            if active_mode == "auto":
+                _fill_default_missing_inputs(req, missing)
+                result.reasoning_trace.append(
+                    f"自动模式：缺少 {missing}，已自动填充默认值继续设计。"
+                )
+                result.decision_history.append(
+                    _decision_history_entry(
+                        decision_id="missing_inputs",
+                        stage="missing_inputs",
+                        question="缺少必要参数",
+                        chosen_value={"filled_defaults": missing},
+                        source="auto",
+                        rationale="自动模式下使用默认值填充缺失参数。",
+                    )
+                )
+            else:
+                clarification = _build_clarification_request(req, missing)
+                result.clarification_required = True
+                result.clarification_question = clarification["question"]
+                result.clarification_options = clarification["options"]
+                result.reasoning_trace.append(
+                    "设计暂停：缺少必要参数，等待用户确认。"
+                )
+                result.loop_summary = {
+                    "state": "needs_clarification",
+                    "missing": missing,
+                    "terminal": False,
+                }
+                return result
 
         # Stage 2: Search memory for similar designs
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
@@ -198,7 +242,7 @@ class ChiefDesigner:
         ]
         if result.similar_designs:
             result.reasoning_trace.append(
-                f"Found {len(result.similar_designs)} similar past designs for reference"
+                f"找到 {len(result.similar_designs)} 个相似历史设计可供参考"
             )
 
         # Stage 3 & 4: Reason about lens form and glass selection.
@@ -210,21 +254,20 @@ class ChiefDesigner:
         if explicit_form:
             form_result = {
                 "form": explicit_form,
-                "rationale": f"The requirement explicitly requested {explicit_form}.",
+                "rationale": f"需求明确指定了 {explicit_form}。",
                 "confidence": 0.98,
             }
             glass_result = [
                 {
                     "source": "starting_point",
                     "reason": (
-                        "Use the real glass prescription from the selected ZOS-API "
-                        "starting-point file unless a later real catalog optimization "
-                        "changes it."
+                        "使用选定 ZOS-API 起点文件中的玻璃处方，"
+                        "除非后续玻璃库优化对其进行更改。"
                     ),
                 }
             ]
             result.reasoning_trace.append(
-                f"Requirement specified lens form: {explicit_form}; no lens-form fallback used."
+                f"需求已指定镜头结构：{explicit_form}；未使用镜头结构回退。"
             )
         else:
             try:
@@ -242,7 +285,7 @@ class ChiefDesigner:
                     architect_fallback_warning = (
                         architect_result.warnings[0]
                         if architect_result.warnings
-                        else f"ERROR: LensArchitect degraded to {architect_result.execution_mode}."
+                        else f"错误：LensArchitect 降级为 {architect_result.execution_mode}。"
                     )
                 parsed = json.loads(architect_result.final_response)
                 form = _normalize_lens_form(parsed.get("recommended_form", ""))
@@ -261,45 +304,45 @@ class ChiefDesigner:
                             glass_result.append(g)
                         elif isinstance(g, str):
                             glass_result.append(
-                                {"glass": g, "reason": "Recommended by LLM lens architect"}
+                                {"glass": g, "reason": "由 LLM 镜头架构师推荐"}
                             )
                 else:
                     glass_result = self.lens_architect._reason_glass(req_dict, form)
                 result.reasoning_trace.append(
-                    f"LLM lens architect recommended form: {form}"
+                    f"LLM 镜头架构师推荐镜头结构：{form}"
                 )
             except Exception as exc:
                 architect_used_fallback = True
                 architect_fallback_warning = (
-                    f"ERROR: Lens architect AI failed; rule-based lens form/glass fallback is unconfirmed. Detail: {exc}"
+                    f"错误：镜头架构 AI 失败；规则镜头结构/玻璃回退未确认。详情：{exc}"
                 )
                 form_result = self.lens_architect._reason_lens_form(req_dict)
                 glass_result = self.lens_architect._reason_glass(
                     req_dict, form_result["form"]
                 )
                 result.reasoning_trace.append(
-                    f"LLM unavailable ({exc}); using unconfirmed rule-based lens form and glass selection"
+                    f"LLM 不可用（{exc}）；使用未确认的规则镜头结构和玻璃选择"
                 )
 
         if architect_used_fallback:
             result.clarification_required = True
             result.clarification_question = (
-                "Lens architecture AI degraded to a rule-based recommendation. "
-                "Please confirm the proposed form/glasses before Zemax design starts."
+                "镜头架构 AI 已降级为规则推荐。"
+                "请确认建议的镜头结构/玻璃后再开始 Zemax 设计。"
             )
             result.clarification_options = [
                 {
-                    "label": "Confirm proposed architecture",
+                    "label": "确认建议的架构",
                     "value": {
                         "form": form_result.get("form", ""),
                         "glasses": glass_result,
                     },
-                    "rationale": "Continue with the visible fallback only after user confirmation.",
+                    "rationale": "用户确认后将使用回退推荐继续设计。",
                 }
             ]
             result.reasoning_trace.append(architect_fallback_warning)
             result.reasoning_trace.append(
-                "DESIGN PAUSED: lens architecture fallback requires user confirmation."
+                "设计暂停：镜头架构回退需要用户确认。"
             )
             result.loop_summary = {
                 "state": "needs_clarification",
@@ -314,18 +357,18 @@ class ChiefDesigner:
         if confirmed_lens_form:
             form_result["form"] = _normalize_lens_form(str(confirmed_lens_form))
             form_result["rationale"] = (
-                f"User confirmed lens form {form_result['form']}."
+                f"用户确认镜头结构 {form_result['form']}。"
             )
             result.decision_history.append(
                 _decision_history_entry(
                     decision_id="lens_form",
                     stage="lens_form",
-                    question="Choose the lens form.",
+                    question="选择镜头结构。",
                     chosen_value={"lens_form": form_result["form"]},
                     source=_confirmed_source(confirmed_decisions),
                     rationale=_confirmed_rationale(
                         confirmed_decisions,
-                        "User confirmed lens form in the request.",
+                        "用户在请求中确认了镜头结构。",
                     ),
                 )
             )
@@ -353,8 +396,8 @@ class ChiefDesigner:
                 )
             )
             result.reasoning_trace.append(
-                "Decision lens_form: auto mode adopted "
-                f"{form_result['form']} because {form_result.get('rationale', '')}"
+                "决策 lens_form：自动模式采用 "
+                f"{form_result['form']}，原因：{form_result.get('rationale', '')}"
             )
 
         form_explanation = explain_decision("lens_form", req_dict, form_result)
@@ -375,7 +418,7 @@ class ChiefDesigner:
                     source=_confirmed_source(confirmed_decisions),
                     rationale=_confirmed_rationale(
                         confirmed_decisions,
-                        "User confirmed glass policy in the request.",
+                        "用户在请求中确认了玻璃策略。",
                     ),
                 )
             )
@@ -407,7 +450,7 @@ class ChiefDesigner:
 
         # Stage 5: Build design structure
         result.design = {
-            "name": req.raw_text[:60] or "Untitled Design",
+            "name": req.raw_text[:60] or "未命名设计",
             "lens_form": form_result["form"],
             "glasses": [g.get("glass", "") for g in glass_result],
             "efl": req.efl,
@@ -430,8 +473,8 @@ class ChiefDesigner:
                 )
                 if alternate_starting_point is not None:
                     result.reasoning_trace.append(
-                        "LLM lens form did not have a real Zemax starting point; "
-                        f"using parsed user lens_type '{req.lens_type}' for starting-point selection."
+                        "LLM 镜头结构没有对应的 Zemax 起点文件；"
+                        f"使用用户解析的 lens_type '{req.lens_type}' 进行起点选择。"
                     )
                     starting_point = alternate_starting_point
                     starting_candidates = alternate_candidates
@@ -439,12 +482,12 @@ class ChiefDesigner:
         except Exception as exc:
             result.clarification_required = True
             result.clarification_question = (
-                f"The requested Zemax starting point could not be used: {exc}. "
-                "Please provide a valid .zmx/.zos starting_point_path."
+                f"请求的 Zemax 起点文件无法使用：{exc}。"
+                "请提供有效的 .zmx/.zos starting_point_path。"
             )
             result.clarification_options = []
             result.reasoning_trace.append(
-                "DESIGN PAUSED: invalid or unavailable real Zemax starting point."
+                "设计暂停：无效或不可用的 Zemax 起点文件。"
             )
             result.loop_summary = {
                 "state": "needs_clarification",
@@ -456,15 +499,15 @@ class ChiefDesigner:
         if starting_point is None:
             result.clarification_required = True
             result.clarification_question = (
-                "No suitable real Zemax starting .zmx/.zos file was found for "
-                f"the selected form '{form_result['form']}'. Please provide "
-                "starting_point_path to a real Zemax file before design starts."
+                "未找到适合所选镜头结构 "
+                f"'{form_result['form']}' 的 Zemax 起点 .zmx/.zos 文件。"
+                "请在设计开始前提供 starting_point_path 指向有效的 Zemax 文件。"
             )
             result.clarification_options = [
                 candidate.to_dict() for candidate in starting_candidates[:3]
             ]
             result.reasoning_trace.append(
-                "DESIGN PAUSED: no hardcoded prescription was substituted for a missing starting point."
+                "设计暂停：缺少起点文件，未替换为硬编码处方。"
             )
             result.loop_summary = {
                 "state": "needs_clarification",
@@ -483,10 +526,10 @@ class ChiefDesigner:
         ]
         if not req.starting_point_path:
             question = (
-                "Please choose the real Zemax starting point before optimization starts. "
-                "The recommended option is based on form compatibility and numeric "
-                "closeness, but OpticCopilot will not load or optimize any candidate "
-                "until you confirm one or provide a custom starting_point_path."
+                "请在优化开始前选择 Zemax 起点文件。"
+                "推荐选项基于镜头结构兼容性和数值匹配度，"
+                "但 OpticCopilot 不会加载或优化任何候选文件，"
+                "直到您确认一个或提供自定义 starting_point_path。"
             )
             decision = DecisionPoint(
                 id="starting_point",
@@ -502,7 +545,7 @@ class ChiefDesigner:
                     for option in candidate_options
                 ],
                 allow_custom=True,
-                custom_hint="Paste a real .zmx or .zos starting_point_path.",
+                custom_hint="请粘贴 .zmx 或 .zos 起点文件路径。",
                 timeout_seconds=active_timeout,
             )
             clarification_payload = decision.to_clarification_payload()
@@ -513,7 +556,7 @@ class ChiefDesigner:
                 result.clarification_question = clarification_payload["clarification_question"]
                 result.clarification_options = clarification_payload["clarification_options"]
                 result.reasoning_trace.append(
-                    "DESIGN PAUSED: real starting point candidates found; waiting for user confirmation."
+                    "设计暂停：已找到起点候选文件，等待用户确认。"
                 )
                 result.loop_summary = {
                     "state": "needs_starting_point_confirmation",
@@ -533,9 +576,9 @@ class ChiefDesigner:
                 }
             )
             result.reasoning_trace.append(
-                "Decision starting_point: auto mode adopted the recommended real "
-                f"Zemax starting point {decision.recommended_option.value.get('path')} "
-                f"because {decision.recommended_option.rationale}"
+                "决策 starting_point：自动模式采用推荐的 "
+                f"Zemax 起点 {decision.recommended_option.value.get('path')}，"
+                f"原因：{decision.recommended_option.rationale}"
             )
 
         result.design["starting_point_path"] = str(starting_point.path)
@@ -553,40 +596,50 @@ class ChiefDesigner:
                 _decision_history_entry(
                     decision_id="starting_point",
                     stage="starting_point",
-                    question="Choose the real Zemax starting point before optimization starts.",
+                    question="请在优化开始前选择 Zemax 起点文件。",
                     chosen_value={"path": str(starting_point.path)},
                     source=_confirmed_source(confirmed_decisions),
                     rationale=_confirmed_rationale(
                         confirmed_decisions,
-                        "User confirmed a real starting_point_path in the request.",
+                        "用户在请求中确认了起点文件路径。",
                     ),
                 )
             )
         result.reasoning_trace.append(
-            f"Initial real Zemax starting point candidate: {starting_point.path} ({starting_point.rationale})"
+            f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
         )
 
         # Stage 6: Build merit function config
         result.merit_function_config = _build_initial_merit(req, form_result["form"])
+        result.reasoning_trace.append(
+            "默认采用固定结构局部优化：加载真实 Zemax 起点后只调整受保护变量，"
+            "不运行全局结构搜索、不自动加入非球面。"
+        )
         optimization_decision = _build_optimization_strategy_decision(
             result.merit_function_config,
             timeout_seconds=active_timeout,
         )
         confirmed_strategy = confirmed_decisions.get("optimization_strategy")
         if confirmed_strategy:
-            result.merit_function_config.setdefault("strategy", {})["name"] = str(
-                confirmed_strategy
+            strategy_config = _strategy_from_confirmation(str(confirmed_strategy))
+            result.merit_function_config["strategy"] = strategy_config
+            result.merit_function_config["optimization_type"] = strategy_config[
+                "optimization_type"
+            ]
+            _apply_optimization_focus_to_merit(
+                result.merit_function_config,
+                strategy_config,
             )
             result.decision_history.append(
                 _decision_history_entry(
                     decision_id="optimization_strategy",
                     stage="optimization_strategy",
                     question=optimization_decision.question,
-                    chosen_value={"strategy": confirmed_strategy},
+                    chosen_value=strategy_config,
                     source=_confirmed_source(confirmed_decisions),
                     rationale=_confirmed_rationale(
                         confirmed_decisions,
-                        "User confirmed optimization strategy in the request.",
+                        "用户在请求中确认了优化策略。",
                     ),
                 )
             )
@@ -609,6 +662,58 @@ class ChiefDesigner:
                 )
             )
 
+        asphere_decision = _build_asphere_policy_decision(
+            req,
+            timeout_seconds=active_timeout,
+        )
+        confirmed_allow_aspheres = confirmed_decisions.get("allow_aspheres")
+        if confirmed_allow_aspheres is not None:
+            req.allow_aspheres = _confirmed_bool(confirmed_allow_aspheres)
+            max_aspheres = _confirmed_int(confirmed_decisions.get("max_asphere_surfaces"))
+            if max_aspheres is not None:
+                req.max_asphere_surfaces = max_aspheres
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="asphere",
+                    stage="asphere",
+                    question=asphere_decision.question,
+                    chosen_value={
+                        "allow_aspheres": req.allow_aspheres,
+                        "max_asphere_surfaces": req.max_asphere_surfaces or 0,
+                    },
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户已确认非球面授权策略。",
+                    ),
+                )
+            )
+        elif (
+            req.allow_aspheres is None
+            and active_mode == "full"
+            and should_pause_decision("asphere", active_mode)
+        ):
+            _pause_for_decision(
+                result,
+                asphere_decision,
+                state="needs_asphere_policy_confirmation",
+            )
+            return result
+        elif req.allow_aspheres is None:
+            recommended = asphere_decision.recommended_option.value
+            req.allow_aspheres = bool(recommended.get("allow_aspheres", False))
+            req.max_asphere_surfaces = int(recommended.get("max_asphere_surfaces", 0) or 0)
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="asphere",
+                    stage="asphere",
+                    question=asphere_decision.question,
+                    chosen_value=recommended,
+                    source="auto",
+                    rationale=asphere_decision.recommended_option.rationale,
+                )
+            )
+
         # Stage 7: Set up design loop
         targets = {}
         if req.mtf_target:
@@ -626,10 +731,10 @@ class ChiefDesigner:
             self._zemax_design_loop(req, result, loop, targets)
         except Exception as exc:
             result.reasoning_trace.append(
-                f"Real Zemax design loop failed: {exc}"
+                f"Zemax 设计循环失败：{exc}"
             )
             result.reasoning_trace.append(
-                "DESIGN HALTED: no rule-based or fake optical result was substituted."
+                "设计终止：未替换为规则或模拟光学结果。"
             )
             loop.state = LoopState.FAILED
             loop.record_iteration({
@@ -640,7 +745,16 @@ class ChiefDesigner:
         result.loop_summary = loop.summary()
         result.loop_summary["history"] = loop.history
         result.performance_metrics = getattr(loop, "_current_metrics", {})
-        result.success = loop.is_complete()
+        acceptance_passed = _acceptance_passed(result.performance_metrics)
+        result.loop_summary["acceptance_passed"] = acceptance_passed
+        result.success = loop.is_complete() and acceptance_passed
+        if loop.is_complete() and not acceptance_passed:
+            result.loop_summary["completed_with_issues"] = True
+            result.loop_summary["reason"] = "真实 Zemax 设计结果未通过验收。"
+            result.reasoning_trace.append(
+                "设计已得到真实 Zemax 分析结果，但像质/验收指标未通过；"
+                "不标记为成功。"
+            )
 
         # Stage 9: Save to memory
         record = DesignRecord(
@@ -655,7 +769,7 @@ class ChiefDesigner:
         result.memory_id = self.memory.remember(record)
 
         result.reasoning_trace.append(
-            f"Design saved to memory (ID: {result.memory_id[:8]}...)"
+            f"设计已保存至记忆库（ID: {result.memory_id[:8]}...）"
         )
 
         return result
@@ -704,17 +818,10 @@ class ChiefDesigner:
         conn.connect(mode="standalone")
 
         lens_form = _normalize_lens_form(str(result.design.get("lens_form", "")))
-        candidate_paths = [
-            str(candidate.get("path"))
-            for candidate in result.design.get("starting_point_candidates", [])
-            if isinstance(candidate, dict) and candidate.get("path")
-        ]
-        if result.design.get("starting_point_path"):
-            candidate_paths.insert(0, str(result.design["starting_point_path"]))
-        candidate_paths = list(dict.fromkeys(candidate_paths))
+        candidate_paths = _starting_point_probe_paths(req, result)
         if not candidate_paths:
             raise RuntimeError(
-                "No real Zemax starting point selected; hardcoded prescriptions are disabled."
+                "未选择 Zemax 起点文件；硬编码处方已禁用。"
             )
 
         chosen = _choose_viable_starting_point(
@@ -725,10 +832,22 @@ class ChiefDesigner:
         )
         starting_point_path = chosen["path"]
         conn.open_system(str(starting_point_path))
+        try:
+            from opticcopilot.zemax.materials import ensure_common_glass_catalogs
+
+            added_catalogs = ensure_common_glass_catalogs(conn)
+            if added_catalogs:
+                result.reasoning_trace.append(
+                    f"已自动添加常用玻璃库：{', '.join(added_catalogs)}"
+                )
+        except Exception as exc:
+            result.reasoning_trace.append(f"自动添加玻璃库失败：{exc}")
         result.reasoning_trace.append(
-            f"Loaded real Zemax starting point: {starting_point_path}"
+            f"已加载 Zemax 起点文件：{starting_point_path}"
         )
-        result.design["surfaces"] = int(conn.primary_system.LDE.NumberOfSurfaces)
+        initial_surface_count = int(conn.primary_system.LDE.NumberOfSurfaces)
+        result.design["starting_point_surface_count"] = initial_surface_count
+        result.design["surfaces"] = initial_surface_count
         result.design["glasses"] = _extract_lens_materials(conn.primary_system)
 
         _prepare_starting_point_system(
@@ -744,7 +863,7 @@ class ChiefDesigner:
         )
         feasibility = _validate_pre_merit_feasibility(conn)
         result.reasoning_trace.append(
-            f"Pre-merit real ray feasibility gate passed: {feasibility}"
+            f"评价函数前光线可行性检查通过：{feasibility}"
         )
 
         # Build Merit Function from intelligent config
@@ -756,7 +875,7 @@ class ChiefDesigner:
             allow_air_gap_thickness=True,
         )
         result.reasoning_trace.append(
-            f"Set protected optimization variables: {variables}"
+            f"已设置受保护的优化变量：{variables}"
         )
 
         # Run the real Zemax optimization loop. If it cannot improve the real
@@ -784,11 +903,11 @@ class ChiefDesigner:
             )
             if opt_result.get("success"):
                 result.reasoning_trace.append(
-                    f"OptimizationLoop completed {opt_result['best_iteration']} iterations"
+                    f"优化循环完成 {opt_result['best_iteration']} 次迭代"
                 )
                 if opt_result.get("best_snapshot_path"):
                     result.reasoning_trace.append(
-                        f"Best version saved to {opt_result['best_snapshot_path']}"
+                        f"最佳版本已保存至 {opt_result['best_snapshot_path']}"
                     )
                 optimization_history = opt_result.get("history", [])
                 loop.history = optimization_history
@@ -818,20 +937,31 @@ class ChiefDesigner:
                         if isinstance(last_entry, dict) and last_entry.get("optimization"):
                             loop._current_metrics["optimization"] = deepcopy(
                                 last_entry["optimization"]
-                            )
+                )
                 loop.iteration = opt_result.get("best_iteration", 0)
                 loop.state = LoopState.COMPLETE
             else:
-                error_msg = opt_result.get("error") or "OptimizationLoop did not improve"
-                result.reasoning_trace.append(f"OptimizationLoop: {error_msg}")
+                error_msg = opt_result.get("error") or "优化循环未能改善"
+                result.reasoning_trace.append(f"优化循环：{error_msg}")
                 loop.history = opt_result.get("history", [])
                 loop._current_metrics = opt_result.get("best_metrics", {})
                 raise RuntimeError(error_msg)
         except Exception as exc:
             result.reasoning_trace.append(
-                f"OptimizationLoop stopped: {exc}"
+                f"优化循环已停止：{exc}"
             )
             raise
+
+        _assert_surface_count_unchanged(
+            conn,
+            initial_surface_count,
+            stage="固定结构优化",
+        )
+        result.design["final_surface_count"] = int(conn.primary_system.LDE.NumberOfSurfaces)
+
+        # Stage 8b: Asphere optimization (if allowed and beneficial)
+        self._try_asphere_optimization(conn, req, result, loop)
+        result.design["final_surface_count"] = int(conn.primary_system.LDE.NumberOfSurfaces)
 
         # Save the design and generate a report from the real analysis data.
         from pathlib import Path
@@ -853,14 +983,93 @@ class ChiefDesigner:
             output_path=report_path,
         )
         if not report_text:
-            raise RuntimeError("Report generation returned empty output")
+            raise RuntimeError("报告生成返回空输出")
         result.design["report_path"] = report_path
         conn.disconnect()
 
         result.reasoning_trace.append(
-            f"Design saved to {save_path} ({loop.iteration} optimization cycles)"
+            f"设计已保存至 {save_path}（{loop.iteration} 次优化循环）"
         )
-        result.reasoning_trace.append(f"Report saved to {report_path}")
+        result.reasoning_trace.append(f"报告已保存至 {report_path}")
+
+    def _try_asphere_optimization(
+        self,
+        conn: Any,
+        req: "DesignRequirements",
+        result: ChiefDesignResult,
+        loop: "DesignLoop",
+    ) -> None:
+        """Attempt aspheric optimization only when the user explicitly allows it.
+
+        Runs after the main spherical optimization loop only for explicit
+        asphere requests. Uses rollback-safe
+        ``optimize_aspheres`` — if it doesn't improve real merit, the prior
+        state is restored automatically.
+        """
+        if req.allow_aspheres is not True:
+            result.reasoning_trace.append(
+                "非球面优化已跳过：当前生产默认保持球面固定结构；"
+                "只有用户明确允许非球面时才会启用。"
+            )
+            return
+
+        current_metrics = getattr(loop, "_current_metrics", {}) or {}
+        acceptance = current_metrics.get("acceptance", {})
+        avg_mtf = current_metrics.get("average_mtf", 0)
+        # Skip if design is already excellent (all checks pass and MTF > 0.5)
+        if acceptance.get("passed") and avg_mtf > 0.5:
+            result.reasoning_trace.append(
+                f"非球面优化已跳过：设计已满足验收标准"
+                f"（平均 MTF {avg_mtf:.3f} > 0.5）。"
+            )
+            return
+
+        try:
+            from opticcopilot.zemax.asphere_optimizer import optimize_aspheres
+
+            max_surfaces = req.max_asphere_surfaces or 3
+            asphere_result = optimize_aspheres(
+                conn,
+                max_surfaces=max_surfaces,
+                timeout=20,
+            )
+            if asphere_result.get("success"):
+                surfaces = asphere_result.get("aspherized_surfaces", [])
+                improvement = asphere_result.get("improvement", 0)
+                result.reasoning_trace.append(
+                    f"非球面优化在面 {surfaces} 上改善评价函数 {improvement:.4f}。"
+                )
+                result.design["aspheric_surfaces"] = surfaces
+                result.design["asphere_result"] = {
+                    "success": True,
+                    "surfaces": surfaces,
+                    "improvement": improvement,
+                    "readback": asphere_result.get("asphere_readback", []),
+                }
+                # Re-analyze after asphere to update metrics
+                from opticcopilot.core.optimization_loop import OptimizationLoop
+                temp_loop = OptimizationLoop(max_iterations=1)
+                updated_metrics = temp_loop._analyze_system(conn)
+                loop._current_metrics = updated_metrics
+                result.reasoning_trace.append(
+                    f"非球面后分析：平均 MTF {updated_metrics.get('average_mtf', 0):.4f}，"
+                    f"最差弥散斑 {updated_metrics.get('worst_field_rms_spot', 0):.3f} μm。"
+                )
+            else:
+                error = asphere_result.get("error", "no improvement")
+                result.reasoning_trace.append(
+                    f"非球面优化已尝试但无收益：{error}。"
+                    "保留此前球面设计。"
+                )
+                result.design["asphere_result"] = {
+                    "success": False,
+                    "reason": error,
+                }
+        except Exception as exc:
+            result.reasoning_trace.append(
+                f"非球面优化失败（{exc}）；保留球面设计。"
+            )
+
 
 _SURFACE_COUNT_MAP = {
     "cemented_doublet": 3,
@@ -892,23 +1101,22 @@ def _enforce_requirement_lens_form(
         if selected not in {"wide_angle", "inverted_telephoto"}:
             form_result["form"] = "wide_angle"
             form_result["rationale"] = (
-                f"Overrode incompatible LLM form '{selected}' because the user "
-                f"specified a {req.fov} degree wide-angle lens. A real wide-angle "
-                "starting point is required."
+                f"覆盖不兼容的 LLM 镜头结构 '{selected}'，因为用户"
+                f"指定了 {req.fov} 度广角镜头。需要广角起点。"
             )
             result.reasoning_trace.append(
-                "LLM lens form was incompatible with explicit wide-angle/FOV constraint; "
-                "using wide_angle for real starting-point selection."
+                "LLM 镜头结构与明确的广角/视场约束不兼容；"
+                "使用 wide_angle 进行起点选择。"
             )
     elif requested in {"microscope", "relay"} and selected != requested:
         form_result["form"] = requested
         form_result["rationale"] = (
-            f"Overrode incompatible LLM form '{selected}' because the user specified "
-            f"a finite-conjugate {requested} system."
+            f"覆盖不兼容的 LLM 镜头结构 '{selected}'，因为用户指定了"
+            f"有限共轭 {requested} 系统。"
         )
         result.reasoning_trace.append(
-            f"LLM lens form was incompatible with explicit {requested} constraint; "
-            f"using {requested} for aperture and starting-point selection."
+            f"LLM 镜头结构与明确的 {requested} 约束不兼容；"
+            f"使用 {requested} 进行光阑和起点选择。"
         )
 
 
@@ -989,6 +1197,43 @@ def _extract_lens_materials(system: Any) -> list[str]:
     return materials
 
 
+def _assert_surface_count_unchanged(
+    system_or_conn: Any,
+    expected_count: int,
+    *,
+    stage: str,
+) -> None:
+    """Fail loudly if a supposedly fixed-structure phase changes LDE surface count."""
+    sys = (
+        system_or_conn.primary_system
+        if hasattr(system_or_conn, "primary_system")
+        else system_or_conn
+    )
+    actual_count = int(sys.LDE.NumberOfSurfaces)
+    if actual_count != int(expected_count):
+        raise RuntimeError(
+            f"{stage} 后表面数发生变化：起点 {expected_count} 面，当前 {actual_count} 面。"
+            "固定结构生产流程禁止自动改变镜头结构。"
+        )
+
+
+def _starting_point_probe_paths(
+    req: DesignRequirements,
+    result: ChiefDesignResult,
+) -> list[str]:
+    """Return the real starting-point paths to probe, respecting explicit user choice."""
+    if req.starting_point_path:
+        return [str(req.starting_point_path)]
+    candidate_paths = [
+        str(candidate.get("path"))
+        for candidate in result.design.get("starting_point_candidates", [])
+        if isinstance(candidate, dict) and candidate.get("path")
+    ]
+    if result.design.get("starting_point_path"):
+        candidate_paths.insert(0, str(result.design["starting_point_path"]))
+    return list(dict.fromkeys(candidate_paths))
+
+
 def _choose_viable_starting_point(
     conn: Any,
     req: DesignRequirements,
@@ -1028,7 +1273,7 @@ def _choose_viable_starting_point(
             )
             merit = float(get_merit_function_value(conn))
             if not math.isfinite(merit) or abs(merit) >= 9e8:
-                raise RuntimeError(f"Optimization Wizard produced invalid merit {merit!r}")
+                raise RuntimeError(f"优化向导产生无效评价值 {merit!r}")
             metrics = get_system_metrics(conn)
             efl_error = _relative_error(metrics.get("efl"), req.efl)
             f_number_error = _relative_error(metrics.get("f_number"), req.f_number)
@@ -1047,8 +1292,8 @@ def _choose_viable_starting_point(
                 "usage_audit": usage_audit,
                 "screening_state": "target_normalized",
                 "screening_note": (
-                    "Spot, merit, EFL and F/# were measured after applying requested "
-                    "wavelengths, EFL scaling, aperture/F#, fields and QuickFocus."
+                    "弥散斑、评价值、EFL 和 F/# 在应用请求的"
+                    "波长、EFL 缩放、光圈/F#、视场和 QuickFocus 后测量。"
                 ),
                 "fields_active": _read_active_fields(conn),
                 "wavelengths_active": _read_active_wavelengths(conn),
@@ -1062,8 +1307,8 @@ def _choose_viable_starting_point(
     }
     if not viable:
         raise RuntimeError(
-            "No viable real Zemax starting point passed ray tracing and native "
-            f"Optimization Wizard merit validation. Rejections: {rejected[:8]}"
+            "没有可用的 Zemax 起点通过光线追迹和原生"
+            f"优化向导评价函数验证。淘汰原因：{rejected[:8]}"
         )
 
     chosen = min(
@@ -1077,13 +1322,13 @@ def _choose_viable_starting_point(
         result.design["starting_point_name"] = candidate_meta.get("name")
     result.design["starting_point_probe"] = chosen
     result.reasoning_trace.append(
-        "Selected viable Zemax starting point after real ZOS-API screening: "
-        f"{chosen['path']} (avg spot {chosen['average_spot_radius']:.6g}, "
-        f"max spot {chosen['max_spot_radius']:.6g}, "
-        f"wizard merit {chosen['pre_merit']:.6g}, "
-        f"usage penalty {chosen['usage_penalty']:.6g}, "
-        f"EFL {chosen.get('efl')}, F/# {chosen.get('f_number')}; "
-        f"rejected {len(rejected)})"
+        "经 ZOS-API 筛选后选定可用 Zemax 起点："
+        f"{chosen['path']}（平均弥散斑 {chosen['average_spot_radius']:.6g}，"
+        f"最大弥散斑 {chosen['max_spot_radius']:.6g}，"
+        f"向导评价值 {chosen['pre_merit']:.6g}，"
+        f"使用惩罚 {chosen['usage_penalty']:.6g}，"
+        f"EFL {chosen.get('efl')}，F/# {chosen.get('f_number')}；"
+        f"淘汰 {len(rejected)} 个）"
     )
     return chosen
 
@@ -1279,6 +1524,16 @@ def _candidate_metadata_for_path(
     return None
 
 
+def _acceptance_passed(metrics: dict[str, Any]) -> bool:
+    """Return True only when real analysis metrics explicitly pass acceptance."""
+    if not isinstance(metrics, dict) or not metrics:
+        return False
+    acceptance = metrics.get("acceptance")
+    if not isinstance(acceptance, dict):
+        return False
+    return bool(acceptance.get("passed"))
+
+
 def _prepare_starting_point_system(
     conn: Any,
     req: DesignRequirements,
@@ -1298,7 +1553,7 @@ def _prepare_starting_point_system(
             result.design["merit_wavelengths_requested"] = list(req.wavelengths)
             result.design["merit_wavelengths_active"] = _read_active_wavelengths(conn)
             result.reasoning_trace.append(
-                f"Set explicit design wavelengths: {req.wavelengths}"
+                f"已设置指定设计波长：{req.wavelengths}"
             )
     else:
         set_wavelength_preset(conn, "d_0p587")
@@ -1306,9 +1561,9 @@ def _prepare_starting_point_system(
     scale_report = _scale_system_to_target_efl(conn, req.efl)
     if result is not None and scale_report.get("scaled"):
         result.reasoning_trace.append(
-            "Scaled real starting prescription to requested EFL: "
+            "已缩放起点处方至目标 EFL："
             f"{scale_report['initial_efl']:.6g} -> {scale_report['target_efl']:.6g} mm "
-            f"(scale {scale_report['scale']:.6g}, surfaces {scale_report['surfaces_scaled']})"
+            f"（缩放系数 {scale_report['scale']:.6g}，缩放面数 {scale_report['surfaces_scaled']}）"
         )
 
     aperture_spec = set_aperture_for_requirements(
@@ -1318,24 +1573,36 @@ def _prepare_starting_point_system(
     )
     if result is not None:
         result.reasoning_trace.append(
-            "Set aperture through conjugate-aware ZOS-API selection: "
+            "通过共轭感知 ZOS-API 设置光阑："
             f"{aperture_spec['type']} = {aperture_spec['value']:.6g} "
-            f"({aperture_spec['reason']})"
+            f"（{aperture_spec['reason']}）"
         )
 
-    field_angles = req.field_points or [0.0, 0.7 * (req.fov or 30) / 2, (req.fov or 30) / 2]
-    set_fields(conn, "Angle", [(0.0, float(y), 1.0) for y in field_angles])
+    if req.object_height is not None:
+        field_type = "Object Height"
+        field_values = [0.0, 0.7 * float(req.object_height), float(req.object_height)]
+    else:
+        field_type = "Angle"
+        field_values = req.field_points or [0.0, 0.7 * (req.fov or 30) / 2, (req.fov or 30) / 2]
+    set_fields(conn, field_type, [(0.0, float(y), 1.0) for y in field_values])
     if result is not None:
-        result.design["merit_field_points_requested"] = list(field_angles)
+        result.design["merit_field_type_requested"] = field_type
+        result.design["merit_field_points_requested"] = list(field_values)
         result.design["merit_field_points_active"] = _read_active_fields(conn)
-        result.reasoning_trace.append(f"Set field angles: {field_angles}")
+        result.reasoning_trace.append(f"已设置视场：{field_type} {field_values}")
+
+    # Apply central obscuration for reflective systems if detected
+    if lens_form and _normalize_lens_form(lens_form) in {
+        "cassegrain", "newtonian", "ritchey_chretien", "catadioptric", "reflective",
+    }:
+        _apply_reflective_obscuration(conn, lens_form=lens_form, result=result)
 
     quick_focus = conn.primary_system.Tools.OpenQuickFocus()
     quick_focus.UseCentroid = True
     quick_focus.RunAndWaitForCompletion()
     quick_focus.Close()
     if result is not None:
-        result.reasoning_trace.append("Applied QuickFocus to locate image plane")
+        result.reasoning_trace.append("已应用 QuickFocus 定位像面")
 
 
 def _read_active_wavelengths(conn: Any) -> list[dict[str, float]]:
@@ -1443,7 +1710,7 @@ def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:
     rms_radius = getattr(spot, "rms_radius", {}) or {}
     geo_radius = getattr(spot, "geo_radius", {}) or {}
     if not rms_radius and not geo_radius:
-        raise RuntimeError("Ray feasibility failed: real Spot Diagram returned no radii")
+        raise RuntimeError("光线可行性检查失败：弥散斑图未返回半径数据")
 
     bad: list[dict[str, Any]] = []
     values: list[float] = []
@@ -1460,7 +1727,7 @@ def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:
                 values.append(number)
 
     if bad or not values:
-        raise RuntimeError(f"Ray feasibility failed with invalid real spot radii: {bad}")
+        raise RuntimeError(f"光线可行性检查失败，弥散斑半径无效：{bad}")
 
     return {
         "fields_checked": len(values),
@@ -1483,22 +1750,36 @@ def _missing_required_design_inputs(req: DesignRequirements) -> list[str]:
     return missing
 
 
+def _fill_default_missing_inputs(req: DesignRequirements, missing: list[str]) -> None:
+    """Fill reasonable defaults for missing inputs in auto mode."""
+    if "efl" in missing and req.efl is None:
+        req.efl = 50.0
+        req.assumptions.append("自动模式默认焦距 50mm。")
+    if "f_number" in missing and req.f_number is None:
+        req.f_number = 4.0
+        req.assumptions.append("自动模式默认 F/4。")
+    if "field" in missing and req.fov is None and not req.field_points:
+        req.fov = 30.0
+        req.assumptions.append("自动模式默认视场角 30°。")
+    if "wavelengths" in missing and not req.wavelengths and not req.wavelength_range:
+        req.wavelengths = [0.4861327, 0.5875618, 0.6562725]
+        req.wavelength_range = "visible"
+        req.assumptions.append("自动模式默认可见光 F/d/C 波长。")
+
+
 def _unsupported_requested_capability(req: DesignRequirements) -> dict[str, Any] | None:
     requested = set(req.requested_capabilities or [])
     if "zoom" in requested and not _capability_enabled("zoom"):
         return _unsupported_capability_payload(
             "zoom",
-            "Zoom lens design is not enabled yet. Multi-configuration zoom "
-            "optimization must be implemented and verified before OpticCopilot "
-            "can design zoom lenses without risking a false success.",
+            "变焦镜头设计尚未启用。多重配置变焦优化必须先实现并验证，"
+            "OpticCopilot 才能设计变焦镜头而不产生虚假成功。",
         )
     if "reflective" in requested and not _capability_enabled("reflective"):
         return _unsupported_capability_payload(
             "reflective",
-            "Reflective/catadioptric design is not enabled yet. Mirror surfaces, "
-            "obscuration-aware analysis, and reflective starting-point validation "
-            "must be implemented and verified before OpticCopilot can design this "
-            "lens type.",
+            "反射/折反射设计尚未启用。镜面、遮拦感知分析和反射起点验证"
+            "必须先实现并验证，OpticCopilot 才能设计此类镜头。",
         )
     return None
 
@@ -1517,19 +1798,19 @@ def _unsupported_capability_payload(capability: str, message: str) -> dict[str, 
         "message": message,
         "options": [
             {
-                "label": "Choose a verified refractive fixed-focus design instead",
+                "label": "改为选择已验证的折射定焦设计",
                 "value": {"action": "revise_requirements", "capability": capability},
                 "rationale": (
-                    "The current verified production path is fixed-focus refractive "
-                    "design with real ZOS-API optimization and analysis."
+                    "当前已验证的生产路径是使用 ZOS-API 优化和分析的"
+                    "定焦折射设计。"
                 ),
             },
             {
-                "label": "Provide a verified starting point later",
+                "label": "稍后提供已验证的起点文件",
                 "value": {"action": "provide_starting_point", "capability": capability},
                 "rationale": (
-                    "This capability should stay halted until its dedicated real "
-                    "ZOS-API workflow and tests are complete."
+                    "此功能应保持终止状态，直到其专属的 "
+                    "ZOS-API 工作流和测试完成。"
                 ),
             },
         ],
@@ -1542,6 +1823,9 @@ def _parse_confirmed_decisions(text: str) -> dict[str, str]:
         "lens_form": r"confirmed_lens_form\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "glass_policy": r"confirmed_glass_policy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "optimization_strategy": r"confirmed_optimization_strategy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+        "allow_aspheres": r"confirmed_allow_aspheres\s*=\s*\"?([A-Za-z0-9_\-]+)\"?",
+        "max_asphere_surfaces": r"confirmed_max_asphere_surfaces\s*=\s*\"?(\d+)\"?",
+        "requirements": r"confirmed_requirements\s*=\s*\"?([A-Za-z0-9_\-]+)\"?",
         "source": r"confirmed_decision_source\s*=\s*\"?([A-Za-z0-9_\-]+)\"?",
     }
     for key, pattern in patterns.items():
@@ -1549,6 +1833,25 @@ def _parse_confirmed_decisions(text: str) -> dict[str, str]:
         if match:
             confirmed[key] = match.group(1).strip().strip('"')
     return confirmed
+
+
+def _confirmed_bool(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "y",
+        "confirmed",
+        "ok",
+    }
+
+
+def _confirmed_int(value: str | None) -> int | None:
+    try:
+        parsed = int(str(value or "").strip())
+    except ValueError:
+        return None
+    return parsed if parsed >= 0 else None
 
 
 def _confirmed_source(confirmed_decisions: dict[str, str]) -> str:
@@ -1560,9 +1863,9 @@ def _confirmed_source(confirmed_decisions: dict[str, str]) -> str:
 
 def _confirmed_rationale(confirmed_decisions: dict[str, str], default: str) -> str:
     if _confirmed_source(confirmed_decisions) == "recommended_timeout":
-        return "Decision timed out in the UI; OpticCopilot adopted the recommended option."
+        return "界面决策超时；OpticCopilot 已采用推荐选项。"
     if _confirmed_source(confirmed_decisions) == "auto":
-        return "Auto mode adopted the recommended option."
+        return "自动模式已采用推荐选项。"
     return default
 
 
@@ -1579,7 +1882,7 @@ def _pause_for_decision(
     result.decision_points = [payload["decision_point"]]
     result.design["decision_point"] = payload["decision_point"]
     result.reasoning_trace.append(
-        f"DESIGN PAUSED: {decision.stage} decision requires user confirmation."
+        f"设计暂停：{decision.stage} 决策需要用户确认。"
     )
     result.loop_summary = {
         "state": state,
@@ -1616,9 +1919,9 @@ def _build_lens_form_decision(
     recommended = _normalize_lens_form(str(form_result.get("form", ""))) or "cooke_triplet"
     options: list[DecisionOption] = [
         DecisionOption(
-            label=f"Recommended: {recommended}",
+            label=f"推荐：{recommended}",
             value={"decision_id": "lens_form", "lens_form": recommended},
-            rationale=str(form_result.get("rationale") or "Best match from current lens-form reasoning."),
+            rationale=str(form_result.get("rationale") or "当前镜头结构推理的最佳匹配。"),
             recommended=True,
         )
     ]
@@ -1633,10 +1936,10 @@ def _build_lens_form_decision(
     return DecisionPoint(
         id="lens_form",
         stage="lens_form",
-        question="Choose the lens form before starting-point search.",
+        question="请在搜索起点前选择镜头结构。",
         options=options,
         allow_custom=True,
-        custom_hint="Enter confirmed_lens_form=\"cooke_triplet\" or another supported form.",
+        custom_hint="输入 confirmed_lens_form=\"cooke_triplet\" 或其他支持的镜头结构。",
         timeout_seconds=timeout_seconds,
     )
 
@@ -1648,18 +1951,18 @@ def _lens_form_alternatives(
     candidates: list[tuple[str, str]] = []
     if req.fov and req.fov > 60:
         candidates.extend([
-            ("wide_angle", "Wide FOV designs usually need a wide-angle starting form."),
-            ("inverted_telephoto", "Reverse telephoto forms can support wide fields with back focal clearance."),
+            ("wide_angle", "大视场设计通常需要广角起始结构。"),
+            ("inverted_telephoto", "反远距结构可支持大视场并保留后焦距。"),
         ])
     elif req.efl and req.efl > 100:
         candidates.extend([
-            ("telephoto", "Long focal length designs often benefit from a telephoto form."),
-            ("cemented_doublet", "A doublet can be a simpler long-focus telescope/objective seed."),
+            ("telephoto", "长焦距设计通常适合远摄结构。"),
+            ("cemented_doublet", "双胶合可作为较简单的长焦望远物镜种子。"),
         ])
     else:
         candidates.extend([
-            ("cooke_triplet", "General fixed-focus refractive baseline."),
-            ("double_gauss", "Useful higher-correction photographic starting form."),
+            ("cooke_triplet", "通用定焦折射基线。"),
+            ("double_gauss", "适用于高校正摄影起始结构。"),
         ])
     unique: list[tuple[str, str]] = []
     seen = {recommended}
@@ -1680,30 +1983,30 @@ def _build_glass_decision(
     return DecisionPoint(
         id="glass",
         stage="glass",
-        question="Choose the glass policy for this design.",
+        question="请选择此设计的玻璃策略。",
         options=[
             DecisionOption(
-                label="Use starting-point prescription",
+                label="使用起点处方中的玻璃",
                 value={"decision_id": "glass", "glass_policy": "starting_point_prescription"},
                 rationale=(
-                    "The starting .zmx contains real catalog glasses already validated "
-                    "by Zemax; preserve them unless a later real glass optimization changes them."
+                    "起点 .zmx 文件中包含经 Zemax 验证的玻璃库玻璃；"
+                    "除非后续实际玻璃优化更改，否则保留原有玻璃。"
                 ),
                 recommended=True,
             ),
             DecisionOption(
-                label="Visible catalog search",
+                label="可见光玻璃库搜索",
                 value={"decision_id": "glass", "glass_policy": "visible_catalog_search"},
-                rationale="Search visible glass catalogs after the starting point is loaded.",
+                rationale="在加载起点后搜索可见光玻璃库。",
             ),
             DecisionOption(
-                label="Keep architect suggestion",
+                label="保留架构师建议",
                 value={"decision_id": "glass", "glass_policy": "architect_suggestion", "glasses": glass_result},
-                rationale="Use the current LensArchitect glass recommendation if the user trusts it.",
+                rationale="如果用户信任当前 LensArchitect 玻璃推荐，则使用该建议。",
             ),
         ],
         allow_custom=True,
-        custom_hint="Enter confirmed_glass_policy=\"starting_point_prescription\" or a catalog name.",
+        custom_hint="输入 confirmed_glass_policy=\"starting_point_prescription\" 或玻璃库名称。",
         timeout_seconds=timeout_seconds,
     )
 
@@ -1715,34 +2018,129 @@ def _build_optimization_strategy_decision(
 ) -> DecisionPoint:
     strategy = merit_config.get("strategy", {}) if isinstance(merit_config, dict) else {}
     strategy_name = str(strategy.get("name") or strategy.get("type") or "sequential")
+    strategy_options = [
+        DecisionOption(
+            label=f"推荐：{strategy_name}",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": strategy_name,
+                "strategy": strategy,
+            },
+            rationale=str(strategy.get("rationale") or "由当前生产默认策略选定。"),
+            recommended=True,
+        ),
+        DecisionOption(
+            label="平衡最优",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": "balanced_locked",
+            },
+            rationale="固定当前镜片数量和结构，在 MTF、弥散斑、畸变和制造性之间平衡。",
+        ),
+        DecisionOption(
+            label="优先 MTF/分辨率",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": "mtf_locked",
+            },
+            rationale="固定结构，优先提高可见光各视场 MTF；不让 AI 写入猜测处方。",
+        ),
+        DecisionOption(
+            label="优先弥散斑",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": "spot_locked",
+            },
+            rationale="固定结构，优先降低 RMS spot 和边缘视场像差。",
+        ),
+        DecisionOption(
+            label="优先畸变/视场",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": "distortion_locked",
+            },
+            rationale="固定结构，优先控制畸变、像面和视场一致性。",
+        ),
+        DecisionOption(
+            label="优先消色差",
+            value={
+                "decision_id": "optimization_strategy",
+                "optimization_strategy": "chromatic_locked",
+            },
+            rationale="固定结构，优先控制 F/d/C 或用户指定波长之间的色差。",
+        ),
+        DecisionOption(
+            label="实验：全局/锤形搜索",
+            value={"decision_id": "optimization_strategy", "optimization_strategy": "global"},
+            rationale="实验策略：可能加载全局候选状态，只有明确选择才启用。",
+        ),
+    ]
     return DecisionPoint(
         id="optimization_strategy",
         stage="optimization_strategy",
-        question="Choose the optimization strategy.",
-        options=[
-            DecisionOption(
-                label=f"Recommended: {strategy_name}",
-                value={
-                    "decision_id": "optimization_strategy",
-                    "optimization_strategy": strategy_name,
-                    "strategy": strategy,
-                },
-                rationale=str(strategy.get("rationale") or "Selected from requirements by merit_intelligence."),
-                recommended=True,
-            ),
-            DecisionOption(
-                label="Local only",
-                value={"decision_id": "optimization_strategy", "optimization_strategy": "local"},
-                rationale="Faster, but less able to escape poor local minima.",
-            ),
-            DecisionOption(
-                label="Global then local",
-                value={"decision_id": "optimization_strategy", "optimization_strategy": "global"},
-                rationale="Slower, but can search broader candidate space before local refinement.",
-            ),
-        ],
+        question=(
+            "请选择本轮 Zemax 优化侧重点。所有生产默认选项都会保持起点镜片数量/"
+            "表面结构，只让 Zemax 优化受保护变量；AI 不会直接猜曲率、厚度或玻璃写入。"
+        ),
+        options=strategy_options,
         allow_custom=True,
-        custom_hint="Enter confirmed_optimization_strategy=\"global\" or another verified strategy.",
+        custom_hint=(
+            "输入 confirmed_optimization_strategy=\"balanced_locked\"、"
+            "\"mtf_locked\"、\"spot_locked\"、\"distortion_locked\" 或 \"chromatic_locked\"。"
+        ),
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _build_asphere_policy_decision(
+    req: DesignRequirements,
+    *,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    options = [
+        DecisionOption(
+            label="保持球面固定结构",
+            value={
+                "decision_id": "asphere",
+                "allow_aspheres": False,
+                "max_asphere_surfaces": 0,
+            },
+            rationale=(
+                "生产默认策略：保持当前起点的镜片数量和球面结构，只让 Zemax 优化受保护变量。"
+            ),
+            recommended=True,
+        ),
+        DecisionOption(
+            label="允许 1 个非球面",
+            value={
+                "decision_id": "asphere",
+                "allow_aspheres": True,
+                "max_asphere_surfaces": 1,
+            },
+            rationale=(
+                "仅在明确授权后，调用真实 ZOS-API 非球面优化并以真实 merit/分析回读决定是否保留。"
+            ),
+        ),
+        DecisionOption(
+            label="允许最多 2 个非球面",
+            value={
+                "decision_id": "asphere",
+                "allow_aspheres": True,
+                "max_asphere_surfaces": 2,
+            },
+            rationale="用于球面固定结构难以满足指标时的受控增强，不允许 AI 直接写入猜测处方。",
+        ),
+    ]
+    return DecisionPoint(
+        id="asphere",
+        stage="asphere",
+        question="是否允许本轮设计在 Zemax 中尝试非球面优化？",
+        options=options,
+        allow_custom=True,
+        custom_hint=(
+            "输入 confirmed_allow_aspheres=\"false\"，或 "
+            "confirmed_allow_aspheres=\"true\", confirmed_max_asphere_surfaces=\"1\"。"
+        ),
         timeout_seconds=timeout_seconds,
     )
 
@@ -1815,37 +2213,37 @@ def _build_clarification_request(
             {
                 "label": "100 mm EFL",
                 "value": {"efl": 100.0},
-                "rationale": "Common starting focal length for a small achromatic telescope objective.",
+                "rationale": "小型消色差望远物镜的常用起始焦距。",
             },
             {
                 "label": "150 mm EFL",
                 "value": {"efl": 150.0},
-                "rationale": "Longer focal length gives a slower angular scale and can ease aberration correction.",
+                "rationale": "较长焦距提供更慢的角比例尺，有助于像差校正。",
             },
         ])
     if "f_number" in missing:
         options.append({
             "label": "F/4",
             "value": {"f_number": 4.0},
-            "rationale": "Moderate starting aperture for a first-pass real Zemax design.",
+            "rationale": "首次 Zemax 设计的适中起始光圈。",
         })
     if "field" in missing:
         options.append({
-            "label": "0, 0.7, 1.0 deg fields",
+            "label": "0、0.7、1.0 度视场",
             "value": {"field_points": [0.0, 0.7, 1.0]},
-            "rationale": "Basic on-axis, mid-field, and edge-field sampling.",
+            "rationale": "基本的轴上、中间视场和边缘视场采样。",
         })
     if "wavelengths" in missing:
         options.append({
-            "label": "F/d/C visible wavelengths",
+            "label": "F/d/C 可见光波长",
             "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
-            "rationale": "Standard visible achromat wavelengths.",
+            "rationale": "标准可见光消色差波长。",
         })
 
     return {
         "question": (
-            "The request is missing required optical inputs. Please choose one "
-            "suggestion or provide a custom value before Zemax design starts."
+            "请求缺少必要的光学输入参数。请选择一个建议值"
+            "或在 Zemax 设计开始前提供自定义值。"
         ),
         "options": options,
         "custom_allowed": True,
@@ -1879,7 +2277,111 @@ def _build_initial_merit(
     """Build the system's first-pass merit from the intelligent merit path."""
     from opticcopilot.zemax.merit_intelligence import build_intelligent_merit
 
-    return build_intelligent_merit(req, _normalize_lens_form(lens_form))
+    merit = build_intelligent_merit(req, _normalize_lens_form(lens_form))
+    merit["optimization_type"] = "local_locked_structure"
+    merit["strategy"] = {
+        "name": "local_locked_structure",
+        "type": "local_locked_structure",
+        "optimization_type": "local_locked_structure",
+        "focus": "balanced",
+        "phase_order": ["local"],
+        "rationale": (
+            "生产默认策略：从真实 Zemax 起点出发，仅运行局部优化并保持表面结构不变；"
+            "全局、Hammer、非球面需用户显式选择。"
+        ),
+    }
+    _apply_optimization_focus_to_merit(merit, merit["strategy"])
+    return merit
+
+
+def _strategy_from_confirmation(value: str) -> dict[str, Any]:
+    normalized = value.strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"global", "global_search", "hammer", "sequential", "mtf_first"}:
+        return {
+            "name": normalized,
+            "type": normalized,
+            "optimization_type": normalized,
+            "focus": "experimental_global",
+            "phase_order": ["local", "global", "hammer"],
+            "rationale": "用户明确选择实验性全局/锤形搜索策略。",
+        }
+    focus_map = {
+        "local": "balanced",
+        "local_only": "balanced",
+        "local_locked_structure": "balanced",
+        "balanced": "balanced",
+        "balanced_locked": "balanced",
+        "mtf": "mtf",
+        "mtf_locked": "mtf",
+        "resolution": "mtf",
+        "spot": "spot",
+        "spot_locked": "spot",
+        "distortion": "distortion",
+        "distortion_locked": "distortion",
+        "chromatic": "chromatic",
+        "chromatic_locked": "chromatic",
+        "color": "chromatic",
+    }
+    focus = focus_map.get(normalized, "balanced")
+    return {
+        "name": normalized if normalized else "local_locked_structure",
+        "type": "local_locked_structure",
+        "optimization_type": "local_locked_structure",
+        "focus": focus,
+        "phase_order": ["local"],
+        "rationale": (
+            "固定结构生产策略：仅调用 Zemax 本地优化，保持起点镜片数量和表面结构。"
+        ),
+    }
+
+
+def _apply_optimization_focus_to_merit(
+    merit_config: dict[str, Any],
+    strategy: dict[str, Any],
+) -> None:
+    """Adjust real Zemax merit weights for a selected fixed-structure focus."""
+    focus = str(strategy.get("focus") or "balanced").lower()
+    default_image_quality = merit_config.setdefault("default_image_quality", {})
+    operands = merit_config.setdefault("operands", {})
+    if focus == "mtf":
+        default_image_quality["criterion"] = "angular"
+        default_image_quality["overall_weight"] = 1.6
+        _scale_operand_weights(operands, {"MTFT": 2.0, "MTFS": 2.0, "EFFL": 1.2, "ISFN": 1.1})
+    elif focus == "spot":
+        default_image_quality["criterion"] = "spot"
+        default_image_quality["overall_weight"] = 1.7
+        _scale_operand_weights(operands, {"RSCE": 2.0, "RWRE": 1.4})
+    elif focus == "distortion":
+        default_image_quality["criterion"] = "spot"
+        default_image_quality["overall_weight"] = 1.2
+        _scale_operand_weights(operands, {"DIMX": 2.4, "FCUR": 1.6, "FCGS": 1.6, "FCGT": 1.6})
+    elif focus == "chromatic":
+        default_image_quality["criterion"] = "spot"
+        default_image_quality["overall_weight"] = 1.4
+        _scale_operand_weights(operands, {"AXCL": 2.5, "LACL": 2.5, "MTFT": 1.2, "MTFS": 1.2})
+    else:
+        default_image_quality["criterion"] = default_image_quality.get("criterion") or "spot"
+        default_image_quality["overall_weight"] = default_image_quality.get("overall_weight") or 1.0
+
+
+def _scale_operand_weights(
+    operands: Any,
+    multipliers: dict[str, float],
+) -> None:
+    if isinstance(operands, dict):
+        iterable = operands.values()
+    elif isinstance(operands, list):
+        iterable = operands
+    else:
+        return
+    for operand in iterable:
+        if not isinstance(operand, dict):
+            continue
+        operand_type = str(operand.get("type", "")).upper()
+        multiplier = multipliers.get(operand_type)
+        if multiplier is None:
+            continue
+        operand["weight"] = float(operand.get("weight", 1.0)) * multiplier
 
 
 def _normalized_field_coordinates(req: DesignRequirements) -> list[float]:

@@ -28,6 +28,7 @@ from opticcopilot.core.text_encoding import repair_mojibake_text
 logger = logging.getLogger(__name__)
 
 _TEMPLATE_DIR = Path(__file__).parents[1] / "web" / "templates"
+_ZEMAX_CONNECT_LOCK = asyncio.Lock()
 
 
 def _chief_design_error(data: dict[str, object]) -> str:
@@ -37,15 +38,97 @@ def _chief_design_error(data: dict[str, object]) -> str:
         return str(question)
     loop = data.get("loop")
     if isinstance(loop, dict):
+        reason = loop.get("reason")
+        if reason:
+            return _localize_message(str(reason))
         history = loop.get("history")
         if isinstance(history, list) and history:
             last = history[-1]
             if isinstance(last, dict) and last.get("reason"):
-                return str(last["reason"])
+                return _localize_message(str(last["reason"]))
+        if loop.get("completed_with_issues") or loop.get("acceptance_passed") is False:
+            performance = data.get("performance")
+            if isinstance(performance, dict):
+                acceptance = performance.get("acceptance")
+                if isinstance(acceptance, dict):
+                    return _localize_message(
+                        f"真实 Zemax 设计结果未通过验收：{acceptance.get('checks', {})}"
+                    )
+            return "真实 Zemax 设计结果未通过验收。"
         if loop.get("state"):
-            return f"Design did not complete; loop state is {loop['state']}."
-    return "Design did not complete."
+            return f"设计没有完成；当前状态为 {loop['state']}。"
+    return "设计没有完成。"
 
+
+def _localize_message(message: object) -> str:
+    """Return user-facing errors in Chinese for the WebUI."""
+    text = repair_mojibake_text(str(message or "")).strip()
+    if not text:
+        return "操作没有完成。"
+    replacements = {
+        "No message provided": "未提供消息。",
+        "No requirements provided": "未提供设计需求。",
+        "Design did not complete.": "设计没有完成。",
+        "Zemax not connected": "Zemax 未连接。",
+        "Missing required field: system_id": "缺少必填字段：system_id。",
+        "HALTED: fallback/degraded AI path requires user confirmation.": (
+            "流程已暂停：AI 降级或回退路径需要用户确认。"
+        ),
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text
+
+
+def _sse_event(stage: str, status: str, data: object) -> str:
+    payload = {"stage": stage, "status": status, "data": data}
+    return f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+def _generic_design_clarification(message: str) -> dict[str, object] | None:
+    """Return a fast clarification for design requests with no usable specs."""
+    text = str(message or "").lower()
+    has_specific_spec = any(
+        token in text
+        for token in (
+            "f/",
+            "f#",
+            "efl",
+            "na",
+            "fov",
+            ".zmx",
+            ".zos",
+            "焦距",
+            "数值孔径",
+            "视场",
+            "物高",
+            "倍率",
+            "放大率",
+            "波段",
+            "共轭",
+            "mm",
+        )
+    ) or bool(re.search(r"\d", text))
+    if has_specific_spec:
+        return None
+    return {
+        "success": False,
+        "clarification_required": True,
+        "clarification_question": (
+            "请补充镜头设计参数后继续：焦距或倍率、F 数或 NA、视场、波段、"
+            "共轭方式，以及是否有 .zmx/.zos 起点文件。"
+        ),
+        "clarification_options": [
+            {
+                "label": "我会补充参数",
+                "value": {"decision_id": "requirements", "action": "provide_more_specs"},
+                "rationale": "参数齐全后再进入真实 Zemax 设计流程，避免空泛请求卡住。",
+                "recommended": True,
+            }
+        ],
+        "reasoning_trace": ["设计暂停：请求过于笼统，等待补充关键参数。"],
+        "loop": {"state": "needs_clarification", "terminal": False},
+    }
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
@@ -94,17 +177,44 @@ def create_app() -> FastAPI:
         return templates.TemplateResponse(request, "projects.html")
 
     def _chat_sync(message: str) -> dict[str, object]:
-        """Run the 8-agent pipeline synchronously, returning a structured dict."""
-        llm_client = get_llm_client()
-        tool_router = create_tool_router()
-        return run_design_pipeline(message, llm_client, tool_router)
+        """Handle non-design chat messages with LLM general conversation."""
+        from opticcopilot.api.routes.chat import _general_chat
+
+        response_text = _general_chat(message)
+        return {
+            "ok": True,
+            "stages": {"chat": {"output": response_text, "success": True}},
+            "errors": [],
+        }
 
     @app.post("/api/chat")
     def api_chat(request: dict[str, object]) -> dict[str, object]:
         message = request.get("message", "")
         if not message:
-            return {"ok": False, "error": "No message provided"}
-        if chat._looks_like_design_request(str(message)):
+            return {"ok": False, "error": "未提供消息。"}
+        chat_mode = str(request.get("chat_mode") or request.get("module") or "auto").strip().lower()
+        force_design = chat_mode in {"design", "designer", "lens_design", "设计"}
+        force_conversation = chat_mode in {"chat", "conversation", "dialog", "对话"}
+        if not force_design and force_conversation:
+            return _chat_sync(str(message))
+        if force_design or chat._looks_like_design_request(str(message)):
+            generic_clarification = _generic_design_clarification(str(message))
+            if generic_clarification is not None:
+                return {
+                    "ok": False,
+                    "halted": True,
+                    "halted_stage": "design",
+                    "stages": {
+                        "design": {
+                            "output": str(generic_clarification["clarification_question"]),
+                            "success": False,
+                            "data": generic_clarification,
+                        }
+                    },
+                    "specs": {},
+                    "errors": [str(generic_clarification["clarification_question"])],
+                    "warnings": [str(generic_clarification["clarification_question"])],
+                }
             result = design.design({
                 "requirements": str(message),
                 "interaction_mode": request.get("interaction_mode"),
@@ -114,7 +224,7 @@ def create_app() -> FastAPI:
             ok = bool(result.get("ok")) if isinstance(result, dict) else False
             error = result.get("error") if isinstance(result, dict) else "Design did not complete."
             output = (
-                str(error)
+                _localize_message(error)
                 if error
                 else "\n".join(data.get("reasoning_trace", [])) if isinstance(data, dict) else ""
             )
@@ -130,10 +240,68 @@ def create_app() -> FastAPI:
                     }
                 },
                 "specs": data.get("requirements", {}) if isinstance(data, dict) else {},
-                "errors": [] if ok else [error or "Design did not complete."],
-                "warnings": [] if ok else [error or "Design did not complete."],
+                "errors": [] if ok else [_localize_message(error or "Design did not complete.")],
+                "warnings": [] if ok else [_localize_message(error or "Design did not complete.")],
             }
-        return _chat_sync(message)
+        return _chat_sync(str(message))
+
+    @app.get("/api/chat/stream")
+    def api_chat_stream(
+        message: str = Query(default=""),
+        interaction_mode: str = Query(default="key"),
+        decision_timeout_seconds: int = Query(default=600),
+        chat_mode: str = Query(default="auto"),
+    ) -> StreamingResponse:
+        """SSE chat endpoint used by the WebUI."""
+
+        async def stream():
+            if not message.strip():
+                yield _sse_event("error", "error", "未提供消息。")
+                yield _sse_event("complete", "completed", {})
+                return
+
+            yield _sse_event("content", "started", "正在处理您的请求...\n")
+            try:
+                response = await asyncio.to_thread(
+                    api_chat,
+                    {
+                        "message": message,
+                        "interaction_mode": interaction_mode,
+                        "decision_timeout_seconds": decision_timeout_seconds,
+                        "chat_mode": chat_mode,
+                    },
+                )
+                stages = response.get("stages", {}) if isinstance(response, dict) else {}
+                design_stage = stages.get("design", {}) if isinstance(stages, dict) else {}
+                chat_stage = stages.get("chat", {}) if isinstance(stages, dict) else {}
+
+                if chat_stage:
+                    output = _localize_message(chat_stage.get("output", ""))
+                    yield _sse_event("content", "completed", output)
+                elif design_stage:
+                    data = design_stage.get("data", {}) if isinstance(design_stage, dict) else {}
+                    output = _localize_message(design_stage.get("output", ""))
+                    if output:
+                        yield _sse_event("content", "progress", output)
+                    if isinstance(data, dict) and data.get("clarification_required"):
+                        yield _sse_event("clarification", "required", data)
+                    elif response.get("ok"):
+                        yield _sse_event("design", "completed", data)
+                    else:
+                        error_text = _localize_message(
+                            (response.get("errors") or response.get("warnings") or ["设计没有完成。"])[0]
+                        )
+                        yield _sse_event("error", "error", error_text)
+                else:
+                    error_text = _localize_message(response.get("error", "请求没有返回有效结果。"))
+                    yield _sse_event("error", "error", error_text)
+            except Exception as exc:
+                logger.error("chat stream failed: %s", exc, exc_info=True)
+                yield _sse_event("error", "error", f"对话处理失败：{exc}")
+            finally:
+                yield _sse_event("complete", "completed", {})
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
 
     @app.post("/api/design")
     def api_design(request: dict[str, object]) -> dict[str, object]:
@@ -520,7 +688,7 @@ def create_app() -> FastAPI:
         try:
             from opticcopilot.zemax.helpers import get_zemax_connection
             conn = get_zemax_connection()
-            connected = bool(conn.is_connected)
+            connected = bool(conn.check_alive(clear_stale=True))
             mode = conn.connection_mode if connected else None
             version = ""
             if connected and conn.application is not None:
@@ -541,19 +709,141 @@ def create_app() -> FastAPI:
             }
 
     @app.post("/api/zemax/connect")
-    def api_zemax_connect(request: dict) -> dict:
+    async def api_zemax_connect(request: dict) -> dict:
         """Connect to Zemax in specified mode."""
-        mode = request.get("mode", "standalone")
+        mode = str(request.get("mode", "standalone") or "standalone").strip().lower()
+        if mode not in {"standalone", "interactive"}:
+            return {
+                "ok": False,
+                "connected": False,
+                "error": "连接模式无效，请选择独立模式或扩展模式。",
+            }
+        async with _ZEMAX_CONNECT_LOCK:
+            try:
+                from opticcopilot.zemax.helpers import get_zemax_connection
+                conn = get_zemax_connection()
+                if conn.check_alive(clear_stale=True):
+                    if conn.connection_mode == mode:
+                        version = str(getattr(conn.application, "Version", "") or "")
+                        return {
+                            "ok": True,
+                            "connected": True,
+                            "version": version,
+                            "mode": mode,
+                            "already_connected": True,
+                            "message": "Zemax 已连接，无需重复连接。",
+                        }
+                    return {
+                        "ok": False,
+                        "connected": True,
+                        "mode": conn.connection_mode,
+                        "error": (
+                            f"Zemax 已通过 {conn.connection_mode} 模式连接。"
+                            "请先点击断开，再切换连接模式。"
+                        ),
+                    }
+                if conn.application is not None:
+                    conn.disconnect()
+                conn.connect(mode=mode)
+            # Auto-load common glass catalogs on connect
+                try:
+                    from opticcopilot.zemax.materials import ensure_common_glass_catalogs
+                    added = ensure_common_glass_catalogs(conn)
+                except Exception:
+                    added = []
+                version = str(getattr(conn.application, "Version", "") or "")
+                return {"ok": True, "connected": True, "version": version, "mode": mode, "glass_catalogs_added": added}
+            except Exception as e:
+                text = _localize_message(str(e))
+                if mode == "interactive" and ("IPC" in text or "ConnectAsExtension" in text or "Interactive Extension" in text):
+                    text = (
+                        "扩展模式连接失败：请先打开 OpticStudio GUI，在 Programming > "
+                        "Interactive Extension 中启动监听，然后再点击扩展连接。"
+                    )
+                return {"ok": False, "connected": False, "error": text}
+
+    @app.post("/api/zemax/disconnect")
+    def api_zemax_disconnect() -> dict:
+        """Disconnect from Zemax."""
         try:
             from opticcopilot.zemax.helpers import get_zemax_connection
             conn = get_zemax_connection()
-            if conn.is_connected:
-                conn.disconnect()
-            conn.connect(mode=mode)
-            version = str(getattr(conn.application, "Version", "") or "")
-            return {"ok": True, "connected": True, "version": version, "mode": mode}
+            conn.disconnect()
+            return {"ok": True, "connected": False}
         except Exception as e:
-            return {"ok": False, "connected": False, "error": str(e)}
+            logger.warning("zemax disconnect cleanup raised: %s", e, exc_info=True)
+            return {
+                "ok": True,
+                "connected": False,
+                "warning": _localize_message(str(e)),
+            }
+
+    # 鈹€鈹€ Conversation persistence 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+    import json as _json
+    from pathlib import Path as _Path
+
+    _CONV_DIR = _Path(__file__).parents[3] / "data" / "conversations"
+    _CONV_DIR.mkdir(parents=True, exist_ok=True)
+
+    @app.get("/api/conversations")
+    def api_conversations_list(mode: str | None = Query(default=None)) -> dict:
+        """List saved conversations, newest first."""
+        requested_mode = str(mode or "").strip().lower()
+        convs = []
+        for p in sorted(_CONV_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+            try:
+                data = _json.loads(p.read_text(encoding="utf-8"))
+                chat_mode = str(data.get("chatMode", data.get("mode", "design")) or "design").lower()
+                if requested_mode in {"design", "chat"} and chat_mode != requested_mode:
+                    continue
+                convs.append({
+                    "id": p.stem,
+                    "title": data.get("title", "未命名对话"),
+                    "chatMode": chat_mode,
+                    "updated": data.get("updated", ""),
+                    "message_count": len(data.get("messages", [])),
+                })
+            except Exception:
+                pass
+        return {"ok": True, "conversations": convs}
+
+    @app.get("/api/conversations/{conv_id}")
+    def api_conversation_get(conv_id: str) -> dict:
+        """Load a saved conversation."""
+        safe = _Path(conv_id).stem
+        path = _CONV_DIR / f"{safe}.json"
+        if not path.exists():
+            return {"ok": False, "error": "对话不存在。"}
+        try:
+            data = _json.loads(path.read_text(encoding="utf-8"))
+            return {"ok": True, "data": data}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.post("/api/conversations/{conv_id}")
+    def api_conversation_save(conv_id: str, request: dict) -> dict:
+        """Save/update a conversation."""
+        safe = _Path(conv_id).stem
+        path = _CONV_DIR / f"{safe}.json"
+        try:
+            import datetime
+            request["updated"] = datetime.datetime.now().isoformat()
+            path.write_text(_json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
+            return {"ok": True, "id": safe}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    @app.delete("/api/conversations/{conv_id}")
+    def api_conversation_delete(conv_id: str) -> dict:
+        """Delete a conversation."""
+        safe = _Path(conv_id).stem
+        path = _CONV_DIR / f"{safe}.json"
+        try:
+            if path.exists():
+                path.unlink()
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     @app.post("/api/zosapi/inventory")
     def api_zosapi_inventory(request: dict) -> dict:
@@ -687,82 +977,6 @@ def create_app() -> FastAPI:
             "system_id": str(output_path.resolve()),
             "size": size,
         }
-
-    async def _chat_stream(
-        message: str,
-        interaction_mode: str | None = None,
-        decision_timeout_seconds: int | None = None,
-    ):
-        """Async generator that runs the 8-agent pipeline and yields SSE events."""
-        def _event(stage: str, status: str, data: object) -> str:
-            payload = {"stage": stage, "status": status, "data": data}
-            return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-        STAGE_LABELS = {
-            "plan": "正在分析光学需求...",
-            "knowledge": "正在检索光学知识库...",
-            "architect": "正在推荐镜头形式...",
-            "design": "正在创建 Zemax 光学系统...",
-            "optimize": "正在优化评价函数...",
-            "analyze": "正在分析像质...",
-            "report": "正在生成工程报告...",
-            "review": "正在评审设计目标...",
-        }
-
-        if chat._looks_like_design_request(message):
-            yield _event("stage", "design", STAGE_LABELS["design"])
-            result = await asyncio.to_thread(
-                design.design,
-                {
-                    "requirements": message,
-                    "interaction_mode": interaction_mode,
-                    "decision_timeout_seconds": decision_timeout_seconds,
-                },
-            )
-            data = result.get("data", {}) if isinstance(result, dict) else {}
-            ok = bool(result.get("ok")) if isinstance(result, dict) else False
-            error = result.get("error") if isinstance(result, dict) else "Design did not complete."
-            text = (
-                str(error)
-                if error
-                else "\n".join(data.get("reasoning_trace", [])) if isinstance(data, dict) else ""
-            )
-            if text:
-                yield _event("content", "token", text)
-            if isinstance(data, dict) and data.get("clarification_required"):
-                yield _event("clarification", "required", data)
-            elif ok:
-                yield _event("design", "completed", data)
-            else:
-                yield _event("error", "error", error or "Design did not complete.")
-            yield _event("complete", "complete", "")
-            return
-
-        llm_client = get_llm_client()
-        tool_router = create_tool_router()
-        result = await asyncio.to_thread(run_design_pipeline, message, llm_client, tool_router)
-
-        for stage_name, stage_data in result["stages"].items():
-            yield _event("stage", stage_name, STAGE_LABELS.get(stage_name, stage_name))
-            text = stage_data.get("output", "")
-            if text:
-                for sentence in re.split(r"(?<=[.!?\n])\s+", text):
-                    if sentence.strip():
-                        yield _event("content", "token", sentence)
-
-        yield _event("complete", "complete", "")
-
-    @app.get("/api/chat/stream")
-    async def api_chat_stream(
-        message: str = Query(""),
-        interaction_mode: str | None = Query(None),
-        decision_timeout_seconds: int | None = Query(None),
-    ) -> StreamingResponse:
-        """SSE streaming chat endpoint."""
-        return StreamingResponse(
-            _chat_stream(message, interaction_mode, decision_timeout_seconds),
-            media_type="text/event-stream",
-        )
 
     @app.get("/api/zemax/glasscat")
     def api_glasscat_list() -> dict:

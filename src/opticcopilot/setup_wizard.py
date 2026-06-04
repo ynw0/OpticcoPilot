@@ -69,7 +69,8 @@ class Wizard:
                         v, _ = winreg.QueryValueEx(k, "ZemaxRoot")
                         if v and os.path.isdir(v): return v
                 except OSError: continue
-        except: pass
+        except (ImportError, OSError):
+            pass
         for base in [r"C:\Program Files\ANSYS Inc", r"C:\Program Files\Zemax OpticStudio"]:
             if os.path.isdir(base):
                 for e in os.listdir(base):

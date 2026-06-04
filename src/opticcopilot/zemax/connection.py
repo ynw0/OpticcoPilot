@@ -83,7 +83,38 @@ class ZemaxConnection:
     @property
     def is_connected(self) -> bool:
         """Return True if currently connected to Zemax."""
-        return self._application is not None
+        return self.check_alive(clear_stale=True)
+
+    def check_alive(self, *, clear_stale: bool = True) -> bool:
+        """Return True only if the ZOS-API application still responds.
+
+        The WebUI polls this method so a connection closed from OpticStudio is
+        reflected as disconnected without restarting the service.
+        """
+        if self._application is None:
+            return False
+        try:
+            # These are intentionally cheap reads. If OpticStudio or the
+            # Interactive Extension endpoint has gone away, pythonnet/COM will
+            # raise here and we clear the cached handles below.
+            _ = getattr(self._application, "Version", "")
+            primary_system = self._primary_system
+            if primary_system is None:
+                primary_system = getattr(self._application, "PrimarySystem", None)
+            if primary_system is None:
+                raise RuntimeError("PrimarySystem is not available")
+            self._primary_system = primary_system
+            return True
+        except Exception as exc:  # noqa: BLE001 - stale CLR proxies vary by host
+            self._logger.warning(
+                "Zemax connection is stale",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            if clear_stale:
+                self._application = None
+                self._primary_system = None
+            return False
 
     @property
     def primary_system(self) -> Any:
@@ -394,7 +425,7 @@ class ZemaxConnection:
             try:
                 if self._primary_system is not None:
                     self._primary_system.Close(False)
-            except (AttributeError, RuntimeError, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - CLR remoting exceptions vary
                 self._logger.warning(
                     "Error closing primary system",
                     error=str(exc),
@@ -408,15 +439,16 @@ class ZemaxConnection:
                     and hasattr(self._application, "CloseApplication")
                 ):
                     self._application.CloseApplication()
-            except (AttributeError, RuntimeError, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - CLR remoting exceptions vary
                 self._logger.warning(
                     "Error closing application",
                     error=str(exc),
                     error_type=type(exc).__name__,
                 )
-            self._application = None
-            self._primary_system = None
-            self._logger.info("Disconnected from Zemax OpticStudio")
+            finally:
+                self._application = None
+                self._primary_system = None
+                self._logger.info("Disconnected from Zemax OpticStudio")
         else:
             self._logger.debug("Already disconnected")
 

@@ -138,6 +138,23 @@ class TestZemaxConnectionDisconnect:
         conn.disconnect()
         assert conn.is_connected is False
 
+    def test_disconnect_clears_state_when_clr_proxy_raises(self):
+        """Stale .NET remoting proxies must not trap the WebUI as connected."""
+        conn = ZemaxConnection()
+        mock_app = MagicMock()
+        mock_system = MagicMock()
+        mock_system.Close.side_effect = Exception("IPC port is gone")
+        mock_app.CloseApplication.side_effect = Exception("application proxy is stale")
+        conn._application = mock_app
+        conn._primary_system = mock_system
+        conn._connection_mode = "standalone"
+
+        conn.disconnect()
+
+        assert conn._application is None
+        assert conn._primary_system is None
+        assert conn.is_connected is False
+
 
 class TestZemaxConnectionWindowsMocked:
     """Test Windows connection path with mocked pythonnet/ZOS-API."""

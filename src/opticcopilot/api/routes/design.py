@@ -73,11 +73,22 @@ def _chief_design_error(data: dict[str, object]) -> str:
         return str(question)
     loop = data.get("loop")
     if isinstance(loop, dict):
+        reason = loop.get("reason")
+        if reason:
+            return str(reason)
         history = loop.get("history")
         if isinstance(history, list) and history:
             last = history[-1]
             if isinstance(last, dict) and last.get("reason"):
                 return str(last["reason"])
+        if loop.get("completed_with_issues") or loop.get("acceptance_passed") is False:
+            performance = data.get("performance")
+            if isinstance(performance, dict):
+                acceptance = performance.get("acceptance")
+                if isinstance(acceptance, dict):
+                    checks = acceptance.get("checks", {})
+                    return f"真实 Zemax 设计结果未通过验收：{checks}"
+            return "真实 Zemax 设计结果未通过验收。"
         state = loop.get("state")
         if state:
             return f"Design did not complete; loop state is {state}."

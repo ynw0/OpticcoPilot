@@ -22,7 +22,6 @@ from opticcopilot.api.routes import analyze, chat, design, optimize, projects, r
 from opticcopilot.config import get_settings
 from opticcopilot.core.llm import get_llm_client
 from opticcopilot.tools.helpers import create_tool_router
-from opticcopilot.core.pipeline import run_design_pipeline
 from opticcopilot.core.text_encoding import repair_mojibake_text
 
 logger = logging.getLogger(__name__)
@@ -135,6 +134,43 @@ def _generic_design_clarification(message: str) -> dict[str, object] | None:
         "loop": {"state": "needs_clarification", "terminal": False},
     }
 
+
+def _optimize_file_clarification() -> dict[str, object]:
+    return {
+        "success": False,
+        "clarification_required": True,
+        "clarification_question": (
+            "请提供一个真实存在的 Zemax 镜头文件路径（.zmx 或 .zos），"
+            "优化模块只基于现有文件进行真实 ZOS-API 分析和优化。"
+        ),
+        "clarification_options": [],
+        "decision_points": [
+            {
+                "id": "starting_point",
+                "stage": "starting_point",
+                "question": "请提供真实 .zmx/.zos 文件路径。",
+                "options": [],
+                "allow_custom": True,
+                "custom_hint": "输入 C:\\path\\lens.zmx",
+                "timeout_seconds": None,
+            }
+        ],
+        "reasoning_trace": ["优化暂停：缺少真实 Zemax 文件路径。"],
+        "loop": {"state": "needs_starting_point_file", "terminal": False},
+    }
+
+
+def _extract_starting_point_path_from_text(text: str) -> str | None:
+    match = re.search(
+        r"([A-Za-z][:\uff1a][\\/][^\r\n\"'\u201c\u201d\u2018\u2019<>|?*]*?\.(?:zmx|zos))",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    path = match.group(1).replace("\uff1a", ":").strip()
+    return path if Path(path).exists() else None
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
@@ -198,13 +234,46 @@ def create_app() -> FastAPI:
         if not message:
             return {"ok": False, "error": "未提供消息。"}
         chat_mode = str(request.get("chat_mode") or request.get("module") or "auto").strip().lower()
+        intent = str(request.get("intent") or "").strip().lower()
+        starting_point_path = request.get("starting_point_path")
         force_design = chat_mode in {"design", "designer", "lens_design", "设计"}
+        force_optimize = chat_mode in {
+            "optimize",
+            "optimization",
+            "lens_optimize",
+            "优化",
+        } or intent == "optimize"
         force_conversation = chat_mode in {"chat", "conversation", "dialog", "对话"}
         has_decision_payload = request.get("decision_payload") not in (None, "")
         if not force_design and force_conversation:
             return _chat_sync(str(message))
-        if force_design or chat._looks_like_design_request(str(message)):
-            generic_clarification = None if has_decision_payload else _generic_design_clarification(str(message))
+        if force_optimize and not has_decision_payload:
+            if not isinstance(starting_point_path, str) or not starting_point_path.strip():
+                path_from_message = _extract_starting_point_path_from_text(str(message))
+                starting_point_path = path_from_message or ""
+            if not str(starting_point_path or "").strip():
+                data = _optimize_file_clarification()
+                return {
+                    "ok": False,
+                    "halted": True,
+                    "halted_stage": "optimize",
+                    "stages": {
+                        "design": {
+                            "output": str(data["clarification_question"]),
+                            "success": False,
+                            "data": data,
+                        }
+                    },
+                    "specs": {},
+                    "errors": [str(data["clarification_question"])],
+                    "warnings": [str(data["clarification_question"])],
+                }
+        if force_design or force_optimize or chat._looks_like_design_request(str(message)):
+            generic_clarification = (
+                None
+                if has_decision_payload or force_optimize
+                else _generic_design_clarification(str(message))
+            )
             if generic_clarification is not None:
                 return {
                     "ok": False,
@@ -226,6 +295,8 @@ def create_app() -> FastAPI:
                 "interaction_mode": request.get("interaction_mode"),
                 "decision_timeout_seconds": request.get("decision_timeout_seconds"),
                 "decision_payload": request.get("decision_payload"),
+                "starting_point_path": starting_point_path,
+                "intent": "optimize" if force_optimize else "design",
             })
             data = result.get("data", {}) if isinstance(result, dict) else {}
             ok = bool(result.get("ok")) if isinstance(result, dict) else False
@@ -259,6 +330,8 @@ def create_app() -> FastAPI:
         decision_timeout_seconds: int = Query(default=600),
         chat_mode: str = Query(default="auto"),
         decision_payload: str = Query(default=""),
+        starting_point_path: str = Query(default=""),
+        intent: str = Query(default=""),
     ) -> StreamingResponse:
         """SSE chat endpoint used by the WebUI."""
 
@@ -278,6 +351,8 @@ def create_app() -> FastAPI:
                         "decision_timeout_seconds": decision_timeout_seconds,
                         "chat_mode": chat_mode,
                         "decision_payload": decision_payload,
+                        "starting_point_path": starting_point_path,
+                        "intent": intent,
                     },
                 )
                 stages = response.get("stages", {}) if isinstance(response, dict) else {}
@@ -427,7 +502,6 @@ def create_app() -> FastAPI:
     @app.post("/api/batch-optimize")
     def api_batch_optimize(request: dict) -> dict:
         """Run batch optimization with multiple strategies."""
-        system_id = request.get("system_id", "")
         strategies = request.get("strategies", [])
         try:
             from opticcopilot.core.batch_optimizer import run_batch_strategies
@@ -803,7 +877,7 @@ def create_app() -> FastAPI:
             try:
                 data = _json.loads(p.read_text(encoding="utf-8"))
                 chat_mode = str(data.get("chatMode", data.get("mode", "design")) or "design").lower()
-                if requested_mode in {"design", "chat"} and chat_mode != requested_mode:
+                if requested_mode in {"design", "optimize", "chat"} and chat_mode != requested_mode:
                     continue
                 convs.append({
                     "id": p.stem,
@@ -998,7 +1072,7 @@ def create_app() -> FastAPI:
     def api_glasscat_search(q: str = "", catalog: str = "") -> dict:
         """Search for glass across catalogs."""
         try:
-            from opticcopilot.zemax.glasscat import search_glass, list_catalogs
+            from opticcopilot.zemax.glasscat import search_glass
             if not q:
                 # Return all glasses from specified catalog, or first 100 if no catalog
                 cats = [catalog] if catalog else None

@@ -164,7 +164,7 @@
         chooseAiMode(mode) {
           this.aiModeChooserOpen = false;
           if (mode === 'optimize') {
-            window.location.href = '/chat?mode=design&intent=optimize&new=1';
+            window.location.href = '/chat?mode=optimize&intent=optimize&new=1';
             return;
           }
           const selected = mode === 'chat' ? 'chat' : 'design';

@@ -492,7 +492,7 @@ function viewerApp() {
             }
             const summary = this.buildOptimizationPrompt();
             const url = new URL('/chat', window.location.origin);
-            url.searchParams.set('mode', 'design');
+            url.searchParams.set('mode', 'optimize');
             url.searchParams.set('intent', 'optimize');
             url.searchParams.set('new', '1');
             url.searchParams.set('system', this.selectedSystemId);
@@ -503,12 +503,27 @@ function viewerApp() {
         buildOptimizationPrompt() {
             const pieces = [
                 `优化该 Zemax 镜头文件：${this.selectedSystemId}`,
-                '请先基于当前真实分析结果诊断主导像差，再询问下一步优化侧重点，然后只通过真实 ZOS-API/Zemax 优化器执行优化。',
+                '模式：优化已有真实 Zemax 文件。保持当前镜片数量、表面结构和起点玻璃处方。',
+                '流程：读取真实分析结果，诊断主导像差；询问优化侧重点；只通过真实 ZOS-API/Zemax 优化器执行。',
             ];
-            if (this.aiSummary) pieces.push(`当前分析解读：${this.aiSummary}`);
+            const dominant = this.dominantAberrationSummary();
+            if (dominant) pieces.push(`当前主导像差线索：${dominant}`);
             if (this.params.rmsSpot && this.params.rmsSpot !== '—') pieces.push(`当前 RMS 点列图：${this.params.rmsSpot}`);
             if (this.params.mtf50 && this.params.mtf50 !== '—') pieces.push(`当前 MTF @50 lp/mm：${this.params.mtf50}`);
+            if (this.params.strehl && this.params.strehl !== '—') pieces.push(`当前 Strehl 比：${this.params.strehl}`);
             return pieces.join('\n');
+        },
+
+        dominantAberrationSummary() {
+            if (Array.isArray(this.seidelRows) && this.seidelRows.length) {
+                const row = this.seidelRows[0];
+                const name = row.name || row.term || row.key || '';
+                const value = row.value ?? row.coefficient ?? row.amount;
+                if (name) return value == null ? String(name) : `${name}=${this.formatNumber(value)}`;
+            }
+            const z = this.chartData.extra?.zernike?.data?.parsed?.zernike || {};
+            if (z.dominant_term) return String(z.dominant_term);
+            return '';
         },
 
         async startAnalysis() {

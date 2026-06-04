@@ -6,9 +6,9 @@ from fastapi.testclient import TestClient
 
 from opticcopilot.api import create_app
 from opticcopilot.api.routes.design import (
-    design,
     _decision_controls_from_request,
     _requirements_from_request,
+    design,
 )
 
 
@@ -113,3 +113,19 @@ def test_chat_api_does_not_let_generic_clarification_swallow_decision_payload() 
     data = response.json()
     assert data["halted_stage"] == "design"
     assert "决策确认数据格式错误" in data["errors"][0]
+
+
+def test_optimize_chat_mode_requires_real_zemax_file_before_design_params() -> None:
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "optimize aberrations",
+            "chat_mode": "optimize",
+        },
+    )
+
+    data = response.json()
+    assert data["halted_stage"] == "optimize"
+    assert ".zmx" in data["errors"][0]
+    assert "EFL" not in data["errors"][0]

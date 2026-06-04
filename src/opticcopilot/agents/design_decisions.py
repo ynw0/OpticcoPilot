@@ -428,6 +428,29 @@ def _build_post_iteration_optimization_decision(
     )
 
 
+def _build_pre_optimization_focus_decision(
+    metrics: dict[str, Any],
+    *,
+    snapshot_path: str,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    dominant = _dominant_aberration_name(metrics, [])
+    summary = _optimization_metrics_summary(metrics, dominant)
+    decision = _build_post_iteration_optimization_decision(
+        metrics,
+        [],
+        snapshot_path=snapshot_path,
+        timeout_seconds=timeout_seconds,
+    )
+    decision.question = (
+        "已读取当前真实 Zemax 文件并完成优化前分析。\n"
+        f"{summary}\n"
+        "请选择本轮优化侧重点；系统会从该真实 .zmx 快照继续，"
+        "AI 只调整 Zemax merit 权重和策略，不直接写入猜测处方。"
+    )
+    return decision
+
+
 def _optimization_metrics_summary(metrics: dict[str, Any], dominant: str) -> str:
     parts = []
     efl = _finite_metric(metrics.get("effective_focal_length") or metrics.get("efl"))

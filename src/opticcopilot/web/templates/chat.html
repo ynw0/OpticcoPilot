@@ -8,8 +8,8 @@
   <!-- History Sidebar -->
   <div class="chat-history-sidebar" :class="{ open: historyOpen }">
     <div class="chat-history-header">
-      <span x-text="chatMode === 'design' ? '历史项目' : '历史对话'">历史对话</span>
-      <button class="chat-history-new" @click="newConversation(chatMode)" :title="chatMode === 'design' ? '新建设计项目' : '新建对话'">+</button>
+      <span x-text="historyTitle()">历史对话</span>
+      <button class="chat-history-new" @click="newConversation(chatMode)" :title="newHistoryTitle()">+</button>
     </div>
     <div class="chat-history-list">
       <template x-for="conv in conversations" :key="conv.id">
@@ -24,7 +24,7 @@
           <button type="button" class="chat-history-delete" @click.stop="deleteConversation(conv.id)" title="删除历史">×</button>
         </div>
       </template>
-      <div class="chat-history-empty" x-show="conversations.length === 0" x-text="chatMode === 'design' ? '暂无历史项目' : '暂无历史对话'">暂无历史对话</div>
+      <div class="chat-history-empty" x-show="conversations.length === 0" x-text="emptyHistoryText()">暂无历史对话</div>
     </div>
   </div>
 
@@ -44,12 +44,12 @@
         </svg>
       </div>
       <div>
-        <h2 x-text="chatMode === 'design' ? 'AI 设计' : 'AI 对话'">AI 对话</h2>
-        <div class="chat-header-subtitle" x-text="chatMode === 'design' ? '真实 Zemax 镜头设计工作流' : '中文问答与方案讨论'">光学设计智能助手</div>
+        <h2 x-text="moduleTitle()">AI 对话</h2>
+        <div class="chat-header-subtitle" x-text="moduleSubtitle()">光学设计智能助手</div>
       </div>
     </div>
     <div class="chat-header-controls">
-      <div class="chat-mode-control" role="group" aria-label="设计确认模式" x-show="chatMode === 'design'">
+      <div class="chat-mode-control" role="group" aria-label="设计确认模式" x-show="chatMode === 'design' || chatMode === 'optimize'">
         <button type="button" :class="interactionMode === 'full' ? 'active' : ''" @click="interactionMode='full'">完整</button>
         <button type="button" :class="interactionMode === 'key' ? 'active' : ''" @click="interactionMode='key'">关键</button>
         <button type="button" :class="interactionMode === 'auto' ? 'active' : ''" @click="interactionMode='auto'">自动</button>
@@ -65,7 +65,7 @@
   <!-- Messages Area -->
   <div class="chat-messages" id="chat-messages">
     <div class="chat-welcome" x-show="messages.length === 0 && !loading">
-      <p x-text="chatMode === 'design' ? '描述镜头设计、优化或分析需求' : '开始一段普通中文对话'">向光学设计助手提问</p>
+      <p x-text="welcomeText()">向光学设计助手提问</p>
     </div>
     <template x-for="msg in messages" :key="msg.id">
       <div :class="msg.role === 'user' ? 'message-user' : 'message-assistant'">
@@ -101,7 +101,7 @@
   <div class="chat-input-area">
     <form @submit.prevent="sendMessage" class="chat-input-form">
       <input type="text" x-model="input" :disabled="loading"
-             :placeholder="chatMode === 'design' ? '输入镜头设计、优化或分析需求…' : '输入普通对话或光学问题…'"
+             :placeholder="inputPlaceholder()"
              class="input-field" autocomplete="off">
       <button type="submit" :disabled="loading" class="btn-send">发送</button>
     </form>
@@ -116,6 +116,7 @@ function chatApp() {
     clarification: null, pendingDesignRequest: '', activeDesignRequest: '', customClarification: '',
     pendingDecisionPayload: null,
     chatMode: 'design', interactionMode: 'key', decisionTimeoutSeconds: 600,
+    startupSystemPath: '', startupIntent: '',
     // Conversation persistence
     conversationId: null, conversations: [], historyOpen: true, _saveTimer: null,
     clarificationCountdown: null, clarificationTimer: null,
@@ -135,7 +136,7 @@ function chatApp() {
       const decisionPayload = this.pendingDecisionPayload;
       this.pendingDecisionPayload = null;
       this.pendingDesignRequest = text;
-      if (!decisionPayload && this.chatMode === 'design') {
+      if (!decisionPayload && (this.chatMode === 'design' || this.chatMode === 'optimize')) {
         this.activeDesignRequest = text;
       }
 
@@ -159,6 +160,12 @@ function chatApp() {
         interaction_mode: this.interactionMode,
         decision_timeout_seconds: String(this.decisionTimeoutSeconds),
       });
+      if (this.startupSystemPath) {
+        params.set('starting_point_path', this.startupSystemPath);
+      }
+      if (this.startupIntent) {
+        params.set('intent', this.startupIntent);
+      }
       if (decisionPayload) {
         params.set('decision_payload', JSON.stringify(decisionPayload));
       }
@@ -235,6 +242,8 @@ function chatApp() {
         this.saveConversationNow();
       });
       const params = new URLSearchParams(window.location.search);
+      this.startupSystemPath = (params.get('system') || '').trim();
+      this.startupIntent = (params.get('intent') || '').trim();
       const requestedMode = this.normalizeMode(params.get('mode'));
       if (requestedMode) this.chatMode = requestedMode;
       this.loadConversationList();
@@ -265,9 +274,6 @@ function chatApp() {
       const prompt = (params.get('prompt') || '').trim();
       const system = (params.get('system') || '').trim();
       const intent = (params.get('intent') || '').trim();
-      if (prompt && system && !prompt.includes(system)) {
-        return prompt + '\nstarting_point_path="' + system + '"';
-      }
       if (prompt) return prompt;
       if (system) {
         const action = intent === 'optimize' ? '优化该 Zemax 镜头文件' : '分析该 Zemax 镜头文件';
@@ -330,12 +336,51 @@ function chatApp() {
     normalizeMode(mode) {
       const value = String(mode || '').toLowerCase();
       if (value === 'chat' || value === 'conversation' || value === '对话') return 'chat';
-      if (value === 'design' || value === 'designer' || value === 'optimize' || value === 'optimization' || value === '设计' || value === '优化') return 'design';
+      if (value === 'optimize' || value === 'optimization' || value === '优化') return 'optimize';
+      if (value === 'design' || value === 'designer' || value === '设计') return 'design';
       return null;
     },
 
     formatModeLabel(mode) {
-      return this.normalizeMode(mode) === 'chat' ? '对话' : '设计';
+      const normalized = this.normalizeMode(mode);
+      if (normalized === 'chat') return '对话';
+      if (normalized === 'optimize') return '优化';
+      return '设计';
+    },
+
+    moduleTitle() {
+      if (this.chatMode === 'optimize') return 'AI 优化';
+      return this.chatMode === 'design' ? 'AI 设计' : 'AI 对话';
+    },
+
+    moduleSubtitle() {
+      if (this.chatMode === 'optimize') return '基于真实 .zmx 的 Zemax 优化工作流';
+      return this.chatMode === 'design' ? '新镜头设计与真实 Zemax 建模' : '中文问答与方案讨论';
+    },
+
+    historyTitle() {
+      if (this.chatMode === 'optimize') return '历史优化';
+      return this.chatMode === 'design' ? '历史项目' : '历史对话';
+    },
+
+    newHistoryTitle() {
+      if (this.chatMode === 'optimize') return '新建优化任务';
+      return this.chatMode === 'design' ? '新建设计项目' : '新建对话';
+    },
+
+    emptyHistoryText() {
+      if (this.chatMode === 'optimize') return '暂无历史优化';
+      return this.chatMode === 'design' ? '暂无历史项目' : '暂无历史对话';
+    },
+
+    welcomeText() {
+      if (this.chatMode === 'optimize') return '选择或输入真实 .zmx 文件路径开始优化';
+      return this.chatMode === 'design' ? '描述新镜头设计需求' : '开始一段普通中文对话';
+    },
+
+    inputPlaceholder() {
+      if (this.chatMode === 'optimize') return '输入或粘贴 .zmx 文件路径，或说明优化侧重点…';
+      return this.chatMode === 'design' ? '输入新镜头设计需求…' : '输入普通对话或光学问题…';
     },
 
     async deleteConversation(id) {
@@ -516,7 +561,8 @@ function chatApp() {
     startClarificationTimer(data) {
       this.clearClarificationTimer();
       const decision = Array.isArray(data?.decision_points) ? data.decision_points[0] : null;
-      const seconds = Number(decision?.timeout_seconds || this.decisionTimeoutSeconds);
+      if (!decision || !decision.timeout_seconds) return;
+      const seconds = Number(decision.timeout_seconds);
       if (!Number.isFinite(seconds) || seconds <= 0) return;
       this.clarificationCountdown = Math.round(seconds);
       this.clarificationTimer = setInterval(() => {

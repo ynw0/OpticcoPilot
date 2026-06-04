@@ -439,6 +439,60 @@ class ChiefDesigner:
         self._finalize_design_result(result, loop, req_dict)
         return result
 
+    def _initialize_design_structure(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        form_result: dict[str, Any],
+        glass_result: list[dict[str, Any]],
+    ) -> None:
+        result.design = {
+            "name": req.raw_text[:60] or "未命名设计",
+            "lens_form": form_result["form"],
+            "glasses": [g.get("glass", "") for g in glass_result],
+            "efl": req.efl,
+            "f_number": req.f_number,
+            "fov": req.fov,
+            "surfaces": _estimate_surface_count(form_result["form"]),
+        }
+
+    def _record_selected_starting_point(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        *,
+        starting_point: Any,
+        starting_candidates: list[Any],
+        confirmed_decisions: dict[str, str],
+    ) -> None:
+        result.design["starting_point_path"] = str(starting_point.path)
+        result.design["starting_point_source"] = starting_point.source
+        result.design["starting_point_rationale"] = starting_point.rationale
+        result.design["starting_point_candidates"] = [
+            candidate.to_dict()
+            for candidate in starting_candidates
+            if candidate.path.suffix.lower() in {".zmx", ".zos"}
+        ][:32]
+        if req.starting_point_path and not any(
+            entry.get("stage") == "starting_point" for entry in result.decision_history
+        ):
+            result.decision_history.append(
+                _decision_history_entry(
+                    decision_id="starting_point",
+                    stage="starting_point",
+                    question="请在优化开始前选择 Zemax 起点文件。",
+                    chosen_value={"path": str(starting_point.path)},
+                    source=_confirmed_source(confirmed_decisions),
+                    rationale=_confirmed_rationale(
+                        confirmed_decisions,
+                        "用户在请求中确认了起点文件路径。",
+                    ),
+                )
+            )
+        result.reasoning_trace.append(
+            f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
+        )
+
     def _configure_merit_strategy_and_asphere(
         self,
         req: DesignRequirements,
@@ -618,15 +672,7 @@ class ChiefDesigner:
         active_timeout: int,
         confirmed_decisions: dict[str, str],
     ) -> bool:
-        result.design = {
-            "name": req.raw_text[:60] or "未命名设计",
-            "lens_form": form_result["form"],
-            "glasses": [g.get("glass", "") for g in glass_result],
-            "efl": req.efl,
-            "f_number": req.f_number,
-            "fov": req.fov,
-            "surfaces": _estimate_surface_count(form_result["form"]),
-        }
+        self._initialize_design_structure(req, result, form_result, glass_result)
 
         try:
             from opticcopilot.knowledge.starting_point import select_starting_point
@@ -704,32 +750,12 @@ class ChiefDesigner:
             if starting_point_paused:
                 return True
 
-        result.design["starting_point_path"] = str(starting_point.path)
-        result.design["starting_point_source"] = starting_point.source
-        result.design["starting_point_rationale"] = starting_point.rationale
-        result.design["starting_point_candidates"] = [
-            candidate.to_dict()
-            for candidate in starting_candidates
-            if candidate.path.suffix.lower() in {".zmx", ".zos"}
-        ][:32]
-        if req.starting_point_path and not any(
-            entry.get("stage") == "starting_point" for entry in result.decision_history
-        ):
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="starting_point",
-                    stage="starting_point",
-                    question="请在优化开始前选择 Zemax 起点文件。",
-                    chosen_value={"path": str(starting_point.path)},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "用户在请求中确认了起点文件路径。",
-                    ),
-                )
-            )
-        result.reasoning_trace.append(
-            f"初始 Zemax 起点候选：{starting_point.path}（{starting_point.rationale}）"
+        self._record_selected_starting_point(
+            req,
+            result,
+            starting_point=starting_point,
+            starting_candidates=starting_candidates,
+            confirmed_decisions=confirmed_decisions,
         )
         return False
 

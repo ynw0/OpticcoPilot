@@ -6,6 +6,7 @@ cycle, delegating to AnalysisAgent, OptimizationAgent, and ZemaxOperatorAgent.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import os
 import re
@@ -25,11 +26,7 @@ def _zemax_available() -> bool:
     import sys
     if sys.platform != "win32":
         return False
-    try:
-        import clr  # type: ignore[import-not-found]
-        return True
-    except ImportError:
-        return False
+    return importlib.util.find_spec("clr") is not None
 
 
 def _finite_number(value: Any) -> float | None:
@@ -168,7 +165,9 @@ class OptimizationLoop:
                         {
                             "type": "native_merit",
                             "severity": "info",
-                            "detail": "Run local optimization against the native Zemax merit function.",
+                            "detail": (
+                                "Run local optimization against the native Zemax merit function."
+                            ),
                         }
                     ]
                 else:
@@ -483,7 +482,11 @@ class OptimizationLoop:
             return "Invalid real metrics: MTF analysis returned no finite values"
 
         spot = metrics.get("spot", {})
-        spot_values = spot.get("rms_radius", {}) if isinstance(spot, dict) else metrics.get("rms_spot", {})
+        spot_values = (
+            spot.get("rms_radius", {})
+            if isinstance(spot, dict)
+            else metrics.get("rms_spot", {})
+        )
         if not self._has_finite_collection_values(spot_values):
             return "Invalid real metrics: Spot analysis returned no finite RMS radii"
 
@@ -582,7 +585,7 @@ class OptimizationLoop:
         if not mtf_values:
             return 0.0
         all_values: list[float] = []
-        for series in mtf_values.values():
+        for label, series in mtf_values.items():
             if isinstance(series, (list, tuple)):
                 all_values.extend(float(v) for v in series if v is not None)
             elif isinstance(series, dict):
@@ -590,8 +593,13 @@ class OptimizationLoop:
             else:
                 try:
                     all_values.append(float(series))
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as exc:
+                    logger.debug(
+                        "mtf_average_skipped_non_numeric_sample",
+                        label=str(label),
+                        value=repr(series),
+                        error=str(exc),
+                    )
         if not all_values:
             return 0.0
         return sum(all_values) / len(all_values)
@@ -839,7 +847,10 @@ class OptimizationLoop:
         distortion = metrics.get("distortion", 0)
         # distortion may be a dict — extract max value
         if isinstance(distortion, dict):
-            dist_val = max((v for v in distortion.values() if isinstance(v, (int, float))), default=0.0)
+            dist_val = max(
+                (v for v in distortion.values() if isinstance(v, (int, float))),
+                default=0.0,
+            )
         else:
             dist_val = float(distortion) if distortion else 0.0
         target_distortion = specs.get("distortion_limit")
@@ -1176,7 +1187,14 @@ class OptimizationLoop:
             "locked_structure",
         }:
             return ["local"]
-        if normalized in {"global", "global_search", "sequential", "mtf_first", "mtf first", "balanced"}:
+        if normalized in {
+            "global",
+            "global_search",
+            "sequential",
+            "mtf_first",
+            "mtf first",
+            "balanced",
+        }:
             return ["local", "global", "hammer"]
         if normalized == "hammer":
             return ["local", "hammer"]
@@ -1268,7 +1286,9 @@ class OptimizationLoop:
             "iterations": data.iterations,
             f"{phase}_iterations": data.iterations,
             "tool_run_count": data.tool_run_count,
-            "timeout_seconds": timeout_seconds if timeout_seconds is not None else data.timeout_seconds,
+            "timeout_seconds": (
+                timeout_seconds if timeout_seconds is not None else data.timeout_seconds
+            ),
             "variables_count": variables_count,
             "improved": data.improved,
             "accepted": bool(data.improved),
@@ -1449,7 +1469,13 @@ class OptimizationLoop:
 
         comparison = compare_designs(
             [pre_design, post_design],
-            priorities={"mtf": 0.25, "edge_mtf": 0.25, "spot": 0.35, "distortion": 0.1, "cra": 0.05},
+            priorities={
+                "mtf": 0.25,
+                "edge_mtf": 0.25,
+                "spot": 0.35,
+                "distortion": 0.1,
+                "cra": 0.05,
+            },
         )
         best_name = comparison.get("best", "pre")
         improved = best_name == "post"

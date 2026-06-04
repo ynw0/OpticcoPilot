@@ -11,6 +11,9 @@ import json
 from typing import Any
 
 from opticcopilot.agents.base import AgentResult, LLMExecutionResult, TaskContext
+from opticcopilot.core.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 _OPTICAL_ANALYSIS_SYSTEM_PROMPT = (
     "You are an expert optical engineer analyzing lens design results. "
@@ -131,8 +134,11 @@ class AnalysisAgent:
                             llm_result.final_response = (
                                 f"{llm_result.final_response}\n\n[Explanation]\n{explanation}"
                             )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug(
+                        "analysis_explanation_tool_failed",
+                        error=str(exc),
+                    )
             return llm_result
 
         analysis_results = task.context.get("analysis_results", {})
@@ -157,8 +163,11 @@ class AnalysisAgent:
                         llm_result.final_response = (
                             f"{llm_result.final_response}\n\n[Explanation]\n{explanation}"
                         )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(
+                    "analysis_explanation_tool_failed",
+                    error=str(exc),
+                )
 
         return llm_result
 
@@ -202,8 +211,11 @@ class AnalysisAgent:
                 thought_process = parsed.get("thought_process", "")
                 if thought_process:
                     thought_process = thought_process[:500]
-        except (json.JSONDecodeError, ValueError):
-            pass
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.debug(
+                "analysis_llm_reasoning_json_parse_failed",
+                error=str(exc),
+            )
 
         if not thought_process:
             thought_process = "No LLM reasoning trace was returned."
@@ -275,8 +287,11 @@ class AnalysisAgent:
                 issues = parsed.get("issues", [])
                 recommendations = parsed.get("recommendations", [])
                 summary = parsed.get("summary", "")
-        except (json.JSONDecodeError, ValueError):
-            pass
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.debug(
+                "analysis_llm_summary_json_parse_failed",
+                error=str(exc),
+            )
 
         if not summary:
             summary = llm_result.final_response or "LLM analysis completed."

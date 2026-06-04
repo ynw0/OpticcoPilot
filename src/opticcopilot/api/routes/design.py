@@ -194,15 +194,26 @@ def _decision_payload_error(request: dict) -> str | None:
         return None
     payload = request.get("decision_payload")
     if isinstance(payload, dict):
-        return None
+        return _decision_payload_semantic_error(payload)
     if isinstance(payload, str):
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
             return "决策确认数据格式错误，请重新选择一次当前确认项。"
         if isinstance(parsed, dict):
-            return None
+            return _decision_payload_semantic_error(parsed)
     return "决策确认数据必须是结构化对象，不能作为普通文本继续设计。"
+
+
+def _decision_payload_semantic_error(payload: dict) -> str | None:
+    value = payload.get("value")
+    value = value if isinstance(value, dict) else {}
+    decision_id = str(payload.get("decision_id") or value.get("decision_id") or "").strip()
+    if decision_id in {"optimization_next_step", "starting_point"}:
+        path = value.get("path")
+        if not isinstance(path, str) or not path.strip():
+            return "决策确认缺少真实 .zmx/.zos 快照路径，请重新选择当前确认项。"
+    return None
 
 
 def _requirements_from_decision_payload(payload: dict) -> str:

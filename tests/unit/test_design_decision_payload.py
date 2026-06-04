@@ -68,6 +68,28 @@ def test_invalid_decision_payload_is_not_treated_as_plain_design_text() -> None:
     assert "决策确认数据格式错误" in result["error"]["message"]
 
 
+def test_post_iteration_decision_payload_requires_real_checkpoint_path() -> None:
+    result = design(
+        {
+            "message": "继续优化：侧重 MTF",
+            "decision_payload": {
+                "decision_id": "optimization_next_step",
+                "source": "user",
+                "base_requirements": "设计显微物镜",
+                "value": {
+                    "decision_id": "optimization_next_step",
+                    "next_step": "continue",
+                    "optimization_strategy": "mtf_locked",
+                },
+            },
+        }
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_error"
+    assert "缺少真实 .zmx/.zos 快照路径" in result["error"]["message"]
+
+
 def test_chat_api_does_not_let_generic_clarification_swallow_decision_payload() -> None:
     client = TestClient(create_app())
     response = client.post(

@@ -1704,27 +1704,7 @@ class ChiefDesigner:
         ``optimize_aspheres`` — if it doesn't improve real merit, the prior
         state is restored automatically.
         """
-        if req.allow_aspheres is not True:
-            result.reasoning_trace.append(
-                "非球面优化已跳过：当前生产默认保持球面固定结构；"
-                "只有用户明确允许非球面时才会启用。"
-            )
-            return
-
-        current_metrics = getattr(loop, "_current_metrics", {}) or {}
-        if result.design.get("finish_requested"):
-            result.reasoning_trace.append(
-                "用户已选择保持当前快照并生成报告；跳过后续非球面优化。"
-            )
-            return
-        acceptance = current_metrics.get("acceptance", {})
-        avg_mtf = current_metrics.get("average_mtf", 0)
-        # Skip if design is already excellent (all checks pass and MTF > 0.5)
-        if acceptance.get("passed") and avg_mtf > 0.5:
-            result.reasoning_trace.append(
-                f"非球面优化已跳过：设计已满足验收标准"
-                f"（平均 MTF {avg_mtf:.3f} > 0.5）。"
-            )
+        if self._should_skip_asphere_optimization(req, result, loop):
             return
 
         try:
@@ -1772,6 +1752,37 @@ class ChiefDesigner:
             result.reasoning_trace.append(
                 f"非球面优化失败（{exc}）；保留球面设计。"
             )
+
+    def _should_skip_asphere_optimization(
+        self,
+        req: DesignRequirements,
+        result: ChiefDesignResult,
+        loop: DesignLoop,
+    ) -> bool:
+        if req.allow_aspheres is not True:
+            result.reasoning_trace.append(
+                "非球面优化已跳过：当前生产默认保持球面固定结构；"
+                "只有用户明确允许非球面时才会启用。"
+            )
+            return True
+
+        if result.design.get("finish_requested"):
+            result.reasoning_trace.append(
+                "用户已选择保持当前快照并生成报告；跳过后续非球面优化。"
+            )
+            return True
+
+        current_metrics = getattr(loop, "_current_metrics", {}) or {}
+        acceptance = current_metrics.get("acceptance", {})
+        avg_mtf = current_metrics.get("average_mtf", 0)
+        if acceptance.get("passed") and avg_mtf > 0.5:
+            result.reasoning_trace.append(
+                f"非球面优化已跳过：设计已满足验收标准"
+                f"（平均 MTF {avg_mtf:.3f} > 0.5）。"
+            )
+            return True
+
+        return False
 
 
 _SURFACE_COUNT_MAP = {

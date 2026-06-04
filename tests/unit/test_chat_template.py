@@ -15,25 +15,28 @@ def test_chat_template_renders_decision_history() -> None:
     assert "formatDecisionValue" in html
 
 
-def test_chat_template_sends_decision_source() -> None:
+def test_chat_template_sends_structured_decision_payload() -> None:
     html = CHAT_TEMPLATE.read_text(encoding="utf-8")
-    assert "confirmed_decision_source" in html
+    assert "decision_payload" in html
+    assert "buildDecisionPayload" in html
+    assert "buildCustomDecisionPayload" in html
     assert "recommended_timeout" in html
 
 
 def test_chat_template_translates_custom_decision_inputs() -> None:
     html = CHAT_TEMPLATE.read_text(encoding="utf-8")
-    assert "buildCustomConfirmedRequest" in html
-    assert "confirmed_lens_form" in html
-    assert "confirmed_glass_policy" in html
-    assert "confirmed_optimization_strategy" in html
-    assert "starting_point_path" in html
+    assert "buildCustomDecisionPayload" in html
+    assert "lens_form" in html
+    assert "glass_policy" in html
+    assert "optimization_strategy" in html
+    assert "path = custom" in html
+    assert "confirmed_" not in html
 
 
 def test_chat_template_confirms_requirement_fallback_structurally() -> None:
     html = CHAT_TEMPLATE.read_text(encoding="utf-8")
-    assert "confirmed_requirements" in html
-    assert "isRequirementsConfirmation" in html
+    assert "corrected_requirements" in html
+    assert "isRequirementsConfirmationValue" in html
     assert "fallback_warnings" in html
 
 

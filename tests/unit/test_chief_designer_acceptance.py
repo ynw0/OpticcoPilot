@@ -10,6 +10,7 @@ from opticcopilot.agents.chief_designer import (
     _assert_surface_count_unchanged,
     _build_asphere_policy_decision,
     _build_optimization_strategy_decision,
+    _build_post_iteration_optimization_decision,
     _apply_optimization_focus_to_merit,
     _parse_confirmed_decisions,
     _starting_point_probe_paths,
@@ -70,6 +71,28 @@ def test_optimization_strategy_decision_exposes_focus_options() -> None:
     assert "center_locked" in strategies
     assert "dominant_aberration_locked" in strategies
     assert sum(1 for option in decision.options if option.recommended) == 1
+
+
+def test_post_iteration_decision_resumes_from_real_checkpoint() -> None:
+    decision = _build_post_iteration_optimization_decision(
+        {
+            "average_mtf": 0.21,
+            "worst_field_rms_spot": 42.0,
+            "aberration_diagnosis": {
+                "dominant": [{"type": "coma", "label": "慧差"}],
+            },
+        },
+        [{"iteration": 1}],
+        snapshot_path="C:/outputs/real_checkpoint.zmx",
+        timeout_seconds=30,
+    )
+    values = [option.value for option in decision.options]
+
+    assert decision.stage == "optimization_next_step"
+    assert any(value["path"] == "C:/outputs/real_checkpoint.zmx" for value in values)
+    assert any(value["optimization_strategy"] == "dominant_aberration_locked" for value in values)
+    assert any(value["next_step"] == "finish" for value in values)
+    assert "当前真实指标" in decision.question
 
 
 def test_specific_aberration_strategy_maps_to_fixed_structure_focus() -> None:

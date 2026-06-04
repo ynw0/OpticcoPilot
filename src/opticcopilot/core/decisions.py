@@ -16,6 +16,7 @@ KEY_DECISION_STAGES = {
     "glass",
     "lens_form",
     "manufacturability",
+    "optimization_next_step",
     "optimization_strategy",
     "starting_point",
 }

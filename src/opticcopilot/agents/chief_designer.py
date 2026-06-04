@@ -106,6 +106,8 @@ class ChiefDesigner:
         *,
         interaction_mode: str | None = None,
         decision_timeout_seconds: int | None = None,
+        confirmed_decisions: dict[str, Any] | None = None,
+        starting_point_path: str | None = None,
     ) -> ChiefDesignResult:
         """Execute the complete autonomous design pipeline.
 
@@ -123,13 +125,24 @@ class ChiefDesigner:
             if decision_timeout_seconds is not None
             else self.decision_timeout_seconds
         )
-        confirmed_decisions = _parse_confirmed_decisions(requirements_text)
+        parsed_confirmed_decisions = _parse_confirmed_decisions(requirements_text)
+        if confirmed_decisions:
+            parsed_confirmed_decisions.update(
+                {
+                    str(key): str(value)
+                    for key, value in confirmed_decisions.items()
+                    if value is not None
+                }
+            )
+        confirmed_decisions = parsed_confirmed_decisions
         requirements_confirmed = _confirmed_bool(
             confirmed_decisions.get("requirements")
         )
 
         # Stage 1: Parse requirements
         req = parse_requirements_ai_first(requirements_text)
+        if starting_point_path:
+            req.starting_point_path = str(starting_point_path)
         result.requirements = req
         result.reasoning_trace.append(f"已解析需求：EFL={req.efl}mm, F/{req.f_number}")
         if req.assumptions:
@@ -643,6 +656,23 @@ class ChiefDesigner:
                     ),
                 )
             )
+            if confirmed_decisions.get("optimization_next_step"):
+                result.decision_history.append(
+                    _decision_history_entry(
+                        decision_id="optimization_next_step",
+                        stage="optimization_next_step",
+                        question="上一轮真实 Zemax 优化后，用户选择下一步工作。",
+                        chosen_value={
+                            "next_step": confirmed_decisions["optimization_next_step"],
+                            "optimization_strategy": str(confirmed_strategy),
+                        },
+                        source=_confirmed_source(confirmed_decisions),
+                        rationale=_confirmed_rationale(
+                            confirmed_decisions,
+                            "用户确认上一轮真实分析后的下一步优化侧重点。",
+                        ),
+                    )
+                )
         elif should_pause_decision("optimization_strategy", active_mode):
             _pause_for_decision(
                 result,
@@ -728,7 +758,15 @@ class ChiefDesigner:
 
         # Stage 8: Run real Zemax design loop
         try:
-            self._zemax_design_loop(req, result, loop, targets)
+            self._zemax_design_loop(
+                req,
+                result,
+                loop,
+                targets,
+                interaction_mode=active_mode,
+                decision_timeout_seconds=active_timeout,
+                confirmed_decisions=confirmed_decisions,
+            )
         except Exception as exc:
             result.reasoning_trace.append(
                 f"Zemax 设计循环失败：{exc}"
@@ -794,6 +832,10 @@ class ChiefDesigner:
         result: ChiefDesignResult,
         loop: DesignLoop,
         targets: dict[str, float],
+        *,
+        interaction_mode: InteractionMode,
+        decision_timeout_seconds: int,
+        confirmed_decisions: dict[str, str],
     ) -> None:
         """Execute real Zemax design via ZOS-API.
 
@@ -883,7 +925,37 @@ class ChiefDesigner:
         try:
             from opticcopilot.core.optimization_loop import OptimizationLoop
 
-            opt_loop = OptimizationLoop(max_iterations=self.max_iterations)
+            finish_requested = str(
+                confirmed_decisions.get("optimization_next_step") or ""
+            ).strip().lower() in {"finish", "done", "complete", "report"}
+            if finish_requested:
+                analysis_loop = OptimizationLoop(max_iterations=1)
+                final_metrics = analysis_loop._analyze_system(conn)
+                final_error = analysis_loop._invalid_metrics_reason(final_metrics)
+                if final_error:
+                    raise RuntimeError(f"Final real Zemax analysis is invalid: {final_error}")
+                loop.history = [
+                    {
+                        "action": "finish_from_user_checkpoint",
+                        "metrics": deepcopy(final_metrics),
+                    }
+                ]
+                loop._current_metrics = deepcopy(final_metrics)
+                loop.iteration = 0
+                loop.state = LoopState.COMPLETE
+                result.design["finish_requested"] = True
+                result.reasoning_trace.append(
+                    "用户选择完成；已从当前真实 Zemax 快照重新分析并准备生成报告。"
+                )
+                opt_result = None
+            else:
+                opt_result = None
+
+            should_pause_after_iteration = should_pause_decision(
+                "optimization_next_step", interaction_mode
+            )
+            run_iterations = 1 if should_pause_after_iteration else self.max_iterations
+            opt_loop = OptimizationLoop(max_iterations=run_iterations)
             opt_specs = {
                 key: value
                 for key, value in {
@@ -893,15 +965,16 @@ class ChiefDesigner:
                 }.items()
                 if value is not None
             }
-            opt_result = opt_loop.run(
-                system=conn,
-                specs=opt_specs,
-                merit_config=result.merit_function_config,
-                max_iterations=self.max_iterations,
-                lens_form=lens_form,
-                optimization_strategy=result.merit_function_config.get("strategy", {}),
-            )
-            if opt_result.get("success"):
+            if opt_result is None and not finish_requested:
+                opt_result = opt_loop.run(
+                    system=conn,
+                    specs=opt_specs,
+                    merit_config=result.merit_function_config,
+                    max_iterations=run_iterations,
+                    lens_form=lens_form,
+                    optimization_strategy=result.merit_function_config.get("strategy", {}),
+                )
+            if not finish_requested and opt_result.get("success"):
                 result.reasoning_trace.append(
                     f"优化循环完成 {opt_result['best_iteration']} 次迭代"
                 )
@@ -939,8 +1012,42 @@ class ChiefDesigner:
                                 last_entry["optimization"]
                 )
                 loop.iteration = opt_result.get("best_iteration", 0)
+                if (
+                    should_pause_after_iteration
+                    and optimization_history
+                    and not _acceptance_passed(loop._current_metrics)
+                ):
+                    snapshot_path = str(opt_result.get("best_snapshot_path") or "")
+                    if not snapshot_path:
+                        checkpoint_dir = Path("data/outputs/interactive_checkpoints")
+                        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+                        checkpoint_path = (
+                            checkpoint_dir
+                            / f"{_safe_output_stem(req.raw_text)}_{loop.iteration}_next_step.zmx"
+                        ).resolve()
+                        conn.save_system(str(checkpoint_path))
+                        snapshot_path = str(checkpoint_path)
+                    if snapshot_path:
+                        loop._current_metrics["continue_from_snapshot"] = snapshot_path
+                    decision = _build_post_iteration_optimization_decision(
+                        loop._current_metrics,
+                        optimization_history,
+                        snapshot_path=snapshot_path,
+                        timeout_seconds=decision_timeout_seconds,
+                    )
+                    _pause_for_decision(
+                        result,
+                        decision,
+                        state="needs_post_iteration_optimization_decision",
+                    )
+                    loop.state = LoopState.REFINING
+                    result.reasoning_trace.append(
+                        "Zemax 已完成一轮真实优化并保存快照，等待用户选择下一轮优化侧重点。"
+                    )
+                    conn.disconnect()
+                    return
                 loop.state = LoopState.COMPLETE
-            else:
+            elif not finish_requested:
                 error_msg = opt_result.get("error") or "优化循环未能改善"
                 result.reasoning_trace.append(f"优化循环：{error_msg}")
                 loop.history = opt_result.get("history", [])
@@ -1014,6 +1121,11 @@ class ChiefDesigner:
             return
 
         current_metrics = getattr(loop, "_current_metrics", {}) or {}
+        if result.design.get("finish_requested"):
+            result.reasoning_trace.append(
+                "用户已选择保持当前快照并生成报告；跳过后续非球面优化。"
+            )
+            return
         acceptance = current_metrics.get("acceptance", {})
         avg_mtf = current_metrics.get("average_mtf", 0)
         # Skip if design is already excellent (all checks pass and MTF > 0.5)
@@ -1822,6 +1934,7 @@ def _parse_confirmed_decisions(text: str) -> dict[str, str]:
     patterns = {
         "lens_form": r"confirmed_lens_form\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "glass_policy": r"confirmed_glass_policy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
+        "optimization_next_step": r"confirmed_optimization_next_step\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "optimization_strategy": r"confirmed_optimization_strategy\s*=\s*\"?([A-Za-z0-9_\- ]+)\"?",
         "allow_aspheres": r"confirmed_allow_aspheres\s*=\s*\"?([A-Za-z0-9_\-]+)\"?",
         "max_asphere_surfaces": r"confirmed_max_asphere_surfaces\s*=\s*\"?(\d+)\"?",
@@ -2094,6 +2207,151 @@ def _build_optimization_strategy_decision(
         ),
         timeout_seconds=timeout_seconds,
     )
+
+
+def _build_post_iteration_optimization_decision(
+    metrics: dict[str, Any],
+    history: list[dict[str, Any]],
+    *,
+    snapshot_path: str,
+    timeout_seconds: int,
+) -> DecisionPoint:
+    dominant = _dominant_aberration_name(metrics, history)
+    summary = _optimization_metrics_summary(metrics, dominant)
+    base_value = {
+        "decision_id": "optimization_next_step",
+        "next_step": "continue",
+        "path": snapshot_path,
+        "resume_from_checkpoint": True,
+        "metrics_summary": summary,
+    }
+    options = [
+        DecisionOption(
+            label="平衡最优继续",
+            value={**base_value, "optimization_strategy": "balanced_locked"},
+            rationale="继续固定当前镜片数量和表面结构，在 MTF、弥散斑、畸变、色差和制造性之间做综合平衡。",
+            recommended=True,
+        ),
+        DecisionOption(
+            label="侧重 MTF",
+            value={**base_value, "optimization_strategy": "mtf_locked"},
+            rationale="下一轮提高真实 Zemax 评价函数中 MTF 相关权重，优先改善分辨率。",
+        ),
+        DecisionOption(
+            label="侧重弥散斑",
+            value={**base_value, "optimization_strategy": "spot_locked"},
+            rationale="下一轮提高 RMS spot 和边缘视场像质相关权重，优先压低弥散斑。",
+        ),
+        DecisionOption(
+            label="侧重低畸变",
+            value={**base_value, "optimization_strategy": "distortion_locked"},
+            rationale="下一轮提高畸变、场曲和视场一致性权重，适合物高/成像比例更敏感的设计。",
+        ),
+        DecisionOption(
+            label="侧重消色差",
+            value={**base_value, "optimization_strategy": "chromatic_locked"},
+            rationale="下一轮提高 F/d/C 或用户指定波长之间的轴向/垂轴色差权重。",
+        ),
+        DecisionOption(
+            label="侧重边缘视场",
+            value={**base_value, "optimization_strategy": "edge_locked"},
+            rationale="下一轮优先改善边缘视场 MTF 和弥散斑，适合全视场均匀性不足时使用。",
+        ),
+        DecisionOption(
+            label="侧重中心视场",
+            value={**base_value, "optimization_strategy": "center_locked"},
+            rationale="下一轮优先改善轴上和近轴像质，适合中心分辨率优先的系统。",
+        ),
+        DecisionOption(
+            label="侧重当前主导像差",
+            value={**base_value, "optimization_strategy": "dominant_aberration_locked"},
+            rationale=(
+                f"根据真实分析当前主导像差为 {dominant}，下一轮让 Zemax 提高对应 operand 权重。"
+                if dominant != "证据不足"
+                else "当前真实像差证据不足；下一轮仍由 Zemax 分析后选择主导像差权重，不编造像差结论。"
+            ),
+        ),
+        DecisionOption(
+            label="保持当前并生成报告",
+            value={**base_value, "next_step": "finish", "optimization_strategy": "balanced_locked"},
+            rationale="停止继续优化，从当前真实 .zmx 快照重新读取分析结果并生成报告；不伪装为已达标。",
+        ),
+    ]
+    return DecisionPoint(
+        id="optimization_next_step",
+        stage="optimization_next_step",
+        question=(
+            "本轮真实 Zemax 优化已完成。\n"
+            f"{summary}\n"
+            "请选择下一轮工作重点；系统会从已保存的真实 .zmx 快照继续，AI 只调整 Zemax merit 权重和策略，不直接写入猜测处方。"
+        ),
+        options=options,
+        allow_custom=True,
+        custom_hint=(
+            "可输入 balanced_locked、mtf_locked、spot_locked、distortion_locked、"
+            "chromatic_locked、edge_locked、center_locked、dominant_aberration_locked，"
+            "或 spherical_locked、coma_locked、astigmatism_locked、field_curvature_locked、wavefront_locked。"
+        ),
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _optimization_metrics_summary(metrics: dict[str, Any], dominant: str) -> str:
+    parts = []
+    efl = _finite_metric(metrics.get("effective_focal_length") or metrics.get("efl"))
+    avg_mtf = _finite_metric(metrics.get("average_mtf"))
+    worst_mtf = _finite_metric(metrics.get("worst_field_mtf"))
+    avg_spot = _finite_metric(metrics.get("average_rms_spot"))
+    worst_spot = _finite_metric(metrics.get("worst_field_rms_spot"))
+    distortion = _finite_metric(metrics.get("distortion"))
+    merit = _finite_metric(metrics.get("zemax_merit_value"))
+    if efl is not None:
+        parts.append(f"EFL {efl:.4g} mm")
+    if avg_mtf is not None:
+        parts.append(f"平均 MTF {avg_mtf:.4g}")
+    if worst_mtf is not None:
+        parts.append(f"最差视场 MTF {worst_mtf:.4g}")
+    if avg_spot is not None:
+        parts.append(f"平均 RMS spot {avg_spot:.4g}")
+    if worst_spot is not None:
+        parts.append(f"最差视场 RMS spot {worst_spot:.4g}")
+    if distortion is not None:
+        parts.append(f"畸变 {distortion:.4g}")
+    if merit is not None:
+        parts.append(f"Zemax merit {merit:.4g}")
+    parts.append(f"主导像差：{dominant}")
+    return "当前真实指标：" + "；".join(parts)
+
+
+def _dominant_aberration_name(
+    metrics: dict[str, Any],
+    history: list[dict[str, Any]],
+) -> str:
+    diagnosis = metrics.get("aberration_diagnosis")
+    if isinstance(diagnosis, dict):
+        dominant = diagnosis.get("dominant")
+        if isinstance(dominant, list) and dominant:
+            first = dominant[0]
+            if isinstance(first, dict):
+                return str(first.get("label") or first.get("type") or "证据不足")
+    if history:
+        last = history[-1]
+        if isinstance(last, dict):
+            balance = last.get("aberration_balance")
+            if isinstance(balance, dict) and balance.get("dominant_type"):
+                return str(balance["dominant_type"])
+            issue = last.get("dominant_issue")
+            if isinstance(issue, dict):
+                return str(issue.get("aberration") or issue.get("type") or "证据不足")
+    return "证据不足"
+
+
+def _finite_metric(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _extend_optimization_strategy_options(options: list[DecisionOption]) -> None:

@@ -219,6 +219,7 @@ def create_app() -> FastAPI:
                 "requirements": str(message),
                 "interaction_mode": request.get("interaction_mode"),
                 "decision_timeout_seconds": request.get("decision_timeout_seconds"),
+                "decision_payload": request.get("decision_payload"),
             })
             data = result.get("data", {}) if isinstance(result, dict) else {}
             ok = bool(result.get("ok")) if isinstance(result, dict) else False
@@ -251,6 +252,7 @@ def create_app() -> FastAPI:
         interaction_mode: str = Query(default="key"),
         decision_timeout_seconds: int = Query(default=600),
         chat_mode: str = Query(default="auto"),
+        decision_payload: str = Query(default=""),
     ) -> StreamingResponse:
         """SSE chat endpoint used by the WebUI."""
 
@@ -269,6 +271,7 @@ def create_app() -> FastAPI:
                         "interaction_mode": interaction_mode,
                         "decision_timeout_seconds": decision_timeout_seconds,
                         "chat_mode": chat_mode,
+                        "decision_payload": decision_payload,
                     },
                 )
                 stages = response.get("stages", {}) if isinstance(response, dict) else {}

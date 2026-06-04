@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 from opticcopilot.agents.chief_designer import ChiefDesigner
@@ -29,6 +30,7 @@ def design(request: dict | None = None) -> dict:
     request = request or {}
 
     requirements = _requirements_from_request(request)
+    decision_controls = _decision_controls_from_request(request)
     if not requirements:
         return {
             "ok": False,
@@ -47,6 +49,8 @@ def design(request: dict | None = None) -> dict:
             requirements,
             interaction_mode=_interaction_mode_from_request(request),
             decision_timeout_seconds=_decision_timeout_from_request(request),
+            confirmed_decisions=decision_controls["confirmed_decisions"],
+            starting_point_path=decision_controls["starting_point_path"],
         )
     except Exception as exc:
         logger.error("ChiefDesigner failed: %s", exc, exc_info=True)
@@ -96,6 +100,10 @@ def _chief_design_error(data: dict[str, object]) -> str:
 
 
 def _requirements_from_request(request: dict) -> str:
+    decision_payload = _decision_payload_from_request(request)
+    if decision_payload:
+        return _requirements_from_decision_payload(decision_payload)
+
     for key in ("requirements", "message", "prompt"):
         value = request.get(key)
         if isinstance(value, str) and value.strip():
@@ -157,6 +165,65 @@ def _requirements_from_request(request: dict) -> str:
 
     text = ", ".join(str(part) for part in parts if str(part).strip())
     return text.strip()
+
+
+def _decision_payload_from_request(request: dict) -> dict | None:
+    payload = request.get("decision_payload")
+    if isinstance(payload, dict):
+        return payload
+    if isinstance(payload, str) and payload.strip():
+        try:
+            parsed = json.loads(payload)
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _requirements_from_decision_payload(payload: dict) -> str:
+    value = payload.get("value")
+    value = value if isinstance(value, dict) else {}
+    base = str(payload.get("base_requirements") or "").strip()
+    if not base:
+        base = "Design an optical system"
+    if value.get("corrected_requirements"):
+        return str(value["corrected_requirements"]).strip()
+    return base
+
+
+def _decision_controls_from_request(request: dict) -> dict[str, object]:
+    payload = _decision_payload_from_request(request)
+    if not payload:
+        return {"confirmed_decisions": {}, "starting_point_path": None}
+    value = payload.get("value")
+    value = value if isinstance(value, dict) else {}
+    decision_id = str(payload.get("decision_id") or value.get("decision_id") or "").strip()
+    source = str(payload.get("source") or "user").strip() or "user"
+    confirmed: dict[str, str] = {"source": source}
+    starting_point_path = (
+        str(value["path"]).strip()
+        if isinstance(value.get("path"), str) and str(value.get("path")).strip()
+        else None
+    )
+
+    if decision_id == "lens_form" and value.get("lens_form"):
+        confirmed["lens_form"] = str(value["lens_form"]).strip()
+    elif decision_id == "glass" and value.get("glass_policy"):
+        confirmed["glass_policy"] = str(value["glass_policy"]).strip()
+    elif decision_id == "optimization_strategy" and value.get("optimization_strategy"):
+        confirmed["optimization_strategy"] = str(value["optimization_strategy"]).strip()
+    elif decision_id == "optimization_next_step":
+        next_step = str(value.get("next_step") or "continue").strip() or "continue"
+        confirmed["optimization_next_step"] = next_step
+        if value.get("optimization_strategy"):
+            confirmed["optimization_strategy"] = str(value["optimization_strategy"]).strip()
+    elif decision_id == "asphere":
+        confirmed["allow_aspheres"] = "true" if bool(value.get("allow_aspheres")) else "false"
+        confirmed["max_asphere_surfaces"] = str(int(value.get("max_asphere_surfaces") or 0))
+    elif decision_id == "requirements":
+        confirmed["requirements"] = "true"
+
+    return {"confirmed_decisions": confirmed, "starting_point_path": starting_point_path}
 
 
 def _interaction_mode_from_request(request: dict) -> str | None:

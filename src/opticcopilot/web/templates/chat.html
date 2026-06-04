@@ -113,7 +113,8 @@
 function chatApp() {
   return {
     messages: [], input: '', loading: false, error: null,
-    clarification: null, pendingDesignRequest: '', customClarification: '',
+    clarification: null, pendingDesignRequest: '', activeDesignRequest: '', customClarification: '',
+    pendingDecisionPayload: null,
     chatMode: 'design', interactionMode: 'key', decisionTimeoutSeconds: 600,
     // Conversation persistence
     conversationId: null, conversations: [], historyOpen: true, _saveTimer: null,
@@ -131,7 +132,12 @@ function chatApp() {
       this.clearClarificationTimer();
       this.clarification = null;
       this.customClarification = '';
+      const decisionPayload = this.pendingDecisionPayload;
+      this.pendingDecisionPayload = null;
       this.pendingDesignRequest = text;
+      if (!decisionPayload && this.chatMode === 'design') {
+        this.activeDesignRequest = text;
+      }
 
       if (!this.conversationId) {
         this.conversationId = 'conv_' + Date.now();
@@ -141,10 +147,10 @@ function chatApp() {
       this.loading = true;
       this.scheduleAutoSave();
 
-      this.connectStream(text);
+      this.connectStream(text, decisionPayload);
     },
 
-    connectStream(text) {
+    connectStream(text, decisionPayload = null) {
       if (this.es) this.es.close();
 
       const params = new URLSearchParams({
@@ -153,6 +159,9 @@ function chatApp() {
         interaction_mode: this.interactionMode,
         decision_timeout_seconds: String(this.decisionTimeoutSeconds),
       });
+      if (decisionPayload) {
+        params.set('decision_payload', JSON.stringify(decisionPayload));
+      }
       this.es = new EventSource('/api/chat/stream?' + params.toString());
 
       // Create assistant message DOM element directly
@@ -349,7 +358,11 @@ function chatApp() {
     confirmClarification(option, source = 'user') {
       if (!this.clarification || this.loading) return;
       this.clearClarificationTimer();
-      const text = this.buildConfirmedRequest(option, source);
+      const payload = this.buildDecisionPayload(option, source);
+      const text = payload
+        ? this.decisionDisplayText(payload, option?.label)
+        : (option?.label || '已确认');
+      this.pendingDecisionPayload = payload;
       this.clarification = null;
       this.customClarification = '';
       this.input = text;
@@ -359,83 +372,78 @@ function chatApp() {
     confirmCustomClarification() {
       const custom = this.customClarification.trim();
       if (!custom || this.loading) return;
-      const base = this.pendingDesignRequest || '';
       this.clearClarificationTimer();
+      const payload = this.buildCustomDecisionPayload(custom);
+      this.pendingDecisionPayload = payload;
       this.clarification = null;
       this.customClarification = '';
-      this.input = this.buildCustomConfirmedRequest(base, custom);
+      this.input = payload ? this.decisionDisplayText(payload, custom) : custom;
       this.sendMessage();
     },
 
-    buildConfirmedRequest(option, source = 'user') {
-      const base = this.pendingDesignRequest || '';
-      const sourceTag = `confirmed_decision_source="${source}"`;
-      const label = option?.label || 'confirmed option';
-      if (option?.value?.path) {
-        return [base, `starting_point_path="${option.value.path}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (option?.value?.decision_id === 'lens_form' && option.value.lens_form) {
-        return [base, `confirmed_lens_form="${option.value.lens_form}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (option?.value?.decision_id === 'glass' && option.value.glass_policy) {
-        return [base, `confirmed_glass_policy="${option.value.glass_policy}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (option?.value?.decision_id === 'optimization_strategy' && option.value.optimization_strategy) {
-        return [base, `confirmed_optimization_strategy="${option.value.optimization_strategy}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (option?.value?.decision_id === 'asphere') {
-        const allow = option.value.allow_aspheres ? 'true' : 'false';
-        const max = Number.isFinite(Number(option.value.max_asphere_surfaces)) ? Number(option.value.max_asphere_surfaces) : 0;
-        return [base, `confirmed_allow_aspheres="${allow}"`, `confirmed_max_asphere_surfaces="${max}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (this.isRequirementsConfirmation(option)) {
-        return [base, 'confirmed_requirements="true"', sourceTag].filter(Boolean).join(', ');
-      }
-      const value = this.formatOptionValue(option?.value);
-      const rationale = option?.rationale || option?.description || '';
-      return [base, 'User confirmed:', label, value, rationale].filter(Boolean).join(' ');
+    buildDecisionPayload(option, source = 'user') {
+      const value = option?.value && typeof option.value === 'object' ? {...option.value} : {};
+      const decision = Array.isArray(this.clarification?.decision_points)
+        ? this.clarification.decision_points[0]
+        : null;
+      let decisionId = value.decision_id || decision?.id || decision?.stage || '';
+      if (!decisionId && value.path) decisionId = 'starting_point';
+      if (!decisionId && this.isRequirementsConfirmationValue(value, option?.label)) decisionId = 'requirements';
+      value.decision_id = decisionId;
+      return {
+        decision_id: decisionId,
+        source,
+        base_requirements: this.activeDesignRequest || this.pendingDesignRequest || '',
+        value,
+      };
     },
 
-    isRequirementsConfirmation(option) {
-      const value = option?.value;
-      const label = String(option?.label || '');
+    buildCustomDecisionPayload(custom) {
+      const decision = Array.isArray(this.clarification?.decision_points)
+        ? this.clarification.decision_points[0]
+        : null;
+      const decisionId = decision?.id || decision?.stage || 'custom';
+      const value = {decision_id: decisionId};
+      if (decisionId === 'starting_point') value.path = custom;
+      else if (decisionId === 'lens_form') value.lens_form = custom;
+      else if (decisionId === 'glass') value.glass_policy = custom;
+      else if (decisionId === 'optimization_strategy') value.optimization_strategy = custom;
+      else if (decisionId === 'optimization_next_step') {
+        const optionWithPath = (this.clarification?.clarification_options || []).find((option) => option?.value?.path);
+        value.next_step = 'continue';
+        value.optimization_strategy = custom;
+        value.path = optionWithPath?.value?.path || '';
+        value.resume_from_checkpoint = true;
+      } else if (decisionId === 'requirements') {
+        value.corrected_requirements = custom;
+      } else {
+        value.custom_value = custom;
+      }
+      return {
+        decision_id: decisionId,
+        source: 'user',
+        base_requirements: this.activeDesignRequest || this.pendingDesignRequest || '',
+        value,
+        custom_value: custom,
+      };
+    },
+
+    isRequirementsConfirmationValue(value, label = '') {
       const question = String(this.clarification?.clarification_question || '');
       if (value?.decision_id === 'requirements') return true;
       if (value && typeof value === 'object' && (
         Object.prototype.hasOwnProperty.call(value, 'fallback_warnings') ||
         Object.prototype.hasOwnProperty.call(value, 'raw_text')
       )) return true;
-      return /规则解析|需求提取降级|确认解析值/.test(label + question);
+      return /规则解析|需求提取降级|确认解析值/.test(String(label || '') + question);
     },
 
-    buildCustomConfirmedRequest(base, custom) {
-      const decision = Array.isArray(this.clarification?.decision_points)
-        ? this.clarification.decision_points[0]
-        : null;
-      const stage = decision?.stage || decision?.id || '';
-      const sourceTag = 'confirmed_decision_source="user"';
-      if (custom.includes('confirmed_') || custom.includes('starting_point_path=')) {
-        return [base, custom, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'lens_form') {
-        return [base, `confirmed_lens_form="${custom}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'glass') {
-        return [base, `confirmed_glass_policy="${custom}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'optimization_strategy') {
-        return [base, `confirmed_optimization_strategy="${custom}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'asphere') {
-        return [base, custom, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'starting_point') {
-        return [base, `starting_point_path="${custom}"`, sourceTag].filter(Boolean).join(', ');
-      }
-      if (stage === 'requirements' || /规则解析|需求提取降级|确认解析值/.test(String(this.clarification?.clarification_question || ''))) {
-        return [base, custom, 'confirmed_requirements="true"', sourceTag].filter(Boolean).join(', ');
-      }
-      return [base, 'User confirmed custom values:', custom].filter(Boolean).join(' ');
+    decisionDisplayText(payload, label = '') {
+      const id = payload?.decision_id || '';
+      if (id === 'optimization_next_step') return '继续优化：' + (label || payload?.value?.optimization_strategy || '下一轮');
+      if (id === 'starting_point') return '确认起点：' + (label || payload?.value?.path || '');
+      if (id === 'requirements') return '确认需求参数';
+      return '确认：' + (label || id || '当前选项');
     },
 
     formatOptionValue(value) {

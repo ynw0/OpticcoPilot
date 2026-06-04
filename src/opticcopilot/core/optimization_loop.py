@@ -259,6 +259,51 @@ class OptimizationLoop:
             ),
         )
 
+    def _issues_for_iteration(
+        self,
+        pre_metrics: dict[str, Any],
+        specs: dict[str, Any],
+        iteration: int,
+    ) -> list[dict[str, Any]]:
+        issues = self._identify_issues(pre_metrics, specs)
+        logger.info("identified_issues", iteration=iteration, issues=issues)
+        if issues:
+            return issues
+        if not specs and iteration == 1:
+            return [
+                {
+                    "type": "native_merit",
+                    "severity": "info",
+                    "detail": (
+                        "Run local optimization against the native Zemax merit function."
+                    ),
+                }
+            ]
+        logger.info("no_issues_found", iteration=iteration)
+        return []
+
+    def _record_iteration_result(
+        self,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        post_metrics: dict[str, Any],
+        dominant_issue: dict[str, Any],
+        opt_result: dict[str, Any],
+        comparison: dict[str, Any],
+        aberration_balance: dict[str, Any],
+    ) -> dict[str, Any]:
+        entry = {
+            "iteration": iteration,
+            "pre_metrics": pre_metrics,
+            "post_metrics": post_metrics,
+            "dominant_issue": dominant_issue,
+            "optimization": opt_result,
+            "comparison": comparison,
+            "aberration_balance": aberration_balance,
+        }
+        self.history.append(entry)
+        return entry
+
     def run(
         self,
         system: Any,
@@ -328,25 +373,11 @@ class OptimizationLoop:
             )
 
             # 2. Find dominant issue
-            issues = self._identify_issues(pre_metrics, specs)
-            logger.info("identified_issues", iteration=iteration, issues=issues)
-
+            issues = self._issues_for_iteration(pre_metrics, specs, iteration)
             if not issues:
-                if not specs and iteration == 1:
-                    issues = [
-                        {
-                            "type": "native_merit",
-                            "severity": "info",
-                            "detail": (
-                                "Run local optimization against the native Zemax merit function."
-                            ),
-                        }
-                    ]
-                else:
-                    logger.info("no_issues_found", iteration=iteration)
-                    best_metrics = pre_metrics
-                    best_iteration = iteration
-                    break
+                best_metrics = pre_metrics
+                best_iteration = iteration
+                break
 
             dominant_issue = issues[0]
 
@@ -427,16 +458,15 @@ class OptimizationLoop:
             logger.info("comparison", iteration=iteration, comparison=comparison)
 
             # Record iteration
-            entry = {
-                "iteration": iteration,
-                "pre_metrics": pre_metrics,
-                "post_metrics": post_metrics,
-                "dominant_issue": dominant_issue,
-                "optimization": opt_result,
-                "comparison": comparison,
-                "aberration_balance": aberration_balance,
-            }
-            self.history.append(entry)
+            entry = self._record_iteration_result(
+                iteration,
+                pre_metrics,
+                post_metrics,
+                dominant_issue,
+                opt_result,
+                comparison,
+                aberration_balance,
+            )
 
             local_improved = bool(opt_result.get("local", {}).get("improved", False))
             comparison["merit_improved"] = local_improved

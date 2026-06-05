@@ -455,6 +455,45 @@ class OptimizationLoop:
         logger.info("post_optimization_metrics", iteration=iteration, metrics=post_metrics)
         return post_metrics, None
 
+    def _final_result_or_failure(
+        self,
+        system: Any,
+        manufacturing_limits: dict[str, Any],
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> dict[str, Any]:
+        convergence = self._convergence_summary(self.history, best_iteration)
+        if best_metrics is not None:
+            if manufacturing_limits:
+                final_failure = self._final_manufacturing_failure(
+                    system,
+                    manufacturing_limits,
+                    best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
+                    convergence=convergence,
+                )
+                if final_failure:
+                    return final_failure
+            best_metrics.setdefault("convergence", convergence)
+            best_metrics.setdefault(
+                "aberration_balance_history",
+                [
+                    entry.get("aberration_balance")
+                    for entry in self.history
+                    if isinstance(entry, dict) and entry.get("aberration_balance")
+                ],
+            )
+
+        return self._result(
+            success=best_iteration >= 0,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+            convergence=convergence,
+        )
+
     def run(
         self,
         system: Any,
@@ -603,35 +642,12 @@ class OptimizationLoop:
                 )
             )
 
-        convergence = self._convergence_summary(self.history, best_iteration)
-        if best_metrics is not None:
-            if manufacturing_limits:
-                final_failure = self._final_manufacturing_failure(
-                    system,
-                    manufacturing_limits,
-                    best_metrics,
-                    best_iteration=best_iteration,
-                    best_snapshot_path=best_snapshot_path,
-                    convergence=convergence,
-                )
-                if final_failure:
-                    return final_failure
-            best_metrics.setdefault("convergence", convergence)
-            best_metrics.setdefault(
-                "aberration_balance_history",
-                [
-                    entry.get("aberration_balance")
-                    for entry in self.history
-                    if isinstance(entry, dict) and entry.get("aberration_balance")
-                ],
-            )
-
-        return self._result(
-            success=best_iteration >= 0,
-            best_metrics=best_metrics,
-            best_iteration=best_iteration,
-            best_snapshot_path=best_snapshot_path,
-            convergence=convergence,
+        return self._final_result_or_failure(
+            system,
+            manufacturing_limits,
+            best_metrics,
+            best_iteration,
+            best_snapshot_path,
         )
 
     def _ensure_agents(self) -> None:

@@ -1099,9 +1099,16 @@ class OptimizationLoop:
         self, metrics: dict[str, Any], specs: dict[str, Any]
     ) -> list[dict[str, Any]]:
         """Identify dominant issues from explicit user targets."""
-        from opticcopilot.agents.base import TaskContext
+        agent_issues = self._analysis_agent_issues(metrics, specs)
+        if agent_issues:
+            return agent_issues
+        return self._target_based_issues(metrics, specs)
 
-        analysis_results = {
+    def _analysis_results_for_issue_detection(
+        self,
+        metrics: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
             "mtf": {
                 "mtf_values": metrics.get("mtf", {}),
                 "average_mtf": metrics.get("average_mtf", 0),
@@ -1111,24 +1118,41 @@ class OptimizationLoop:
             "cra": metrics.get("cra", 0),
         }
 
-        if specs and self.analysis_agent:
-            try:
-                task = TaskContext(
-                    goal="identify dominant optical issues",
-                    context={
-                        "analysis_results": analysis_results,
-                        "specs": specs,
-                    },
-                    use_llm=False,
-                )
-                result = self.analysis_agent.execute(task)
-                if result.success and result.data:
-                    issues = result.data.get("issues", [])
-                    if issues:
-                        return issues
-            except Exception as exc:
-                logger.warning("analysis_agent_failed", error=str(exc))
+    def _analysis_agent_issues(
+        self,
+        metrics: dict[str, Any],
+        specs: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        from opticcopilot.agents.base import TaskContext
 
+        if not specs or not self.analysis_agent:
+            return []
+
+        try:
+            task = TaskContext(
+                goal="identify dominant optical issues",
+                context={
+                    "analysis_results": self._analysis_results_for_issue_detection(
+                        metrics
+                    ),
+                    "specs": specs,
+                },
+                use_llm=False,
+            )
+            result = self.analysis_agent.execute(task)
+            if result.success and result.data:
+                issues = result.data.get("issues", [])
+                if issues:
+                    return issues
+        except Exception as exc:
+            logger.warning("analysis_agent_failed", error=str(exc))
+        return []
+
+    def _target_based_issues(
+        self,
+        metrics: dict[str, Any],
+        specs: dict[str, Any],
+    ) -> list[dict[str, Any]]:
         issues: list[dict[str, Any]] = []
         target_mtf = specs.get("mtf_target")
         avg_mtf = metrics.get("average_mtf", 0)

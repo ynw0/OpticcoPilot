@@ -6,7 +6,6 @@ cycle, delegating to AnalysisAgent, OptimizationAgent, and ZemaxOperatorAgent.
 
 from __future__ import annotations
 
-import importlib.util
 import math
 import os
 import re
@@ -23,10 +22,9 @@ logger = get_logger(__name__)
 
 def _zemax_available() -> bool:
     """Check if Zemax is available (Windows + pythonnet)."""
-    import sys
-    if sys.platform != "win32":
-        return False
-    return importlib.util.find_spec("clr") is not None
+    from opticcopilot.zemax.compat import has_pythonnet
+
+    return has_pythonnet()
 
 
 def _finite_number(value: Any) -> float | None:

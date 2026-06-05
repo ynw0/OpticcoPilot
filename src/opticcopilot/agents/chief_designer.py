@@ -7,18 +7,18 @@ Designer thinks and works.
 
 from __future__ import annotations
 
-import json
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from opticcopilot.agents.base import AgentResult, TaskContext
+from opticcopilot.agents.design_architecture_stages import (
+    _resolve_architecture_and_glass,
+)
 from opticcopilot.agents.design_decisions import (
     _apply_optimization_focus_to_merit,
     _build_asphere_policy_decision,
     _build_clarification_request,
-    _build_glass_decision,
-    _build_lens_form_decision,
     _build_optimization_strategy_decision,
     _build_post_iteration_optimization_decision,
     _build_pre_optimization_focus_decision,
@@ -40,14 +40,15 @@ from opticcopilot.agents.design_optimization_stages import (
     _optimization_specs,
     _try_asphere_optimization,
 )
+from opticcopilot.agents.design_pipeline_stages import (
+    _complete_design_after_architecture,
+)
 from opticcopilot.agents.design_stages import (
     _acceptance_passed,
     _assert_surface_count_unchanged,
     _build_initial_merit,
     _choose_viable_starting_point,
-    _enforce_requirement_lens_form,
     _estimate_surface_count,
-    _explicit_lens_form,
     _extract_lens_materials,
     _normalize_lens_form,
     _prepare_starting_point_system,
@@ -56,7 +57,6 @@ from opticcopilot.agents.design_stages import (
     _starting_point_probe_paths,
     _validate_pre_merit_feasibility,
 )
-from opticcopilot.agents.explainer import explain_decision
 from opticcopilot.agents.lens_architect import LensArchitectAgent
 from opticcopilot.config import get_settings
 from opticcopilot.core.decisions import (
@@ -68,7 +68,6 @@ from opticcopilot.core.decisions import (
 )
 from opticcopilot.core.design_loop import DesignLoop, LoopState
 from opticcopilot.core.llm import get_llm_client
-from opticcopilot.core.messages import message_text
 from opticcopilot.core.requirements import DesignRequirements, parse_requirements_ai_first
 from opticcopilot.memory.design_record import DesignRecord
 from opticcopilot.memory.similarity import find_similar
@@ -150,15 +149,7 @@ class ChiefDesigner:
         confirmed_decisions: dict[str, Any] | None = None,
         starting_point_path: str | None = None,
     ) -> ChiefDesignResult:
-        """Execute the complete autonomous design pipeline.
-
-        Args:
-            requirements_text: Natural language design requirements.
-                Example: "Design a 50mm F4 Cooke Triplet for 35mm sensor"
-
-        Returns:
-            ChiefDesignResult with full design, reasoning, and metrics.
-        """
+        """Execute the complete autonomous design pipeline."""
         result = ChiefDesignResult()
         (
             active_mode,
@@ -192,123 +183,39 @@ class ChiefDesigner:
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
         self._load_similar_designs(result, req_dict)
 
-        # Stage 3 & 4: Reason about lens form and glass selection.
-        # If the user explicitly named the lens form, treat that as confirmed
-        # design intent and do not ask the LLM to re-infer the same choice.
-        architect_used_fallback = False
-        architect_fallback_warning = ""
-        explicit_form = _explicit_lens_form(req)
-        if explicit_form:
-            form_result, glass_result = self._lens_form_from_explicit_request(
-                result,
-                explicit_form,
-            )
-        elif real_starting_point_supplied:
-            form_result, glass_result = self._lens_form_from_existing_zemax_file(
-                req,
-                result,
-            )
-        else:
-            try:
-                architect_result, parsed = self._run_lens_architect_llm(req_dict)
-                if architect_result.warnings or architect_result.execution_mode != "llm":
-                    architect_used_fallback = True
-                    architect_fallback_warning = (
-                        architect_result.warnings[0]
-                        if architect_result.warnings
-                        else message_text(
-                            "architect.degraded_warning",
-                            mode=architect_result.execution_mode,
-                        )
-                    )
-                form_result, glass_result = self._lens_form_from_llm_response(
-                    result,
-                    parsed,
-                    req_dict,
-                )
-            except Exception as exc:
-                architect_used_fallback = True
-                architect_fallback_warning = message_text(
-                    "architect.llm_fallback_warning",
-                    error=exc,
-                )
-                form_result, glass_result = self._lens_form_from_architect_fallback(
-                    result,
-                    req_dict,
-                    exc,
-                )
-
-        if architect_used_fallback:
-            self._pause_for_architect_fallback(
-                result,
-                form_result=form_result,
-                glass_result=glass_result,
-                architect_fallback_warning=architect_fallback_warning,
-            )
-            return result
-
-        _enforce_requirement_lens_form(req, form_result, result)
-        if self._confirm_lens_form_decision(
+        architecture_paused, form_result, glass_result = _resolve_architecture_and_glass(
             req,
             result,
-            form_result=form_result,
-            explicit_form=explicit_form,
+            req_dict,
+            lens_architect=self.lens_architect,
+            tool_registry=self.tool_registry,
+            llm_client_factory=get_llm_client,
+            real_starting_point_supplied=real_starting_point_supplied,
             active_mode=active_mode,
             active_timeout=active_timeout,
             confirmed_decisions=confirmed_decisions,
-        ):
+        )
+        if architecture_paused:
             return result
 
-        form_explanation = explain_decision("lens_form", req_dict, form_result)
-        result.reasoning_trace.append(form_explanation)
-
-        if self._confirm_glass_decision(
+        if _complete_design_after_architecture(
+            req,
             result,
+            req_dict,
+            form_result=form_result,
             glass_result=glass_result,
             real_starting_point_supplied=real_starting_point_supplied,
             active_mode=active_mode,
             active_timeout=active_timeout,
             confirmed_decisions=confirmed_decisions,
+            build_design_structure_and_select_starting_point=(
+                self._build_design_structure_and_select_starting_point
+            ),
+            configure_merit_strategy_and_asphere=self._configure_merit_strategy_and_asphere,
+            run_real_design_loop=self._run_real_design_loop,
+            finalize_design_result=self._finalize_design_result,
         ):
             return result
-
-        glass_explanation = explain_decision(
-            "glass_choice",
-            {"lens_form": form_result["form"]},
-            {"glasses": glass_result},
-        )
-        result.reasoning_trace.append(glass_explanation)
-
-        if self._build_design_structure_and_select_starting_point(
-            req,
-            result,
-            form_result=form_result,
-            glass_result=glass_result,
-            active_mode=active_mode,
-            active_timeout=active_timeout,
-            confirmed_decisions=confirmed_decisions,
-        ):
-            return result
-
-        if self._configure_merit_strategy_and_asphere(
-            req,
-            result,
-            form_result=form_result,
-            real_starting_point_supplied=real_starting_point_supplied,
-            active_mode=active_mode,
-            active_timeout=active_timeout,
-            confirmed_decisions=confirmed_decisions,
-        ):
-            return result
-
-        loop = self._run_real_design_loop(
-            req,
-            result,
-            active_mode=active_mode,
-            active_timeout=active_timeout,
-            confirmed_decisions=confirmed_decisions,
-        )
-        self._finalize_design_result(result, loop, req_dict)
         return result
 
     def _initialize_design_structure(
@@ -364,285 +271,6 @@ class ChiefDesigner:
         result.reasoning_trace.append(
             f"Initial Zemax starting-point candidate: {starting_point.path} ({starting_point.rationale})"
         )
-
-    def _confirm_lens_form_decision(
-        self,
-        req: DesignRequirements,
-        result: ChiefDesignResult,
-        *,
-        form_result: dict[str, Any],
-        explicit_form: str,
-        active_mode: InteractionMode,
-        active_timeout: int,
-        confirmed_decisions: dict[str, str],
-    ) -> bool:
-        confirmed_lens_form = confirmed_decisions.get("lens_form")
-        if confirmed_lens_form:
-            form_result["form"] = _normalize_lens_form(str(confirmed_lens_form))
-            form_result["rationale"] = (
-                f"The user confirmed lens form {form_result['form']}."
-            )
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="lens_form",
-                    stage="lens_form",
-                    question="Choose the lens form.",
-                    chosen_value={"lens_form": form_result["form"]},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "The user confirmed the lens form in the request.",
-                    ),
-                )
-            )
-            return False
-
-        if explicit_form:
-            return False
-
-        lens_form_decision = _build_lens_form_decision(
-            req,
-            form_result,
-            timeout_seconds=active_timeout,
-            normalize_lens_form=_normalize_lens_form,
-        )
-        if should_pause_decision("lens_form", active_mode):
-            _pause_for_decision(
-                result,
-                lens_form_decision,
-                state="needs_lens_form_confirmation",
-            )
-            return True
-
-        result.decision_history.append(
-            _decision_history_entry(
-                decision_id=lens_form_decision.id,
-                stage=lens_form_decision.stage,
-                question=lens_form_decision.question,
-                chosen_value=lens_form_decision.recommended_option.value,
-                source="auto",
-                rationale=lens_form_decision.recommended_option.rationale,
-            )
-        )
-        result.reasoning_trace.append(
-            "Decision lens_form: auto mode used "
-            f"{form_result['form']}; rationale: {form_result.get('rationale', '')}"
-        )
-        return False
-
-    def _run_lens_architect_llm(
-        self,
-        req_dict: dict[str, Any],
-    ) -> tuple[AgentResult, dict[str, Any]]:
-        architect_result = self.lens_architect.execute_with_llm(
-            TaskContext(
-                goal="recommend lens form",
-                use_llm=True,
-                context=req_dict,
-                tool_registry=self.tool_registry,
-            ),
-            llm_client=get_llm_client(),
-        )
-        return architect_result, json.loads(architect_result.final_response)
-
-    def _lens_form_from_explicit_request(
-        self,
-        result: ChiefDesignResult,
-        explicit_form: str,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        form_result = {
-            "form": explicit_form,
-            "rationale": message_text(
-                "architect.explicit_form_rationale",
-                form=explicit_form,
-            ),
-            "confidence": 0.98,
-        }
-        glass_result = [
-            {
-                "source": "starting_point",
-                "reason": message_text("architect.starting_point_glass_reason"),
-            }
-        ]
-        result.reasoning_trace.append(
-            message_text("architect.explicit_form", form=explicit_form)
-        )
-        return form_result, glass_result
-
-    def _lens_form_from_existing_zemax_file(
-        self,
-        req: DesignRequirements,
-        result: ChiefDesignResult,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        form_result = {
-            "form": req.lens_type or "user_zemax_file",
-            "rationale": message_text("architect.existing_file_rationale"),
-            "confidence": 1.0,
-        }
-        glass_result = [
-            {
-                "source": "starting_point",
-                "reason": message_text("architect.existing_file_glass_reason"),
-            }
-        ]
-        result.reasoning_trace.append(message_text("architect.existing_file_trace"))
-        return form_result, glass_result
-
-    def _lens_form_from_llm_response(
-        self,
-        result: ChiefDesignResult,
-        parsed: dict[str, Any],
-        req_dict: dict[str, Any],
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        form = _normalize_lens_form(parsed.get("recommended_form", ""))
-        if not form:
-            raise ValueError("No recommended_form in LLM response")
-
-        form_result = {
-            "form": form,
-            "rationale": parsed.get("reasoning", ""),
-            "confidence": 0.9,
-        }
-        glass_result = self._glass_result_from_architect_response(
-            parsed,
-            req_dict,
-            form,
-        )
-        result.reasoning_trace.append(
-            message_text("architect.llm_recommended_form", form=form)
-        )
-        return form_result, glass_result
-
-    def _lens_form_from_architect_fallback(
-        self,
-        result: ChiefDesignResult,
-        req_dict: dict[str, Any],
-        exc: Exception,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        form_result = self.lens_architect._reason_lens_form(req_dict)
-        glass_result = self.lens_architect._reason_glass(
-            req_dict, form_result["form"]
-        )
-        result.reasoning_trace.append(
-            message_text("architect.llm_fallback_trace", error=exc)
-        )
-        return form_result, glass_result
-
-    def _pause_for_architect_fallback(
-        self,
-        result: ChiefDesignResult,
-        *,
-        form_result: dict[str, Any],
-        glass_result: list[dict[str, Any]],
-        architect_fallback_warning: str,
-    ) -> None:
-        result.clarification_required = True
-        result.clarification_question = message_text("architect.fallback_question")
-        result.clarification_options = [
-            {
-                "label": message_text("architect.fallback_option_label"),
-                "value": {
-                    "form": form_result.get("form", ""),
-                    "glasses": glass_result,
-                },
-                "rationale": message_text("architect.fallback_option_rationale"),
-            }
-        ]
-        result.reasoning_trace.append(architect_fallback_warning)
-        result.reasoning_trace.append(message_text("architect.fallback_pause_trace"))
-        result.loop_summary = {
-            "state": "needs_clarification",
-            "missing": [],
-            "fallback_warnings": [architect_fallback_warning],
-            "terminal": False,
-        }
-
-    def _glass_result_from_architect_response(
-        self,
-        parsed: dict[str, Any],
-        req_dict: dict[str, Any],
-        form: str,
-    ) -> list[dict[str, Any]]:
-        raw_glasses = parsed.get("glasses", [])
-        if not raw_glasses:
-            return self.lens_architect._reason_glass(req_dict, form)
-
-        glass_result: list[dict[str, Any]] = []
-        for glass in raw_glasses:
-            if isinstance(glass, dict):
-                glass_result.append(glass)
-            elif isinstance(glass, str):
-                glass_result.append(
-                    {"glass": glass, "reason": message_text("architect.llm_glass_reason")}
-                )
-        return glass_result
-
-    def _confirm_glass_decision(
-        self,
-        result: ChiefDesignResult,
-        *,
-        glass_result: list[dict[str, Any]],
-        real_starting_point_supplied: bool,
-        active_mode: InteractionMode,
-        active_timeout: int,
-        confirmed_decisions: dict[str, str],
-    ) -> bool:
-        glass_decision = _build_glass_decision(
-            glass_result,
-            timeout_seconds=active_timeout,
-        )
-        confirmed_glass_policy = confirmed_decisions.get("glass_policy")
-        if real_starting_point_supplied and not confirmed_glass_policy:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="glass",
-                    stage="glass",
-                    question=glass_decision.question,
-                    chosen_value={"glass_policy": "starting_point_prescription"},
-                    source="auto",
-                    rationale=(
-                        "When optimizing an existing real Zemax file, keep the starting glass prescription by default; "
-                        "AI must not guess new glasses before optimization."
-                    ),
-                )
-            )
-            return False
-
-        if confirmed_glass_policy:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="glass",
-                    stage="glass",
-                    question=glass_decision.question,
-                    chosen_value={"glass_policy": confirmed_glass_policy},
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "The user confirmed the glass strategy in the request.",
-                    ),
-                )
-            )
-            return False
-
-        if should_pause_decision("glass", active_mode):
-            _pause_for_decision(
-                result,
-                glass_decision,
-                state="needs_glass_confirmation",
-            )
-            return True
-
-        result.decision_history.append(
-            _decision_history_entry(
-                decision_id=glass_decision.id,
-                stage=glass_decision.stage,
-                question=glass_decision.question,
-                chosen_value=glass_decision.recommended_option.value,
-                source="auto",
-                rationale=glass_decision.recommended_option.rationale,
-            )
-        )
-        return False
 
     def _configure_merit_strategy_and_asphere(
         self,

@@ -1,8 +1,8 @@
 """Requirements parser for optical design descriptions.
 
 Converts natural language design descriptions (e.g. "Design a 12mm F1.8
-wide-angle lens for 1/2.3 sensor, CRA < 25°") into structured Pydantic
-models.  Pure regex + keyword parsing — no LLM dependency.
+wide-angle lens for 1/2.3 sensor, CRA < 25 deg") into structured Pydantic
+models. Pure regex + keyword parsing; no LLM dependency.
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ _RE_EFL_EXPLICIT: Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 
-# "f/N.N"  or "F/N.N"  — capture the number
+# "f/N.N" or "F/N.N": capture the number
 _RE_F_NUMBER_SLASH: Pattern[str] = re.compile(
     r"[fF]\s*/\s*(\d+\.?\d*)"
 )
@@ -110,12 +110,12 @@ _RE_F_NUMBER_WORD: Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 
-# "FN.N" or "fN.N" — bare letter + number (e.g. "F4", "f2.8")
+# "FN.N" or "fN.N": bare letter + number (e.g. "F4", "f2.8")
 _RE_F_NUMBER_BARE: Pattern[str] = re.compile(
     r"[fF](\d+\.?\d*)\b"
 )
 
-# Generic "N.Nmm" occurrences — used for EFL when no explicit efl= given
+# Generic "N.Nmm" occurrences, used for EFL when no explicit efl= is given
 _RE_MM_VALUE: Pattern[str] = re.compile(
     r"(\d+\.?\d*)\s*mm", re.IGNORECASE
 )
@@ -139,29 +139,29 @@ _RE_OBJECT_HEIGHT: Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 
-# Field of view: "fov=N°" or "FOV N deg"
+# Field of view: "fov=N deg" or "FOV N deg"
 _RE_FOV: Pattern[str] = re.compile(
-    r"[fF][oO][vV]\s*[=:<]?\s*(\d+\.?\d*)\s*°?", re.IGNORECASE
+    r"[fF][oO][vV]\s*[=:<]?\s*(\d+\.?\d*)\s*\u00b0?", re.IGNORECASE
 )
 
-# Chief ray angle: "CRA < N°"
+# Chief ray angle: "CRA < N deg"
 _RE_CRA: Pattern[str] = re.compile(
-    r"[cC][rR][aA]\s*[<≤]\s*(\d+\.?\d*)"
+    r"[cC][rR][aA]\s*[<\u2264]\s*(\d+\.?\d*)"
 )
 
 # Total track length: "TTL < Nmm"
 _RE_TTL: Pattern[str] = re.compile(
-    r"[tT][tT][lL]\s*[<≤]\s*(\d+\.?\d*)\s*mm"
+    r"[tT][tT][lL]\s*[<\u2264]\s*(\d+\.?\d*)\s*mm"
 )
 
 # Distortion: "distortion < N%"
 _RE_DISTORTION: Pattern[str] = re.compile(
-    r"[dD]istortion\s*[<≤]\s*(\d+\.?\d*)\s*%?"
+    r"[dD]istortion\s*[<\u2264]\s*(\d+\.?\d*)\s*%?"
 )
 
 # MTF target: "MTF > N" or "MTF > N @ ..."
 _RE_MTF: Pattern[str] = re.compile(
-    r"[mM][tT][fF]\s*[>≥]\s*(\d+\.?\d*)"
+    r"[mM][tT][fF]\s*[>\u2265]\s*(\d+\.?\d*)"
 )
 
 # Wavelength range: "400-700nm" or "visible" / "SWIR" / etc.
@@ -351,7 +351,7 @@ class DesignRequirements(BaseModel):
 def parse_requirements(text: str) -> DesignRequirements:
     """Parse a free-text optical design description into structured requirements.
 
-    >>> r = parse_requirements("Design a 12mm F1.8 wide-angle lens for 1/2.3 sensor, CRA < 25°")
+    >>> r = parse_requirements("Design a 12mm F1.8 wide-angle lens for 1/2.3 sensor, CRA < 25 deg")
     >>> r.efl
     12.0
     >>> r.f_number
@@ -386,18 +386,18 @@ def parse_requirements(text: str) -> DesignRequirements:
     requested_capabilities: list[str] = []
     capability_subtype: str | None = None
 
-    # ── 1. F-number ────────────────────────────────────────────────────
+    # 1. F-number
     m = _RE_F_NUMBER_SLASH.search(text) or _RE_F_NUMBER_WORD.search(text)
     if m:
         f_number = float(m.group(1))
     else:
-        # bare "F4" — ensure it is NOT accidentally "F" before a focal
+        # bare "F4": ensure it is NOT accidentally "F" before a focal
         # length, so we only match when the pattern isn't also a mm marker.
         m = _RE_F_NUMBER_BARE.search(text)
         if m:
             # Guard: "F50" may mean a 50mm lens, not F/50.
-            # Accept only realistic f-numbers (≤ 22 for photo lenses,
-            # ≤ 32 for specialty, hard cap at 64).
+            # Accept only realistic f-numbers (<= 22 for photo lenses,
+            # <= 32 for specialty, hard cap at 64).
             val = float(m.group(1))
             if val <= 64:
                 f_number = val
@@ -434,7 +434,7 @@ def parse_requirements(text: str) -> DesignRequirements:
         object_height = float(m.group(1))
         conjugate = "finite"
 
-    # ── 2. EFL ─────────────────────────────────────────────────────────
+    # 2. EFL
     m = _RE_EFL_EXPLICIT.search(text)
     if m:
         efl = float(m.group(1))
@@ -464,7 +464,7 @@ def parse_requirements(text: str) -> DesignRequirements:
             efl = val
             break
 
-    # ── 3. FOV ─────────────────────────────────────────────────────────
+    # 3. FOV
     m = _RE_FOV_TEXT.search(text) or _RE_FOV_VALUE_FIRST.search(text) or _RE_FOV.search(text)
     if m:
         fov = float(m.group(1))
@@ -483,27 +483,27 @@ def parse_requirements(text: str) -> DesignRequirements:
             object_height = max(parsed_object_fields)
             conjugate = "finite"
 
-    # ── 4. CRA ─────────────────────────────────────────────────────────
+    # 4. CRA
     m = _RE_CRA.search(text)
     if m:
         cra_max = float(m.group(1))
 
-    # ── 5. TTL ─────────────────────────────────────────────────────────
+    # 5. TTL
     m = _RE_TTL.search(text)
     if m:
         ttl_max = float(m.group(1))
 
-    # ── 6. Distortion ──────────────────────────────────────────────────
+    # 6. Distortion
     m = _RE_DISTORTION.search(text)
     if m:
         distortion_limit = float(m.group(1))
 
-    # ── 7. MTF ─────────────────────────────────────────────────────────
+    # 7. MTF
     m = _RE_MTF.search(text)
     if m:
         mtf_target = float(m.group(1))
 
-    # ── 8. Wavelength ──────────────────────────────────────────────────
+    # 8. Wavelength
     m = _RE_WAVELENGTH_NM.search(text)
     if m:
         wavelength_range = m.group(1).replace(" ", "").lower()
@@ -518,12 +518,12 @@ def parse_requirements(text: str) -> DesignRequirements:
         unit_text = match.group(0).lower()
         wavelengths.append(value / 1000.0 if "nm" in unit_text or "\u7c73" in unit_text else value)
 
-    # ── 9. Sensor size ─────────────────────────────────────────────────
+    # 9. Sensor size
     m = _SENSOR_PATTERN.search(text)
     if m:
         sensor_size = m.group(1)
 
-    # ── 10. Lens type — keyword heuristics ─────────────────────────────
+    # 10. Lens type: keyword heuristics
     low = text.lower()
     for family, keywords in LENS_TYPE_KEYWORDS.items():
         if any(kw in low for kw in keywords):
@@ -552,29 +552,29 @@ def parse_requirements(text: str) -> DesignRequirements:
 
     starting_point_path = _extract_starting_point_path(text)
 
-    # ── 10b. Asphere / manufacturing parsing ──────────────────────────
+    # 10b. Asphere / manufacturing parsing
     allow_aspheres: bool | None = None
     max_asphere_surfaces: int | None = None
     manufacturing_constraints: dict[str, float] = {}
-    if re.search(r"(?:不[允许用]|禁止|no|without|spherical[- ]only|全球面)\s*(?:非球面|aspher)", low):
+    if re.search(r"(?:\u4e0d[\u5141\u8bb8\u7528]|\u7981\u6b62|no|without|spherical[- ]only|\u5168\u7403\u9762)\s*(?:\u975e\u7403\u9762|aspher)", low):
         allow_aspheres = False
-    elif re.search(r"(?:允许|使用|加|add|allow|with|用)\s*(?:非球面|aspher)", low):
+    elif re.search(r"(?:\u5141\u8bb8|\u4f7f\u7528|\u52a0|add|allow|with|\u7528)\s*(?:\u975e\u7403\u9762|aspher)", low):
         allow_aspheres = True
-    m_asphere_count = re.search(r"(?:最多|max(?:imum)?)\s*(\d+)\s*(?:片|面|个|surfaces?)?\s*(?:非球面|aspher)", low)
+    m_asphere_count = re.search(r"(?:\u6700\u591a|max(?:imum)?)\s*(\d+)\s*(?:\u7247|\u9762|\u4e2a|surfaces?)?\s*(?:\u975e\u7403\u9762|aspher)", low)
     if m_asphere_count:
         max_asphere_surfaces = int(m_asphere_count.group(1))
         allow_aspheres = True
     for pattern, key in (
-        (r"(?:最小|min(?:imum)?)\s*(?:边缘|edge)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "min_edge_thickness_mm"),
-        (r"(?:最大|max(?:imum)?)\s*(?:中心|center)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "max_center_thickness_mm"),
-        (r"(?:最小|min(?:imum)?)\s*(?:中心|center)\s*(?:厚度|thickness)[^\d]*(\d+\.?\d*)", "min_center_thickness_mm"),
-        (r"(?:最小|min(?:imum)?)\s*(?:空气|air)\s*(?:间隙|gap)[^\d]*(\d+\.?\d*)", "min_air_gap_mm"),
+        (r"(?:\u6700\u5c0f|min(?:imum)?)\s*(?:\u8fb9\u7f18|edge)\s*(?:\u539a\u5ea6|thickness)[^\d]*(\d+\.?\d*)", "min_edge_thickness_mm"),
+        (r"(?:\u6700\u5927|max(?:imum)?)\s*(?:\u4e2d\u5fc3|center)\s*(?:\u539a\u5ea6|thickness)[^\d]*(\d+\.?\d*)", "max_center_thickness_mm"),
+        (r"(?:\u6700\u5c0f|min(?:imum)?)\s*(?:\u4e2d\u5fc3|center)\s*(?:\u539a\u5ea6|thickness)[^\d]*(\d+\.?\d*)", "min_center_thickness_mm"),
+        (r"(?:\u6700\u5c0f|min(?:imum)?)\s*(?:\u7a7a\u6c14|air)\s*(?:\u95f4\u9699|gap)[^\d]*(\d+\.?\d*)", "min_air_gap_mm"),
     ):
         mc = re.search(pattern, low)
         if mc:
             manufacturing_constraints[key] = float(mc.group(1))
 
-    # ── 11. Keyword-based inference for missing fields ─────────────────
+    # 11. Keyword-based inference for missing fields
     if lens_type == "wide-angle" and fov is None:
         fov = 45.0  # reasonable default lower bound
     if lens_type in ("telephoto", "cemented_doublet") and efl is None:

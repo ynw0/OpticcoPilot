@@ -1523,6 +1523,121 @@ class OptimizationLoop:
             )
         return None
 
+    def _phase_data_from_optimizer(
+        self,
+        phase: str,
+        data: Any,
+        *,
+        timeout_seconds: int | None,
+        variables_count: int | None,
+    ) -> dict[str, Any]:
+        return {
+            "initial_merit": data.initial_merit,
+            "final_merit": data.final_merit,
+            "before_merit": data.initial_merit,
+            "after_merit": data.final_merit,
+            f"{phase}_before_merit": data.initial_merit,
+            f"{phase}_after_merit": data.final_merit,
+            "iterations": data.iterations,
+            f"{phase}_iterations": data.iterations,
+            "tool_run_count": data.tool_run_count,
+            "timeout_seconds": (
+                timeout_seconds if timeout_seconds is not None else data.timeout_seconds
+            ),
+            "variables_count": variables_count,
+            "improved": data.improved,
+            "accepted": bool(data.improved),
+            "accepted_count": 1 if data.improved else 0,
+            "rejected_count": 0 if data.improved else 1,
+        }
+
+    def _reject_optimization_phase(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        phase: str,
+        phase_data: dict[str, Any],
+        error: str,
+        **flags: Any,
+    ) -> dict[str, Any]:
+        self._restore_rollback_point(system, rollback_path)
+        phase_data["accepted"] = False
+        phase_data["accepted_count"] = 0
+        phase_data["rejected_count"] = 1
+        phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
+        result = {
+            "phase": phase,
+            "accepted": False,
+            "data": phase_data,
+            "error": error,
+        }
+        result.update(flags)
+        return result
+
+    def _phase_pre_metrics_or_failure(
+        self,
+        system: Any,
+        phase: str,
+        rollback_path: Path | None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        phase_pre_metrics = self._analyze_system(system)
+        phase_pre_error = self._invalid_metrics_reason(phase_pre_metrics)
+        if phase_pre_error:
+            diagnostic = self._invalid_metrics_diagnostic(
+                system,
+                f"{phase}-pre-optimization",
+                phase_pre_metrics,
+                phase_pre_error,
+            )
+            return phase_pre_metrics, {
+                "phase": phase,
+                "accepted": False,
+                "error": self._format_invalid_metrics_error(
+                    phase_pre_error,
+                    diagnostic,
+                ),
+                "details": diagnostic,
+                "rollback_path": str(rollback_path) if rollback_path else None,
+            }
+        return phase_pre_metrics, None
+
+    def _optimizer_data_or_failure(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        phase: str,
+        runner: Any,
+    ) -> tuple[Any | None, dict[str, Any] | None]:
+        try:
+            tool_result = runner()
+        except Exception as exc:
+            self._restore_rollback_point(system, rollback_path)
+            logger.warning("optimization_phase_failed", phase=phase, error=str(exc))
+            return None, {
+                "phase": phase,
+                "accepted": False,
+                "error": str(exc),
+                "rollback_path": str(rollback_path) if rollback_path else None,
+            }
+
+        if getattr(tool_result, "success", False) and getattr(tool_result, "data", None):
+            return tool_result.data, None
+
+        self._restore_rollback_point(system, rollback_path)
+        error_obj = getattr(tool_result, "error", None)
+        message = (
+            error_obj.get("message", f"{phase} optimization failed")
+            if isinstance(error_obj, dict)
+            else str(error_obj or f"{phase} optimization failed")
+        )
+        return None, {
+            "phase": phase,
+            "accepted": False,
+            "error": message,
+            "details": error_obj.get("details") if isinstance(error_obj, dict) else None,
+            "rollback_path": str(rollback_path) if rollback_path else None,
+        }
+
     def _resolve_phase_order(
         self,
         strategy: dict[str, Any],
@@ -1595,141 +1710,90 @@ class OptimizationLoop:
     ) -> dict[str, Any]:
         """Run one real optimizer phase, keeping only merit-improving states."""
         rollback_path = self._save_rollback_point(system, iteration=0)
-        phase_pre_metrics = self._analyze_system(system)
-        phase_pre_error = self._invalid_metrics_reason(phase_pre_metrics)
-        if phase_pre_error:
-            diagnostic = self._invalid_metrics_diagnostic(
-                system, f"{phase}-pre-optimization", phase_pre_metrics, phase_pre_error
-            )
-            return {
-                "phase": phase,
-                "accepted": False,
-                "error": self._format_invalid_metrics_error(phase_pre_error, diagnostic),
-                "details": diagnostic,
-                "rollback_path": str(rollback_path) if rollback_path else None,
-            }
-        try:
-            tool_result = runner()
-        except Exception as exc:
-            self._restore_rollback_point(system, rollback_path)
-            logger.warning("optimization_phase_failed", phase=phase, error=str(exc))
-            return {
-                "phase": phase,
-                "accepted": False,
-                "error": str(exc),
-                "rollback_path": str(rollback_path) if rollback_path else None,
-            }
+        phase_pre_metrics, failure = self._phase_pre_metrics_or_failure(
+            system,
+            phase,
+            rollback_path,
+        )
+        if failure:
+            return failure
 
-        if not getattr(tool_result, "success", False) or not getattr(tool_result, "data", None):
-            self._restore_rollback_point(system, rollback_path)
-            error_obj = getattr(tool_result, "error", None)
-            message = (
-                error_obj.get("message", f"{phase} optimization failed")
-                if isinstance(error_obj, dict)
-                else str(error_obj or f"{phase} optimization failed")
-            )
-            return {
-                "phase": phase,
-                "accepted": False,
-                "error": message,
-                "details": error_obj.get("details") if isinstance(error_obj, dict) else None,
-                "rollback_path": str(rollback_path) if rollback_path else None,
-            }
+        data, failure = self._optimizer_data_or_failure(
+            system,
+            rollback_path,
+            phase,
+            runner,
+        )
+        if failure:
+            return failure
 
-        data = tool_result.data
-        phase_data = {
-            "initial_merit": data.initial_merit,
-            "final_merit": data.final_merit,
-            "before_merit": data.initial_merit,
-            "after_merit": data.final_merit,
-            f"{phase}_before_merit": data.initial_merit,
-            f"{phase}_after_merit": data.final_merit,
-            "iterations": data.iterations,
-            f"{phase}_iterations": data.iterations,
-            "tool_run_count": data.tool_run_count,
-            "timeout_seconds": (
-                timeout_seconds if timeout_seconds is not None else data.timeout_seconds
-            ),
-            "variables_count": variables_count,
-            "improved": data.improved,
-            "accepted": bool(data.improved),
-            "accepted_count": 1 if data.improved else 0,
-            "rejected_count": 0 if data.improved else 1,
-        }
+        phase_data = self._phase_data_from_optimizer(
+            phase,
+            data,
+            timeout_seconds=timeout_seconds,
+            variables_count=variables_count,
+        )
         if not data.improved:
-            self._restore_rollback_point(system, rollback_path)
-            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
-            return {
-                "phase": phase,
-                "accepted": False,
-                "data": phase_data,
-                "error": (
+            return self._reject_optimization_phase(
+                system,
+                rollback_path,
+                phase,
+                phase_data,
+                (
                     f"{phase} optimization did not improve merit "
                     f"({data.initial_merit} -> {data.final_merit}); restored prior state"
                 ),
-                "no_improvement": True,
-            }
+                no_improvement=True,
+            )
         focus_result = self._apply_quick_focus(system)
         phase_data["focus_after_optimization"] = focus_result
         if not focus_result.get("applied"):
-            self._restore_rollback_point(system, rollback_path)
-            phase_data["accepted"] = False
-            phase_data["accepted_count"] = 0
-            phase_data["rejected_count"] = 1
-            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
-            return {
-                "phase": phase,
-                "accepted": False,
-                "data": phase_data,
-                "error": (
+            return self._reject_optimization_phase(
+                system,
+                rollback_path,
+                phase,
+                phase_data,
+                (
                     f"{phase} optimization could not run real QuickFocus before "
                     f"analysis validation: {focus_result.get('error')}"
                 ),
-            }
+            )
         phase_metrics = self._analyze_system(system)
         phase_error = self._invalid_metrics_reason(phase_metrics)
         if phase_error:
             diagnostic = self._invalid_metrics_diagnostic(
                 system, f"{phase}-optimization", phase_metrics, phase_error
             )
-            self._restore_rollback_point(system, rollback_path)
-            phase_data["accepted"] = False
-            phase_data["accepted_count"] = 0
-            phase_data["rejected_count"] = 1
-            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
             phase_data["validation_error"] = self._format_invalid_metrics_error(
                 phase_error,
                 diagnostic,
             )
             phase_data["diagnostic"] = diagnostic
-            return {
-                "phase": phase,
-                "accepted": False,
-                "data": phase_data,
-                "error": (
+            return self._reject_optimization_phase(
+                system,
+                rollback_path,
+                phase,
+                phase_data,
+                (
                     f"{phase} optimization produced invalid real analysis metrics; "
                     "restored prior state. "
                     f"{phase_data['validation_error']}"
                 ),
-            }
+            )
         comparison = self._compare_iterations(phase_pre_metrics, phase_metrics, {})
         phase_data["analysis_comparison"] = comparison
         if not comparison.get("improved", False):
-            self._restore_rollback_point(system, rollback_path)
-            phase_data["accepted"] = False
-            phase_data["accepted_count"] = 0
-            phase_data["rejected_count"] = 1
-            phase_data["rollback_path"] = str(rollback_path) if rollback_path else None
-            return {
-                "phase": phase,
-                "accepted": False,
-                "data": phase_data,
-                "error": (
+            return self._reject_optimization_phase(
+                system,
+                rollback_path,
+                phase,
+                phase_data,
+                (
                     f"{phase} optimization improved Zemax merit but worsened real "
                     "analysis metrics; restored prior state."
                 ),
-                "analysis_not_improved": True,
-            }
+                analysis_not_improved=True,
+            )
         return {"phase": phase, "accepted": True, "data": phase_data}
 
     def _manufacturing_limits(

@@ -1390,27 +1390,8 @@ class OptimizationLoop:
 
         strategy = strategy or {}
         merit_config = merit_config or {}
-        optimization_type = str(
-            merit_config.get("optimization_type")
-            or strategy.get("optimization_type")
-            or strategy.get("type")
-            or strategy.get("name")
-            or "global"
-        ).lower()
-        strategy_timeouts = strategy.get("timeouts", {}) if isinstance(strategy, dict) else {}
-        global_timeout = int(
-            os.environ.get(
-                "OPTICCOPILOT_GLOBAL_TIMEOUT",
-                str(strategy_timeouts.get("global", 10)),
-            )
-        )
-        hammer_timeout = int(
-            os.environ.get(
-                "OPTICCOPILOT_HAMMER_TIMEOUT",
-                str(strategy_timeouts.get("hammer", 10)),
-            )
-        )
-        local_cycles = int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5"))
+        optimization_type = self._optimization_type(strategy, merit_config)
+        timeouts = self._optimization_timeouts(strategy)
 
         phase_order = self._resolve_phase_order(strategy, optimization_type)
         result: dict[str, Any] = {
@@ -1421,51 +1402,19 @@ class OptimizationLoop:
 
         for phase in phase_order:
             if phase in {"global", "hammer"} and not variables_count:
-                skipped = {
-                    "phase": phase,
-                    "accepted": False,
-                    "skipped": True,
-                    "variables_count": variables_count,
-                    "error": (
-                        f"{phase} optimization skipped because no protected "
-                        "Zemax variables were configured."
-                    ),
-                }
-                result["phase_history"].append(skipped)
-                result[f"{phase}_error"] = skipped["error"]
+                self._record_skipped_phase(result, phase, variables_count)
                 continue
 
-            if phase == "local":
-                phase_result = self._run_optimization_phase(
-                    system,
-                    phase="local",
-                    runner=lambda: run_local_optimization(system, max_cycles=local_cycles),
-                    timeout_seconds=None,
-                    variables_count=variables_count,
-                )
-            elif phase == "global":
-                phase_result = self._run_optimization_phase(
-                    system,
-                    phase="global",
-                    runner=lambda: run_global_search(
-                        system,
-                        timeout_seconds=global_timeout,
-                    ),
-                    timeout_seconds=global_timeout,
-                    variables_count=variables_count,
-                )
-            elif phase == "hammer":
-                phase_result = self._run_optimization_phase(
-                    system,
-                    phase="hammer",
-                    runner=lambda: run_hammer_optimization(
-                        system,
-                        timeout_seconds=hammer_timeout,
-                    ),
-                    timeout_seconds=hammer_timeout,
-                    variables_count=variables_count,
-                )
-            else:
+            phase_result = self._run_named_optimization_phase(
+                system,
+                phase,
+                variables_count=variables_count,
+                timeouts=timeouts,
+                run_local_optimization=run_local_optimization,
+                run_global_search=run_global_search,
+                run_hammer_optimization=run_hammer_optimization,
+            )
+            if phase_result is None:
                 continue
 
             self._record_optimization_phase_result(result, phase, phase_result)
@@ -1477,6 +1426,102 @@ class OptimizationLoop:
                 return result
 
         return result
+
+    def _optimization_type(
+        self,
+        strategy: dict[str, Any],
+        merit_config: dict[str, Any],
+    ) -> str:
+        return str(
+            merit_config.get("optimization_type")
+            or strategy.get("optimization_type")
+            or strategy.get("type")
+            or strategy.get("name")
+            or "global"
+        ).lower()
+
+    def _optimization_timeouts(self, strategy: dict[str, Any]) -> dict[str, int]:
+        strategy_timeouts = strategy.get("timeouts", {}) if isinstance(strategy, dict) else {}
+        return {
+            "global": int(
+                os.environ.get(
+                    "OPTICCOPILOT_GLOBAL_TIMEOUT",
+                    str(strategy_timeouts.get("global", 10)),
+                )
+            ),
+            "hammer": int(
+                os.environ.get(
+                    "OPTICCOPILOT_HAMMER_TIMEOUT",
+                    str(strategy_timeouts.get("hammer", 10)),
+                )
+            ),
+            "local_cycles": int(os.environ.get("OPTICCOPILOT_LOCAL_CYCLES", "5")),
+        }
+
+    def _record_skipped_phase(
+        self,
+        result: dict[str, Any],
+        phase: str,
+        variables_count: int | None,
+    ) -> None:
+        skipped = {
+            "phase": phase,
+            "accepted": False,
+            "skipped": True,
+            "variables_count": variables_count,
+            "error": (
+                f"{phase} optimization skipped because no protected "
+                "Zemax variables were configured."
+            ),
+        }
+        result["phase_history"].append(skipped)
+        result[f"{phase}_error"] = skipped["error"]
+
+    def _run_named_optimization_phase(
+        self,
+        system: Any,
+        phase: str,
+        *,
+        variables_count: int | None,
+        timeouts: dict[str, int],
+        run_local_optimization: Any,
+        run_global_search: Any,
+        run_hammer_optimization: Any,
+    ) -> dict[str, Any] | None:
+        if phase == "local":
+            return self._run_optimization_phase(
+                system,
+                phase="local",
+                runner=lambda: run_local_optimization(
+                    system,
+                    max_cycles=timeouts["local_cycles"],
+                ),
+                timeout_seconds=None,
+                variables_count=variables_count,
+            )
+        if phase == "global":
+            return self._run_optimization_phase(
+                system,
+                phase="global",
+                runner=lambda: run_global_search(
+                    system,
+                    timeout_seconds=timeouts["global"],
+                ),
+                timeout_seconds=timeouts["global"],
+                variables_count=variables_count,
+            )
+        if phase == "hammer":
+            return self._run_optimization_phase(
+                system,
+                phase="hammer",
+                runner=lambda: run_hammer_optimization(
+                    system,
+                    timeout_seconds=timeouts["hammer"],
+                ),
+                timeout_seconds=timeouts["hammer"],
+                variables_count=variables_count,
+            )
+        return None
 
     def _resolve_phase_order(
         self,

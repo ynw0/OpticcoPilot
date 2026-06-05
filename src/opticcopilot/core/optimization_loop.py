@@ -402,6 +402,52 @@ class OptimizationLoop:
 
         return opt_result, None
 
+    def _compare_record_and_accept(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        post_metrics: dict[str, Any],
+        dominant_issue: dict[str, Any],
+        opt_result: dict[str, Any],
+        specs: dict[str, Any],
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> tuple[dict[str, Any] | None, int, str | None]:
+        comparison = self._compare_iterations(pre_metrics, post_metrics, specs)
+        aberration_balance = self._compare_aberration_balance(pre_metrics, post_metrics)
+        logger.info("comparison", iteration=iteration, comparison=comparison)
+
+        entry = self._record_iteration_result(
+            iteration,
+            pre_metrics,
+            post_metrics,
+            dominant_issue,
+            opt_result,
+            comparison,
+            aberration_balance,
+        )
+
+        local_improved = bool(opt_result.get("local", {}).get("improved", False))
+        comparison["merit_improved"] = local_improved
+
+        return self._accept_or_rollback_iteration(
+            system,
+            rollback_path,
+            iteration,
+            pre_metrics,
+            post_metrics,
+            comparison,
+            entry,
+            local_improved=local_improved,
+            best_metrics=best_metrics,
+            best_iteration=best_iteration,
+            best_snapshot_path=best_snapshot_path,
+        )
+
     def _post_metrics_or_failure(
         self,
         system: Any,
@@ -603,39 +649,17 @@ class OptimizationLoop:
             if failure:
                 return failure
 
-            # 7. Compare
-            comparison = self._compare_iterations(pre_metrics, post_metrics, specs)
-            aberration_balance = self._compare_aberration_balance(
-                pre_metrics, post_metrics
-            )
-            logger.info("comparison", iteration=iteration, comparison=comparison)
-
-            # Record iteration
-            entry = self._record_iteration_result(
-                iteration,
-                pre_metrics,
-                post_metrics,
-                dominant_issue,
-                opt_result,
-                comparison,
-                aberration_balance,
-            )
-
-            local_improved = bool(opt_result.get("local", {}).get("improved", False))
-            comparison["merit_improved"] = local_improved
-
-            # 8. Save or restore based on real analysis metrics. A lower Zemax
-            # merit is not enough if MTF/Spot comparison says the design worsened.
+            # 7. Compare, record, and accept only when real analysis improves.
             best_metrics, best_iteration, best_snapshot_path = (
-                self._accept_or_rollback_iteration(
+                self._compare_record_and_accept(
                     system,
                     rollback_path,
                     iteration,
                     pre_metrics,
                     post_metrics,
-                    comparison,
-                    entry,
-                    local_improved=local_improved,
+                    dominant_issue,
+                    opt_result,
+                    specs,
                     best_metrics=best_metrics,
                     best_iteration=best_iteration,
                     best_snapshot_path=best_snapshot_path,

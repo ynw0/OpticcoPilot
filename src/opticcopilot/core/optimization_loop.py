@@ -342,6 +342,66 @@ class OptimizationLoop:
             snapshot_path or best_snapshot_path,
         )
 
+    def _pre_metrics_or_failure(
+        self,
+        system: Any,
+        iteration: int,
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        pre_metrics = self._analyze_system(system)
+        pre_error = self._invalid_metrics_reason(pre_metrics)
+        if pre_error:
+            return pre_metrics, self._halt_invalid_pre_metrics(
+                system,
+                iteration,
+                pre_metrics,
+                pre_error,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
+            )
+
+        logger.info("pre_optimization_metrics", iteration=iteration, metrics=pre_metrics)
+        return pre_metrics, None
+
+    def _optimization_result_or_failure(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        *,
+        strategy: dict[str, Any],
+        merit_config: dict[str, Any],
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        opt_result = self._run_optimization(
+            system,
+            strategy=strategy,
+            merit_config=merit_config,
+        )
+        logger.info("optimization_result", iteration=iteration, result=opt_result)
+        if opt_result.get("local_error") and not opt_result.get("local"):
+            error = str(opt_result["local_error"])
+            return opt_result, self._halt_failed_optimization(
+                system,
+                rollback_path,
+                iteration,
+                pre_metrics,
+                opt_result,
+                error=error,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
+            )
+
+        return opt_result, None
+
     def _post_metrics_or_failure(
         self,
         system: Any,
@@ -447,21 +507,15 @@ class OptimizationLoop:
             rollback_path = self._save_rollback_point(system, iteration)
 
             # 1. Analyze current system
-            pre_metrics = self._analyze_system(system)
-            pre_error = self._invalid_metrics_reason(pre_metrics)
-            if pre_error:
-                return self._halt_invalid_pre_metrics(
-                    system,
-                    iteration,
-                    pre_metrics,
-                    pre_error,
-                    best_metrics=best_metrics,
-                    best_iteration=best_iteration,
-                    best_snapshot_path=best_snapshot_path,
-                )
-            logger.info(
-                "pre_optimization_metrics", iteration=iteration, metrics=pre_metrics
+            pre_metrics, failure = self._pre_metrics_or_failure(
+                system,
+                iteration,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
             )
+            if failure:
+                return failure
 
             # 2. Find dominant issue
             issues = self._issues_for_iteration(pre_metrics, specs, iteration)
@@ -481,25 +535,19 @@ class OptimizationLoop:
             )
 
             # 5. Run optimization
-            opt_result = self._run_optimization(
+            opt_result, failure = self._optimization_result_or_failure(
                 system,
+                rollback_path,
+                iteration,
+                pre_metrics,
                 strategy=optimization_strategy,
                 merit_config=merit_config,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
             )
-            logger.info("optimization_result", iteration=iteration, result=opt_result)
-            if opt_result.get("local_error") and not opt_result.get("local"):
-                error = str(opt_result["local_error"])
-                return self._halt_failed_optimization(
-                    system,
-                    rollback_path,
-                    iteration,
-                    pre_metrics,
-                    opt_result,
-                    error=error,
-                    best_metrics=best_metrics,
-                    best_iteration=best_iteration,
-                    best_snapshot_path=best_snapshot_path,
-                )
+            if failure:
+                return failure
 
             # 6. Re-analyze
             post_metrics, failure = self._post_metrics_or_failure(

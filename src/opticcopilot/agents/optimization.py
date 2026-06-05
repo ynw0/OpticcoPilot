@@ -641,15 +641,15 @@ def infer_optimization_intent(goal: str, context: dict[str, Any] | None = None) 
         matched.append("improve_edge_mtf")
         targets["mtf_target"] = 0.3
         preferred_operands.extend(["default_image_quality", "RSCE"])
-    if "distortion" in text or "畸变" in text:
+    if "distortion" in text or "\u7578\u53d8" in text:
         matched.append("reduce_distortion")
         targets["distortion_limit"] = 5.0
         preferred_operands.extend(["DIMX", "DISA"])
-    if "cra" in text or "chief ray angle" in text or "主光线" in text:
+    if "cra" in text or "chief ray angle" in text or "\u4e3b\u5149\u7ebf" in text:
         matched.append("reduce_cra")
         targets["cra_max"] = 30.0
         preferred_operands.append("RAID")
-    if "field curvature" in text or "场曲" in text:
+    if "field curvature" in text or "\u573a\u66f2" in text:
         matched.append("reduce_field_curvature")
         targets["field_curvature"] = 0.0
         preferred_operands.append("FCUR")

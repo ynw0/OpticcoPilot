@@ -240,9 +240,9 @@ def _infer_form_from_case_metadata(metadata: dict[str, Any], fallback_name: str)
 
 def _infer_reflective_form_from_text(text: str) -> str:
     normalized = text.lower().replace("-", " ").replace("_", " ")
-    if "cassegrain" in normalized or "卡塞格林" in normalized:
+    if "cassegrain" in normalized or "\u5361\u585e\u683c\u6797" in normalized:
         return "cassegrain"
-    if "newtonian" in normalized or "牛顿" in normalized or "牛頓" in normalized:
+    if "newtonian" in normalized or "\u725b\u987f" in normalized or "\u725b\u9813" in normalized:
         return "newtonian"
     if (
         "ritchey" in normalized

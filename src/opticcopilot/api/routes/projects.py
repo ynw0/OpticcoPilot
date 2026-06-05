@@ -340,7 +340,7 @@ def delete_project(project_id: str) -> dict[str, Any]:
         "removed_from_list": True,
         "file_deleted": deleted_file is not None,
         "deleted_file": deleted_file,
-        "message": "项目和对应的真实 Zemax 文件已删除。" if deleted_file else "项目元数据已删除。",
+        "message": "Project and associated real Zemax file were deleted." if deleted_file else "Project metadata was deleted.",
     }
 
 

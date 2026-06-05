@@ -23,13 +23,13 @@ ABERRATION_OPERANDS: dict[str, str] = {
 }
 
 _SEIDEL_LABELS: dict[str, tuple[str, str, str]] = {
-    "SPHA": ("spherical", "球差", "Balance lens bending, stop position, and asphere use."),
-    "COMA": ("coma", "慧差", "Check stop position and off-axis surface bending."),
-    "ASTI": ("astigmatism", "像散", "Rebalance field-dependent curvature and off-axis variables."),
-    "FCUR": ("field_curvature", "场曲", "Add field-curvature merit weight and inspect image surface position."),
-    "DIST": ("distortion", "畸变", "Add distortion control and review wide-field lens group spacing."),
-    "CLA": ("lateral_color", "垂轴色差", "Revisit glass pair and lateral color constraints."),
-    "CTR": ("axial_color", "轴向色差", "Revisit glass pair and axial color constraints."),
+    "SPHA": ("spherical", "spherical aberration", "Balance lens bending, stop position, and asphere use."),
+    "COMA": ("coma", "coma", "Check stop position and off-axis surface bending."),
+    "ASTI": ("astigmatism", "astigmatism", "Rebalance field-dependent curvature and off-axis variables."),
+    "FCUR": ("field_curvature", "field curvature", "Add field-curvature merit weight and inspect image surface position."),
+    "DIST": ("distortion", "distortion", "Add distortion control and review wide-field lens group spacing."),
+    "CLA": ("lateral_color", "lateral color", "Revisit glass pair and lateral color constraints."),
+    "CTR": ("axial_color", "axial color", "Revisit glass pair and axial color constraints."),
 }
 
 
@@ -93,7 +93,7 @@ def _dominant_from_seidel(seidel: dict[str, float]) -> list[dict[str, Any]]:
     for code, value in seidel.items():
         if not math.isfinite(value) or abs(value) <= 0:
             continue
-        normalized, zh_name, recommendation = _SEIDEL_LABELS.get(
+        normalized, display_name, recommendation = _SEIDEL_LABELS.get(
             code.upper(), (code.lower(), code, "Review this aberration in Zemax.")
         )
         operand = ABERRATION_OPERANDS.get(normalized)
@@ -101,7 +101,7 @@ def _dominant_from_seidel(seidel: dict[str, float]) -> list[dict[str, Any]]:
         rows.append(
             {
                 "type": normalized,
-                "name": zh_name,
+                "name": display_name,
                 "source": "SeidelCoefficients",
                 "value": value,
                 "share": share,
@@ -119,7 +119,7 @@ def _zernike_wavefront_issue(zernike: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {
         "type": "wavefront",
-        "name": "波像差",
+        "name": "wavefront aberration",
         "source": "ZernikeStandardCoefficients",
         "value": rms,
         "share": None,

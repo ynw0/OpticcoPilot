@@ -98,7 +98,7 @@ def _set_operand_param(operand: Any, param_name: str, param_value: Any) -> None:
 
     # Real MFE operands expose parameter columns through cells rather than
     # Python attributes. Prefer header lookup so v242 localized headers such
-    # as "波", "视场", "频率" still receive real parameter values.
+    # Chinese Zemax labels such as wave, field, and frequency still receive real parameter values.
     normalized = param_name.lower().replace("_", "")
     cell_index = _find_operand_cell_index(operand, normalized)
     if cell_index is None:
@@ -126,28 +126,28 @@ def _parse_numeric_cell_index(normalized: str) -> int | None:
 
 
 _PARAM_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
-    "ring": ("ring", "环"),
-    "sampling": ("sampling", "采样"),
-    "sample": ("sampling", "采样"),
-    "wave": ("wave", "波"),
-    "wavelength": ("wave", "波"),
-    "field": ("field", "视场"),
+    "ring": ("ring", "\u73af"),
+    "sampling": ("sampling", "\u91c7\u6837"),
+    "sample": ("sampling", "\u91c7\u6837"),
+    "wave": ("wave", "\u6ce2"),
+    "wavelength": ("wave", "\u6ce2"),
+    "field": ("field", "\u89c6\u573a"),
     "hx": ("hx",),
     "hy": ("hy",),
-    "frequency": ("frequency", "freq", "频率"),
-    "freq": ("frequency", "freq", "频率"),
-    "grid": ("grid", "网格"),
-    "datatype": ("data type", "datatype", "数据类型"),
-    "data": ("data type", "datatype", "数据类型"),
-    "absolute": ("absolute", "绝对"),
-    "surface": ("surface", "surf", "面"),
-    "surf": ("surface", "surf", "面"),
-    "surf1": ("surface 1", "surf1", "面1"),
-    "surface1": ("surface 1", "surf1", "面1"),
-    "surf2": ("surface 2", "surf2", "面2"),
-    "surface2": ("surface 2", "surf2", "面2"),
-    "area": ("area", "区域"),
-    "mode": ("mode", "模式"),
+    "frequency": ("frequency", "freq", "\u9891\u7387"),
+    "freq": ("frequency", "freq", "\u9891\u7387"),
+    "grid": ("grid", "\u7f51\u683c"),
+    "datatype": ("data type", "datatype", "\u6570\u636e\u7c7b\u578b"),
+    "data": ("data type", "datatype", "\u6570\u636e\u7c7b\u578b"),
+    "absolute": ("absolute", "\u7edd\u5bf9"),
+    "surface": ("surface", "surf", "\u9762"),
+    "surf": ("surface", "surf", "\u9762"),
+    "surf1": ("surface 1", "surf1", "\u97621"),
+    "surface1": ("surface 1", "surf1", "\u97621"),
+    "surf2": ("surface 2", "surf2", "\u97622"),
+    "surface2": ("surface 2", "surf2", "\u97622"),
+    "area": ("area", "\u533a\u57df"),
+    "mode": ("mode", "\u6a21\u5f0f"),
     "px": ("px",),
     "py": ("py",),
 }

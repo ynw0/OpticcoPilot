@@ -725,12 +725,12 @@ def _parse_seidel_text(text: str) -> dict[str, float]:
         stripped = line.strip()
         if not stripped:
             continue
-        if "Seidel" in stripped or "赛德尔像差系数" in stripped:
+        if "Seidel" in stripped or "\u8d5b\u5fb7\u5c14\u50cf\u5dee\u7cfb\u6570" in stripped:
             in_primary_section = True
             continue
-        if in_primary_section and ("波长" in stripped or "W040" in stripped):
+        if in_primary_section and ("\u6ce2\u957f" in stripped or "W040" in stripped):
             break
-        if in_primary_section and (stripped.startswith("Total") or stripped.startswith("累计")):
+        if in_primary_section and (stripped.startswith("Total") or stripped.startswith("\u7d2f\u8ba1")):
             values = [float(item) for item in re.findall(r"[-+]?\d+\.\d+(?:[Ee][-+]?\d+)?", stripped)]
             if len(values) >= len(labels):
                 return dict(zip(labels, values[: len(labels)], strict=False))
@@ -754,7 +754,7 @@ def _parse_zernike_text(text: str) -> dict[str, Any]:
             strehl_values.append(values[-1])
         if "RMS" in stripped and values:
             rms_values.append(values[-1])
-        if values and ("PV" in stripped or "峰" in stripped or "å³°" in stripped):
+        if values and ("PV" in stripped or "\u5cf0" in stripped or "\u00e5\u00b3\u00b0" in stripped):
             pv_values.append(values[-1])
         z_match = re.match(r"Z\s+(\d+)\s+([-+]?\d+\.\d+(?:[Ee][-+]?\d+)?)", stripped)
         if z_match:

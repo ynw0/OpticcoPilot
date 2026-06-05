@@ -378,14 +378,14 @@ def _extract_pdf_text(filepath: Path) -> str:
 def _extract_optical_sections(text: str) -> list[dict]:
     """Extract optical design relevant sections from text."""
     keywords = [
-        "焦距", "视场", "相对孔径", "F数", "F/#", "efl", "focal length",
-        "球差", "彗差", "像散", "场曲", "畸变", "色差",
+        "\u7126\u8ddd", "\u89c6\u573a", "\u76f8\u5bf9\u5b54\u5f84", "F\u6570", "F/#", "efl", "focal length",
+        "\u7403\u5dee", "\u5f57\u5dee", "\u50cf\u6563", "\u573a\u66f2", "\u7578\u53d8", "\u8272\u5dee",
         "spherical", "coma", "astigmatism", "distortion",
-        "三片式", "cooke", "triplet", "双高斯", "double gauss",
-        "评价函数", "merit function", "优化", "optimization",
-        "玻璃", "折射率", "阿贝", "nd", "vd", "glass",
-        "公差", "tolerance", "非球面", "asphere",
-        "初始结构", "starting", "initial structure",
+        "\u4e09\u7247\u5f0f", "cooke", "triplet", "\u53cc\u9ad8\u65af", "double gauss",
+        "\u8bc4\u4ef7\u51fd\u6570", "merit function", "\u4f18\u5316", "optimization",
+        "\u73bb\u7483", "\u6298\u5c04\u7387", "\u963f\u8d1d", "nd", "vd", "glass",
+        "\u516c\u5dee", "tolerance", "\u975e\u7403\u9762", "asphere",
+        "\u521d\u59cb\u7ed3\u6784", "starting", "initial structure",
     ]
     
     sections = []

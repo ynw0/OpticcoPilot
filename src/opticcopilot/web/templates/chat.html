@@ -99,6 +99,13 @@
 
   <!-- Input Area -->
   <div class="chat-input-area">
+    <div class="chat-file-row" x-show="chatMode === 'optimize'">
+      <label class="chat-file-upload">
+        <input type="file" accept=".zmx" @change="handleZmxUpload" :disabled="loading || uploadLoading">
+        <span x-text="uploadLoading ? '正在上传 .zmx…' : '上传 .zmx 文件'"></span>
+      </label>
+      <span class="chat-file-name" x-show="uploadFileName" x-text="uploadFileName"></span>
+    </div>
     <form @submit.prevent="sendMessage" class="chat-input-form">
       <input type="text" x-model="input" :disabled="loading"
              :placeholder="inputPlaceholder()"
@@ -117,6 +124,7 @@ function chatApp() {
     pendingDecisionPayload: null,
     chatMode: 'design', interactionMode: 'key', decisionTimeoutSeconds: 600,
     startupSystemPath: '', startupIntent: '',
+    uploadLoading: false, uploadFileName: '',
     // Conversation persistence
     conversationId: null, conversations: [], historyOpen: true, _saveTimer: null,
     clarificationCountdown: null, clarificationTimer: null,
@@ -149,6 +157,35 @@ function chatApp() {
       this.scheduleAutoSave();
 
       this.connectStream(text, decisionPayload);
+    },
+
+    async handleZmxUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file || this.loading || this.uploadLoading) return;
+      if (!file.name.toLowerCase().endsWith('.zmx')) {
+        this.error = '只允许上传真实 Zemax .zmx 镜头文件。';
+        return;
+      }
+      this.error = null;
+      this.uploadLoading = true;
+      this.uploadFileName = file.name;
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const response = await fetch('/api/upload', { method: 'POST', body: formData });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) {
+          throw new Error(data.detail || data.error || '上传失败。');
+        }
+        this.startupSystemPath = data.system_id || '';
+        this.input = '优化该 Zemax 镜头文件：' + this.startupSystemPath;
+        this.sendMessage();
+      } catch (e) {
+        this.error = '上传失败：' + e.message;
+      } finally {
+        this.uploadLoading = false;
+      }
     },
 
     connectStream(text, decisionPayload = null) {

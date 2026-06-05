@@ -11,7 +11,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from opticcopilot.core.decisions import DecisionOption, DecisionPoint
 from opticcopilot.core.requirements import DesignRequirements
@@ -205,6 +205,78 @@ def _decision_history_entry(
         "source": source,
         "rationale": rationale,
     }
+
+
+def _build_lens_form_decision(
+    req: DesignRequirements,
+    form_result: dict[str, Any],
+    *,
+    timeout_seconds: int,
+    normalize_lens_form: Callable[[str], str],
+) -> DecisionPoint:
+    recommended = normalize_lens_form(str(form_result.get("form", ""))) or "cooke_triplet"
+    options: list[DecisionOption] = [
+        DecisionOption(
+            label=f"Recommended: {recommended}",
+            value={"decision_id": "lens_form", "lens_form": recommended},
+            rationale=str(form_result.get("rationale") or "Best current match from lens-form reasoning."),
+            recommended=True,
+        )
+    ]
+    for form, rationale in _lens_form_alternatives(
+        req,
+        recommended,
+        normalize_lens_form=normalize_lens_form,
+    ):
+        options.append(
+            DecisionOption(
+                label=form,
+                value={"decision_id": "lens_form", "lens_form": form},
+                rationale=rationale,
+            )
+        )
+    return DecisionPoint(
+        id="lens_form",
+        stage="lens_form",
+        question="Choose the lens form before searching starting points.",
+        options=options,
+        allow_custom=True,
+        custom_hint='Enter confirmed_lens_form="cooke_triplet" or another supported lens form.',
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _lens_form_alternatives(
+    req: DesignRequirements,
+    recommended: str,
+    *,
+    normalize_lens_form: Callable[[str], str],
+) -> list[tuple[str, str]]:
+    candidates: list[tuple[str, str]] = []
+    if req.fov and req.fov > 60:
+        candidates.extend([
+            ("wide_angle", "Large-field designs usually need a wide-angle starting form."),
+            ("inverted_telephoto", "An inverted telephoto form can support a large field while preserving back focal distance."),
+        ])
+    elif req.efl and req.efl > 100:
+        candidates.extend([
+            ("telephoto", "Long-focal-length designs often suit telephoto forms."),
+            ("cemented_doublet", "A cemented doublet can serve as a simpler long-focus telescope objective seed."),
+        ])
+    else:
+        candidates.extend([
+            ("cooke_triplet", "General fixed-focus refractive baseline."),
+            ("double_gauss", "Useful as a highly corrected photographic starting form."),
+        ])
+    unique: list[tuple[str, str]] = []
+    seen = {recommended}
+    for form, rationale in candidates:
+        normalized = normalize_lens_form(form)
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        unique.append((normalized, rationale))
+    return unique[:2]
 
 
 def _build_glass_decision(

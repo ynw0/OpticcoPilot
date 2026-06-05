@@ -20,6 +20,7 @@ from opticcopilot.agents.design_decisions import (
     _build_asphere_policy_decision,
     _build_clarification_request,
     _build_glass_decision,
+    _build_lens_form_decision,
     _build_optimization_strategy_decision,
     _build_post_iteration_optimization_decision,
     _build_pre_optimization_focus_decision,
@@ -384,6 +385,7 @@ class ChiefDesigner:
             req,
             form_result,
             timeout_seconds=active_timeout,
+            normalize_lens_form=_normalize_lens_form,
         )
         if should_pause_decision("lens_form", active_mode):
             _pause_for_decision(
@@ -2522,71 +2524,6 @@ def _validate_pre_merit_feasibility(system: Any) -> dict[str, Any]:
         "max_spot_radius": max(values),
         "min_spot_radius": min(values),
     }
-
-
-def _build_lens_form_decision(
-    req: DesignRequirements,
-    form_result: dict[str, Any],
-    *,
-    timeout_seconds: int,
-) -> DecisionPoint:
-    recommended = _normalize_lens_form(str(form_result.get("form", ""))) or "cooke_triplet"
-    options: list[DecisionOption] = [
-        DecisionOption(
-            label=f"Recommended: {recommended}",
-            value={"decision_id": "lens_form", "lens_form": recommended},
-            rationale=str(form_result.get("rationale") or "Best current match from lens-form reasoning."),
-            recommended=True,
-        )
-    ]
-    for form, rationale in _lens_form_alternatives(req, recommended):
-        options.append(
-            DecisionOption(
-                label=form,
-                value={"decision_id": "lens_form", "lens_form": form},
-                rationale=rationale,
-            )
-        )
-    return DecisionPoint(
-        id="lens_form",
-        stage="lens_form",
-        question="Choose the lens form before searching starting points.",
-        options=options,
-        allow_custom=True,
-        custom_hint='Enter confirmed_lens_form="cooke_triplet" or another supported lens form.',
-        timeout_seconds=timeout_seconds,
-    )
-
-
-def _lens_form_alternatives(
-    req: DesignRequirements,
-    recommended: str,
-) -> list[tuple[str, str]]:
-    candidates: list[tuple[str, str]] = []
-    if req.fov and req.fov > 60:
-        candidates.extend([
-            ("wide_angle", "Large-field designs usually need a wide-angle starting form."),
-            ("inverted_telephoto", "An inverted telephoto form can support a large field while preserving back focal distance."),
-        ])
-    elif req.efl and req.efl > 100:
-        candidates.extend([
-            ("telephoto", "Long-focal-length designs often suit telephoto forms."),
-            ("cemented_doublet", "A cemented doublet can serve as a simpler long-focus telescope objective seed."),
-        ])
-    else:
-        candidates.extend([
-            ("cooke_triplet", "General fixed-focus refractive baseline."),
-            ("double_gauss", "Useful as a highly corrected photographic starting form."),
-        ])
-    unique: list[tuple[str, str]] = []
-    seen = {recommended}
-    for form, rationale in candidates:
-        normalized = _normalize_lens_form(form)
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        unique.append((normalized, rationale))
-    return unique[:2]
 
 
 def _starting_point_option(candidate: Any, *, recommended: bool) -> dict[str, Any]:

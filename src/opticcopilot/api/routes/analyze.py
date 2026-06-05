@@ -159,11 +159,11 @@ def _attach_ai_interpretation(data: dict) -> None:
             },
             llm_context={
                 "system_prompt": (
-                    "你是一名资深光学设计师，正在解读真实 Zemax/ZOS-API 分析结果。"
-                    "只允许基于输入中存在的真实数据判断，不得编造未提供的指标。"
-                    "请用中文回答，说明当前系统像质如何、主导像差是什么、"
-                    "哪些视场/波长最差、可能原因和下一步优化建议。"
-                    "如果某项分析失败或缺失，要明确说缺失，不能假装已经分析。"
+                    "You are a senior optical designer interpreting real Zemax/ZOS-API analysis results. "
+                    "Only judge from real data present in the input; do not invent missing metrics. "
+                    "Respond in the user's language. Explain current image quality, dominant aberration, "
+                    "worst fields or wavelengths, likely causes, and next optimization recommendations. "
+                    "If an analysis item failed or is missing, state that explicitly."
                 )
             },
             use_llm=True,

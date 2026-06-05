@@ -304,6 +304,97 @@ class OptimizationLoop:
         self.history.append(entry)
         return entry
 
+    def _accept_or_rollback_iteration(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        post_metrics: dict[str, Any],
+        comparison: dict[str, Any],
+        entry: dict[str, Any],
+        *,
+        local_improved: bool,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> tuple[dict[str, Any] | None, int, str | None]:
+        if comparison.get("improved", False):
+            snapshot_path = self._save_best_version(system, iteration, post_metrics)
+            return (
+                post_metrics,
+                iteration,
+                snapshot_path or best_snapshot_path,
+            )
+
+        if local_improved:
+            entry["rollback_reason"] = (
+                "Zemax merit improved but real analysis comparison selected pre."
+            )
+        self._restore_rollback_point(system, rollback_path)
+        if best_metrics is not None:
+            return best_metrics, best_iteration, best_snapshot_path
+
+        snapshot_path = self._save_best_version(system, iteration, pre_metrics)
+        return (
+            pre_metrics,
+            iteration,
+            snapshot_path or best_snapshot_path,
+        )
+
+    def _post_metrics_or_failure(
+        self,
+        system: Any,
+        rollback_path: Path | None,
+        iteration: int,
+        pre_metrics: dict[str, Any],
+        opt_result: dict[str, Any],
+        manufacturing_limits: dict[str, Any],
+        *,
+        best_metrics: dict[str, Any] | None,
+        best_iteration: int,
+        best_snapshot_path: str | None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        post_metrics = self._analyze_system(system)
+        post_error = self._invalid_metrics_reason(post_metrics)
+        if post_error:
+            return post_metrics, self._halt_invalid_post_metrics(
+                system,
+                rollback_path,
+                iteration,
+                pre_metrics,
+                post_metrics,
+                opt_result,
+                post_error,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
+            )
+
+        if manufacturing_limits:
+            manufacturing = self._validate_manufacturing(system, manufacturing_limits)
+            post_metrics["manufacturability"] = manufacturing
+            if not manufacturing.get("passed", False):
+                return post_metrics, self._halt_manufacturing_violation(
+                    system,
+                    rollback_path,
+                    iteration,
+                    pre_metrics,
+                    post_metrics,
+                    opt_result,
+                    manufacturing,
+                    best_metrics=best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
+                    error=(
+                        "Optimization violated manufacturability constraints: "
+                        f"{manufacturing.get('violations', [])[:5]}"
+                    ),
+                )
+
+        logger.info("post_optimization_metrics", iteration=iteration, metrics=post_metrics)
+        return post_metrics, None
+
     def run(
         self,
         system: Any,
@@ -411,44 +502,19 @@ class OptimizationLoop:
                 )
 
             # 6. Re-analyze
-            post_metrics = self._analyze_system(system)
-            post_error = self._invalid_metrics_reason(post_metrics)
-            if post_error:
-                return self._halt_invalid_post_metrics(
-                    system,
-                    rollback_path,
-                    iteration,
-                    pre_metrics,
-                    post_metrics,
-                    opt_result,
-                    post_error,
-                    best_metrics=best_metrics,
-                    best_iteration=best_iteration,
-                    best_snapshot_path=best_snapshot_path,
-                )
-            if manufacturing_limits:
-                manufacturing = self._validate_manufacturing(system, manufacturing_limits)
-                post_metrics["manufacturability"] = manufacturing
-                if not manufacturing.get("passed", False):
-                    return self._halt_manufacturing_violation(
-                        system,
-                        rollback_path,
-                        iteration,
-                        pre_metrics,
-                        post_metrics,
-                        opt_result,
-                        manufacturing,
-                        best_metrics=best_metrics,
-                        best_iteration=best_iteration,
-                        best_snapshot_path=best_snapshot_path,
-                        error=(
-                            "Optimization violated manufacturability constraints: "
-                            f"{manufacturing.get('violations', [])[:5]}"
-                        ),
-                    )
-            logger.info(
-                "post_optimization_metrics", iteration=iteration, metrics=post_metrics
+            post_metrics, failure = self._post_metrics_or_failure(
+                system,
+                rollback_path,
+                iteration,
+                pre_metrics,
+                opt_result,
+                manufacturing_limits,
+                best_metrics=best_metrics,
+                best_iteration=best_iteration,
+                best_snapshot_path=best_snapshot_path,
             )
+            if failure:
+                return failure
 
             # 7. Compare
             comparison = self._compare_iterations(pre_metrics, post_metrics, specs)
@@ -473,24 +539,21 @@ class OptimizationLoop:
 
             # 8. Save or restore based on real analysis metrics. A lower Zemax
             # merit is not enough if MTF/Spot comparison says the design worsened.
-            if comparison.get("improved", False):
-                best_metrics = post_metrics
-                best_iteration = iteration
-                snapshot_path = self._save_best_version(system, iteration, post_metrics)
-                if snapshot_path:
-                    best_snapshot_path = snapshot_path
-            else:
-                if local_improved:
-                    entry["rollback_reason"] = (
-                        "Zemax merit improved but real analysis comparison selected pre."
-                    )
-                self._restore_rollback_point(system, rollback_path)
-                if best_metrics is None:
-                    best_metrics = pre_metrics
-                    best_iteration = iteration
-                    snapshot_path = self._save_best_version(system, iteration, pre_metrics)
-                    if snapshot_path:
-                        best_snapshot_path = snapshot_path
+            best_metrics, best_iteration, best_snapshot_path = (
+                self._accept_or_rollback_iteration(
+                    system,
+                    rollback_path,
+                    iteration,
+                    pre_metrics,
+                    post_metrics,
+                    comparison,
+                    entry,
+                    local_improved=local_improved,
+                    best_metrics=best_metrics,
+                    best_iteration=best_iteration,
+                    best_snapshot_path=best_snapshot_path,
+                )
+            )
 
         convergence = self._convergence_summary(self.history, best_iteration)
         if best_metrics is not None:

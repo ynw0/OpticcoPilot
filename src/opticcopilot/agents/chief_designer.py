@@ -8,6 +8,7 @@ Designer thinks and works.
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,12 @@ from opticcopilot.agents.design_optimization_stages import (
 from opticcopilot.agents.design_pipeline_stages import (
     _complete_design_after_architecture,
 )
+from opticcopilot.agents.design_requirements_stages import (
+    _finalize_design_result,
+    _load_similar_designs,
+    _parse_and_confirm_requirements,
+    _prepare_design_interaction,
+)
 from opticcopilot.agents.design_starting_point_stages import (
     _build_design_structure_and_select_starting_point,
 )
@@ -69,8 +76,6 @@ from opticcopilot.core.decisions import (
 from opticcopilot.core.design_loop import DesignLoop, LoopState
 from opticcopilot.core.llm import get_llm_client
 from opticcopilot.core.requirements import DesignRequirements, parse_requirements_ai_first
-from opticcopilot.memory.design_record import DesignRecord
-from opticcopilot.memory.similarity import find_similar
 from opticcopilot.memory.store import DesignMemory
 
 
@@ -156,32 +161,33 @@ class ChiefDesigner:
             active_timeout,
             confirmed_decisions,
             requirements_confirmed,
-        ) = self._prepare_design_interaction(
+        ) = _prepare_design_interaction(
             requirements_text,
             interaction_mode=interaction_mode,
+            default_interaction_mode=self.interaction_mode,
             decision_timeout_seconds=decision_timeout_seconds,
+            default_decision_timeout_seconds=self.decision_timeout_seconds,
             confirmed_decisions=confirmed_decisions,
         )
 
-        # Stage 1: Parse requirements
         (
             req,
             real_starting_point_supplied,
             requirements_paused,
-        ) = self._parse_and_confirm_requirements(
+        ) = _parse_and_confirm_requirements(
             requirements_text,
             result,
             starting_point_path=starting_point_path,
             active_mode=active_mode,
             confirmed_decisions=confirmed_decisions,
             requirements_confirmed=requirements_confirmed,
+            parse_requirements=parse_requirements_ai_first,
         )
         if requirements_paused:
             return result
 
-        # Stage 2: Search memory for similar designs
         req_dict = {k: v for k, v in req.model_dump().items() if v is not None}
-        self._load_similar_designs(result, req_dict)
+        _load_similar_designs(result, req_dict, memory=self.memory)
 
         architecture_paused, form_result, glass_result = _resolve_architecture_and_glass(
             req,
@@ -213,7 +219,7 @@ class ChiefDesigner:
             ),
             configure_merit_strategy_and_asphere=_configure_merit_strategy_and_asphere,
             run_real_design_loop=self._run_real_design_loop,
-            finalize_design_result=self._finalize_design_result,
+            finalize_design_result=partial(_finalize_design_result, memory=self.memory),
         ):
             return result
         return result
@@ -259,263 +265,6 @@ class ChiefDesigner:
                 "reason": f"Real Zemax design loop failed: {exc}",
             })
         return loop
-
-    def _parse_and_confirm_requirements(
-        self,
-        requirements_text: str,
-        result: ChiefDesignResult,
-        *,
-        starting_point_path: str | None,
-        active_mode: InteractionMode,
-        confirmed_decisions: dict[str, str],
-        requirements_confirmed: bool,
-    ) -> tuple[DesignRequirements, bool, bool]:
-        req = parse_requirements_ai_first(requirements_text)
-        if starting_point_path:
-            req.starting_point_path = str(starting_point_path)
-        result.requirements = req
-
-        real_starting_point_supplied = _is_existing_zemax_path(req.starting_point_path)
-        result.reasoning_trace.append(f"Parsed requirements: EFL={req.efl}mm, F/{req.f_number}")
-        if req.assumptions:
-            result.reasoning_trace.extend(f"Assumption: {item}" for item in req.assumptions)
-
-        unsupported_capability = _unsupported_requested_capability(req)
-        if unsupported_capability:
-            result.clarification_required = True
-            result.clarification_question = unsupported_capability["message"]
-            result.clarification_options = unsupported_capability["options"]
-            result.reasoning_trace.append(
-                f"Design halted: {unsupported_capability['message']}"
-            )
-            result.loop_summary = {
-                "state": "unsupported_capability",
-                "capability": unsupported_capability["capability"],
-                "subtype": req.capability_subtype,
-                "terminal": True,
-            }
-            return req, real_starting_point_supplied, True
-
-        requirements_paused = self._handle_requirement_fallback(
-            req,
-            result,
-            real_starting_point_supplied=real_starting_point_supplied,
-            active_mode=active_mode,
-            confirmed_decisions=confirmed_decisions,
-            requirements_confirmed=requirements_confirmed,
-        )
-        if requirements_paused:
-            return req, real_starting_point_supplied, True
-
-        missing_paused = self._handle_missing_required_inputs(
-            req,
-            result,
-            active_mode=active_mode,
-        )
-        return req, real_starting_point_supplied, missing_paused
-
-    def _handle_requirement_fallback(
-        self,
-        req: DesignRequirements,
-        result: ChiefDesignResult,
-        *,
-        real_starting_point_supplied: bool,
-        active_mode: InteractionMode,
-        confirmed_decisions: dict[str, str],
-        requirements_confirmed: bool,
-    ) -> bool:
-        if req.fallback_warnings and real_starting_point_supplied:
-            result.reasoning_trace.extend(req.fallback_warnings)
-            result.reasoning_trace.append(
-                "The user supplied a real Zemax file, so requirement fallback does not block; "
-                "the system will read real parameters from that file and continue."
-            )
-            return False
-
-        if not req.fallback_warnings:
-            return False
-
-        result.reasoning_trace.extend(req.fallback_warnings)
-        if requirements_confirmed:
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="requirements",
-                    stage="requirements",
-                    question="Confirm rule-parsed requirement parameters.",
-                    chosen_value=req.model_dump(),
-                    source=_confirmed_source(confirmed_decisions),
-                    rationale=_confirmed_rationale(
-                        confirmed_decisions,
-                        "The user confirmed the rule-parsed result, so the real Zemax design flow continues.",
-                    ),
-                )
-            )
-            result.reasoning_trace.append(
-                "The user confirmed the rule-parsed result, so the real Zemax design flow continues."
-            )
-            return False
-
-        if active_mode == "auto":
-            result.reasoning_trace.append(
-                "Auto mode: requirement extraction fell back to the rule parser and continues with parsed values."
-            )
-            return False
-
-        result.clarification_required = True
-        result.clarification_question = (
-            "AI requirement extraction fell back to the rule parser. "
-            "Confirm the parsed values or provide corrections before design continues."
-        )
-        result.clarification_options = [
-            {
-                "label": "Confirm parsed values",
-                "value": {
-                    "decision_id": "requirements",
-                    **req.model_dump(),
-                },
-                "rationale": "After confirmation, the design will continue with the rule-parsed parameters.",
-            }
-        ]
-        result.reasoning_trace.append("Design paused: rule-parser fallback is waiting for user confirmation.")
-        result.loop_summary = {
-            "state": "needs_clarification",
-            "missing": [],
-            "fallback_warnings": req.fallback_warnings,
-            "terminal": False,
-        }
-        return True
-
-    def _handle_missing_required_inputs(
-        self,
-        req: DesignRequirements,
-        result: ChiefDesignResult,
-        *,
-        active_mode: InteractionMode,
-    ) -> bool:
-        missing = _missing_required_design_inputs(req)
-        if not missing:
-            return False
-
-        if active_mode == "auto":
-            _fill_default_missing_inputs(req, missing)
-            result.reasoning_trace.append(
-                f"Auto mode: missing {missing}; default values were filled so design can continue."
-            )
-            result.decision_history.append(
-                _decision_history_entry(
-                    decision_id="missing_inputs",
-                    stage="missing_inputs",
-                    question="Missing required parameters",
-                    chosen_value={"filled_defaults": missing},
-                    source="auto",
-                    rationale="Auto mode filled missing parameters with defaults.",
-                )
-            )
-            return False
-
-        clarification = _build_clarification_request(req, missing)
-        result.clarification_required = True
-        result.clarification_question = clarification["question"]
-        result.clarification_options = clarification["options"]
-        result.reasoning_trace.append("Design paused: required parameters are missing and waiting for user confirmation.")
-        result.loop_summary = {
-            "state": "needs_clarification",
-            "missing": missing,
-            "terminal": False,
-        }
-        return True
-
-    def _finalize_design_result(
-        self,
-        result: ChiefDesignResult,
-        loop: DesignLoop,
-        req_dict: dict[str, Any],
-    ) -> None:
-        result.loop_summary = loop.summary()
-        result.loop_summary["history"] = loop.history
-        result.performance_metrics = getattr(loop, "_current_metrics", {})
-
-        acceptance_passed = _acceptance_passed(result.performance_metrics)
-        user_finished = bool(result.design.get("finish_requested"))
-        result.loop_summary["acceptance_passed"] = acceptance_passed
-        result.loop_summary["user_finished"] = user_finished
-        result.success = loop.is_complete() and (acceptance_passed or user_finished)
-
-        if loop.is_complete() and not acceptance_passed:
-            result.loop_summary["completed_with_issues"] = True
-            result.loop_summary["reason"] = "The real Zemax design result did not pass acceptance."
-            result.reasoning_trace.append(
-                "The design produced real Zemax analysis results, but image-quality or acceptance metrics failed; "
-                "it is not marked successful."
-            )
-
-        record = DesignRecord(
-            requirements=req_dict,
-            lens_structure=result.design,
-            performance_metrics=result.performance_metrics,
-            status="complete" if result.success else "completed_with_issues",
-            reasoning_trace=result.reasoning_trace,
-            decision_history=result.decision_history,
-            merit_config=result.merit_function_config,
-        )
-        result.memory_id = self.memory.remember(record)
-        result.reasoning_trace.append(
-            f"Design was saved to memory (ID: {result.memory_id[:8]}...)."
-        )
-
-    def _load_similar_designs(
-        self,
-        result: ChiefDesignResult,
-        req_dict: dict[str, Any],
-    ) -> None:
-        db = self.memory._db
-        similar = find_similar(db, req_dict, top_k=3)
-        result.similar_designs = [
-            {
-                "id": record.id,
-                "efl": record.requirements.get("efl"),
-                "status": record.status,
-            }
-            for record, _ in similar
-            if record.id
-        ]
-        if result.similar_designs:
-            result.reasoning_trace.append(
-                f"Found {len(result.similar_designs)} similar historical designs for reference."
-            )
-
-    def _prepare_design_interaction(
-        self,
-        requirements_text: str,
-        *,
-        interaction_mode: str | None,
-        decision_timeout_seconds: int | None,
-        confirmed_decisions: dict[str, Any] | None,
-    ) -> tuple[str, int, dict[str, str], bool]:
-        active_mode = normalize_interaction_mode(interaction_mode or self.interaction_mode)
-        active_timeout = (
-            int(decision_timeout_seconds)
-            if decision_timeout_seconds is not None
-            else self.decision_timeout_seconds
-        )
-        parsed_confirmed_decisions = _parse_confirmed_decisions(requirements_text)
-        if confirmed_decisions:
-            parsed_confirmed_decisions.update(
-                {
-                    str(key): str(value)
-                    for key, value in confirmed_decisions.items()
-                    if value is not None
-                }
-            )
-        requirements_confirmed = _confirmed_bool(
-            parsed_confirmed_decisions.get("requirements")
-        )
-        return (
-            active_mode,
-            active_timeout,
-            parsed_confirmed_decisions,
-            requirements_confirmed,
-        )
 
     def execute(self, task: TaskContext) -> AgentResult:
         """Execute the Chief Designer as an AgentProtocol adapter.

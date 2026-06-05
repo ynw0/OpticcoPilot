@@ -9,75 +9,95 @@ from __future__ import annotations
 
 from typing import Any
 
-_ZH_MESSAGES: dict[str, str] = {
-    "web.no_message": "未提供消息。",
-    "web.no_requirements": "未提供设计需求。",
-    "web.operation_not_completed": "操作没有完成。",
-    "web.design_not_completed": "设计没有完成。",
-    "web.zemax_not_connected": "Zemax 未连接。",
-    "web.processing": "正在处理您的请求...\n",
-    "web.connection_failed": "连接失败，请重试。",
-    "web.request_no_result": "请求没有返回有效结果。",
-    "web.chat_failed": "对话处理失败：{error}",
+_MESSAGES: dict[str, str] = {
+    "web.no_message": "No message provided.",
+    "web.no_requirements": "No design requirements provided.",
+    "web.operation_not_completed": "The operation did not complete.",
+    "web.design_not_completed": "The design did not complete.",
+    "web.zemax_not_connected": "Zemax is not connected.",
+    "web.processing": "Processing your request...\n",
+    "web.connection_failed": "Connection failed. Please try again.",
+    "web.request_no_result": "The request did not return a valid result.",
+    "web.chat_failed": "Chat processing failed: {error}",
     "web.fallback_requires_confirmation": (
-        "流程已暂停：AI 降级或回退路径需要用户确认。"
+        "Workflow paused: an AI fallback or degraded path requires user confirmation."
     ),
+    "web.missing_system_id": "Missing required field: system_id.",
+    "web.invalid_connect_mode": (
+        "Invalid connection mode. Choose standalone or interactive mode."
+    ),
+    "web.already_connected": "Zemax is already connected.",
+    "web.switch_connection_mode": (
+        "Zemax is already connected in {mode} mode. Disconnect before switching modes."
+    ),
+    "web.interactive_connect_failed": (
+        "Interactive connection failed. Open OpticStudio, start Programming > "
+        "Interactive Extension, then retry interactive connection."
+    ),
+    "web.conversation_not_found": "Conversation not found.",
+    "web.upload_zmx_only": "Only real Zemax .zmx lens files can be uploaded.",
     "architect.explicit_form": (
-        "需求已指定镜头结构：{form}；未使用镜头结构回退。"
+        "The requirements explicitly selected lens form {form}; no lens-form "
+        "fallback was used."
     ),
-    "architect.explicit_form_rationale": "需求明确指定了 {form}。",
+    "architect.explicit_form_rationale": (
+        "The requirements explicitly specified {form}."
+    ),
     "architect.starting_point_glass_reason": (
-        "使用选定 ZOS-API 起点文件中的玻璃处方；"
-        "除非后续玻璃库优化对其进行真实修改。"
+        "Use the selected ZOS-API starting file glass prescription unless later "
+        "real glass-catalog optimization changes it."
     ),
     "architect.existing_file_rationale": (
-        "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，"
-        "不让 AI 重新猜测镜片形状或数量。"
+        "A real Zemax file was supplied; use the existing structure in that file "
+        "instead of asking AI to guess lens shape or element count."
     ),
     "architect.existing_file_glass_reason": (
-        "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。"
+        "Use the real glass prescription from the supplied .zmx/.zos file."
     ),
     "architect.existing_file_trace": (
-        "已识别用户指定的真实 Zemax 文件；跳过镜头结构和玻璃猜测，"
-        "直接进入真实文件加载与分析优化。"
+        "Detected a user-supplied real Zemax file; skipping lens-form and glass "
+        "guessing and going directly to real file loading, analysis, and optimization."
     ),
-    "architect.llm_recommended_form": "LLM 镜头架构师推荐镜头结构：{form}",
-    "architect.llm_glass_reason": "由 LLM 镜头架构师推荐。",
+    "architect.llm_recommended_form": "LensArchitect recommended lens form: {form}",
+    "architect.llm_glass_reason": "Recommended by LensArchitect.",
     "architect.llm_fallback_warning": (
-        "错误：镜头架构 AI 失败；规则镜头结构和玻璃回退未确认。"
-        "详情：{error}"
+        "LensArchitect failed; rule-based lens-form and glass fallback is unconfirmed. "
+        "Details: {error}"
     ),
     "architect.llm_fallback_trace": (
-        "LLM 不可用（{error}）；使用未确认的规则镜头结构和玻璃选择。"
+        "LLM unavailable ({error}); using unconfirmed rule-based lens-form and glass "
+        "selection."
     ),
-    "architect.degraded_warning": "错误：LensArchitect 降级为 {mode}。",
+    "architect.degraded_warning": "LensArchitect degraded to {mode}.",
     "architect.fallback_question": (
-        "镜头架构 AI 已降级为规则推荐。"
-        "请确认建议的镜头结构/玻璃后再开始 Zemax 设计。"
+        "LensArchitect degraded to a rule-based recommendation. Confirm the suggested "
+        "lens form and glass policy before Zemax design starts."
     ),
-    "architect.fallback_option_label": "确认建议的架构",
+    "architect.fallback_option_label": "Confirm suggested architecture",
     "architect.fallback_option_rationale": (
-        "用户确认后将使用回退推荐继续设计。"
+        "After confirmation, the workflow will continue with the fallback recommendation."
     ),
     "architect.fallback_pause_trace": (
-        "设计暂停：镜头架构回退需要用户确认。"
+        "Design paused because lens-architecture fallback requires confirmation."
     ),
     "asphere.skip_not_allowed": (
-        "非球面优化已跳过：当前生产默认保持球面固定结构；"
-        "只有用户明确允许非球面时才会启用。"
+        "Asphere optimization skipped: the production default keeps the spherical "
+        "locked structure unless the user explicitly enables aspheres."
     ),
     "asphere.skip_finish_requested": (
-        "用户已选择保持当前快照并生成报告；跳过后续非球面优化。"
+        "User chose to keep the current snapshot and generate a report; skipping "
+        "additional asphere optimization."
     ),
     "asphere.skip_already_accepted": (
-        "非球面优化已跳过：设计已满足验收标准（平均 MTF {avg_mtf:.3f} > 0.5）。"
+        "Asphere optimization skipped: the design already passed acceptance "
+        "(average MTF {avg_mtf:.3f} > 0.5)."
     ),
 }
 
 
 def message_text(key: str, **values: Any) -> str:
-    """Return a deterministic Chinese UI message for ``key``."""
-    template = _ZH_MESSAGES.get(key)
+    """Return a deterministic user-facing message for ``key``."""
+    template = _MESSAGES.get(key)
     if template is None:
         return key
     return template.format(**values)

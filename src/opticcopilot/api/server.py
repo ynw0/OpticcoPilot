@@ -52,41 +52,17 @@ def _chief_design_error(data: dict[str, object]) -> str:
                 acceptance = performance.get("acceptance")
                 if isinstance(acceptance, dict):
                     return _localize_message(
-                        f"真实 Zemax 设计结果未通过验收：{acceptance.get('checks', {})}"
+                        "Real Zemax design result did not pass acceptance: "
+                        f"{acceptance.get('checks', {})}"
                     )
-            return "真实 Zemax 设计结果未通过验收。"
+            return "Real Zemax design result did not pass acceptance."
         if loop.get("state"):
-            return f"设计没有完成；当前状态为 {loop['state']}。"
-    return "设计没有完成。"
-
-
-def _localize_message_legacy(message: object) -> str:
-    """Legacy mojibake localizer kept temporarily until server.py is cleaned."""
-    if isinstance(message, dict):
-        for key in ("message", "detail", "error"):
-            value = message.get(key)
-            if value:
-                return _localize_message(value)
-    text = repair_mojibake_text(str(message or "")).strip()
-    if not text:
-        return "操作没有完成。"
-    replacements = {
-        "No message provided": "未提供消息。",
-        "No requirements provided": "未提供设计需求。",
-        "Design did not complete.": "设计没有完成。",
-        "Zemax not connected": "Zemax 未连接。",
-        "Missing required field: system_id": "缺少必填字段：system_id。",
-        "HALTED: fallback/degraded AI path requires user confirmation.": (
-            "流程已暂停：AI 降级或回退路径需要用户确认。"
-        ),
-    }
-    for src, dst in replacements.items():
-        text = text.replace(src, dst)
-    return text
+            return f"Design did not complete; current state is {loop['state']}."
+    return message_text("web.design_not_completed")
 
 
 def _localize_message(message: object) -> str:
-    """Return deterministic Chinese WebUI text for common backend messages."""
+    """Return deterministic WebUI text for common backend messages."""
     if isinstance(message, dict):
         for key in ("message", "detail", "error"):
             value = message.get(key)
@@ -102,7 +78,7 @@ def _localize_message(message: object) -> str:
         "No requirements provided": message_text("web.no_requirements"),
         "Design did not complete.": message_text("web.design_not_completed"),
         "Zemax not connected": message_text("web.zemax_not_connected"),
-        "Missing required field: system_id": "缺少必填字段：system_id。",
+        "Missing required field: system_id": message_text("web.missing_system_id"),
         "HALTED: fallback/degraded AI path requires user confirmation.": message_text(
             "web.fallback_requires_confirmation"
         ),
@@ -130,14 +106,14 @@ def _generic_design_clarification(message: str) -> dict[str, object] | None:
             "fov",
             ".zmx",
             ".zos",
-            "焦距",
-            "数值孔径",
-            "视场",
-            "物高",
-            "倍率",
-            "放大率",
-            "波段",
-            "共轭",
+            "\u7126\u8ddd",
+            "\u6570\u503c\u5b54\u5f84",
+            "\u89c6\u573a",
+            "\u7269\u9ad8",
+            "\u500d\u7387",
+            "\u653e\u5927\u7387",
+            "\u6ce2\u6bb5",
+            "\u5171\u8f6d",
             "mm",
         )
     ) or bool(re.search(r"\d", text))
@@ -147,18 +123,24 @@ def _generic_design_clarification(message: str) -> dict[str, object] | None:
         "success": False,
         "clarification_required": True,
         "clarification_question": (
-            "请补充镜头设计参数后继续：焦距或倍率、F 数或 NA、视场、波段、"
-            "共轭方式，以及是否有 .zmx/.zos 起点文件。"
+            "Please provide lens design parameters before continuing: focal length "
+            "or magnification, F-number or NA, field, wavelength band, conjugate "
+            "type, and whether a .zmx/.zos starting file is available."
         ),
         "clarification_options": [
             {
-                "label": "我会补充参数",
+                "label": "I will provide more parameters",
                 "value": {"decision_id": "requirements", "action": "provide_more_specs"},
-                "rationale": "参数齐全后再进入真实 Zemax 设计流程，避免空泛请求卡住。",
+                "rationale": (
+                    "Complete parameters are required before entering the real "
+                    "Zemax design workflow."
+                ),
                 "recommended": True,
             }
         ],
-        "reasoning_trace": ["设计暂停：请求过于笼统，等待补充关键参数。"],
+        "reasoning_trace": [
+            "Design paused: the request is too generic and needs key parameters."
+        ],
         "loop": {"state": "needs_clarification", "terminal": False},
     }
 
@@ -168,22 +150,25 @@ def _optimize_file_clarification() -> dict[str, object]:
         "success": False,
         "clarification_required": True,
         "clarification_question": (
-            "请提供一个真实存在的 Zemax 镜头文件路径（.zmx 或 .zos），"
-            "优化模块只基于现有文件进行真实 ZOS-API 分析和优化。"
+            "Please provide a real existing Zemax lens file path (.zmx or .zos). "
+            "The optimization module only works from an existing file through "
+            "real ZOS-API analysis and optimization."
         ),
         "clarification_options": [],
         "decision_points": [
             {
                 "id": "starting_point",
                 "stage": "starting_point",
-                "question": "请提供真实 .zmx/.zos 文件路径。",
+                "question": "Please provide a real .zmx/.zos file path.",
                 "options": [],
                 "allow_custom": True,
-                "custom_hint": "输入 C:\\path\\lens.zmx",
+                "custom_hint": "Enter C:\\path\\lens.zmx",
                 "timeout_seconds": None,
             }
         ],
-        "reasoning_trace": ["优化暂停：缺少真实 Zemax 文件路径。"],
+        "reasoning_trace": [
+            "Optimization paused: a real Zemax file path is required."
+        ],
         "loop": {"state": "needs_starting_point_file", "terminal": False},
     }
 
@@ -260,18 +245,28 @@ def create_app() -> FastAPI:
     def api_chat(request: dict[str, object]) -> dict[str, object]:
         message = request.get("message", "")
         if not message:
-            return {"ok": False, "error": "未提供消息。"}
+            return {"ok": False, "error": message_text("web.no_message")}
         chat_mode = str(request.get("chat_mode") or request.get("module") or "auto").strip().lower()
         intent = str(request.get("intent") or "").strip().lower()
         starting_point_path = request.get("starting_point_path")
-        force_design = chat_mode in {"design", "designer", "lens_design", "设计"}
+        force_design = chat_mode in {
+            "design",
+            "designer",
+            "lens_design",
+            "\u8bbe\u8ba1",
+        }
         force_optimize = chat_mode in {
             "optimize",
             "optimization",
             "lens_optimize",
-            "优化",
+            "\u4f18\u5316",
         } or intent == "optimize"
-        force_conversation = chat_mode in {"chat", "conversation", "dialog", "对话"}
+        force_conversation = chat_mode in {
+            "chat",
+            "conversation",
+            "dialog",
+            "\u5bf9\u8bdd",
+        }
         has_decision_payload = request.get("decision_payload") not in (None, "")
         if not force_design and force_conversation:
             return _chat_sync(str(message))
@@ -365,11 +360,11 @@ def create_app() -> FastAPI:
 
         async def stream():
             if not message.strip():
-                yield _sse_event("error", "error", "未提供消息。")
+                yield _sse_event("error", "error", message_text("web.no_message"))
                 yield _sse_event("complete", "completed", {})
                 return
 
-            yield _sse_event("content", "started", "正在处理您的请求...\n")
+            yield _sse_event("content", "started", message_text("web.processing"))
             try:
                 response = await asyncio.to_thread(
                     api_chat,
@@ -401,15 +396,25 @@ def create_app() -> FastAPI:
                         yield _sse_event("design", "completed", data)
                     else:
                         error_text = _localize_message(
-                            (response.get("errors") or response.get("warnings") or ["设计没有完成。"])[0]
+                            (
+                                response.get("errors")
+                                or response.get("warnings")
+                                or [message_text("web.design_not_completed")]
+                            )[0]
                         )
                         yield _sse_event("error", "error", error_text)
                 else:
-                    error_text = _localize_message(response.get("error", "请求没有返回有效结果。"))
+                    error_text = _localize_message(
+                        response.get("error", message_text("web.request_no_result"))
+                    )
                     yield _sse_event("error", "error", error_text)
             except Exception as exc:
                 logger.error("chat stream failed: %s", exc, exc_info=True)
-                yield _sse_event("error", "error", f"对话处理失败：{exc}")
+                yield _sse_event(
+                    "error",
+                    "error",
+                    message_text("web.chat_failed", error=exc),
+                )
             finally:
                 yield _sse_event("complete", "completed", {})
 
@@ -827,7 +832,7 @@ def create_app() -> FastAPI:
             return {
                 "ok": False,
                 "connected": False,
-                "error": "连接模式无效，请选择独立模式或扩展模式。",
+                "error": message_text("web.invalid_connect_mode"),
             }
         async with _ZEMAX_CONNECT_LOCK:
             try:
@@ -842,15 +847,15 @@ def create_app() -> FastAPI:
                             "version": version,
                             "mode": mode,
                             "already_connected": True,
-                            "message": "Zemax 已连接，无需重复连接。",
+                            "message": message_text("web.already_connected"),
                         }
                     return {
                         "ok": False,
                         "connected": True,
                         "mode": conn.connection_mode,
-                        "error": (
-                            f"Zemax 已通过 {conn.connection_mode} 模式连接。"
-                            "请先点击断开，再切换连接模式。"
+                        "error": message_text(
+                            "web.switch_connection_mode",
+                            mode=conn.connection_mode,
                         ),
                     }
                 if conn.application is not None:
@@ -867,10 +872,7 @@ def create_app() -> FastAPI:
             except Exception as e:
                 text = _localize_message(str(e))
                 if mode == "interactive" and ("IPC" in text or "ConnectAsExtension" in text or "Interactive Extension" in text):
-                    text = (
-                        "扩展模式连接失败：请先打开 OpticStudio GUI，在 Programming > "
-                        "Interactive Extension 中启动监听，然后再点击扩展连接。"
-                    )
+                    text = message_text("web.interactive_connect_failed")
                 return {"ok": False, "connected": False, "error": text}
 
     @app.post("/api/zemax/disconnect")
@@ -889,7 +891,7 @@ def create_app() -> FastAPI:
                 "warning": _localize_message(str(e)),
             }
 
-    # 鈹€鈹€ Conversation persistence 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+    # Conversation persistence.
     import json as _json
     from pathlib import Path as _Path
 
@@ -909,7 +911,7 @@ def create_app() -> FastAPI:
                     continue
                 convs.append({
                     "id": p.stem,
-                    "title": data.get("title", "未命名对话"),
+                    "title": data.get("title", "Untitled conversation"),
                     "chatMode": chat_mode,
                     "updated": data.get("updated", ""),
                     "message_count": len(data.get("messages", [])),
@@ -924,7 +926,7 @@ def create_app() -> FastAPI:
         safe = _Path(conv_id).stem
         path = _CONV_DIR / f"{safe}.json"
         if not path.exists():
-            return {"ok": False, "error": "对话不存在。"}
+            return {"ok": False, "error": message_text("web.conversation_not_found")}
         try:
             data = _json.loads(path.read_text(encoding="utf-8"))
             return {"ok": True, "data": data}
@@ -1058,7 +1060,7 @@ def create_app() -> FastAPI:
         if not file.filename or not file.filename.lower().endswith(".zmx"):
             raise HTTPException(
                 status_code=400,
-                detail="只允许上传真实 Zemax .zmx 镜头文件。",
+                detail=message_text("web.upload_zmx_only"),
             )
 
         max_size = 50 * 1024 * 1024

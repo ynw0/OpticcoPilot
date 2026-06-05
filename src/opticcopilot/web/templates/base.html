@@ -18,6 +18,7 @@
         <h1>OpticCopilot</h1>
         <span class="brand-tag">光学设计助手</span>
       </div>
+
       <nav class="sidebar-nav" aria-label="主导航">
         <a href="/" class="nav-link {% if request.path == '/' %}active{% endif %}">
           <span class="nav-icon" aria-hidden="true">
@@ -35,7 +36,7 @@
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
           </span>
-          <span class="nav-label">AI 对话</span>
+          <span class="nav-label">AI 工作台</span>
         </a>
         <a href="/viewer" class="nav-link {% if request.path == '/viewer' %}active{% endif %}">
           <span class="nav-icon" aria-hidden="true">
@@ -56,6 +57,7 @@
           <span class="nav-label">项目管理</span>
         </a>
       </nav>
+
       <div class="sidebar-footer">
         <button class="theme-toggle" @click="dark = !dark" :title="dark ? '切换浅色主题' : '切换深色主题'">
           <span x-text="dark ? '浅色' : '深色'"></span>
@@ -75,22 +77,22 @@
       <div class="ai-mode-header">
         <div>
           <h2 id="ai-mode-title">选择 AI 模块</h2>
-          <p>请选择本次进入设计流程，还是普通对话。</p>
+          <p>请选择本次进入设计、优化，还是普通对话。</p>
         </div>
-        <button type="button" class="ai-mode-close" @click="aiModeChooserOpen = false" title="关闭">×</button>
+        <button type="button" class="ai-mode-close" @click="aiModeChooserOpen = false" title="关闭">&times;</button>
       </div>
       <div class="ai-mode-options">
         <button type="button" class="ai-mode-card" @click="chooseAiMode('design')">
           <span class="ai-mode-card-title">设计</span>
-          <span class="ai-mode-card-desc">镜头设计、优化、分析、读取 .zmx/.zos，进入真实 Zemax 工作流。</span>
+          <span class="ai-mode-card-desc">从需求开始创建镜头，选择起点结构后进入真实 Zemax 设计流程。</span>
         </button>
         <button type="button" class="ai-mode-card" @click="chooseAiMode('optimize')">
           <span class="ai-mode-card-title">优化</span>
-          <span class="ai-mode-card-desc">打开已有 .zmx 文件，先分析当前像差，再进入真实 Zemax 优化工作流。</span>
+          <span class="ai-mode-card-desc">打开已有 .zmx 文件，先分析主导像差，再询问侧重点并调用真实 Zemax 优化器。</span>
         </button>
         <button type="button" class="ai-mode-card" @click="chooseAiMode('chat')">
           <span class="ai-mode-card-title">对话</span>
-          <span class="ai-mode-card-desc">普通中文问答、概念解释、方案讨论，不触发设计流程。</span>
+          <span class="ai-mode-card-desc">普通中文问答、概念解释和方案讨论，不触发设计或优化流程。</span>
         </button>
       </div>
     </div>
@@ -139,7 +141,7 @@
             if (data.connected) {
               const mode = data.mode === 'interactive' ? '扩展模式' : '独立模式';
               root.dataset.state = 'connected';
-              label.textContent = 'Zemax：已连接（' + mode + (data.version ? ' · ' + data.version : '') + '）';
+              label.textContent = 'Zemax：已连接（' + mode + (data.version ? ' - ' + data.version : '') + '）';
               if (connectBtn) connectBtn.style.display = 'none';
               if (connectInteractiveBtn) connectInteractiveBtn.style.display = 'none';
               if (disconnectBtn) disconnectBtn.style.display = '';
@@ -195,14 +197,13 @@
         } else {
           if (msg) msg.textContent = '连接失败：' + (data.error || '未知错误');
         }
-        window.dispatchEvent(new Event('zemax-status-refresh'));
       } catch (e) {
         if (msg) msg.textContent = '连接失败：' + e.message;
-        window.dispatchEvent(new Event('zemax-status-refresh'));
       } finally {
         window._zemaxConnecting = false;
         if (connectBtn) connectBtn.disabled = false;
         if (connectInteractiveBtn) connectInteractiveBtn.disabled = false;
+        window.dispatchEvent(new Event('zemax-status-refresh'));
       }
     };
 
@@ -220,9 +221,9 @@
         } else {
           if (msg) msg.textContent = '断开失败：' + (data.error || '未知错误');
         }
-        window.dispatchEvent(new Event('zemax-status-refresh'));
       } catch (e) {
         if (msg) msg.textContent = '断开失败：' + e.message;
+      } finally {
         window.dispatchEvent(new Event('zemax-status-refresh'));
       }
     };

@@ -10,11 +10,25 @@ from __future__ import annotations
 from typing import Any
 
 _ZH_MESSAGES: dict[str, str] = {
-    "architect.explicit_form": "需求已指定镜头结构：{form}；未使用镜头结构回退。",
+    "web.no_message": "未提供消息。",
+    "web.no_requirements": "未提供设计需求。",
+    "web.operation_not_completed": "操作没有完成。",
+    "web.design_not_completed": "设计没有完成。",
+    "web.zemax_not_connected": "Zemax 未连接。",
+    "web.processing": "正在处理您的请求...\n",
+    "web.connection_failed": "连接失败，请重试。",
+    "web.request_no_result": "请求没有返回有效结果。",
+    "web.chat_failed": "对话处理失败：{error}",
+    "web.fallback_requires_confirmation": (
+        "流程已暂停：AI 降级或回退路径需要用户确认。"
+    ),
+    "architect.explicit_form": (
+        "需求已指定镜头结构：{form}；未使用镜头结构回退。"
+    ),
     "architect.explicit_form_rationale": "需求明确指定了 {form}。",
     "architect.starting_point_glass_reason": (
-        "使用选定 ZOS-API 起点文件中的玻璃处方，"
-        "除非后续玻璃库优化对其进行更改。"
+        "使用选定 ZOS-API 起点文件中的玻璃处方；"
+        "除非后续玻璃库优化对其进行真实修改。"
     ),
     "architect.existing_file_rationale": (
         "用户已提供真实 Zemax 文件；使用文件内现有镜头结构，"
@@ -24,16 +38,17 @@ _ZH_MESSAGES: dict[str, str] = {
         "使用用户指定 .zmx/.zos 文件中的真实玻璃处方。"
     ),
     "architect.existing_file_trace": (
-        "已识别用户指定的真实 Zemax 文件；跳过镜头结构/玻璃猜测，"
+        "已识别用户指定的真实 Zemax 文件；跳过镜头结构和玻璃猜测，"
         "直接进入真实文件加载与分析优化。"
     ),
     "architect.llm_recommended_form": "LLM 镜头架构师推荐镜头结构：{form}",
-    "architect.llm_glass_reason": "由 LLM 镜头架构师推荐",
+    "architect.llm_glass_reason": "由 LLM 镜头架构师推荐。",
     "architect.llm_fallback_warning": (
-        "错误：镜头架构 AI 失败；规则镜头结构/玻璃回退未确认。详情：{error}"
+        "错误：镜头架构 AI 失败；规则镜头结构和玻璃回退未确认。"
+        "详情：{error}"
     ),
     "architect.llm_fallback_trace": (
-        "LLM 不可用（{error}）；使用未确认的规则镜头结构和玻璃选择"
+        "LLM 不可用（{error}）；使用未确认的规则镜头结构和玻璃选择。"
     ),
     "architect.degraded_warning": "错误：LensArchitect 降级为 {mode}。",
     "architect.fallback_question": (

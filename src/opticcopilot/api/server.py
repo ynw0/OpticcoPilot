@@ -21,6 +21,7 @@ from opticcopilot.agents.review import ReviewAgent
 from opticcopilot.api.routes import analyze, chat, design, optimize, projects, report
 from opticcopilot.config import get_settings
 from opticcopilot.core.llm import get_llm_client
+from opticcopilot.core.messages import message_text
 from opticcopilot.tools.helpers import create_tool_router
 from opticcopilot.core.text_encoding import repair_mojibake_text
 
@@ -59,8 +60,8 @@ def _chief_design_error(data: dict[str, object]) -> str:
     return "设计没有完成。"
 
 
-def _localize_message(message: object) -> str:
-    """Return user-facing errors in Chinese for the WebUI."""
+def _localize_message_legacy(message: object) -> str:
+    """Legacy mojibake localizer kept temporarily until server.py is cleaned."""
     if isinstance(message, dict):
         for key in ("message", "detail", "error"):
             value = message.get(key)
@@ -77,6 +78,33 @@ def _localize_message(message: object) -> str:
         "Missing required field: system_id": "缺少必填字段：system_id。",
         "HALTED: fallback/degraded AI path requires user confirmation.": (
             "流程已暂停：AI 降级或回退路径需要用户确认。"
+        ),
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text
+
+
+def _localize_message(message: object) -> str:
+    """Return deterministic Chinese WebUI text for common backend messages."""
+    if isinstance(message, dict):
+        for key in ("message", "detail", "error"):
+            value = message.get(key)
+            if value:
+                return _localize_message(value)
+
+    text = repair_mojibake_text(str(message or "")).strip()
+    if not text:
+        return message_text("web.operation_not_completed")
+
+    replacements = {
+        "No message provided": message_text("web.no_message"),
+        "No requirements provided": message_text("web.no_requirements"),
+        "Design did not complete.": message_text("web.design_not_completed"),
+        "Zemax not connected": message_text("web.zemax_not_connected"),
+        "Missing required field: system_id": "缺少必填字段：system_id。",
+        "HALTED: fallback/degraded AI path requires user confirmation.": message_text(
+            "web.fallback_requires_confirmation"
         ),
     }
     for src, dst in replacements.items():

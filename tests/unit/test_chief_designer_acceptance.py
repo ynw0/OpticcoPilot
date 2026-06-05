@@ -81,7 +81,7 @@ def test_post_iteration_decision_resumes_from_real_checkpoint() -> None:
             "average_mtf": 0.21,
             "worst_field_rms_spot": 42.0,
             "aberration_diagnosis": {
-                "dominant": [{"type": "coma", "label": "慧差"}],
+                "dominant": [{"type": "coma", "label": "coma"}],
             },
         },
         [{"iteration": 1}],
@@ -94,7 +94,7 @@ def test_post_iteration_decision_resumes_from_real_checkpoint() -> None:
     assert any(value["path"] == "C:/outputs/real_checkpoint.zmx" for value in values)
     assert any(value["optimization_strategy"] == "dominant_aberration_locked" for value in values)
     assert any(value["next_step"] == "finish" for value in values)
-    assert "当前真实指标" in decision.question
+    assert "Current real metrics" in decision.question
 
 
 def test_specific_aberration_strategy_maps_to_fixed_structure_focus() -> None:
@@ -167,15 +167,15 @@ def test_asphere_confirmation_markers_are_parsed() -> None:
     assert markers["max_asphere_surfaces"] == "1"
 
 
-def test_missing_input_clarification_is_deterministic_chinese_and_single_topic() -> None:
+def test_missing_input_clarification_is_deterministic_english_and_single_topic() -> None:
     clarification = _build_clarification_request(
-        DesignRequirements(raw_text="设计一个镜头"),
+        DesignRequirements(raw_text="Design a lens"),
         ["field", "wavelengths"],
     )
 
-    assert "视场" in clarification["question"]
+    assert "field" in clarification["question"].lower()
     assert "MTF" not in clarification["question"]
-    assert "色差" not in clarification["question"]
+    assert "chromatic" not in clarification["question"].lower()
     assert len(clarification["options"]) == 1
     assert clarification["options"][0]["value"] == {"field_points": [0.0, 0.7, 1.0]}
 

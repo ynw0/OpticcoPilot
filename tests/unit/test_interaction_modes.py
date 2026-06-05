@@ -130,7 +130,7 @@ def test_timeout_confirmed_decision_is_not_recorded_as_user(monkeypatch, tmp_pat
     assert result.loop_summary["state"] == "needs_glass_confirmation"
     assert result.decision_history[0]["stage"] == "lens_form"
     assert result.decision_history[0]["source"] == "recommended_timeout"
-    assert "超时" in result.decision_history[0]["rationale"]
+    assert "timed out" in result.decision_history[0]["rationale"]
 
 
 def test_key_mode_pauses_for_lens_form(monkeypatch, tmp_path) -> None:

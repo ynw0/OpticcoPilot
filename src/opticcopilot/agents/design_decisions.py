@@ -46,17 +46,17 @@ def _fill_default_missing_inputs(req: DesignRequirements, missing: list[str]) ->
     """Fill reasonable defaults for missing inputs in auto mode."""
     if "efl" in missing and req.efl is None:
         req.efl = 50.0
-        req.assumptions.append("自动模式默认焦距 50mm。")
+        req.assumptions.append("Auto mode defaulted EFL to 50 mm.")
     if "f_number" in missing and req.f_number is None:
         req.f_number = 4.0
-        req.assumptions.append("自动模式默认 F/4。")
+        req.assumptions.append("Auto mode defaulted the F-number to F/4.")
     if "field" in missing and req.fov is None and not req.field_points:
         req.fov = 30.0
-        req.assumptions.append("自动模式默认视场角 30°。")
+        req.assumptions.append("Auto mode defaulted the field of view to 30 degrees.")
     if "wavelengths" in missing and not req.wavelengths and not req.wavelength_range:
         req.wavelengths = [0.4861327, 0.5875618, 0.6562725]
         req.wavelength_range = "visible"
-        req.assumptions.append("自动模式默认可见光 F/d/C 波长。")
+        req.assumptions.append("Auto mode defaulted to visible F/d/C wavelengths.")
 
 
 def _unsupported_requested_capability(req: DesignRequirements) -> dict[str, Any] | None:
@@ -64,14 +64,16 @@ def _unsupported_requested_capability(req: DesignRequirements) -> dict[str, Any]
     if "zoom" in requested and not _capability_enabled("zoom"):
         return _unsupported_capability_payload(
             "zoom",
-            "变焦镜头设计尚未启用。多重配置变焦优化必须先实现并验证，"
-            "OpticCopilot 才能设计变焦镜头而不产生虚假成功。",
+            "Zoom lens design is not enabled yet. Multi-configuration zoom "
+            "optimization must be implemented and verified before OpticCopilot "
+            "can design zoom lenses without false success.",
         )
     if "reflective" in requested and not _capability_enabled("reflective"):
         return _unsupported_capability_payload(
             "reflective",
-            "反射/折反射设计尚未启用。镜面、遮拦感知分析和反射起点验证"
-            "必须先实现并验证，OpticCopilot 才能设计此类镜头。",
+            "Reflective/catadioptric design is not enabled yet. Mirror surfaces, "
+            "obscuration-aware analysis, and reflective starting-point validation "
+            "must be implemented and verified first.",
         )
     return None
 
@@ -90,19 +92,19 @@ def _unsupported_capability_payload(capability: str, message: str) -> dict[str, 
         "message": message,
         "options": [
             {
-                "label": "改为选择已验证的折射定焦设计",
+                "label": "Revise to a verified refractive fixed-focus design",
                 "value": {"action": "revise_requirements", "capability": capability},
                 "rationale": (
-                    "当前已验证的生产路径是使用 ZOS-API 优化和分析的"
-                    "定焦折射设计。"
+                    "The verified production path currently uses real ZOS-API "
+                    "optimization and analysis for fixed-focus refractive designs."
                 ),
             },
             {
-                "label": "稍后提供已验证的起点文件",
+                "label": "Provide a verified starting-point file later",
                 "value": {"action": "provide_starting_point", "capability": capability},
                 "rationale": (
-                    "此功能应保持终止状态，直到其专属的 "
-                    "ZOS-API 工作流和测试完成。"
+                    "This capability remains halted until its dedicated ZOS-API "
+                    "workflow and tests are complete."
                 ),
             },
         ],
@@ -158,9 +160,9 @@ def _confirmed_source(confirmed_decisions: dict[str, str]) -> str:
 
 def _confirmed_rationale(confirmed_decisions: dict[str, str], default: str) -> str:
     if _confirmed_source(confirmed_decisions) == "recommended_timeout":
-        return "界面决策超时；OpticCopilot 已采用推荐选项。"
+        return "The UI decision timed out; OpticCopilot used the recommended option."
     if _confirmed_source(confirmed_decisions) == "auto":
-        return "自动模式已采用推荐选项。"
+        return "Auto mode used the recommended option."
     return default
 
 
@@ -177,7 +179,7 @@ def _pause_for_decision(
     result.decision_points = [payload["decision_point"]]
     result.design["decision_point"] = payload["decision_point"]
     result.reasoning_trace.append(
-        f"设计暂停：{decision.stage} 决策需要用户确认。"
+        f"Design paused: the {decision.stage} decision requires user confirmation."
     )
     result.loop_summary = {
         "state": state,
@@ -213,34 +215,34 @@ def _build_glass_decision(
     return DecisionPoint(
         id="glass",
         stage="glass",
-        question="请选择此设计的玻璃策略。",
+        question="Choose the glass strategy for this design.",
         options=[
             DecisionOption(
-                label="使用起点处方中的玻璃",
+                label="Use starting-point glasses",
                 value={"decision_id": "glass", "glass_policy": "starting_point_prescription"},
                 rationale=(
-                    "起点 .zmx 文件中包含经 Zemax 验证的玻璃库玻璃；"
-                    "除非后续实际玻璃优化更改，否则保留原有玻璃。"
+                    "The starting .zmx file already contains Zemax-verified catalog "
+                    "glasses. Keep them unless a real glass optimization changes them."
                 ),
                 recommended=True,
             ),
             DecisionOption(
-                label="可见光玻璃库搜索",
+                label="Search visible glass catalogs",
                 value={"decision_id": "glass", "glass_policy": "visible_catalog_search"},
-                rationale="在加载起点后搜索可见光玻璃库。",
+                rationale="Search visible-band glass catalogs after loading the starting point.",
             ),
             DecisionOption(
-                label="保留架构师建议",
+                label="Keep architect suggestion",
                 value={
                     "decision_id": "glass",
                     "glass_policy": "architect_suggestion",
                     "glasses": glass_result,
                 },
-                rationale="如果用户信任当前 LensArchitect 玻璃推荐，则使用该建议。",
+                rationale="Use the current LensArchitect glass recommendation.",
             ),
         ],
         allow_custom=True,
-        custom_hint="输入 confirmed_glass_policy=\"starting_point_prescription\" 或玻璃库名称。",
+        custom_hint='Enter confirmed_glass_policy="starting_point_prescription" or a catalog name.',
         timeout_seconds=timeout_seconds,
     )
 
@@ -254,59 +256,59 @@ def _build_optimization_strategy_decision(
     strategy_name = str(strategy.get("name") or strategy.get("type") or "sequential")
     strategy_options = [
         DecisionOption(
-            label=f"推荐：{strategy_name}",
+            label=f"Recommended: {strategy_name}",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": strategy_name,
                 "strategy": strategy,
             },
-            rationale=str(strategy.get("rationale") or "由当前生产默认策略选定。"),
+            rationale=str(strategy.get("rationale") or "Selected by the current production default strategy."),
             recommended=True,
         ),
         DecisionOption(
-            label="平衡最优",
+            label="Balanced best",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": "balanced_locked",
             },
-            rationale="固定当前镜片数量和结构，在 MTF、弥散斑、畸变和制造性之间平衡。",
+            rationale="Keep the current lens count and structure while balancing MTF, spot, distortion, and manufacturability.",
         ),
         DecisionOption(
-            label="优先 MTF/分辨率",
+            label="Prioritize MTF/resolution",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": "mtf_locked",
             },
-            rationale="固定结构，优先提高可见光各视场 MTF；不让 AI 写入猜测处方。",
+            rationale="Keep the structure fixed and prioritize visible-band field MTF. AI does not write guessed prescriptions.",
         ),
         DecisionOption(
-            label="优先弥散斑",
+            label="Prioritize RMS spot",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": "spot_locked",
             },
-            rationale="固定结构，优先降低 RMS spot 和边缘视场像差。",
+            rationale="Keep the structure fixed and prioritize lower RMS spot and edge-field aberrations.",
         ),
         DecisionOption(
-            label="优先畸变/视场",
+            label="Prioritize distortion/field",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": "distortion_locked",
             },
-            rationale="固定结构，优先控制畸变、像面和视场一致性。",
+            rationale="Keep the structure fixed and prioritize distortion, image surface, and field consistency.",
         ),
         DecisionOption(
-            label="优先消色差",
+            label="Prioritize chromatic correction",
             value={
                 "decision_id": "optimization_strategy",
                 "optimization_strategy": "chromatic_locked",
             },
-            rationale="固定结构，优先控制 F/d/C 或用户指定波长之间的色差。",
+            rationale="Keep the structure fixed and prioritize chromatic control across F/d/C or user-specified wavelengths.",
         ),
         DecisionOption(
-            label="实验：全局/锤形搜索",
+            label="Experimental global/hammer search",
             value={"decision_id": "optimization_strategy", "optimization_strategy": "global"},
-            rationale="实验策略：可能加载全局候选状态，只有明确选择才启用。",
+            rationale="Experimental strategy that may load global candidate states. It is enabled only by explicit selection.",
         ),
     ]
     _extend_optimization_strategy_options(strategy_options)
@@ -314,17 +316,18 @@ def _build_optimization_strategy_decision(
         id="optimization_strategy",
         stage="optimization_strategy",
         question=(
-            "请选择本轮 Zemax 优化侧重点。所有生产默认选项都会保持起点镜片数量/"
-            "表面结构，只让 Zemax 优化受保护变量；AI 不会直接猜曲率、厚度或玻璃写入。"
+            "Choose the focus for this Zemax optimization pass. Production options keep the "
+            "starting lens count and surface structure, and only let Zemax optimize protected "
+            "variables. AI will not write guessed curvature, thickness, or glass values."
         ),
         options=strategy_options,
         allow_custom=True,
         custom_hint=(
-            "输入 confirmed_optimization_strategy=\"balanced_locked\"、"
-            "\"mtf_locked\"、\"spot_locked\"、\"distortion_locked\"、\"chromatic_locked\"、"
-            "\"edge_locked\"、\"center_locked\"、\"dominant_aberration_locked\"，或指定 "
-            "\"spherical_locked\"、\"coma_locked\"、\"astigmatism_locked\"、"
-            "\"field_curvature_locked\"、\"wavefront_locked\"。"
+            'Enter confirmed_optimization_strategy="balanced_locked", "mtf_locked", '
+            '"spot_locked", "distortion_locked", "chromatic_locked", "edge_locked", '
+            '"center_locked", "dominant_aberration_locked", or specify '
+            '"spherical_locked", "coma_locked", "astigmatism_locked", '
+            '"field_curvature_locked", "wavefront_locked".'
         ),
         timeout_seconds=timeout_seconds,
     )
@@ -348,62 +351,62 @@ def _build_post_iteration_optimization_decision(
     }
     options = [
         DecisionOption(
-            label="平衡最优继续",
+            label="Continue with balanced best",
             value={**base_value, "optimization_strategy": "balanced_locked"},
             rationale=(
-                "继续固定当前镜片数量和表面结构，在 MTF、弥散斑、畸变、"
-                "色差和制造性之间做综合平衡。"
+                "Keep the current lens count and surface structure, then balance MTF, "
+                "spot, distortion, chromatic correction, and manufacturability."
             ),
             recommended=True,
         ),
         DecisionOption(
-            label="侧重 MTF",
+            label="Focus on MTF",
             value={**base_value, "optimization_strategy": "mtf_locked"},
-            rationale="下一轮提高真实 Zemax 评价函数中 MTF 相关权重，优先改善分辨率。",
+            rationale="Increase MTF-related weights in the real Zemax merit function for the next pass.",
         ),
         DecisionOption(
-            label="侧重弥散斑",
+            label="Focus on RMS spot",
             value={**base_value, "optimization_strategy": "spot_locked"},
-            rationale="下一轮提高 RMS spot 和边缘视场像质相关权重，优先压低弥散斑。",
+            rationale="Increase RMS spot and edge-field image-quality weights for the next pass.",
         ),
         DecisionOption(
-            label="侧重低畸变",
+            label="Focus on low distortion",
             value={**base_value, "optimization_strategy": "distortion_locked"},
-            rationale="下一轮提高畸变、场曲和视场一致性权重，适合物高/成像比例更敏感的设计。",
+            rationale="Increase distortion, field curvature, and field-consistency weights for the next pass.",
         ),
         DecisionOption(
-            label="侧重消色差",
+            label="Focus on chromatic correction",
             value={**base_value, "optimization_strategy": "chromatic_locked"},
-            rationale="下一轮提高 F/d/C 或用户指定波长之间的轴向/垂轴色差权重。",
+            rationale="Increase axial and lateral color weights across F/d/C or user-specified wavelengths.",
         ),
         DecisionOption(
-            label="侧重边缘视场",
+            label="Focus on edge field",
             value={**base_value, "optimization_strategy": "edge_locked"},
-            rationale="下一轮优先改善边缘视场 MTF 和弥散斑，适合全视场均匀性不足时使用。",
+            rationale="Prioritize edge-field MTF and RMS spot when full-field uniformity is weak.",
         ),
         DecisionOption(
-            label="侧重中心视场",
+            label="Focus on center field",
             value={**base_value, "optimization_strategy": "center_locked"},
-            rationale="下一轮优先改善轴上和近轴像质，适合中心分辨率优先的系统。",
+            rationale="Prioritize on-axis and near-axis quality when center resolution matters most.",
         ),
         DecisionOption(
-            label="侧重当前主导像差",
+            label="Focus on current dominant aberration",
             value={**base_value, "optimization_strategy": "dominant_aberration_locked"},
             rationale=(
-                f"根据真实分析当前主导像差为 {dominant}，下一轮让 Zemax 提高对应 operand 权重。"
-                if dominant != "证据不足"
+                f"Real analysis identifies {dominant} as dominant; the next pass increases the corresponding Zemax operand weights."
+                if dominant != "insufficient evidence"
                 else (
-                    "当前真实像差证据不足；下一轮仍由 Zemax 分析后选择主导像差权重，"
-                    "不编造像差结论。"
+                    "Current real aberration evidence is insufficient. The next pass will use Zemax analysis "
+                    "before selecting dominant-aberration weights, without fabricating a conclusion."
                 )
             ),
         ),
         DecisionOption(
-            label="保持当前并生成报告",
+            label="Finish and generate report",
             value={**base_value, "next_step": "finish", "optimization_strategy": "balanced_locked"},
             rationale=(
-                "停止继续优化，从当前真实 .zmx 快照重新读取分析结果并生成报告；"
-                "不伪装为已达标。"
+                "Stop optimization, reread analysis from the current real .zmx snapshot, and generate a report "
+                "without pretending the target has been met."
             ),
         ),
     ]
@@ -411,18 +414,17 @@ def _build_post_iteration_optimization_decision(
         id="optimization_next_step",
         stage="optimization_next_step",
         question=(
-            "本轮真实 Zemax 优化已完成。\n"
+            "This real Zemax optimization pass is complete.\n"
             f"{summary}\n"
-            "请选择下一轮工作重点；系统会从已保存的真实 .zmx 快照继续，"
-            "AI 只调整 Zemax merit 权重和策略，不直接写入猜测处方。"
+            "Choose the next action. The system will continue from the saved real .zmx snapshot. "
+            "AI only adjusts Zemax merit weights and strategy; it does not write guessed prescriptions."
         ),
         options=options,
         allow_custom=True,
         custom_hint=(
-            "可输入 balanced_locked、mtf_locked、spot_locked、distortion_locked、"
-            "chromatic_locked、edge_locked、center_locked、dominant_aberration_locked，"
-            "或 spherical_locked、coma_locked、astigmatism_locked、"
-            "field_curvature_locked、wavefront_locked。"
+            "You may enter balanced_locked, mtf_locked, spot_locked, distortion_locked, "
+            "chromatic_locked, edge_locked, center_locked, dominant_aberration_locked, "
+            "or spherical_locked, coma_locked, astigmatism_locked, field_curvature_locked, wavefront_locked."
         ),
         timeout_seconds=timeout_seconds,
     )
@@ -443,10 +445,10 @@ def _build_pre_optimization_focus_decision(
         timeout_seconds=timeout_seconds,
     )
     decision.question = (
-        "已读取当前真实 Zemax 文件并完成优化前分析。\n"
+        "The current real Zemax file has been loaded and pre-optimization analysis is complete.\n"
         f"{summary}\n"
-        "请选择本轮优化侧重点；系统会从该真实 .zmx 快照继续，"
-        "AI 只调整 Zemax merit 权重和策略，不直接写入猜测处方。"
+        "Choose the optimization focus for this pass. The system will continue from this real .zmx snapshot. "
+        "AI only adjusts Zemax merit weights and strategy; it does not write guessed prescriptions."
     )
     return decision
 
@@ -463,19 +465,19 @@ def _optimization_metrics_summary(metrics: dict[str, Any], dominant: str) -> str
     if efl is not None:
         parts.append(f"EFL {efl:.4g} mm")
     if avg_mtf is not None:
-        parts.append(f"平均 MTF {avg_mtf:.4g}")
+        parts.append(f"average MTF {avg_mtf:.4g}")
     if worst_mtf is not None:
-        parts.append(f"最差视场 MTF {worst_mtf:.4g}")
+        parts.append(f"worst-field MTF {worst_mtf:.4g}")
     if avg_spot is not None:
-        parts.append(f"平均 RMS spot {avg_spot:.4g}")
+        parts.append(f"average RMS spot {avg_spot:.4g}")
     if worst_spot is not None:
-        parts.append(f"最差视场 RMS spot {worst_spot:.4g}")
+        parts.append(f"worst-field RMS spot {worst_spot:.4g}")
     if distortion is not None:
-        parts.append(f"畸变 {distortion:.4g}")
+        parts.append(f"distortion {distortion:.4g}")
     if merit is not None:
         parts.append(f"Zemax merit {merit:.4g}")
-    parts.append(f"主导像差：{dominant}")
-    return "当前真实指标：" + "；".join(parts)
+    parts.append(f"dominant aberration: {dominant}")
+    return "Current real metrics: " + "; ".join(parts)
 
 
 def _dominant_aberration_name(
@@ -488,7 +490,7 @@ def _dominant_aberration_name(
         if isinstance(dominant, list) and dominant:
             first = dominant[0]
             if isinstance(first, dict):
-                return str(first.get("label") or first.get("type") or "证据不足")
+                return str(first.get("label") or first.get("type") or "insufficient evidence")
     if history:
         last = history[-1]
         if isinstance(last, dict):
@@ -497,8 +499,8 @@ def _dominant_aberration_name(
                 return str(balance["dominant_type"])
             issue = last.get("dominant_issue")
             if isinstance(issue, dict):
-                return str(issue.get("aberration") or issue.get("type") or "证据不足")
-    return "证据不足"
+                return str(issue.get("aberration") or issue.get("type") or "insufficient evidence")
+    return "insufficient evidence"
 
 
 def _finite_metric(value: Any) -> float | None:
@@ -517,19 +519,19 @@ def _extend_optimization_strategy_options(options: list[DecisionOption]) -> None
     }
     additions = [
         (
-            "侧重边缘视场",
+            "Focus on edge field",
             "edge_locked",
-            "固定结构，优先压低边缘视场弥散斑并提高边缘视场 MTF。",
+            "Keep the structure fixed, reduce edge-field RMS spot, and improve edge-field MTF.",
         ),
         (
-            "侧重中心视场",
+            "Focus on center field",
             "center_locked",
-            "固定结构，优先中心视场 RMS spot、波前和轴上像差。",
+            "Keep the structure fixed and prioritize center-field RMS spot, wavefront, and axial aberrations.",
         ),
         (
-            "侧重主导像差",
+            "Focus on dominant aberration",
             "dominant_aberration_locked",
-            "固定结构，由每轮真实 Zemax 像差诊断选择主导像差并提高对应 operand 权重。",
+            "Keep the structure fixed, diagnose the dominant aberration from each real Zemax pass, and increase the corresponding operand weights.",
         ),
     ]
     for label, strategy, rationale in additions:
@@ -554,47 +556,49 @@ def _build_asphere_policy_decision(
 ) -> DecisionPoint:
     options = [
         DecisionOption(
-            label="保持球面固定结构",
+            label="Keep spherical fixed structure",
             value={
                 "decision_id": "asphere",
                 "allow_aspheres": False,
                 "max_asphere_surfaces": 0,
             },
             rationale=(
-                "生产默认策略：保持当前起点的镜片数量和球面结构，只让 Zemax 优化受保护变量。"
+                "Production default: keep the current starting lens count and spherical structure, "
+                "and let Zemax optimize only protected variables."
             ),
             recommended=True,
         ),
         DecisionOption(
-            label="允许 1 个非球面",
+            label="Allow 1 asphere",
             value={
                 "decision_id": "asphere",
                 "allow_aspheres": True,
                 "max_asphere_surfaces": 1,
             },
             rationale=(
-                "仅在明确授权后，调用真实 ZOS-API 非球面优化并以真实 merit/分析回读决定是否保留。"
+                "Only after explicit authorization, run real ZOS-API asphere optimization and keep it "
+                "only if real merit and analysis readback justify it."
             ),
         ),
         DecisionOption(
-            label="允许最多 2 个非球面",
+            label="Allow up to 2 aspheres",
             value={
                 "decision_id": "asphere",
                 "allow_aspheres": True,
                 "max_asphere_surfaces": 2,
             },
-            rationale="用于球面固定结构难以满足指标时的受控增强，不允许 AI 直接写入猜测处方。",
+            rationale="Controlled enhancement for cases where a fixed spherical structure cannot meet targets. AI must not write guessed prescriptions.",
         ),
     ]
     return DecisionPoint(
         id="asphere",
         stage="asphere",
-        question="是否允许本轮设计在 Zemax 中尝试非球面优化？",
+        question="May this design pass try asphere optimization in Zemax?",
         options=options,
         allow_custom=True,
         custom_hint=(
-            "输入 confirmed_allow_aspheres=\"false\"，或 "
-            "confirmed_allow_aspheres=\"true\", confirmed_max_asphere_surfaces=\"1\"。"
+            'Enter confirmed_allow_aspheres="false", or '
+            'confirmed_allow_aspheres="true", confirmed_max_asphere_surfaces="1".'
         ),
         timeout_seconds=timeout_seconds,
     )
@@ -604,61 +608,61 @@ def _build_clarification_request(
     req: DesignRequirements,
     missing: list[str],
 ) -> dict[str, Any]:
-    """Build a deterministic one-topic Chinese clarification request."""
+    """Build a deterministic one-topic clarification request."""
     missing_key = missing[0] if missing else ""
-    question = "请求缺少必要的光学输入参数。请补充一个参数后继续。"
+    question = "The request is missing a required optical input. Please provide one parameter to continue."
     options: list[dict[str, Any]] = []
 
     if missing_key == "starting_point_path":
         question = (
-            "请提供一个存在的 Zemax 镜头文件路径（.zmx 或 .zos），"
-            "系统将打开该文件并基于真实分析结果继续优化。"
+            "Please provide an existing Zemax lens file path (.zmx or .zos). "
+            "The system will open that file and continue from real analysis results."
         )
     elif missing_key == "efl":
         question = (
-            "请确认系统有效焦距 EFL。若已给出倍率和总共轭距，"
-            "系统会优先使用确定的有限共轭关系推导。"
+            "Please confirm the effective focal length (EFL). If magnification and total conjugate "
+            "distance are already supplied, the system will prefer that deterministic finite-conjugate relation."
         )
         options = [
             {
                 "label": "100 mm EFL",
                 "value": {"efl": 100.0},
-                "rationale": "作为常规折射式起点的中等焦距；仅在用户确认后采用。",
+                "rationale": "A moderate focal length for a conventional refractive starting point; used only after confirmation.",
             },
             {
                 "label": "150 mm EFL",
                 "value": {"efl": 150.0},
-                "rationale": "较长焦距给优化更多结构空间；仅在用户确认后采用。",
+                "rationale": "A longer focal length gives optimization more structural room; used only after confirmation.",
             },
         ]
     elif missing_key == "f_number":
-        question = "请确认系统 F 数或工作 F 数。"
+        question = "Please confirm the system F-number or working F-number."
         options = [
             {
                 "label": "F/4",
                 "value": {"f_number": 4.0},
                 "rationale": (
-                    "通用成像镜头的中等起点；显微物镜若已给工作 F 数，"
-                    "应优先输入工作 F 数。"
+                    "A moderate starting point for general imaging lenses. For microscope objectives, "
+                    "a supplied working F-number should take priority."
                 ),
             }
         ]
     elif missing_key == "field":
-        question = "请确认视场定义。本轮只确认视场本身。"
+        question = "Please confirm the field definition. This pass only confirms the field itself."
         options = [
             {
-                "label": "0、0.7、1.0 度视场",
+                "label": "0, 0.7, 1.0 degree fields",
                 "value": {"field_points": [0.0, 0.7, 1.0]},
-                "rationale": "角度视场的轴上、中间和边缘采样；物方视场请自定义输入物高点。",
+                "rationale": "On-axis, mid-field, and edge samples for angular fields. For object-space fields, enter object-height points as custom input.",
             }
         ]
     elif missing_key == "wavelengths":
-        question = "请确认设计波段或波长。"
+        question = "Please confirm the design band or wavelengths."
         options = [
             {
-                "label": "F/d/C 可见光波长",
+                "label": "F/d/C visible wavelengths",
                 "value": {"wavelengths": [0.4861327, 0.5875618, 0.6562725]},
-                "rationale": "标准可见光消色差波长组。",
+                "rationale": "Standard visible achromat wavelength set.",
             }
         ]
 
@@ -678,7 +682,7 @@ def _strategy_from_confirmation(value: str) -> dict[str, Any]:
             "optimization_type": normalized,
             "focus": "experimental_global",
             "phase_order": ["local", "global", "hammer"],
-            "rationale": "用户明确选择实验性全局/锤形搜索策略。",
+            "rationale": "The user explicitly selected an experimental global/hammer search strategy.",
         }
     focus_map = {
         "local": "balanced",
@@ -728,7 +732,8 @@ def _strategy_from_confirmation(value: str) -> dict[str, Any]:
         "focus": focus,
         "phase_order": ["local"],
         "rationale": (
-            "固定结构生产策略：仅调用 Zemax 本地优化，保持起点镜片数量和表面结构。"
+            "Fixed-structure production strategy: call only Zemax local optimization while preserving "
+            "the starting lens count and surface structure."
         ),
     }
 

@@ -234,13 +234,13 @@ def _build_analysis_params(system: Any, results: dict[str, Any]) -> dict[str, An
 
 
 _SEIDEL_LABELS = {
-    "SPHA": "球差",
-    "COMA": "慧差",
-    "ASTI": "像散",
-    "FCUR": "场曲",
-    "DIST": "畸变",
-    "CLA": "轴向色差/位置色差",
-    "CTR": "垂轴色差/倍率色差",
+    "SPHA": "spherical aberration",
+    "COMA": "coma",
+    "ASTI": "astigmatism",
+    "FCUR": "field curvature",
+    "DIST": "distortion",
+    "CLA": "axial/position chromatic aberration",
+    "CTR": "lateral/magnification chromatic aberration",
 }
 
 
@@ -258,22 +258,22 @@ def _build_optical_interpretation(
     worst_rms = _safe_float(params.get("worst_rms_spot"))
     mtf_50 = _safe_float(params.get("mtf_50"))
     if rms is not None:
-        evidence.append(f"平均 RMS 点列半径 {rms:.4g} um")
+        evidence.append(f"average RMS spot radius {rms:.4g} um")
     if worst_rms is not None:
-        evidence.append(f"最差视场 RMS 点列半径 {worst_rms:.4g} um")
+        evidence.append(f"worst-field RMS spot radius {worst_rms:.4g} um")
         if worst_rms > 20:
-            issues.append({"severity": "high", "metric": "worst_rms_spot", "message": "边缘/最差视场点列明显偏大"})
-            recommendations.append("优先检查场曲、像散与慧差；优化时加入 worst-field RMS/MTF 约束，避免平均值掩盖边缘崩坏。")
+            issues.append({"severity": "high", "metric": "worst_rms_spot", "message": "Edge or worst-field spot size is clearly too large."})
+            recommendations.append("First inspect field curvature, astigmatism, and coma; add worst-field RMS/MTF constraints during optimization so averages do not hide edge-field collapse.")
         elif worst_rms > 5:
-            issues.append({"severity": "medium", "metric": "worst_rms_spot", "message": "最差视场点列偏大"})
-            recommendations.append("增加边缘视场权重，检查光阑位置、空气间隔和后组像差平衡。")
+            issues.append({"severity": "medium", "metric": "worst_rms_spot", "message": "Worst-field spot size is elevated."})
+            recommendations.append("Increase edge-field weight and inspect stop position, air spaces, and rear-group aberration balance.")
     if mtf_50 is not None:
-        evidence.append(f"MTF@50 lp/mm 平均值 {mtf_50:.4g}")
+        evidence.append(f"average MTF@50 lp/mm {mtf_50:.4g}")
         if mtf_50 < 0.15:
-            issues.append({"severity": "high", "metric": "mtf_50", "message": "中高频 MTF 偏低"})
-            recommendations.append("用真实 MTF operand 或 Zemax contrast merit 加强 50 lp/mm 附近约束，并观察是否牺牲边缘点列。")
+            issues.append({"severity": "high", "metric": "mtf_50", "message": "Mid/high-frequency MTF is low."})
+            recommendations.append("Use real MTF operands or Zemax contrast merit to strengthen constraints near 50 lp/mm, then check whether edge-field spot performance is sacrificed.")
         elif mtf_50 < 0.3:
-            issues.append({"severity": "medium", "metric": "mtf_50", "message": "MTF 仍有提升空间"})
+            issues.append({"severity": "medium", "metric": "mtf_50", "message": "MTF still has room to improve."})
 
     dominant = params.get("dominant_aberration") or {}
     if dominant:
@@ -281,34 +281,34 @@ def _build_optical_interpretation(
         name = dominant.get("name")
         value = _safe_float(dominant.get("value"))
         if value is not None:
-            evidence.append(f"主导 Seidel 项为 {name}({code})={value:.4g}")
+            evidence.append(f"dominant Seidel term is {name}({code})={value:.4g}")
             if code == "FCUR":
-                recommendations.append("主导项偏场曲：尝试调整 Petzval 和、像面位置或引入场镜/后组曲率平衡。")
+                recommendations.append("Dominant field curvature: try adjusting Petzval sum, image surface position, or field-lens/rear-group curvature balance.")
             elif code == "ASTI":
-                recommendations.append("主导项偏像散：提高离轴子午/弧矢约束，检查光阑位置与前后组功率分配。")
+                recommendations.append("Dominant astigmatism: increase off-axis tangential/sagittal constraints and inspect stop position plus front/rear power distribution.")
             elif code == "COMA":
-                recommendations.append("主导项偏慧差：调整光阑位置、弯月形状和前组曲率，避免离轴彗尾。")
+                recommendations.append("Dominant coma: adjust stop position, meniscus shape, and front-group curvature to reduce off-axis tails.")
             elif code == "SPHA":
-                recommendations.append("主导项偏球差：调整高孔径面曲率或考虑非球面/玻璃组合。")
+                recommendations.append("Dominant spherical aberration: adjust high-aperture surface curvature or consider asphere/glass combinations.")
             elif code in {"CLA", "CTR"}:
-                recommendations.append("色差项明显：检查 crown/flint 搭配、阿贝数差和三色波长权重。")
+                recommendations.append("Chromatic term is prominent: inspect crown/flint pairing, Abbe-number spread, and three-wavelength weights.")
 
     if analysis_errors:
         issues.append(
             {
                 "severity": "info",
                 "metric": "analysis_coverage",
-                "message": f"{len(analysis_errors)} 项分析未返回真实数据，已列入失败清单。",
+                "message": f"{len(analysis_errors)} analysis items did not return real data and were recorded in the failure list.",
             }
         )
 
     if not recommendations:
-        recommendations.append("当前未从已返回的真实指标中发现明确主导问题；建议继续查看全视场、Zernike 和波前数据确认。")
+        recommendations.append("No clear dominant issue was found in returned real metrics; continue checking full-field, Zernike, and wavefront data.")
 
     return {
         "source": "deterministic_draft_from_real_zosapi_data",
         "status": "draft_requires_ai_review",
-        "summary": "；".join(evidence) if evidence else "真实分析数据已返回，但关键摘要指标不足。",
+        "summary": "; ".join(evidence) if evidence else "Real analysis data returned, but key summary metrics are insufficient.",
         "dominant_aberration": dominant,
         "issues": issues,
         "recommendations": recommendations,

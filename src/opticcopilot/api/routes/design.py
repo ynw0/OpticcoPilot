@@ -100,8 +100,8 @@ def _chief_design_error(data: dict[str, object]) -> str:
                 acceptance = performance.get("acceptance")
                 if isinstance(acceptance, dict):
                     checks = acceptance.get("checks", {})
-                    return f"真实 Zemax 设计结果未通过验收：{checks}"
-            return "真实 Zemax 设计结果未通过验收。"
+                    return f"Real Zemax design result did not pass acceptance: {checks}"
+            return "Real Zemax design result did not pass acceptance."
         state = loop.get("state")
         if state:
             return f"Design did not complete; loop state is {state}."
@@ -199,10 +199,10 @@ def _decision_payload_error(request: dict) -> str | None:
         try:
             parsed = json.loads(payload)
         except json.JSONDecodeError:
-            return "决策确认数据格式错误，请重新选择一次当前确认项。"
+            return "Decision confirmation data is malformed; please select the current confirmation item again."
         if isinstance(parsed, dict):
             return _decision_payload_semantic_error(parsed)
-    return "决策确认数据必须是结构化对象，不能作为普通文本继续设计。"
+    return "Decision confirmation data must be a structured object and cannot continue as plain text."
 
 
 def _decision_payload_semantic_error(payload: dict) -> str | None:
@@ -212,7 +212,7 @@ def _decision_payload_semantic_error(payload: dict) -> str | None:
     if decision_id in {"optimization_next_step", "starting_point"}:
         path = value.get("path")
         if not isinstance(path, str) or not path.strip():
-            return "决策确认缺少真实 .zmx/.zos 快照路径，请重新选择当前确认项。"
+            return "Decision confirmation is missing a real .zmx/.zos snapshot path; please select the current confirmation item again."
     return None
 
 

@@ -45,7 +45,7 @@ def test_chief_design_error_reports_acceptance_failure() -> None:
         }
     )
 
-    assert "未通过验收" in error
+    assert "did not pass acceptance" in error
     assert "1089" in error
 
 
@@ -132,8 +132,8 @@ def test_surface_count_guard_fails_when_structure_changes() -> None:
 
     system = System()
     system.LDE = LDE()
-    with pytest.raises(RuntimeError, match="表面数发生变化"):
-        _assert_surface_count_unchanged(system, 6, stage="固定结构优化")
+    with pytest.raises(RuntimeError, match="Surface count changed"):
+        _assert_surface_count_unchanged(system, 6, stage="fixed-structure optimization")
 
 
 def test_explicit_starting_point_is_not_replaced_by_candidate_screening() -> None:

@@ -78,7 +78,7 @@ def test_full_mode_pauses_for_unconfirmed_requirement_fallback(monkeypatch, tmp_
 
     assert result.clarification_required is True
     assert result.loop_summary["state"] == "needs_clarification"
-    assert "需求提取降级" in result.clarification_question
+    assert "requirement extraction fell back" in result.clarification_question
 
 
 def test_confirmed_requirement_fallback_continues_to_next_decision(monkeypatch, tmp_path) -> None:

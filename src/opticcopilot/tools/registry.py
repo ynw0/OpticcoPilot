@@ -92,21 +92,21 @@ class ToolRegistry:
 
 
 def register_all(registry: ToolRegistry) -> None:
-    """Register all 23 tools in the registry."""
+    """Register active tools in the registry."""
     from opticcopilot.tools import (
         knowledge,
         lens_ops,
         optic_tools,
+        prescription,
         reporting,
-        scanning,
         versioning,
         zosapi,
     )
     from opticcopilot.tools.schemas import (
         AnalyzeLensInput,
         AnalyzeLensOutput,
-        BuildIntelligentMeritInput,
-        BuildIntelligentMeritOutput,
+        ApplyFirstOrderPrescriptionInput,
+        ApplyFirstOrderPrescriptionOutput,
         BuildMeritFunctionInput,
         BuildMeritFunctionOutput,
         CompareVersionsInput,
@@ -121,34 +121,16 @@ def register_all(registry: ToolRegistry) -> None:
         OpenLensFileOutput,
         OptimizeLensInput,
         OptimizeLensOutput,
-        RecommendLensFormInput,
-        RecommendLensFormOutput,
         RestoreSnapshotInput,
         RestoreSnapshotOutput,
         SaveLensFileInput,
         SaveLensFileOutput,
         SaveSnapshotInput,
         SaveSnapshotOutput,
-        ScanAsphereInput,
-        ScanAsphereOutput,
-        ScanGlassInput,
-        ScanGlassOutput,
-        ScanParameterInput,
-        ScanParameterOutput,
-        ScanRadiusInput,
-        ScanRadiusOutput,
-        ScanStopInput,
-        ScanStopOutput,
-        ScanThicknessInput,
-        ScanThicknessOutput,
         SearchOpticalKnowledgeInput,
         SearchOpticalKnowledgeOutput,
         SearchLensCasesInput,
         SearchLensCasesOutput,
-        ExplainDecisionInput,
-        ExplainDecisionOutput,
-        TuneWeightsInput,
-        TuneWeightsOutput,
         ZOSAPICallInput,
         ZOSAPICallOutput,
         ZOSAPIGetInput,
@@ -166,6 +148,12 @@ def register_all(registry: ToolRegistry) -> None:
         lens_ops.create_lens_system,
         CreateLensSystemInput,
         CreateLensSystemOutput,
+    )
+    registry.register(
+        "apply_first_order_prescription",
+        prescription.apply_first_order_prescription,
+        ApplyFirstOrderPrescriptionInput,
+        ApplyFirstOrderPrescriptionOutput,
     )
     registry.register(
         "open_lens_file",
@@ -198,12 +186,6 @@ def register_all(registry: ToolRegistry) -> None:
         BuildMeritFunctionOutput,
     )
     registry.register(
-        "scan_parameter",
-        scanning.scan_parameter,
-        ScanParameterInput,
-        ScanParameterOutput,
-    )
-    registry.register(
         "compare_versions",
         versioning.compare_versions,
         CompareVersionsInput,
@@ -220,42 +202,6 @@ def register_all(registry: ToolRegistry) -> None:
         knowledge.search_optical_knowledge,
         SearchOpticalKnowledgeInput,
         SearchOpticalKnowledgeOutput,
-    )
-    registry.register(
-        "recommend_lens_form",
-        knowledge.recommend_lens_form,
-        RecommendLensFormInput,
-        RecommendLensFormOutput,
-    )
-    registry.register(
-        "scan_radius",
-        scanning.scan_radius,
-        ScanRadiusInput,
-        ScanRadiusOutput,
-    )
-    registry.register(
-        "scan_thickness",
-        scanning.scan_thickness,
-        ScanThicknessInput,
-        ScanThicknessOutput,
-    )
-    registry.register(
-        "scan_glass",
-        scanning.scan_glass,
-        ScanGlassInput,
-        ScanGlassOutput,
-    )
-    registry.register(
-        "scan_stop",
-        scanning.scan_stop,
-        ScanStopInput,
-        ScanStopOutput,
-    )
-    registry.register(
-        "scan_asphere",
-        scanning.scan_asphere,
-        ScanAsphereInput,
-        ScanAsphereOutput,
     )
     registry.register(
         "save_snapshot",
@@ -276,28 +222,10 @@ def register_all(registry: ToolRegistry) -> None:
         RestoreSnapshotOutput,
     )
     registry.register(
-        "build_intelligent_merit",
-        knowledge.build_intelligent_merit_tool,
-        BuildIntelligentMeritInput,
-        BuildIntelligentMeritOutput,
-    )
-    registry.register(
-        "tune_weights",
-        knowledge.tune_weights_tool,
-        TuneWeightsInput,
-        TuneWeightsOutput,
-    )
-    registry.register(
         "search_lens_cases",
         knowledge.search_lens_cases,
         SearchLensCasesInput,
         SearchLensCasesOutput,
-    )
-    registry.register(
-        "explain_decision",
-        reporting.explain_decision_tool,
-        ExplainDecisionInput,
-        ExplainDecisionOutput,
     )
     registry.register(
         "zosapi_inventory",

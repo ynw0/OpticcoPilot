@@ -16,11 +16,8 @@ from __future__ import annotations
 from typing import Any
 
 from opticcopilot.tools.knowledge import (
-    build_intelligent_merit_tool,
-    recommend_lens_form,
     search_lens_cases,
     search_optical_knowledge,
-    tune_weights_tool,
 )
 from opticcopilot.tools.lens_ops import (
     analyze_lens,
@@ -30,16 +27,7 @@ from opticcopilot.tools.lens_ops import (
     save_lens_file,
 )
 from opticcopilot.tools.reporting import (
-    explain_decision_tool,
     generate_report,
-)
-from opticcopilot.tools.scanning import (
-    scan_asphere,
-    scan_glass,
-    scan_parameter,
-    scan_radius,
-    scan_stop,
-    scan_thickness,
 )
 from opticcopilot.tools.schemas import (
     BuildMeritFunctionInput,
@@ -59,17 +47,22 @@ from opticcopilot.tools.versioning import (
 def build_merit_function(**kwargs: Any) -> ToolResult:
     """Build a merit function."""
     inp = BuildMeritFunctionInput(**kwargs)
-    from opticcopilot.zemax.connection import ZemaxConnection
+    from opticcopilot.tools.lens_ops import _load_requested_system
     from opticcopilot.zemax.merit import build_merit_function
 
+    system, error = _load_requested_system("build_merit_function", inp.system_id)
+    if error:
+        return error
+    template_or_config: str | dict[str, Any] = inp.merit_config or inp.template_name
     config = build_merit_function(
-        ZemaxConnection().primary_system,
-        inp.template_name,
+        system,
+        template_or_config,
         inp.constraints,
     )
     return ToolResult.ok(
         BuildMeritFunctionOutput(
             operand_count=len(config.operands),
+            operands=config.operands,
             success=True,
         ).model_dump()
     )

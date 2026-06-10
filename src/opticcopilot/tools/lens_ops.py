@@ -27,7 +27,8 @@ from opticcopilot.tools.schemas import (
     ToolResult,
 )
 from opticcopilot.tools.error_handler import requires_zemax
-from opticcopilot.zemax.exceptions import ZemaxAnalysisError
+from opticcopilot.tools.optimization_contract import normalize_tool_strategy
+from opticcopilot.zemax.exceptions import ZemaxAnalysisError, ZemaxSystemError
 
 logger = logging.getLogger(__name__)
 
@@ -244,15 +245,97 @@ _SEIDEL_LABELS = {
 }
 
 
+_IMPLEMENTED_ANALYSIS_TYPES = (
+    "mtf",
+    "spot",
+    "ray_fan",
+    "field_curvature",
+    "distortion",
+    "wavefront",
+    "seidel",
+    "relative_illumination",
+    "cra",
+    "longitudinal_aberration",
+    "lateral_color",
+    "zernike",
+    "full_field_aberration",
+    "polarization_pupil_map",
+    "seidel_diagram",
+    "optical_path_fan",
+    "system_layout",
+    "encircled_energy",
+    "diffraction_encircled_energy",
+)
+
+_ANALYSIS_ALIASES = {
+    "all": "full_supported",
+    "full": "full_supported",
+    "full_supported_analysis": "full_supported",
+    "spherical_aberration": "seidel",
+    "coma": "seidel",
+    "astigmatism": "seidel",
+    "field_curvature": "field_curvature",
+    "distortion": "distortion",
+    "axial_chromatic": "longitudinal_aberration",
+    "longitudinal_aberration": "longitudinal_aberration",
+    "lateral_color": "lateral_color",
+    "transverse_chromatic": "lateral_color",
+    "magnification_chromatic": "lateral_color",
+    "zernike": "zernike",
+    "zernike_coefficients": "zernike",
+    "full_field": "full_field_aberration",
+    "full_field_aberration": "full_field_aberration",
+    "polarization": "polarization_pupil_map",
+    "polarization_aberration": "polarization_pupil_map",
+    "seidel_diagram": "seidel_diagram",
+    "system_layout": "system_layout",
+    "layout": "system_layout",
+    "structure": "system_layout",
+    "optical_path_fan": "optical_path_fan",
+    "opd_fan": "optical_path_fan",
+    "encircled_energy": "encircled_energy",
+    "geometric_encircled_energy": "encircled_energy",
+    "diffraction_encircled_energy": "diffraction_encircled_energy",
+}
+
+
+def _normalize_analysis_types(raw_types: list[str]) -> list[str]:
+    """Normalize explicit AI/user requested analysis coverage."""
+
+    requested: list[str] = []
+    valid_types = set(_IMPLEMENTED_ANALYSIS_TYPES)
+    valid_types.add("full_supported")
+    valid_types.update(_ANALYSIS_ALIASES)
+    for raw in raw_types:
+        key = str(raw).strip().lower()
+        if key not in valid_types:
+            raise ValueError(
+                f"Unknown analysis types: {key}. "
+                f"Valid: {sorted(valid_types)}"
+            )
+        normalized = _ANALYSIS_ALIASES.get(key, key)
+        if normalized == "full_supported":
+            requested.extend(_IMPLEMENTED_ANALYSIS_TYPES)
+        else:
+            requested.append(normalized)
+    return list(dict.fromkeys(requested))
+
+
 def _build_optical_interpretation(
     params: dict[str, Any],
     results: dict[str, Any],
     analysis_errors: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a transparent deterministic draft from real analysis values."""
-    issues: list[dict[str, Any]] = []
-    recommendations: list[str] = []
+    """Collect real analysis facts for AI interpretation.
+
+    Returns only real, measured evidence (spot/MTF values and the numerically
+    dominant real Seidel term). It deliberately does NOT grade quality against
+    fixed thresholds or emit canned aberration-to-action recommendations: that
+    optical judgment must come from the AI reading these real values, not from a
+    hardcoded threshold ladder or code-to-action map.
+    """
     evidence: list[str] = []
+    coverage: list[dict[str, Any]] = []
 
     rms = _safe_float(params.get("rms_spot"))
     worst_rms = _safe_float(params.get("worst_rms_spot"))
@@ -261,57 +344,38 @@ def _build_optical_interpretation(
         evidence.append(f"average RMS spot radius {rms:.4g} um")
     if worst_rms is not None:
         evidence.append(f"worst-field RMS spot radius {worst_rms:.4g} um")
-        if worst_rms > 20:
-            issues.append({"severity": "high", "metric": "worst_rms_spot", "message": "Edge or worst-field spot size is clearly too large."})
-            recommendations.append("First inspect field curvature, astigmatism, and coma; add worst-field RMS/MTF constraints during optimization so averages do not hide edge-field collapse.")
-        elif worst_rms > 5:
-            issues.append({"severity": "medium", "metric": "worst_rms_spot", "message": "Worst-field spot size is elevated."})
-            recommendations.append("Increase edge-field weight and inspect stop position, air spaces, and rear-group aberration balance.")
     if mtf_50 is not None:
         evidence.append(f"average MTF@50 lp/mm {mtf_50:.4g}")
-        if mtf_50 < 0.15:
-            issues.append({"severity": "high", "metric": "mtf_50", "message": "Mid/high-frequency MTF is low."})
-            recommendations.append("Use real MTF operands or Zemax contrast merit to strengthen constraints near 50 lp/mm, then check whether edge-field spot performance is sacrificed.")
-        elif mtf_50 < 0.3:
-            issues.append({"severity": "medium", "metric": "mtf_50", "message": "MTF still has room to improve."})
 
+    # Identifying the numerically largest real Seidel term is reading real data,
+    # not a verdict. What to DO about it is left to the AI.
     dominant = params.get("dominant_aberration") or {}
     if dominant:
         code = dominant.get("code")
         name = dominant.get("name")
         value = _safe_float(dominant.get("value"))
         if value is not None:
-            evidence.append(f"dominant Seidel term is {name}({code})={value:.4g}")
-            if code == "FCUR":
-                recommendations.append("Dominant field curvature: try adjusting Petzval sum, image surface position, or field-lens/rear-group curvature balance.")
-            elif code == "ASTI":
-                recommendations.append("Dominant astigmatism: increase off-axis tangential/sagittal constraints and inspect stop position plus front/rear power distribution.")
-            elif code == "COMA":
-                recommendations.append("Dominant coma: adjust stop position, meniscus shape, and front-group curvature to reduce off-axis tails.")
-            elif code == "SPHA":
-                recommendations.append("Dominant spherical aberration: adjust high-aperture surface curvature or consider asphere/glass combinations.")
-            elif code in {"CLA", "CTR"}:
-                recommendations.append("Chromatic term is prominent: inspect crown/flint pairing, Abbe-number spread, and three-wavelength weights.")
+            evidence.append(f"dominant real Seidel term is {name}({code})={value:.4g}")
 
     if analysis_errors:
-        issues.append(
+        coverage.append(
             {
-                "severity": "info",
                 "metric": "analysis_coverage",
                 "message": f"{len(analysis_errors)} analysis items did not return real data and were recorded in the failure list.",
             }
         )
 
-    if not recommendations:
-        recommendations.append("No clear dominant issue was found in returned real metrics; continue checking full-field, Zernike, and wavefront data.")
-
     return {
-        "source": "deterministic_draft_from_real_zosapi_data",
-        "status": "draft_requires_ai_review",
+        "source": "real_zosapi_evidence",
+        "status": "requires_ai_interpretation",
         "summary": "; ".join(evidence) if evidence else "Real analysis data returned, but key summary metrics are insufficient.",
         "dominant_aberration": dominant,
-        "issues": issues,
-        "recommendations": recommendations,
+        "evidence": evidence,
+        "coverage_notes": coverage,
+        # No hardcoded issues/recommendations: the AI produces these from the
+        # real evidence above. Kept as empty lists for output-shape stability.
+        "issues": [],
+        "recommendations": [],
     }
 
 
@@ -324,6 +388,18 @@ def create_lens_system(**kwargs: Any) -> ToolResult:
     from opticcopilot.zemax.aperture import resolve_aperture_spec
     from opticcopilot.zemax.system import set_aperture, set_system_title
     from opticcopilot.zemax.wavelengths import set_wavelengths
+
+    if not inp.aperture:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="create_lens_system",
+                message=(
+                    "Explicit aperture is required. The AI/user must provide "
+                    "aperture.type and aperture.value; the tool layer will not "
+                    "infer aperture defaults."
+                ),
+            )
+        )
 
     conn = ZemaxConnection()
     system = conn.new_system()
@@ -398,59 +474,19 @@ def save_lens_file(**kwargs: Any) -> ToolResult:
 def analyze_lens(**kwargs: Any) -> ToolResult:
     """Run lens analysis."""
     inp = AnalyzeLensInput(**kwargs)
-    analysis_aliases = {
-        "spherical_aberration": "seidel",
-        "coma": "seidel",
-        "astigmatism": "seidel",
-        "field_curvature": "field_curvature",
-        "distortion": "distortion",
-        "axial_chromatic": "longitudinal_aberration",
-        "longitudinal_aberration": "longitudinal_aberration",
-        "lateral_color": "lateral_color",
-        "transverse_chromatic": "lateral_color",
-        "magnification_chromatic": "lateral_color",
-        "zernike": "zernike",
-        "zernike_coefficients": "zernike",
-        "full_field": "full_field_aberration",
-        "full_field_aberration": "full_field_aberration",
-        "polarization": "polarization_pupil_map",
-        "polarization_aberration": "polarization_pupil_map",
-        "seidel_diagram": "seidel_diagram",
-        "system_layout": "system_layout",
-        "layout": "system_layout",
-        "structure": "system_layout",
-        "optical_path_fan": "optical_path_fan",
-        "opd_fan": "optical_path_fan",
-        "encircled_energy": "encircled_energy",
-        "geometric_encircled_energy": "encircled_energy",
-        "diffraction_encircled_energy": "diffraction_encircled_energy",
-    }
-    requested_types = [analysis_aliases.get(atype, atype) for atype in inp.analysis_types]
-    requested_types = list(dict.fromkeys(requested_types))
-    valid_types = {
-        "mtf", "spot", "ray_fan", "field_curvature",
-        "distortion", "wavefront", "seidel", "relative_illumination", "cra",
-        "longitudinal_aberration", "lateral_color", "zernike",
-        "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
-        "optical_path_fan", "system_layout", "encircled_energy",
-        "diffraction_encircled_energy",
-    }
-    invalid = set(requested_types) - valid_types
-    if invalid:
+    requested_types = _normalize_analysis_types(inp.analysis_types)
+    if not requested_types:
         return ToolResult.fail(
             ToolError(
                 tool_name="analyze_lens",
-                message=f"Unknown analysis types: {invalid}. Valid: {valid_types}",
+                message=(
+                    "analysis_types is required. The AI/user must explicitly "
+                    "request analysis coverage; use full_supported to run every "
+                    "implemented real ZOS-API analysis wrapper."
+                ),
             )
         )
-    implemented_types = {
-        "mtf", "spot", "ray_fan", "field_curvature",
-        "distortion", "wavefront", "seidel", "relative_illumination", "cra",
-        "longitudinal_aberration", "lateral_color", "zernike",
-        "full_field_aberration", "polarization_pupil_map", "seidel_diagram",
-        "optical_path_fan", "system_layout", "encircled_energy",
-        "diffraction_encircled_energy",
-    }
+    implemented_types = set(_IMPLEMENTED_ANALYSIS_TYPES)
     unsupported = set(requested_types) - implemented_types
     if unsupported:
         return ToolResult.fail(
@@ -632,12 +668,6 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
 def optimize_lens(**kwargs: Any) -> ToolResult:
     """Run lens optimization."""
     inp = OptimizeLensInput(**kwargs)
-    from opticcopilot.core.requirements import DesignRequirements
-    from opticcopilot.zemax.merit import build_merit_function
-    from opticcopilot.zemax.merit_intelligence import (
-        build_intelligent_merit,
-        select_strategy,
-    )
     from opticcopilot.zemax.optimizer import (
         run_global_search,
         run_hammer_optimization,
@@ -649,73 +679,100 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
     if error:
         return error
 
-    strategy: dict[str, Any] = {}
-    if inp.requirements:
-        requirements = DesignRequirements(**inp.requirements)
-        merit_config = build_intelligent_merit(requirements, inp.lens_form)
-        strategy = select_strategy(requirements)
-        build_merit_function(system, merit_config)
-        configure_optimization_variables(
+    strategy: dict[str, Any] = dict(inp.optimization_strategy or {})
+    try:
+        if inp.requirements or inp.template_name:
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="optimize_lens",
+                    message=(
+                        "optimize_lens is an execution-only tool. Build and confirm "
+                        "the merit function with build_merit_function before "
+                        "optimization; do not pass requirements or template_name here."
+                    ),
+                )
+            )
+        normalized_strategy = normalize_tool_strategy(strategy)
+        variable_selection = inp.variable_selection or normalized_strategy.get("variable_selection")
+        if not variable_selection:
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="optimize_lens",
+                    message=(
+                        "AI/user-confirmed variable_selection is required before optimization."
+                    ),
+                )
+            )
+        applied_variables = configure_optimization_variables(
             system,
-            inp.lens_form,
-            allow_air_gap_thickness=True,
+            variable_plan=variable_selection,
         )
-    elif inp.template_name:
-        build_merit_function(system, inp.template_name)
-
-    result = run_local_optimization(system, max_cycles=int(inp.cycles))
-    if not result.success or not result.data:
-        return result
-    data = result.data
-    if data.initial_merit == 0.0 and data.final_merit == 0.0:
+    except (TypeError, ValueError, RuntimeError, ZemaxSystemError) as exc:
         return ToolResult.fail(
             ToolError(
                 tool_name="optimize_lens",
-                message=(
-                    "Optimization produced a zero merit function before and after. "
-                    "Treating this as invalid empty ZOS-API optimization output."
-                ),
+                message=str(exc),
+                details={"strategy": strategy},
             )
         )
-    phases: list[dict[str, Any]] = [
-        {
-            "name": "local",
-            "initial_merit": data.initial_merit,
-            "final_merit": data.final_merit,
-            "improved": data.improved,
-        }
-    ]
 
-    if inp.requirements:
-        global_result = run_global_search(system, timeout_seconds=10)
-        if global_result.success and global_result.data:
-            phases.append(
-                {
-                    "name": "global",
-                    "initial_merit": global_result.data.initial_merit,
-                    "final_merit": global_result.data.final_merit,
-                    "improved": global_result.data.improved,
-                }
+    phases: list[dict[str, Any]] = []
+    data: Any | None = None
+    for phase in normalized_strategy["phase_order"]:
+        if phase == "local":
+            result = run_local_optimization(
+                system,
+                algorithm=normalized_strategy["algorithm"],
+                max_cycles=normalized_strategy["cycles_per_iteration"],
             )
-            if global_result.data.improved:
-                data = global_result.data
-        elif global_result.error:
-            phases.append({"name": "global", "error": global_result.error})
+        elif phase == "global":
+            result = run_global_search(
+                system,
+                timeout_seconds=int(normalized_strategy.get("global_timeout_seconds", 10)),
+            )
+        elif phase == "hammer":
+            result = run_hammer_optimization(
+                system,
+                timeout_seconds=int(normalized_strategy.get("hammer_timeout_seconds", 10)),
+            )
+        else:
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="optimize_lens",
+                    message=f"Unsupported optimization phase: {phase}",
+                    details={"strategy": normalized_strategy, "phases": phases},
+                )
+            )
 
-        hammer_result = run_hammer_optimization(system, timeout_seconds=10)
-        if hammer_result.success and hammer_result.data:
-            phases.append(
-                {
-                    "name": "hammer",
-                    "initial_merit": hammer_result.data.initial_merit,
-                    "final_merit": hammer_result.data.final_merit,
-                    "improved": hammer_result.data.improved,
-                }
+        if not result.success or not result.data:
+            phases.append({"name": phase, "error": result.error})
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="optimize_lens",
+                    message=f"Real ZOS-API optimization phase failed: {phase}",
+                    details={"strategy": normalized_strategy, "phases": phases},
+                )
             )
-            if hammer_result.data.improved:
-                data = hammer_result.data
-        elif hammer_result.error:
-            phases.append({"name": "hammer", "error": hammer_result.error})
+        data = result.data
+        if data.initial_merit == 0.0 and data.final_merit == 0.0:
+            return ToolResult.fail(
+                ToolError(
+                    tool_name="optimize_lens",
+                    message=(
+                        "Optimization produced a zero merit function before and after. "
+                        "Treating this as invalid empty ZOS-API optimization output."
+                    ),
+                    details={"strategy": normalized_strategy, "phase": phase},
+                )
+            )
+        phases.append(
+            {
+                "name": phase,
+                "initial_merit": data.initial_merit,
+                "final_merit": data.final_merit,
+                "improved": data.improved,
+            }
+        )
 
     if not any(bool(phase.get("improved")) for phase in phases):
         return ToolResult.fail(
@@ -725,7 +782,15 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
                     "Real ZOS-API optimization phases completed but none reduced "
                     "the merit function."
                 ),
-                details={"strategy": strategy, "phases": phases},
+                details={"strategy": normalized_strategy, "phases": phases},
+            )
+        )
+    if data is None:
+        return ToolResult.fail(
+            ToolError(
+                tool_name="optimize_lens",
+                message="No real ZOS-API optimization phase was executed.",
+                details={"strategy": normalized_strategy, "phases": phases},
             )
         )
     return ToolResult.ok(
@@ -734,5 +799,9 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
             after=data.final_merit,
             improved=True,
             success=True,
-        ).model_dump() | {"strategy": strategy, "phases": phases}
+        ).model_dump() | {
+            "strategy": normalized_strategy,
+            "phases": phases,
+            "variables": applied_variables,
+        }
     )

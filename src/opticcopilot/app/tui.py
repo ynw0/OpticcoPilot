@@ -1,0 +1,136 @@
+"""Terminal UI — the primary interaction surface.
+
+Renders the agent session with rich and collects all user input, including
+answers to the agent's ``ask_user`` interactive questions. Every render also
+mirrors to the event bus so the WebUI can display the same session.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.text import Text
+
+from opticcopilot.app.events import EventBus
+
+_MAX_INLINE = 600
+
+
+def _shorten(text: str, limit: int = _MAX_INLINE) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit] + f" …(共 {len(text)} 字符)"
+
+
+class TUI:
+    def __init__(self, console: Console, bus: EventBus) -> None:
+        self.console = console
+        self.bus = bus
+
+    def banner(self, webui_url: str) -> None:
+        self.console.print(
+            Panel.fit(
+                "[bold cyan]OpticCopilot[/] — AI 光学设计副驾驶\n"
+                f"WebUI 镜像: [link={webui_url}]{webui_url}[/link]（只读，交互在本终端）\n"
+                "直接输入设计需求，例如：[dim]设计一个 50mm f/2 全画幅双高斯镜头[/dim]\n"
+                "输入 [bold]exit[/] 退出",
+                border_style="cyan",
+            )
+        )
+        self.bus.emit("session_start", text="会话开始")
+
+    # ---- rendering (called by the agent session dispatcher) ----
+
+    def render_assistant_text(self, text: str) -> None:
+        self.console.print(Markdown(text))
+        self.console.print()
+        self.bus.emit("assistant_text", text=text)
+
+    def render_thinking(self, text: str) -> None:
+        self.console.print(Text(_shorten(text, 300), style="dim italic"))
+        self.bus.emit("thinking", text=text)
+
+    def render_tool_use(self, name: str, tool_input: dict[str, Any]) -> None:
+        args = json.dumps(tool_input, ensure_ascii=False, default=str)
+        self.console.print(Text(f"⚙ {name} {_shorten(args, 200)}", style="dim"))
+        self.bus.emit("tool_use", name=name, input=tool_input)
+
+    def render_tool_result(self, name: str, text: str, is_error: bool) -> None:
+        mark, style = ("✗", "red") if is_error else ("✓", "dim green")
+        self.console.print(Text(f"{mark} {name} {_shorten(text, 200)}", style=style))
+        self.bus.emit("tool_result", name=name, text=text, is_error=is_error)
+
+    def render_turn_end(self, duration_ms: int | None, cost_usd: float | None) -> None:
+        bits = []
+        if duration_ms is not None:
+            bits.append(f"{duration_ms / 1000:.1f}s")
+        if cost_usd is not None:
+            bits.append(f"${cost_usd:.4f}")
+        if bits:
+            self.console.print(Text(f"— 本轮结束 ({', '.join(bits)}) —", style="dim"), justify="center")
+        self.bus.emit("turn_end", duration_ms=duration_ms, cost_usd=cost_usd)
+
+    def render_status(self, text: str) -> None:
+        self.console.print(Text(text, style="dim"))
+        self.bus.emit("status", text=text)
+
+    # ---- input ----
+
+    async def read_user_input(self) -> str:
+        while True:
+            line = await asyncio.to_thread(self.console.input, "[bold green]你> [/]")
+            if line.strip():
+                return line.strip()
+
+    async def ask_user(self, args: dict[str, Any]) -> str:
+        """Handle the agent's ask_user tool: render the question, collect the answer."""
+        question = str(args.get("question", "")).strip()
+        context = str(args.get("context") or "").strip()
+        options = args.get("options") or []
+
+        body: list[Any] = []
+        if context:
+            body.append(Markdown(context))
+        body.append(Markdown(f"**{question}**"))
+        self.console.print(Panel(
+            self._compose(body, options),
+            title="🤔 AI 提问",
+            border_style="yellow",
+        ))
+        self.bus.emit("question", question=question, context=context, options=options)
+
+        prompt = "[bold yellow]答复（编号或自由输入）> [/]" if options else "[bold yellow]答复> [/]"
+        while True:
+            raw = (await asyncio.to_thread(self.console.input, prompt)).strip()
+            if not raw:
+                continue
+            answer = self._resolve_option(raw, options)
+            self.bus.emit("answer", text=answer)
+            return answer
+
+    def _compose(self, body: list[Any], options: list[dict[str, Any]]) -> Any:
+        from rich.console import Group
+
+        parts = list(body)
+        for i, opt in enumerate(options, 1):
+            label = str(opt.get("label", ""))
+            desc = str(opt.get("description") or "")
+            line = Text(f"  {i}. ", style="yellow") + Text(label, style="bold")
+            if desc:
+                line += Text(f" — {desc}", style="dim")
+            parts.append(line)
+        if options:
+            parts.append(Text("（输入编号选择，或直接输入自定义答复）", style="dim"))
+        return Group(*parts)
+
+    @staticmethod
+    def _resolve_option(raw: str, options: list[dict[str, Any]]) -> str:
+        if options and raw.isdigit():
+            idx = int(raw)
+            if 1 <= idx <= len(options):
+                return str(options[idx - 1].get("label", raw))
+        return raw

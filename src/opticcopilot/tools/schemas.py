@@ -121,7 +121,12 @@ class CreateLensSystemInput(BaseModel):
     wavelengths: list[float] = Field(description="Design wavelengths in microns")
     fields: list[tuple] = Field(description="Field points as (x, y, weight) tuples")
     field_type: str = Field(default="Angle", description="Zemax field type")
-    aperture: dict = Field(default_factory=dict, description="Aperture specification")
+    aperture: dict = Field(
+        description=(
+            "Explicit AI/user-confirmed aperture specification with type and value; "
+            "the tool layer does not infer aperture defaults."
+        )
+    )
     lens_form: str = Field(default="", description="Lens form used for aperture selection")
     conjugate: str = Field(default="", description="Conjugate mode: infinite or finite")
     object_na: float | None = Field(default=None, description="Object-space numerical aperture")
@@ -137,6 +142,42 @@ class CreateLensSystemOutput(BaseModel):
     system_id: str = Field(description="Unique system identifier")
     prescription: dict = Field(description="Lens prescription data")
     success: bool = Field(description="Whether creation succeeded")
+
+
+# =============================================================================
+# ApplyFirstOrderPrescription
+# =============================================================================
+
+class ApplyFirstOrderPrescriptionInput(BaseModel):
+    """Input for applying an explicit AI/user first-order prescription."""
+
+    model_config = {"extra": "forbid"}
+
+    system_id: str = Field(description="Existing system id or lens path")
+    surfaces: list[dict[str, Any]] = Field(
+        description="Explicit LDE surface rows and values proposed by AI/user"
+    )
+    title: str | None = Field(default=None, description="Optional system title")
+    wavelengths: list[float] | None = Field(default=None, description="Optional wavelengths in micrometers")
+    fields: list[tuple] | None = Field(default=None, description="Optional fields as explicit tuples")
+    field_type: str | None = Field(default=None, description="Optional Zemax field type")
+    aperture: dict[str, Any] | None = Field(default=None, description="Optional explicit aperture spec")
+    material_catalogs: list[str] | None = Field(default=None, description="Optional material catalogs to add")
+    insert_missing_surfaces: bool = Field(
+        default=False,
+        description="When true, insert missing LDE rows before the image surface",
+    )
+
+
+class ApplyFirstOrderPrescriptionOutput(BaseModel):
+    """Output from applying an explicit prescription."""
+
+    model_config = {"extra": "forbid"}
+
+    system_id: str = Field(description="System identifier")
+    applied_surfaces: list[dict[str, Any]] = Field(description="Applied LDE row updates")
+    surface_count: int = Field(description="Resulting LDE surface count")
+    success: bool = Field(description="Whether application succeeded")
 
 
 # =============================================================================
@@ -309,7 +350,8 @@ class AnalyzeLensInput(BaseModel):
             "Analysis types: mtf, spot, ray_fan, field_curvature, "
             "distortion, wavefront, seidel, relative_illumination, cra, "
             "zernike, full_field_aberration, optical_path_fan, system_layout, "
-            "encircled_energy"
+            "encircled_energy, or full_supported for every currently "
+            "implemented real ZOS-API analysis wrapper"
         )
     )
 
@@ -343,6 +385,14 @@ class OptimizeLensInput(BaseModel):
         description="Structured design requirements for intelligent native-Zemax merit construction",
     )
     lens_form: str = Field(default="", description="Selected lens form")
+    variable_selection: dict[str, Any] = Field(
+        default_factory=dict,
+        description="AI/user-confirmed variable plan for Zemax optimization",
+    )
+    optimization_strategy: dict[str, Any] = Field(
+        default_factory=dict,
+        description="AI/user-confirmed optimization strategy including phase_order",
+    )
 
 
 class OptimizeLensOutput(BaseModel):
@@ -354,6 +404,9 @@ class OptimizeLensOutput(BaseModel):
     after: float = Field(description="Final merit function value")
     improved: bool = Field(description="Whether merit improved")
     success: bool = Field(description="Whether optimization succeeded")
+    strategy: dict[str, Any] = Field(default_factory=dict, description="Executed AI/user strategy")
+    phases: list[dict[str, Any]] = Field(default_factory=list, description="Real optimization phase results")
+    variables: list[dict[str, Any]] = Field(default_factory=list, description="Applied AI/user variables")
 
 
 # =============================================================================
@@ -366,8 +419,18 @@ class BuildMeritFunctionInput(BaseModel):
     model_config = {"extra": "forbid"}
 
     system_id: str = Field(description="System identifier")
-    template_name: str = Field(description="Merit function template name")
+    template_name: str = Field(default="", description="Merit function template name")
+    merit_config: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Explicit AI/user-confirmed merit configuration",
+    )
     constraints: dict = Field(default_factory=dict, description="Optimization constraints")
+
+    @model_validator(mode="after")
+    def _require_template_or_config(self) -> BuildMeritFunctionInput:
+        if not self.template_name and not self.merit_config:
+            raise ValueError("template_name or merit_config is required")
+        return self
 
 
 class BuildMeritFunctionOutput(BaseModel):
@@ -376,32 +439,8 @@ class BuildMeritFunctionOutput(BaseModel):
     model_config = {"extra": "forbid"}
 
     operand_count: int = Field(description="Number of merit function operands")
+    operands: list[dict[str, Any]] = Field(default_factory=list, description="Applied MFE operands")
     success: bool = Field(description="Whether build succeeded")
-
-
-# =============================================================================
-# ScanParameter
-# =============================================================================
-
-class ScanParameterInput(BaseModel):
-    """Input for parameter scanning."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    parameter: str = Field(description="Parameter to scan (e.g., radius, thickness)")
-    range: tuple[float, float] = Field(description="(min, max) values")
-    steps: int = Field(default=10, ge=2, description="Number of scan steps")
-
-
-class ScanParameterOutput(BaseModel):
-    """Output from parameter scanning."""
-
-    model_config = {"extra": "forbid"}
-
-    values: list[float] = Field(description="Scanned parameter values")
-    results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
 
 
 # =============================================================================
@@ -477,151 +516,6 @@ class SearchOpticalKnowledgeOutput(BaseModel):
 
 
 # =============================================================================
-# RecommendLensForm
-# =============================================================================
-
-class RecommendLensFormInput(BaseModel):
-    """Input for lens form recommendation."""
-
-    model_config = {"extra": "forbid"}
-
-    requirements: dict = Field(description="Lens requirements (focal_length, f_number, fov, etc.)")
-
-
-class RecommendLensFormOutput(BaseModel):
-    """Output from lens form recommendation."""
-
-    model_config = {"extra": "forbid"}
-
-    recommendations: list[dict] = Field(description="List of recommended lens forms")
-    success: bool = Field(description="Whether recommendation succeeded")
-
-
-# =============================================================================
-# ScanRadius
-# =============================================================================
-
-class ScanRadiusInput(BaseModel):
-    """Input for radius parameter scan."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    surface_idx: int = Field(description="Zero-based surface index")
-    range: tuple[float, float] = Field(description="(min, max) radius values")
-    steps: int = Field(default=10, ge=2, description="Number of scan steps")
-
-
-class ScanRadiusOutput(BaseModel):
-    """Output from radius scan."""
-
-    model_config = {"extra": "forbid"}
-
-    parameter_values: list[float] = Field(description="Scanned radius values")
-    analysis_results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
-
-
-# =============================================================================
-# ScanThickness
-# =============================================================================
-
-class ScanThicknessInput(BaseModel):
-    """Input for thickness parameter scan."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    surface_idx: int = Field(description="Zero-based surface index")
-    range: tuple[float, float] = Field(description="(min, max) thickness values")
-    steps: int = Field(default=10, ge=2, description="Number of scan steps")
-
-
-class ScanThicknessOutput(BaseModel):
-    """Output from thickness scan."""
-
-    model_config = {"extra": "forbid"}
-
-    parameter_values: list[float] = Field(description="Scanned thickness values")
-    analysis_results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
-
-
-# =============================================================================
-# ScanGlass
-# =============================================================================
-
-class ScanGlassInput(BaseModel):
-    """Input for glass material scan."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    surface_idx: int = Field(description="Zero-based surface index")
-    glass_list: list[str] = Field(description="List of glass names to scan")
-
-
-class ScanGlassOutput(BaseModel):
-    """Output from glass scan."""
-
-    model_config = {"extra": "forbid"}
-
-    parameter_values: list[str] = Field(description="Scanned glass names")
-    analysis_results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
-
-
-# =============================================================================
-# ScanStop
-# =============================================================================
-
-class ScanStopInput(BaseModel):
-    """Input for stop position scan."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    range: tuple[float, float] = Field(description="(min, max) stop surface indices")
-    steps: int = Field(default=10, ge=2, description="Number of scan steps")
-
-
-class ScanStopOutput(BaseModel):
-    """Output from stop position scan."""
-
-    model_config = {"extra": "forbid"}
-
-    parameter_values: list[float] = Field(description="Scanned stop positions")
-    analysis_results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
-
-
-# =============================================================================
-# ScanAsphere
-# =============================================================================
-
-class ScanAsphereInput(BaseModel):
-    """Input for asphere coefficient scan."""
-
-    model_config = {"extra": "forbid"}
-
-    system_id: str = Field(description="System identifier")
-    surface_idx: int = Field(description="Zero-based surface index")
-    coefficient_idx: int = Field(description="Parameter cell index for the asphere coefficient")
-    range: tuple[float, float] = Field(description="(min, max) coefficient values")
-    steps: int = Field(default=10, ge=2, description="Number of scan steps")
-
-
-class ScanAsphereOutput(BaseModel):
-    """Output from asphere coefficient scan."""
-
-    model_config = {"extra": "forbid"}
-
-    parameter_values: list[float] = Field(description="Scanned coefficient values")
-    analysis_results: list[dict] = Field(description="Analysis results at each step")
-    success: bool = Field(description="Whether scan succeeded")
-
-
-# =============================================================================
 # SaveSnapshot
 # =============================================================================
 
@@ -689,57 +583,6 @@ class RestoreSnapshotOutput(BaseModel):
 
 
 # =============================================================================
-# BuildIntelligentMerit
-# =============================================================================
-
-class BuildIntelligentMeritInput(BaseModel):
-    """Input for building an intelligent merit function."""
-
-    model_config = {"extra": "forbid"}
-
-    efl: float | None = None
-    f_number: float | None = None
-    fov: float | None = None
-    lens_form: str = ""
-    mtf_target: float | None = None
-    distortion_limit: float | None = None
-    cra_max: float | None = None
-    ttl_max: float | None = None
-
-
-class BuildIntelligentMeritOutput(BaseModel):
-    """Output from building an intelligent merit function."""
-
-    model_config = {"extra": "forbid"}
-
-    merit_config: dict
-    success: bool = True
-
-
-# =============================================================================
-# TuneWeights
-# =============================================================================
-
-class TuneWeightsInput(BaseModel):
-    """Input for tuning merit function weights."""
-
-    model_config = {"extra": "forbid"}
-
-    merit_config: dict
-    analysis_results: dict
-    targets: dict
-
-
-class TuneWeightsOutput(BaseModel):
-    """Output from tuning merit function weights."""
-
-    model_config = {"extra": "forbid"}
-
-    merit_config: dict
-    success: bool = True
-
-
-# =============================================================================
 # SearchLensCases
 # =============================================================================
 
@@ -758,29 +601,6 @@ class SearchLensCasesOutput(BaseModel):
 
     cases: list[dict]
     count: int
-    success: bool = True
-
-
-# =============================================================================
-# ExplainDecision
-# =============================================================================
-
-class ExplainDecisionInput(BaseModel):
-    """Input for explaining a design decision."""
-
-    model_config = {"extra": "forbid"}
-
-    decision_type: str = Field(description="Type of decision (e.g., lens_form, glass_selection)")
-    context: dict = Field(default_factory=dict, description="Decision context parameters")
-    result: dict = Field(default_factory=dict, description="Decision result data")
-
-
-class ExplainDecisionOutput(BaseModel):
-    """Output from explaining a design decision."""
-
-    model_config = {"extra": "forbid"}
-
-    explanation: str = Field(description="Chinese explanation of the decision")
     success: bool = True
 
 

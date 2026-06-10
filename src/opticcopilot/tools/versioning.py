@@ -29,12 +29,12 @@ logger = logging.getLogger(__name__)
 
 
 def _zemax_available() -> bool:
-    """Check if Zemax connection is available."""
+    """Check the real shared Zemax connection state."""
     try:
-        from opticcopilot.zemax.connection import ZemaxConnection
+        from opticcopilot.zemax.helpers import get_zemax_connection
 
-        conn = ZemaxConnection()
-        return conn.is_connected
+        conn = get_zemax_connection()
+        return bool(conn.check_alive(clear_stale=True))
     except (ImportError, RuntimeError, OSError):
         return False
 
@@ -119,23 +119,25 @@ def compare_versions(**kwargs: Any) -> ToolResult:
 
         if _zemax_available() and info_a and info_b and info_a["last"] and info_b["last"]:
             try:
-                from opticcopilot.zemax.system import open_system
+                from opticcopilot.zemax.connection import ZemaxConnection
                 from opticcopilot.zemax.merit import get_merit_function_value
 
-                sys_a = open_system(info_a["last"][1])
-                sys_b = open_system(info_b["last"][1])
+                conn = ZemaxConnection()
+                metrics_a: dict[str, Any] = {}
+                metrics_b: dict[str, Any] = {}
 
-                metrics_a = {}
-                metrics_b = {}
-
+                # The connection holds one primary system, so load and measure
+                # each snapshot sequentially with real ZOS-API readback.
                 try:
+                    sys_a = conn.open_system(str(info_a["last"][1]))
                     metrics_a["merit"] = get_merit_function_value(sys_a)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("merit readback failed for version_a: %s", exc)
                 try:
+                    sys_b = conn.open_system(str(info_b["last"][1]))
                     metrics_b["merit"] = get_merit_function_value(sys_b)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("merit readback failed for version_b: %s", exc)
 
                 differences["zemax_metrics"] = {
                     "version_a": metrics_a,

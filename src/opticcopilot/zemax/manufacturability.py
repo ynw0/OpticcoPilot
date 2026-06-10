@@ -13,15 +13,6 @@ from opticcopilot.zemax.utils import _unwrap_system
 logger = get_logger(__name__)
 
 
-DEFAULT_MANUFACTURING_LIMITS: dict[str, float] = {
-    "min_radius_abs_mm": 2.0,
-    "min_center_thickness_mm": 0.4,
-    "min_air_gap_mm": 0.02,
-    "max_center_thickness_mm": 1000.0,
-    "min_edge_air_mm": 0.02,
-    "min_edge_glass_mm": 0.4,
-}
-
 MANUFACTURING_LIMIT_ALIASES: dict[str, tuple[str, ...]] = {
     "min_edge_thickness_mm": ("min_edge_glass_mm", "min_edge_air_mm"),
     "minimum_edge_thickness_mm": ("min_edge_glass_mm", "min_edge_air_mm"),
@@ -45,8 +36,8 @@ CONSTRAINT_OPERANDS: dict[str, tuple[str, str]] = {
 
 
 def normalize_manufacturing_limits(raw: dict[str, Any] | None = None) -> dict[str, float]:
-    """Merge user manufacturing limits with conservative defaults."""
-    limits = dict(DEFAULT_MANUFACTURING_LIMITS)
+    """Validate explicitly supplied manufacturing limits without defaults."""
+    limits: dict[str, float] = {}
     for key, value in _expand_manufacturing_limit_aliases(raw or {}).items():
         if value in (None, ""):
             continue
@@ -127,6 +118,17 @@ def validate_manufacturability(
     real MFE operands when OpticStudio exposes the corresponding operand type.
     """
     limits = normalize_manufacturing_limits(raw_limits)
+    if not limits:
+        return {
+            "passed": True,
+            "skipped": True,
+            "reason": "No user-confirmed manufacturing limits were supplied.",
+            "limits": {},
+            "surface_count": 0,
+            "surfaces": [],
+            "operand_evidence": [],
+            "violations": [],
+        }
     explicit_keys = explicit_manufacturing_limit_keys(raw_limits)
     sys = _unwrap_system(system)
     surfaces = _read_surface_geometry(sys)

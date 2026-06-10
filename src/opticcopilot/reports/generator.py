@@ -171,41 +171,21 @@ def _build_engineering_analysis(
 def _build_recommendations(analyses: dict[str, Any]) -> str:
     recommendations = analyses.get("recommendations")
     if recommendations is not None:
-        return recommendations
+        if isinstance(recommendations, list):
+            return "\n".join(f"- {item}" for item in recommendations)
+        return str(recommendations)
 
-    recs: list[str] = []
+    for key in ("ai_interpretation", "interpretation"):
+        interpretation = analyses.get(key)
+        if not isinstance(interpretation, dict):
+            continue
+        interpreted = interpretation.get("recommendations")
+        if isinstance(interpreted, list) and interpreted:
+            return "\n".join(f"- {item}" for item in interpreted)
+        if isinstance(interpreted, str) and interpreted.strip():
+            return interpreted
 
-    mtf = analyses.get("mtf", {})
-    if mtf:
-        mtf_values = mtf.get("mtf_values", {}) if isinstance(mtf, dict) else {}
-        for field, values in mtf_values.items():
-            if values and min(values) < 0.3:
-                recs.append(
-                    f"Improve MTF at {field}: check spherical aberration, "
-                    "defocus, or add aspheric surfaces."
-                )
-
-    spot = analyses.get("spot", {})
-    if spot:
-        rms_radius = spot.get("rms_radius", {}) if isinstance(spot, dict) else {}
-        for field, value in rms_radius.items():
-            if value > 2.0:
-                recs.append(
-                    f"Reduce spot size at {field}: optimize field curvature "
-                    "or add correction elements."
-                )
-
-    distortion = analyses.get("distortion", 0)
-    if isinstance(distortion, (int, float)) and distortion > 5.0:
-        recs.append(
-            "Reduce distortion: add symmetric stop position or use aspheric surfaces."
-        )
-
-    cra = analyses.get("cra", 0)
-    if isinstance(cra, (int, float)) and cra > 30.0:
-        recs.append("Reduce CRA: move stop toward object or add field lens.")
-
-    return "\n".join(recs) if recs else "_No recommendations at this time._"
+    return "_No AI or user-confirmed recommendations were provided._"
 
 
 def _generate_html_report(

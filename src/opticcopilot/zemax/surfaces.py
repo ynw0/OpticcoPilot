@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any
 
 from opticcopilot.core.logging_config import get_logger
@@ -316,14 +315,14 @@ def set_variable(system: ZemaxSystemProtocol, position: int, param: str) -> None
 
 def configure_optimization_variables(
     system: ZemaxSystemProtocol,
-    lens_form: str = "",
-    allow_air_gap_thickness: bool = False,
+    variable_plan: dict[str, Any] | list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Set a protected, form-aware variable set for real Zemax optimization.
+    """Apply an explicit AI/user-confirmed variable plan.
 
-    Radii on real refracting interfaces are varied. Object, stop, image, and
-    final image-space thickness are protected. Thickness variables are opt-in
-    and limited to internal air gaps so the system does not collapse.
+    This function is a ZOS-API execution helper only. It must not infer variable
+    choices from lens form, surface count, or local optical rules. The caller
+    must pass a confirmed plan such as
+    ``{"variables": [{"surface": 2, "param": "radius", "reason": "..."}]}``.
     """
     sys = _unwrap_system(system)
     applied: list[dict[str, Any]] = []
@@ -333,45 +332,73 @@ def configure_optimization_variables(
     except Exception as exc:
         raise ZemaxSystemError(f"Cannot configure variables: {exc}") from exc
 
-    last_real_surface = max(1, n_surf - 2)
-    normalized_form = lens_form.strip().lower().replace("-", "_").replace(" ", "_")
-    use_air_gap_thickness = allow_air_gap_thickness and normalized_form in {
-        "cooke_triplet",
-        "triplet",
-        "double_gauss",
-        "telephoto",
-    }
-
-    for i in range(1, n_surf - 1):
-        surf = lde.GetSurfaceAt(i)
+    variables = _normalize_variable_plan(variable_plan)
+    for entry in variables:
+        surface = int(entry["surface"])
+        param = str(entry["param"]).strip().lower()
+        if surface <= 0 or surface >= n_surf - 1:
+            raise ZemaxSystemError(
+                f"Variable surface {surface} is not an optimizable real surface"
+            )
+        surf = lde.GetSurfaceAt(surface)
         if bool(getattr(surf, "IsStop", False)):
-            continue
-
-        try:
-            radius = float(getattr(surf, "Radius", 0.0))
-        except Exception:
-            radius = 0.0
-        if math.isfinite(radius) and radius != 0.0:
-            set_variable(sys, i, "radius")
-            applied.append({"surface": i, "param": "radius"})
-
-        if not use_air_gap_thickness or i >= last_real_surface:
-            continue
-        material = str(getattr(surf, "Material", "") or "").strip()
-        if material:
-            continue
-        try:
-            thickness = float(getattr(surf, "Thickness", 0.0))
-        except Exception:
-            continue
-        if 0.05 < thickness < 1000.0:
-            set_variable(sys, i, "thickness")
-            applied.append({"surface": i, "param": "thickness"})
+            raise ZemaxSystemError(
+                f"Variable plan attempted to vary stop surface {surface}"
+            )
+        set_variable(sys, surface, param)
+        applied.append(
+            {
+                "surface": surface,
+                "param": param,
+                "reason": str(entry.get("reason") or ""),
+            }
+        )
 
     if not applied:
         raise ZemaxSystemError("No safe optimization variables were configured")
     logger.info("Configured protected optimization variables", variables=applied)
     return applied
+
+
+def _normalize_variable_plan(
+    variable_plan: dict[str, Any] | list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    if isinstance(variable_plan, dict):
+        raw = variable_plan.get("variables")
+    else:
+        raw = variable_plan
+    if not isinstance(raw, list) or not raw:
+        raise ZemaxSystemError(
+            "AI/user-confirmed variable plan is required before optimization."
+        )
+    variables: list[dict[str, Any]] = []
+    seen: set[tuple[int, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ZemaxSystemError("Each optimization variable must be an object")
+        try:
+            surface = int(item.get("surface"))
+        except (TypeError, ValueError) as exc:
+            raise ZemaxSystemError("Variable surface must be an integer") from exc
+        param = str(item.get("param") or item.get("parameter") or "").strip().lower()
+        if param not in _VALID_PARAMS:
+            raise ZemaxSystemError(
+                f"Invalid variable parameter: {param}. Must be one of {_VALID_PARAMS}"
+            )
+        key = (surface, param)
+        if key in seen:
+            raise ZemaxSystemError(
+                f"Duplicate optimization variable in AI plan: surface {surface} {param}"
+            )
+        seen.add(key)
+        variables.append(
+            {
+                "surface": surface,
+                "param": param,
+                "reason": str(item.get("reason") or item.get("rationale") or ""),
+            }
+        )
+    return variables
 
 
 _PARAM_ATTR_MAP: dict[str, str] = {

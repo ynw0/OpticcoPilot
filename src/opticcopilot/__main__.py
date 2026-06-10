@@ -1,6 +1,6 @@
 """Entry point for python -m opticcopilot."""
 
-from opticcopilot.cli import main
+from opticcopilot.app.main import run
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    run()

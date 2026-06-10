@@ -57,41 +57,33 @@ def run_monte_carlo(system: Any, trials: int = 200) -> dict:
         return {"status": "unavailable", "error": str(e)}
 
 def set_default_tolerances(system: Any, grade: str = "standard") -> None:
-    """Apply default tolerance settings by manufacturing grade.
-    Grades: precision, standard, commercial
-    """
-    grades = {
-        "precision": {"radius": 0.001, "thickness": 0.01, "decenter": 0.005, "tilt": 0.5, "irregularity": 0.2, "index": 0.0001, "abbe": 0.3},
-        "standard":  {"radius": 0.002, "thickness": 0.03, "decenter": 0.02,  "tilt": 2.0, "irregularity": 0.5, "index": 0.0005, "abbe": 0.5},
-        "commercial":{"radius": 0.005, "thickness": 0.05, "decenter": 0.05,  "tilt": 5.0, "irregularity": 1.0, "index": 0.001,  "abbe": 0.8},
-    }
-    g = grades.get(grade, grades["standard"])
-    try:
-        tol = system.Tools.OpenTolerancing()
-        tol.SetTolerance(1, g["radius"])     # TRAD
-        tol.SetTolerance(2, g["thickness"])  # TTHI
-        tol.SetTolerance(3, g["decenter"])    # TEDR
-        tol.SetTolerance(4, g["tilt"])        # TETX
-        tol.SetTolerance(6, g["irregularity"])# TIRR
-        tol.SetTolerance(8, g["index"])       # TIND
-        tol.SetTolerance(9, g["abbe"])        # TABB
-        tol.Close()
-        logger.info(f"Applied {grade} tolerances")
-    except Exception as e:
-        logger.warning(f"Failed to set tolerances: {e}")
+    """Disabled legacy default tolerance grades.
 
-def estimate_yield(system: Any, mtf_target: float = 0.3, trials: int = 500) -> dict:
-    """Estimate production yield against MTF target."""
+    Tolerance values must be proposed by the AI and confirmed by the user before
+    they are written to Zemax. This function remains only as a compatibility
+    guard so old callers fail explicitly instead of applying hidden defaults.
+    """
+    raise RuntimeError(
+        "Default tolerance grades are disabled. Provide explicit user-confirmed "
+        "tolerance values through an AI-reviewed tolerance plan."
+    )
+
+def estimate_yield(system: Any, mtf_target: float | None, trials: int = 500) -> dict:
+    """Estimate production yield against an explicit MTF target."""
+    if mtf_target is None:
+        raise ValueError("mtf_target is required for yield estimation")
+    target = float(mtf_target)
     mc = run_monte_carlo(system, trials=min(trials, 200))
     if mc.get("status") == "unavailable":
         return mc
     mtf_90 = mc.get("mtf_90pct", 0)
-    yield_ok = mtf_90 >= mtf_target
+    yield_ok = mtf_90 >= target
     return {
-        "mtf_target": mtf_target,
+        "mtf_target": target,
         "mtf_90pct": mtf_90,
         "yield_pass": yield_ok,
-        "recommendation": "Tolerances acceptable" if yield_ok else "Tighten tolerances or relax MTF target"
+        "recommendation": None,
+        "requires_ai_interpretation": True,
     }
 
 def _parse_sensitivity(results: Any) -> list[dict]:

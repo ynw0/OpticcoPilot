@@ -4,7 +4,7 @@ Implements the OFFICIAL ZOS-API bootstrap sequence:
 
     1. Locate ``ZOSAPI_NetHelper.dll`` (installation path, registry, or common dirs).
     2. ``clr.AddReference(NetHelper)`` then
-       ``ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize()`` — this registers the
+       ``ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize()`` - this registers the
        assembly resolver so that ``ZOSAPI.dll`` and its dependencies load cleanly.
     3. Resolve the Zemax directory via ``GetZemaxDirectory()`` and add references
        to ``ZOSAPI.dll`` / ``ZOSAPI_Interfaces.dll``.
@@ -12,10 +12,10 @@ Implements the OFFICIAL ZOS-API bootstrap sequence:
 
 Two connection modes are supported (both required by the spec):
 
-* ``standalone`` — headless. ``CreateNewApplication()`` launches a license-checked
+* ``standalone`` - headless. ``CreateNewApplication()`` launches a license-checked
   ZOS-API application with NO GUI. Requires a Premium / Enterprise / ZOS-API
   license. This is what CI and batch design runs use.
-* ``interactive`` — extension. ``ConnectAsExtension(0)`` attaches to an ALREADY
+* ``interactive`` - extension. ``ConnectAsExtension(0)`` attaches to an ALREADY
   RUNNING OpticStudio GUI that has "Interactive Extension" mode enabled
   (Programming tab -> Interactive Extension -> press the button to start the
   server). The GUI updates live as the API drives it.
@@ -223,7 +223,7 @@ class ZemaxConnection:
         if self._primary_system is None:
             self._application = None
             raise ZemaxConnectionError(
-                "Connected but PrimarySystem is None — the application did not "
+                "Connected but PrimarySystem is None - the application did not "
                 "expose an optical system."
             )
 
@@ -256,7 +256,7 @@ class ZemaxConnection:
                     ok = ZOSAPI_NetHelper.ZOSAPI_Initializer.Initialize()
                 if not ok:
                     raise ZemaxConnectionError(
-                        "ZOSAPI_Initializer.Initialize() returned False — could "
+                        "ZOSAPI_Initializer.Initialize() returned False - could "
                         "not locate a usable OpticStudio installation."
                     )
 
@@ -309,7 +309,7 @@ class ZemaxConnection:
         except Exception as exc:  # noqa: BLE001
             raise ZemaxConnectionError(
                 f"Failed to load ZOSAPI assemblies directly: {exc}. The NetHelper "
-                "bootstrap is strongly recommended — ensure ZOSAPI_NetHelper.dll "
+                "bootstrap is strongly recommended - ensure ZOSAPI_NetHelper.dll "
                 "is present under <install>\\ZOS-API\\Libraries\\."
             ) from exc
         self._zemax_directory = installation_path
@@ -377,7 +377,7 @@ class ZemaxConnection:
         """Raise ZemaxConnectionError if the license cannot drive the API."""
         is_valid = getattr(application, "IsValidLicenseForAPI", None)
         if is_valid is None:
-            # Older interface — skip strict validation but log it.
+            # Older interface; skip strict validation but log it.
             self._logger.warning("IsValidLicenseForAPI not available; skipping check")
             return
         if not bool(is_valid):

@@ -75,11 +75,6 @@ from opticcopilot.zemax.stray_light import (
 )
 from opticcopilot.zemax.thermal import analyze_thermal_performance, setup_thermal_configs
 from opticcopilot.zemax.multi_config import setup_zoom_configs, add_mce_operand
-from opticcopilot.zemax.merit_intelligence import (
-    build_intelligent_merit,
-    tune_weights,
-    select_strategy,
-)
 from opticcopilot.zemax.aperture import set_central_obscuration
 
 __all__ = [
@@ -101,6 +96,5 @@ __all__ = [
     "analyze_ghost_paths", "estimate_veiling_glare", "auto_apply_coatings",
     "analyze_thermal_performance", "setup_thermal_configs",
     "setup_zoom_configs", "add_mce_operand",
-    "build_intelligent_merit", "tune_weights", "select_strategy",
     "set_central_obscuration",
 ]

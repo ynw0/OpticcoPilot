@@ -89,7 +89,7 @@ def run_mtf(
         wavelength=wavelength,
     )
 
-    # ZOS-API path (lazy import – safe on Linux).
+    # ZOS-API path (lazy import; safe on non-Windows test collection).
     sys = _unwrap_system(system)
     logger.debug("Using ZOS-API MTF path")
     try:
@@ -371,20 +371,25 @@ def _run_ray_fan_zosapi(
 
     raw: dict[str, Any] = {"series": []}
     try:
-        for series in results.DataSeries:
-            raw["series"].append({
-                "label": str(series.Label),
-                "x": [float(series.XData[i]) for i in range(series.XData.Length)],
-                "y": [float(series.YData[i]) for i in range(series.YData.Length)],
-            })
-    except Exception:
-        logger.warning("Failed to extract ray fan data series", exc_info=True)
+        count = int(getattr(results, "NumberOfDataSeries", 0) or 0)
+        for index in range(count):
+            raw["series"].append(_extract_data_series(results.GetDataSeries(index)))
+    except Exception as exc:
+        logger.warning("Failed to extract ray fan numbered data series: %s", exc)
+
+    data_series = getattr(results, "DataSeries", None)
+    if data_series is not None and not raw["series"]:
+        try:
+            for series in data_series:
+                raw["series"].append(_extract_data_series(series))
+        except Exception as exc:
+            logger.warning("Failed to extract ray fan iterable data series: %s", exc)
 
     if not raw["series"]:
         try:
             raw = _run_generic_zosapi_analysis(system, "RayFan")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to extract ray fan generic results: %s", exc)
 
     return raw
 
@@ -1604,7 +1609,7 @@ def _run_paraxial_zosapi(
     except ImportError:
         return {"status": "unavailable", "error": "ZOS-API (pythonnet) is not available"}
 
-    # Defensive enum lookup — enum name varies across ZOS-API versions
+    # Defensive enum lookup; enum name varies across ZOS-API versions.
     analysis_id = (
         getattr(ZOSAPI.Analysis.AnalysisIDM, "ParaxialRayTrace", None)
         or getattr(ZOSAPI.Analysis.AnalysisIDM, "ParaxialImage", None)

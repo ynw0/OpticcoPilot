@@ -1,6 +1,6 @@
 """Reporting tools for OpticCopilot.
 
-Tools that generate optical analysis reports and explain design decisions.
+Tools that generate optical analysis reports.
 """
 
 from __future__ import annotations
@@ -10,11 +10,8 @@ from typing import Any
 import logging
 
 from opticcopilot.tools.schemas import (
-    ExplainDecisionInput,
-    ExplainDecisionOutput,
     GenerateReportInput,
     GenerateReportOutput,
-    ToolError,
     ToolResult,
 )
 from opticcopilot.tools.error_handler import handle_tool_errors
@@ -44,18 +41,3 @@ def generate_report(**kwargs: Any) -> ToolResult:
             success=True,
         ).model_dump()
     )
-
-
-def explain_decision_tool(**kwargs: Any) -> ToolResult:
-    """Explain a design decision in Chinese."""
-    try:
-        from opticcopilot.agents.explainer import explain_decision
-        explanation = explain_decision(
-            kwargs["decision_type"], kwargs.get("context", {}), kwargs.get("result", {})
-        )
-        return ToolResult.ok({"explanation": explanation, "success": True})
-    except Exception as e:
-        logger.error("explain_decision_tool failed: %s (type=%s)", str(e), type(e).__name__)
-        return ToolResult.fail(
-            ToolError(tool_name="explain_decision", message=str(e))
-        )

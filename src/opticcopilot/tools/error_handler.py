@@ -12,12 +12,12 @@ logger = logging.getLogger(__name__)
 
 
 def _zemax_available() -> bool:
-    """Check if Zemax connection is available."""
+    """Check the real shared Zemax connection state."""
     try:
-        from opticcopilot.zemax.connection import ZemaxConnection
+        from opticcopilot.zemax.helpers import get_zemax_connection
 
-        conn = ZemaxConnection()
-        return conn.is_connected
+        conn = get_zemax_connection()
+        return bool(conn.check_alive(clear_stale=True))
     except (ImportError, RuntimeError, OSError):
         return False
 

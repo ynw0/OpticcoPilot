@@ -14,6 +14,11 @@ dependencies = [
     "pydantic-settings>=2.7.0",
     "structlog>=24.4.0",
     "lark>=1.2.0",
+    "claude-agent-sdk>=0.2.95",
+    "rich>=13.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.34.0",
+    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]
@@ -52,22 +57,14 @@ report = [
 ]
 
 [project.scripts]
-opticcopilot = "opticcopilot.cli:main"
+opticcopilot = "opticcopilot.app.main:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["opticcopilot*"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests/integration"]
-asyncio_mode = "auto"
-addopts = "-v --tb=short -m integration"
-markers = [
-    "unit: Legacy unit tests; not part of real ZOS-API acceptance",
-    "integration: Real dependency tests; Zemax tests must use real ZOS-API",
-    "windows_only: Tests requiring Windows/Zemax",
-    "llm: Tests requiring real LLM API calls",
-]
+[tool.setuptools.package-data]
+"opticcopilot.app" = ["static/*.html", "prompts/*.md"]
 
 [tool.ruff]
 line-length = 100

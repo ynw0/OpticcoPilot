@@ -97,8 +97,8 @@ def _set_operand_param(operand: Any, param_name: str, param_value: Any) -> None:
         return
 
     # Real MFE operands expose parameter columns through cells rather than
-    # Python attributes. Prefer header lookup so v242 localized headers such
-    # Chinese Zemax labels such as wave, field, and frequency still receive real parameter values.
+    # Python attributes. Prefer header lookup so localized v242 headers still
+    # receive real parameter values.
     normalized = param_name.lower().replace("_", "")
     cell_index = _find_operand_cell_index(operand, normalized)
     if cell_index is None:

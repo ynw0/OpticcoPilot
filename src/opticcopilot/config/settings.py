@@ -102,10 +102,6 @@ class AgentSettings(BaseSettings):
         env_nested_delimiter="__",
     )
 
-    planner_strategy: str = Field(
-        default="sequential",
-        description="Planner agent strategy",
-    )
     max_retries: int = Field(
         default=3,
         ge=0,
@@ -128,7 +124,7 @@ class AgentSettings(BaseSettings):
 
 
 class LLMSettings(BaseSettings):
-    """LLM provider settings with per-agent model override support."""
+    """LLM provider settings."""
 
     model_config = SettingsConfigDict(
         env_prefix="OPTICCOPILOT_LLM_",
@@ -166,14 +162,6 @@ class LLMSettings(BaseSettings):
         default=60,
         ge=1,
         description="Request timeout in seconds",
-    )
-    test_model: str = Field(
-        default="gpt-4o-mini",
-        description="Model used for lightweight tests",
-    )
-    agent_overrides: dict = Field(
-        default_factory=dict,
-        description="Per-agent model overrides, e.g. {'planner': 'gpt-4o'}",
     )
 
 

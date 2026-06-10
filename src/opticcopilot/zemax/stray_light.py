@@ -26,32 +26,40 @@ def _extract_pst(results: Any) -> dict:
         return {"error": str(exc)}
 
 def analyze_ghost_paths(system: Any, num_reflections: int = 2) -> dict:
-    """Find ghost reflection paths (double-bounce reflections).
-    
-    Ghosts occur when light reflects twice between lens surfaces.
-    Most problematic: reflections near the image plane.
+    """List candidate double-bounce surface pairs from real surface radii.
+
+    This is a geometric screen over real LDE radii, not a ray-traced ghost
+    analysis. It reports candidate pairs with their real radii so the AI/user
+    can evaluate them. It does not assert a ghost-risk verdict; a real ghost
+    evaluation requires a non-sequential PST ray trace.
     """
     try:
         lde = system.LDE
         n_surf = lde.NumberOfSurfaces
-        ghosts = []
-        
+        candidates = []
+
         for i in range(1, n_surf - 1):
             for j in range(i + 1, min(i + 4, n_surf - 1)):
                 try:
                     r1 = lde.GetSurfaceAt(i).Radius
                     r2 = lde.GetSurfaceAt(j).Radius
-                    # Surfaces with similar curvature radii create strong ghosts
-                    if r2 != 0 and abs(r1 / r2) > 0.5 and abs(r1 / r2) < 2.0:
-                        ghosts.append({
-                            "surface_pair": (i, j),
-                            "risk": "high" if abs(i - j) <= 2 else "medium",
-                            "radii": (r1, r2),
-                        })
-                except Exception:
-                    pass
-        
-        return {"ghost_paths_found": len(ghosts), "paths": ghosts[:20]}
+                except Exception as exc:
+                    logger.debug("Radius read failed for pair (%s,%s): %s", i, j, exc)
+                    continue
+                # Geometric screen for similar-radius pairs (not a risk verdict).
+                if r2 != 0 and 0.5 < abs(r1 / r2) < 2.0:
+                    candidates.append({
+                        "surface_pair": (i, j),
+                        "radii": (r1, r2),
+                        "separation": abs(i - j),
+                    })
+
+        return {
+            "candidate_pairs_found": len(candidates),
+            "candidates": candidates[:20],
+            "method": "geometric_radius_screen",
+            "note": "Real ghost evaluation requires a non-sequential PST ray trace.",
+        }
     except Exception as e:
         return {"status": "unavailable", "error": str(e)}
 
@@ -83,7 +91,8 @@ def run_stray_light_analysis(system: Any) -> dict:
         
         return {
             "vignetting_surfaces": vignetting_info,
-            "recommendation": "Add coatings to reduce stray light",
+            "status": "no_real_pst",
+            "note": "Real PST analysis unavailable; reporting real vignetting facts only.",
         }
     except Exception as e:
         return {"status": "unavailable", "error": str(e)}
@@ -113,9 +122,12 @@ def auto_apply_coatings(system: Any) -> dict:
     return {"coated_surfaces": len(results), "surfaces": results}
 
 def estimate_veiling_glare(system: Any) -> dict:
-    """Estimate veiling glare index (VGI) from surface count and coatings.
+    """Report real PST stray-light data, or real coating coverage if unavailable.
 
-    Attempts real ZOSAPI PST analysis first, falls back to simplified VGI formula.
+    Attempts a real ZOSAPI PST analysis. If that is unavailable, it reports only
+    the real, countable coating coverage. It does NOT fabricate a veiling-glare
+    index or a quality verdict; that judgment belongs to the AI/user working from
+    real scatter data.
     """
     # Attempt real ZOSAPI PST analysis
     try:
@@ -124,13 +136,13 @@ def estimate_veiling_glare(system: Any) -> dict:
         results = pst.GetResults()
         try:
             pst.Close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("PST close failed: %s", exc)
         return {"status": "ok", "pst": _extract_pst(results)}
     except (ImportError, AttributeError, ZemaxAnalysisError):
         pass
 
-    # Fallback: simplified VGI estimation
+    # No real PST data. Report only real coating coverage facts; fabricate nothing.
     lde = system.LDE
     n_surf = lde.NumberOfSurfaces
     coated = 0
@@ -138,19 +150,17 @@ def estimate_veiling_glare(system: Any) -> dict:
         try:
             if lde.GetSurfaceAt(i).Coating:
                 coated += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Coating read failed at surface %s: %s", i, exc)
 
-    uncoated = (n_surf - 2) - coated
-    vgi = 0.01 * uncoated + 0.002 * (n_surf - 2)  # ~0.5% per uncoated surface
-    try:
-        assessment = "Good" if vgi < 0.03 else "Acceptable" if vgi < 0.08 else "Add AR coatings"
-    except TypeError:
-        assessment = "Unknown"
+    optical_surfaces = n_surf - 2
     return {
-        "surfaces": n_surf - 2,
+        "status": "no_real_pst",
+        "reason": (
+            "Real PST/stray-light ray trace was not available; "
+            "no veiling-glare index or verdict is fabricated."
+        ),
+        "surfaces": optical_surfaces,
         "coated": coated,
-        "uncoated": uncoated,
-        "estimated_vgi_pct": round(vgi * 100, 2),
-        "assessment": assessment,
+        "uncoated": optical_surfaces - coated,
     }

@@ -13,10 +13,6 @@ from urllib.parse import urlparse
 import logging
 
 from opticcopilot.tools.schemas import (
-    BuildIntelligentMeritInput,
-    BuildIntelligentMeritOutput,
-    RecommendLensFormInput,
-    RecommendLensFormOutput,
     SearchLensCasesInput,
     SearchLensCasesOutput,
     SearchOpticalKnowledgeInput,
@@ -62,50 +58,6 @@ def search_optical_knowledge(**kwargs: Any) -> ToolResult:
             success=True,
         ).model_dump()
     )
-
-
-@handle_tool_errors("recommend_lens_form")
-def recommend_lens_form(**kwargs: Any) -> ToolResult:
-    """Recommend a lens form based on requirements."""
-    RecommendLensFormInput(**kwargs)
-    from opticcopilot.knowledge.lens_cases import list_lens_cases, load_lens_case
-
-    cases = list_lens_cases()
-    recommendations = []
-    for case_name in cases[:3]:
-        case = load_lens_case(case_name)
-        recommendations.append({
-            "name": case.get("name", case_name),
-            "type": case.get("type", "unknown"),
-            "focal_length": case.get("focal_length", 0),
-            "f_number": case.get("f_number", 0),
-        })
-    return ToolResult.ok(
-        RecommendLensFormOutput(
-            recommendations=recommendations,
-            success=True,
-        ).model_dump()
-    )
-
-
-@handle_tool_errors("build_intelligent_merit")
-def build_intelligent_merit_tool(**kwargs: Any) -> ToolResult:
-    """Build an intelligent merit function from optical requirements."""
-    from opticcopilot.zemax.merit_intelligence import build_intelligent_merit
-    from opticcopilot.core.requirements import DesignRequirements
-
-    req = DesignRequirements(**{k: v for k, v in kwargs.items() if v is not None})
-    config = build_intelligent_merit(req, kwargs.get("lens_form", ""))
-    return ToolResult.ok({"merit_config": config, "success": True})
-
-
-@handle_tool_errors("tune_weights")
-def tune_weights_tool(**kwargs: Any) -> ToolResult:
-    """Tune merit function weights based on analysis results."""
-    from opticcopilot.zemax.merit_intelligence import tune_weights
-
-    config = tune_weights(kwargs["merit_config"], kwargs["analysis_results"], kwargs["targets"])
-    return ToolResult.ok({"merit_config": config, "success": True})
 
 
 def search_lens_cases(**kwargs: Any) -> ToolResult:

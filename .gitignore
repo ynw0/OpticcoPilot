@@ -90,6 +90,7 @@ data/logs/
 data/outputs/
 data/versions/
 data/conversations/
+data/sessions/
 logs/
 test/
 *.zmx_report.md

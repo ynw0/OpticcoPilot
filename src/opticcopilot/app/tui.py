@@ -7,7 +7,6 @@ mirrors to the event bus so the WebUI can display the same session.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any
 
@@ -27,15 +26,16 @@ def _shorten(text: str, limit: int = _MAX_INLINE) -> str:
 
 
 class TUI:
-    def __init__(self, console: Console, bus: EventBus) -> None:
+    def __init__(self, console: Console, bus: EventBus, hub: Any = None) -> None:
         self.console = console
         self.bus = bus
+        self.hub = hub  # InputHub；统一接收 TUI/WebUI 两端输入
 
     def banner(self, webui_url: str) -> None:
         self.console.print(
             Panel.fit(
                 "[bold cyan]OpticCopilot[/] — AI 光学设计副驾驶\n"
-                f"WebUI 镜像: [link={webui_url}]{webui_url}[/link]（只读，交互在本终端）\n"
+                f"WebUI: [link={webui_url}]{webui_url}[/link]（与本终端实时同步，浏览器中也可输入与切换会话）\n"
                 "直接输入你的设计或分析需求即可。\n"
                 "[bold]/help[/] 查看命令（/model 切模型、/provider 切提供方、/new 新对话），"
                 "[bold]exit[/] 退出",
@@ -79,13 +79,21 @@ class TUI:
         self.console.print(Text(text, style="dim"))
         self.bus.emit("status", text=text)
 
-    # ---- input ----
+    # ---- input（经 InputHub，TUI 与 WebUI 两端皆可输入）----
 
-    async def read_user_input(self) -> str:
+    async def read_input(self) -> dict[str, Any]:
+        """读取下一条非空输入（text 或 switch）。"""
+        self.console.print("[bold green]你> [/]", end="")
         while True:
-            line = await asyncio.to_thread(self.console.input, "[bold green]你> [/]")
-            if line.strip():
-                return line.strip()
+            item = await self.hub.get()
+            if item["kind"] == "text" and not item["text"]:
+                continue  # 空回车
+            break
+        if item["kind"] == "text" and item.get("source") == "web":
+            self.console.print(f"[dim]（来自 WebUI）[/]{item['text']}")
+        elif item["kind"] == "switch":
+            self.console.print("[dim]（WebUI 请求切换会话）[/]")
+        return item
 
     async def ask_user(self, args: dict[str, Any]) -> str:
         """Handle the agent's ask_user tool: render the question, collect the answer."""
@@ -106,10 +114,16 @@ class TUI:
 
         prompt = "[bold yellow]答复（编号或自由输入）> [/]" if options else "[bold yellow]答复> [/]"
         while True:
-            raw = (await asyncio.to_thread(self.console.input, prompt)).strip()
-            if not raw:
+            self.console.print(prompt, end="")
+            item = await self.hub.get()
+            if item["kind"] != "text":
+                self.console.print("[dim]请先回答当前问题，再切换会话[/]")
                 continue
-            answer = self._resolve_option(raw, options)
+            if not item["text"]:
+                continue  # 空回车
+            if item.get("source") == "web":
+                self.console.print(f"[dim]（来自 WebUI）[/]{item['text']}")
+            answer = self._resolve_option(item["text"], options)
             self.bus.emit("answer", text=answer)
             return answer
 

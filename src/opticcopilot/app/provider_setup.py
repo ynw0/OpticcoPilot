@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -15,17 +16,25 @@ from opticcopilot.app.provider_config import (
 )
 
 
-async def _ask(console: Console, prompt: str, default: str = "") -> str:
+async def _ask(console: Console, prompt: str, default: str = "", hub: Any = None) -> str:
     suffix = f" [dim](默认 {default})[/]" if default else ""
     while True:
-        value = (await asyncio.to_thread(console.input, f"[bold yellow]{prompt}{suffix}> [/]")).strip()
+        if hub is not None:
+            # InputHub 启动后 stdin 由它独占读取；向导输入也必须经它（WebUI 亦可作答）
+            console.print(f"[bold yellow]{prompt}{suffix}> [/]", end="")
+            item = await hub.get()
+            while item["kind"] != "text":
+                item = await hub.get()
+            value = item["text"].strip()
+        else:
+            value = (await asyncio.to_thread(console.input, f"[bold yellow]{prompt}{suffix}> [/]")).strip()
         if value:
             return value
         if default:
             return default
 
 
-async def run_provider_wizard(console: Console) -> ProviderConfig:
+async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConfig:
     """交互式配置模型提供方，保存并返回配置。"""
     console.print(Panel.fit(
         "[bold]模型提供方配置[/]\n"

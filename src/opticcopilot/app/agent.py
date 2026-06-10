@@ -41,7 +41,14 @@ def _block_text(content: Any) -> str:
 
 
 class OpticSession:
-    def __init__(self, tui: TUI, repo_root: Path, provider: ProviderConfig | None = None) -> None:
+    def __init__(
+        self,
+        tui: TUI,
+        repo_root: Path,
+        provider: ProviderConfig | None = None,
+        resume: str | None = None,
+        on_sdk_session: Any = None,
+    ) -> None:
         self.tui = tui
         provider = provider or ProviderConfig()
         server, tool_names = build_mcp_server(tui.ask_user)
@@ -54,10 +61,13 @@ class OpticSession:
             setting_sources=[],
             env=provider.sdk_env(),
             model=provider.sdk_model(),
+            resume=resume,
         )
         self.client = ClaudeSDKClient(self.options)
         self._tool_names: dict[str, str] = {}
         self.total_cost_usd: float | None = None
+        self.sdk_session_id: str | None = None
+        self._on_sdk_session = on_sdk_session  # callback(sdk_session_id)
 
     async def __aenter__(self) -> OpticSession:
         await self.client.connect()
@@ -95,6 +105,10 @@ class OpticSession:
         elif isinstance(message, ResultMessage):
             if message.total_cost_usd is not None:
                 self.total_cost_usd = message.total_cost_usd
+            if message.session_id and message.session_id != self.sdk_session_id:
+                self.sdk_session_id = message.session_id
+                if self._on_sdk_session:
+                    self._on_sdk_session(message.session_id)
             self.tui.render_turn_end(message.duration_ms, message.total_cost_usd)
             if message.is_error:
                 self.tui.render_status(f"本轮出错: {message.result or message.subtype}")

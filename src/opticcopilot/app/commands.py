@@ -12,9 +12,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from opticcopilot.app.provider_config import ProviderConfig, save_provider_config
+from opticcopilot.app.zemax_status import format_zemax_status, get_zemax_status
 
 if TYPE_CHECKING:
     from opticcopilot.app.agent import OpticSession
+    from opticcopilot.app.sessions import SessionStore
     from opticcopilot.app.tui import TUI
 
 HELP_TEXT = """可用命令：
@@ -22,8 +24,11 @@ HELP_TEXT = """可用命令：
   /model           查看当前模型
   /model <名称>    热切换模型（不丢当前对话），如 /model claude-sonnet-4-6
   /provider        重新配置模型提供方（官方 Claude / 自定义端点 / 本地 LiteLLM），会开新对话
-  /new             开启新对话（清空上下文）
-  /status          查看提供方、模型、上下文用量与本会话花费
+  /new             开新会话（旧会话保留在历史里）
+  /sessions        列出历史会话；/sessions <编号> 切换过去（WebUI 侧边栏点击同效）
+  /mcp             查看 MCP 服务器与工具状态
+  /zemax           查看 Zemax 连接状态
+  /status          查看提供方、模型、上下文用量、Zemax 状态与本会话花费
   /exit            退出（exit / quit 也可以）
 直接输入文字即与 AI 对话，可随时插话引导设计方向。"""
 
@@ -33,6 +38,7 @@ async def handle_command(
     tui: TUI,
     session: OpticSession,
     provider: ProviderConfig,
+    store: SessionStore | None = None,
 ) -> str:
     parts = line.split(maxsplit=1)
     cmd = parts[0].lower()
@@ -58,6 +64,7 @@ async def handle_command(
             return "continue"
         provider.model = arg
         save_provider_config(provider)
+        tui.bus.emit("provider_status", text=provider.describe(), model=arg)
         tui.render_status(f"✓ 已切换模型: {arg}（当前对话保留）")
         return "continue"
 
@@ -78,9 +85,55 @@ async def handle_command(
             )
         except Exception as exc:  # noqa: BLE001
             lines.append(f"上下文用量获取失败: {exc}")
+        lines.append(format_zemax_status(await get_zemax_status()))
         if session.total_cost_usd is not None:
             lines.append(f"本会话花费: ${session.total_cost_usd:.4f}")
         tui.render_status("\n".join(lines))
+        return "continue"
+
+    if cmd == "/zemax":
+        tui.render_status(format_zemax_status(await get_zemax_status()))
+        return "continue"
+
+    if cmd == "/mcp":
+        try:
+            status = await session.client.get_mcp_status()
+        except Exception as exc:  # noqa: BLE001
+            tui.render_status(f"MCP 状态获取失败: {exc}")
+            return "continue"
+        lines = []
+        for server in status.get("mcpServers", []):
+            state = server.get("status", "?")
+            mark = "✓" if state == "connected" else "✗"
+            tools = server.get("tools") or []
+            line = f"{mark} {server['name']}: {state}，{len(tools)} 个工具"
+            if server.get("error"):
+                line += f" — {server['error']}"
+            lines.append(line)
+        tui.render_status("\n".join(lines) if lines else "没有已配置的 MCP 服务器")
+        return "continue"
+
+    if cmd == "/sessions":
+        if store is None:
+            tui.render_status("会话存储不可用")
+            return "continue"
+        sessions = store.list()
+        if not arg:
+            lines = []
+            for i, s in enumerate(sessions, 1):
+                mark = "→" if s["is_current"] else " "
+                lens = f"  [{s['active_file']}]" if s.get("active_file") else ""
+                lines.append(f"{mark} {i}. {s['title']}{lens}")
+            lines.append("切换: /sessions <编号>")
+            tui.render_status("\n".join(lines))
+            return "continue"
+        if arg.isdigit() and 1 <= int(arg) <= len(sessions):
+            target = sessions[int(arg) - 1]
+            if target["is_current"]:
+                tui.render_status("已经在该会话中")
+                return "continue"
+            return f"switch:{target['id']}"
+        tui.render_status(f"无效编号: {arg}")
         return "continue"
 
     tui.render_status(f"未知命令: {cmd}（/help 查看可用命令）")

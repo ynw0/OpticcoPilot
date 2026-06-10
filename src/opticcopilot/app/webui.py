@@ -1,8 +1,9 @@
-"""Read-only WebUI mirror.
+"""WebUI：与 TUI 同步的读写界面。
 
-Serves a single page that connects over WebSocket, replays event history and
-renders the live session. All interaction happens in the terminal TUI; the
-browser never sends input back.
+浏览器经 WebSocket 实时接收事件流，也可以发送输入：
+- {"type": "user_input", "text": ...}     等同在 TUI 输入（对话或回答 AI 提问）
+- {"type": "switch_session", "id": ...}   切换会话（TUI 同步切换）
+状态（会话列表 / Zemax / 提供方）由服务端经事件推送 + REST 查询。
 """
 
 from __future__ import annotations
@@ -10,18 +11,26 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Any, Callable
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from opticcopilot.app.events import EventBus
+from opticcopilot.app.inputs import InputHub
+from opticcopilot.app.sessions import SessionStore
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
 
-def create_app(bus: EventBus) -> FastAPI:
-    app = FastAPI(title="OpticCopilot Mirror")
+def create_app(
+    bus: EventBus,
+    hub: InputHub | None = None,
+    store: SessionStore | None = None,
+    zemax_status: Callable[[], Any] | None = None,
+) -> FastAPI:
+    app = FastAPI(title="OpticCopilot")
 
     @app.get("/")
     async def index() -> HTMLResponse:
@@ -30,6 +39,16 @@ def create_app(bus: EventBus) -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, object]:
         return {"ok": True, "events": len(bus.history)}
+
+    @app.get("/api/sessions")
+    async def sessions() -> JSONResponse:
+        return JSONResponse(store.list() if store else [])
+
+    @app.get("/api/zemax")
+    async def zemax() -> JSONResponse:
+        if zemax_status is None:
+            return JSONResponse({})
+        return JSONResponse(await zemax_status())
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
@@ -40,15 +59,29 @@ def create_app(bus: EventBus) -> FastAPI:
             await websocket.send_text(
                 json.dumps({"type": "history", "events": bus.history}, ensure_ascii=False, default=str)
             )
+            if store:
+                await websocket.send_text(
+                    json.dumps({"type": "sessions_list", "sessions": store.list()},
+                               ensure_ascii=False, default=str)
+                )
             while True:
                 event = await queue.get()
                 await websocket.send_text(json.dumps(event, ensure_ascii=False, default=str))
 
         send_task = asyncio.create_task(sender())
         try:
-            # 镜像是只读的：收包只为感知客户端断开
             while True:
-                await websocket.receive_text()
+                raw = await websocket.receive_text()
+                if hub is None:
+                    continue
+                try:
+                    message = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if message.get("type") == "user_input":
+                    hub.push_text(str(message.get("text", "")), source="web")
+                elif message.get("type") == "switch_session":
+                    hub.push_switch(str(message.get("id", "")))
         except (WebSocketDisconnect, ConnectionError):
             pass
         finally:
@@ -63,13 +96,17 @@ async def serve(
     host: str = "127.0.0.1",
     port: int = 8765,
     stop: asyncio.Event | None = None,
+    hub: InputHub | None = None,
+    store: SessionStore | None = None,
+    zemax_status: Callable[[], Any] | None = None,
 ) -> None:
-    """Run the mirror server; set ``stop`` to shut it down without cancellation noise."""
+    """Run the web server; set ``stop`` to shut it down without cancellation noise."""
     config = uvicorn.Config(
-        create_app(bus), host=host, port=port, log_level="warning", lifespan="off"
+        create_app(bus, hub, store, zemax_status),
+        host=host, port=port, log_level="warning", lifespan="off",
     )
     server = uvicorn.Server(config)
-    server.force_exit = True  # 镜像连接不做优雅排空，应用退出必须干脆
+    server.force_exit = True  # 退出必须干脆，不等连接排空
     if stop is None:
         await server.serve()
         return

@@ -20,11 +20,11 @@ async def _ask(console: Console, prompt: str, default: str = "", hub: Any = None
     suffix = f" [dim](默认 {default})[/]" if default else ""
     while True:
         if hub is not None:
-            # InputHub 启动后 stdin 由它独占读取；向导输入也必须经它（WebUI 亦可作答）
-            console.print(f"[bold yellow]{prompt}{suffix}> [/]", end="")
-            item = await hub.get()
+            # InputHub 启动后终端输入由它独占；向导输入也必须经它（WebUI 亦可作答）
+            plain = f"{prompt}（默认 {default}）> " if default else f"{prompt}> "
+            item = await hub.get_input(plain, slash_complete=False)
             while item["kind"] != "text":
-                item = await hub.get()
+                item = await hub.get_input(plain, slash_complete=False)
             value = item["text"].strip()
         else:
             value = (await asyncio.to_thread(console.input, f"[bold yellow]{prompt}{suffix}> [/]")).strip()

@@ -83,9 +83,8 @@ class TUI:
 
     async def read_input(self) -> dict[str, Any]:
         """读取下一条非空输入（text 或 switch）。"""
-        self.console.print("[bold green]你> [/]", end="")
         while True:
-            item = await self.hub.get()
+            item = await self.hub.get_input("你> ")
             if item["kind"] == "text" and not item["text"]:
                 continue  # 空回车
             break
@@ -112,10 +111,9 @@ class TUI:
         ))
         self.bus.emit("question", question=question, context=context, options=options)
 
-        prompt = "[bold yellow]答复（编号或自由输入）> [/]" if options else "[bold yellow]答复> [/]"
+        prompt = "答复（编号或自由输入）> " if options else "答复> "
         while True:
-            self.console.print(prompt, end="")
-            item = await self.hub.get()
+            item = await self.hub.get_input(prompt, slash_complete=False)
             if item["kind"] != "text":
                 self.console.print("[dim]请先回答当前问题，再切换会话[/]")
                 continue

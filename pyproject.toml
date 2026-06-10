@@ -16,6 +16,7 @@ dependencies = [
     "lark>=1.2.0",
     "claude-agent-sdk>=0.2.95",
     "rich>=13.0.0",
+    "prompt-toolkit>=3.0.50",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
     "websockets>=13.0",

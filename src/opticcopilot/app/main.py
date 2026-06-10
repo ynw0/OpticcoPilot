@@ -11,6 +11,7 @@ from pathlib import Path
 from rich.console import Console
 
 from opticcopilot.app.agent import OpticSession
+from opticcopilot.app.commands import handle_command
 from opticcopilot.app.events import EventBus
 from opticcopilot.app.provider_config import load_provider_config
 from opticcopilot.app.provider_setup import run_provider_wizard
@@ -42,13 +43,29 @@ async def amain(reconfigure: bool = False) -> None:
         webbrowser.open(url)
 
     try:
-        async with OpticSession(tui, REPO_ROOT, provider) as session:
-            while True:
-                user_input = await tui.read_user_input()
-                if user_input.lower() in {"exit", "quit", "/exit", "/quit"}:
-                    break
-                tui.bus.emit("user_text", text=user_input)
-                await session.ask(user_input)
+        exiting = False
+        while not exiting:
+            async with OpticSession(tui, REPO_ROOT, provider) as session:
+                restart = False
+                while not restart:
+                    user_input = await tui.read_user_input()
+                    if user_input.lower() in {"exit", "quit"}:
+                        exiting = True
+                        break
+                    if user_input.startswith("/"):
+                        action = await handle_command(user_input, tui, session, provider)
+                        if action == "exit":
+                            exiting = True
+                            break
+                        if action == "provider":
+                            provider = await run_provider_wizard(console)
+                            restart = True
+                        elif action == "restart":
+                            tui.render_status("已开启新对话")
+                            restart = True
+                        continue
+                    tui.bus.emit("user_text", text=user_input)
+                    await session.ask(user_input)
     finally:
         webui_stop.set()
         await webui_task

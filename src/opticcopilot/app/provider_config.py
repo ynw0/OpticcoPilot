@@ -37,6 +37,8 @@ class ProviderConfig:
         env = {
             "ANTHROPIC_BASE_URL": self.base_url,
             "ANTHROPIC_AUTH_TOKEN": self.auth_token,
+            # 非官方端点（含离线环境）：关掉 CLI 的遥测/更新检查等非必要外联
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         }
         # 本地端点必须绕过系统 HTTP 代理，否则代理会截走 localhost 请求（502）
         if "127.0.0.1" in self.base_url or "localhost" in self.base_url:

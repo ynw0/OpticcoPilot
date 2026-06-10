@@ -37,7 +37,8 @@ class TUI:
                 "[bold cyan]OpticCopilot[/] — AI 光学设计副驾驶\n"
                 f"WebUI 镜像: [link={webui_url}]{webui_url}[/link]（只读，交互在本终端）\n"
                 "直接输入设计需求，例如：[dim]设计一个 50mm f/2 全画幅双高斯镜头[/dim]\n"
-                "输入 [bold]exit[/] 退出",
+                "[bold]/help[/] 查看命令（/model 切模型、/provider 切提供方、/new 新对话），"
+                "[bold]exit[/] 退出",
                 border_style="cyan",
             )
         )

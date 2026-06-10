@@ -52,6 +52,8 @@ WebUI 仅作为只读镜像渲染：
      注意：本地模型必须支持工具调用（function calling），且智能程度直接决定
      设计质量——复杂光学流程建议先用 Claude 官方模型开发验证。
 - 终端进入 TUI 会话，直接用自然语言提需求（如"设计一个 50mm f/2 双高斯"）。
+- TUI 命令：`/help` 帮助、`/model <名称>` 热切换模型（不丢对话）、
+  `/provider` 重配模型提供方、`/new` 新对话、`/status` 看上下文用量与花费。
 - WebUI 镜像自动起在 `http://localhost:8765`，浏览器打开即可旁观全过程。
 - AI 通过 `ask_user` 工具发起交互提问（选起始结构、确认评价函数、选优化类型、
   确认变量……），在终端作答，WebUI 同步显示。
@@ -61,6 +63,24 @@ WebUI 仅作为只读镜像渲染：
 
 - Windows + Python 3.11+，已安装并登录 Claude Code CLI（`claude`）。
 - ANSYS Zemax OpticStudio 2024 R2 + 有效 ZOS-API 许可证。
+
+## 离线部署
+
+可以装到离线电脑，但**官方 Claude 模式必须联网**，离线机只能用本地模型
+（vLLM/SGLang + LiteLLM Proxy，或局域网内的 Anthropic 兼容端点）：
+
+```powershell
+# 联网机器：打离线包（含全部依赖 wheel + claude.exe + 源码）
+.\scripts\package_offline.ps1 -IncludeLiteLLM
+
+# 拷贝 offline_package 到离线机后，在离线机运行
+.\OpticCopilot\scripts\install_offline.ps1
+```
+
+说明：claude CLI（agent 运行时）在离线机上**仍然需要**，但它是单文件二进制，
+打包脚本已包含，直接拷过去即可，**不需要登录**——使用本地模型时凭配置向导生成的
+token 即可工作，且已自动关闭 CLI 的非必要外联与系统代理干扰（NO_PROXY）。
+Zemax 和 ZOS-API 许可证需在离线机单独安装。
 
 ## 设计流程（方法论，写在系统提示里，不是状态机）
 

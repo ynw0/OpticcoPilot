@@ -57,6 +57,7 @@ class OpticSession:
         )
         self.client = ClaudeSDKClient(self.options)
         self._tool_names: dict[str, str] = {}
+        self.total_cost_usd: float | None = None
 
     async def __aenter__(self) -> OpticSession:
         await self.client.connect()
@@ -92,6 +93,8 @@ class OpticSession:
                         name, _block_text(block.content), bool(block.is_error)
                     )
         elif isinstance(message, ResultMessage):
+            if message.total_cost_usd is not None:
+                self.total_cost_usd = message.total_cost_usd
             self.tui.render_turn_end(message.duration_ms, message.total_cost_usd)
             if message.is_error:
                 self.tui.render_status(f"本轮出错: {message.result or message.subtype}")

@@ -1,0 +1,33 @@
+{
+  "id": "S_006",
+  "name": "ZOOM MICROSCOPE",
+  "description": "Zoom microscope lens  283",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_006.ZMX",
+  "focal_length": -5.000105907150134,
+  "f_number": null,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    5.0,
+    10.0
+  ],
+  "wavelengths": [
+    0.4799,
+    0.54607,
+    0.6438
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 7,
+  "surfaces": 25,
+  "glasses": [
+    "BAK1",
+    "F5",
+    "FK5",
+    "PK2",
+    "SF1",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

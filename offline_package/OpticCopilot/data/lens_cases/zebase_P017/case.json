@@ -1,0 +1,28 @@
+{
+  "id": "P_017",
+  "name": "HAYASHIDA F-THETA USP4400063",
+  "description": "F-theta lens  267",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\P_017.zmx",
+  "focal_length": 99.99979327676023,
+  "f_number": 15.999966924281637,
+  "fov": 45.0,
+  "field_points": [
+    0.0,
+    16.0,
+    22.5
+  ],
+  "wavelengths": [
+    0.6328,
+    0.6329,
+    0.6327
+  ],
+  "entrance_pupil_diameter": 6.25,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

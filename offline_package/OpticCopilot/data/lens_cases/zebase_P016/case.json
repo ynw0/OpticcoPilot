@@ -1,0 +1,32 @@
+{
+  "id": "P_016",
+  "name": "TELECENTRIC F/THETA USP 4863250",
+  "description": "Telecentric F-theta  266",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\P_016.zmx",
+  "focal_length": 750.0000524238018,
+  "f_number": 50.000003494920115,
+  "fov": 50.0,
+  "field_points": [
+    0.0,
+    17.5,
+    25.0
+  ],
+  "wavelengths": [
+    0.5017,
+    0.5145,
+    0.488
+  ],
+  "entrance_pupil_diameter": 15.0,
+  "elements": 4,
+  "surfaces": 17,
+  "glasses": [
+    "BK7",
+    "LAKN14",
+    "PK50",
+    "SF3",
+    "SSK4A"
+  ],
+  "metrics_source": "ZOS-API"
+}

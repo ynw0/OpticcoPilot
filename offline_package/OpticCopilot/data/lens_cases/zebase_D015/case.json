@@ -1,0 +1,33 @@
+{
+  "id": "D_015",
+  "name": "6X24 TELESCOPE SPIE V531 P136",
+  "description": "Simple telescope",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_015.zmx",
+  "focal_length": -684.8632795383951,
+  "f_number": 28.535969980766463,
+  "fov": 8.0,
+  "field_points": [
+    0.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "wavelengths": [
+    0.5461,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 24.0,
+  "elements": 5,
+  "surfaces": 19,
+  "glasses": [
+    "BAK4",
+    "BK7",
+    "KZFSN4",
+    "SF64A",
+    "SK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

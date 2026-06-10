@@ -1,0 +1,34 @@
+{
+  "id": "F_002",
+  "name": "10 MM CINEGON",
+  "description": "Wide angle inverted telephoto lens",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_002.ZMX",
+  "focal_length": 9.999999960152332,
+  "f_number": 2.800006708858754,
+  "fov": 70.0,
+  "field_points": [
+    0.0,
+    23.0,
+    35.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 3.57142,
+  "elements": 5,
+  "surfaces": 17,
+  "glasses": [
+    "K7",
+    "LAF2",
+    "LAKN12",
+    "PSK3",
+    "SF1",
+    "SF3",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

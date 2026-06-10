@@ -1,0 +1,30 @@
+{
+  "id": "V_001",
+  "name": "PROJECTOR",
+  "description": "Projection lens 317",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_001.ZMX",
+  "focal_length": 76.18186980623898,
+  "f_number": 1.7959797681700924,
+  "fov": 20.2,
+  "field_points": [
+    0.0,
+    7.07,
+    10.1
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 42.418,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "F4",
+    "SK16",
+    "SK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "M_003",
+  "name": "COPY LENS",
+  "description": "Copy lens  178",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_003.ZMX",
+  "focal_length": 176.40568166128855,
+  "f_number": 3.438171077829745,
+  "fov": 17.06,
+  "field_points": [
+    0.0,
+    5.97,
+    8.53
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 51.308,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "LAKN12",
+    "LAKN7",
+    "LF5"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "Z_017",
+  "name": "MULTI-CONFIG SAGNAC INTERFEROMETER",
+  "description": "Sagnac interferometer 351",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_017.ZMX",
+  "focal_length": null,
+  "f_number": null,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 0.5,
+  "elements": null,
+  "surfaces": 20,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

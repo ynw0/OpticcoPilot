@@ -1,0 +1,32 @@
+{
+  "id": "M_033",
+  "name": "HARRIGAN W/A COPIER  USP 4783157",
+  "description": "Wide angle copier objective  193",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_033.zmx",
+  "focal_length": 156.77209069425433,
+  "f_number": 11.938173217655676,
+  "fov": 552.0,
+  "field_points": [
+    0.0,
+    140.0,
+    196.0,
+    276.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 13.132,
+  "elements": 5,
+  "surfaces": 21,
+  "glasses": [
+    "BACD14",
+    "BACD7",
+    "FD5",
+    "NBFD10"
+  ],
+  "metrics_source": "ZOS-API"
+}

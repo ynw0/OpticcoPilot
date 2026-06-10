@@ -1,0 +1,27 @@
+{
+  "id": "P_014",
+  "name": "100MM F/16 100 DEGREE SCANNER LENS",
+  "description": "F-theta scan lens 265",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\P_014.zmx",
+  "focal_length": 100.00030490190598,
+  "f_number": 16.000048784304955,
+  "fov": 100.0,
+  "field_points": [
+    0.0,
+    29.0,
+    41.0,
+    50.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 6.25,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

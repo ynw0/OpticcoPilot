@@ -1,0 +1,33 @@
+{
+  "id": "V_002",
+  "name": "70 MM FILM PROJECTION LENS",
+  "description": "Projection lens, for 70mm film  317",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_002.ZMX",
+  "focal_length": 91.3678462109248,
+  "f_number": 2.0017580966292203,
+  "fov": 33.26,
+  "field_points": [
+    0.0,
+    11.64,
+    16.63
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 45.6438,
+  "elements": 5,
+  "surfaces": 20,
+  "glasses": [
+    "F1",
+    "FK5",
+    "LAK10",
+    "LAK9",
+    "SF19",
+    "SF3"
+  ],
+  "metrics_source": "ZOS-API"
+}

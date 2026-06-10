@@ -1,0 +1,29 @@
+{
+  "id": "A_032",
+  "name": "MERCADO WIDEBAND DOUBLET USP4712886",
+  "description": "Cemented doublet",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_032.zmx",
+  "focal_length": 100.10766440971607,
+  "f_number": 14.375023608517527,
+  "fov": 3.0,
+  "field_points": [
+    0.0,
+    1.0,
+    1.5
+  ],
+  "wavelengths": [
+    1.014,
+    2.3254,
+    0.48
+  ],
+  "entrance_pupil_diameter": 6.964,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "CAF2",
+    "IRGN6"
+  ],
+  "metrics_source": "ZOS-API"
+}

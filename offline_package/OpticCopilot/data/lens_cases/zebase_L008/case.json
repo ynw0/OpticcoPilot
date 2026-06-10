@@ -1,0 +1,33 @@
+{
+  "id": "L_008",
+  "name": "PHOTOGRAPHIC LENS USP 2350035",
+  "description": "Photographic lens 162",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_008.ZMX",
+  "focal_length": 99.98006440146553,
+  "f_number": 71.41433171533252,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    10.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 15,
+  "glasses": [
+    "FN11",
+    "LAF2",
+    "LAK31",
+    "SF12",
+    "SF8",
+    "SK18A"
+  ],
+  "metrics_source": "ZOS-API"
+}

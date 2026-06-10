@@ -1,0 +1,27 @@
+{
+  "id": "C_008",
+  "name": "patent 4,747,675,table 2, Nagler",
+  "description": "Nagler eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_008.ZMX",
+  "focal_length": 9.998580068740697,
+  "f_number": 4.999290034370349,
+  "fov": 80.0,
+  "field_points": [
+    0.0,
+    -40.0
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 2.0,
+  "elements": 4,
+  "surfaces": 18,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

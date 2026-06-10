@@ -1,0 +1,29 @@
+{
+  "id": "C_011",
+  "name": "TELESCOPE EYEPIECE USP 2829560",
+  "description": "Telescope eyepiece",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_011.ZMX",
+  "focal_length": 99.99999999999744,
+  "f_number": 3.030303030302953,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 33.0,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "BK7",
+    "SF63"
+  ],
+  "metrics_source": "ZOS-API"
+}

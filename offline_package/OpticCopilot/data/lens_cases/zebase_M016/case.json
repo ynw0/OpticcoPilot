@@ -1,0 +1,27 @@
+{
+  "id": "M_016",
+  "name": "Double telecentric unit relay, table 1, l4929066",
+  "description": "Double telecentric unit relay  184",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_016.ZMX",
+  "focal_length": 1801.6838467377665,
+  "f_number": 9.008419233688834,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    10.0
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 4,
+  "surfaces": 17,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

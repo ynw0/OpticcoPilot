@@ -1,0 +1,29 @@
+{
+  "id": "T_015",
+  "name": "INFRARED OBJECTIVE USP 4505535",
+  "description": "Infrared objective 308",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_015.ZMX",
+  "focal_length": 100.03203047728512,
+  "f_number": 1.5016374688290095,
+  "fov": 5.0,
+  "field_points": [
+    0.0,
+    2.5
+  ],
+  "wavelengths": [
+    8.0,
+    10.0,
+    12.0
+  ],
+  "entrance_pupil_diameter": 66.6153,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "CDTE",
+    "GERMANIUM",
+    "ZNSE"
+  ],
+  "metrics_source": "ZOS-API"
+}

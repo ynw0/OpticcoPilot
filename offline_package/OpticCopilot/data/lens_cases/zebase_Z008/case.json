@@ -1,0 +1,33 @@
+{
+  "id": "Z_008",
+  "name": "LDWG TEST LENS 2",
+  "description": "LDWG test lens 2  346",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_008.ZMX",
+  "focal_length": 77.00262995994633,
+  "f_number": 5.500187854281881,
+  "fov": 150.0,
+  "field_points": [
+    0.0,
+    75.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 14.0,
+  "elements": 5,
+  "surfaces": 18,
+  "glasses": [
+    "F2",
+    "F5",
+    "FK5",
+    "LAK21",
+    "LAK8",
+    "LASF3",
+    "SF6",
+    "SK10",
+    "SK14"
+  ],
+  "metrics_source": "ZOS-API"
+}

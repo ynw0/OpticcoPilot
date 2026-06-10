@@ -1,0 +1,28 @@
+{
+  "id": "N_055",
+  "name": "F/1.25 Mangin-Cassegrain with Correctors",
+  "description": "F/125 Mangin-Cassegrain with correctors 228",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_055.ZMX",
+  "focal_length": 250.24693057846895,
+  "f_number": 1.2512346528923448,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "FN11"
+  ],
+  "metrics_source": "ZOS-API"
+}

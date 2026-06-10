@@ -1,0 +1,28 @@
+{
+  "id": "T_016",
+  "name": "INFRA-RED LENS USP 4030805 EX. 5",
+  "description": "Infrared lens  308",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_016.ZMX",
+  "focal_length": 100.01117258653788,
+  "f_number": 156.26745716646545,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    7.0,
+    10.0
+  ],
+  "wavelengths": [
+    3.8
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "GERMANIUM",
+    "SAPPHIRE",
+    "SILICON"
+  ],
+  "metrics_source": "ZOS-API"
+}

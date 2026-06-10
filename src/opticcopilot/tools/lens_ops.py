@@ -681,17 +681,6 @@ def optimize_lens(**kwargs: Any) -> ToolResult:
 
     strategy: dict[str, Any] = dict(inp.optimization_strategy or {})
     try:
-        if inp.requirements or inp.template_name:
-            return ToolResult.fail(
-                ToolError(
-                    tool_name="optimize_lens",
-                    message=(
-                        "optimize_lens is an execution-only tool. Build and confirm "
-                        "the merit function with build_merit_function before "
-                        "optimization; do not pass requirements or template_name here."
-                    ),
-                )
-            )
         normalized_strategy = normalize_tool_strategy(strategy)
         variable_selection = inp.variable_selection or normalized_strategy.get("variable_selection")
         if not variable_selection:

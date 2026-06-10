@@ -1,0 +1,24 @@
+{
+  "id": "O_011",
+  "name": "F/6.7 Spherical Primary Three-mirror Objective",
+  "description": "F/67 Spherical primary three-mirror objective  252",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\O_011.ZMX",
+  "focal_length": 1337.914265826106,
+  "f_number": 6.68957132913053,
+  "fov": 0.0,
+  "field_points": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 8,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

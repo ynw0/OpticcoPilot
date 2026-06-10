@@ -1,0 +1,26 @@
+{
+  "id": "N_073",
+  "name": "HUBBLE TELESCOPE AS MADE",
+  "description": "Hubble space telescope (as made) 237",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_073.zmx",
+  "focal_length": 57611.923734481206,
+  "f_number": 24.0049682227005,
+  "fov": 0.088,
+  "field_points": [
+    0.0,
+    0.03,
+    0.044
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 2400.0,
+  "elements": null,
+  "surfaces": 4,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,31 @@
+{
+  "id": "C_015",
+  "name": "MICROSCOPE EYEPIECE USP 3623791",
+  "description": "Microscope eyepiece",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_015.ZMX",
+  "focal_length": 25.29904472860511,
+  "f_number": 9.35615559489834,
+  "fov": 52.0,
+  "field_points": [
+    0.0,
+    18.4,
+    26.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 2.704,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "F7",
+    "SF1",
+    "SK16",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

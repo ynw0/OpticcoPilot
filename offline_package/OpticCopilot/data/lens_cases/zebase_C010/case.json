@@ -1,0 +1,32 @@
+{
+  "id": "C_010",
+  "name": "MAGNIFYING LENS USP 2394635",
+  "description": "Magnifying lens",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_010.ZMX",
+  "focal_length": 100.32259158467201,
+  "f_number": 50.161295792336006,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    7.0,
+    10.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "F6",
+    "LAK31",
+    "LAKN22",
+    "SF5",
+    "SF56A"
+  ],
+  "metrics_source": "ZOS-API"
+}

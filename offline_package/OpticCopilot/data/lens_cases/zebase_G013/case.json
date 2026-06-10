@@ -1,0 +1,31 @@
+{
+  "id": "G_013",
+  "name": "ENNA WIDE ANGLE USP 2821112",
+  "description": "Telephoto objective",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_013.zmx",
+  "focal_length": 99.99960143192125,
+  "f_number": 3.5013866047591478,
+  "fov": 63.2,
+  "field_points": [
+    0.0,
+    22.2,
+    31.6
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 28.56,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "LAF2",
+    "LAKN7",
+    "PK2",
+    "SF5"
+  ],
+  "metrics_source": "ZOS-API"
+}

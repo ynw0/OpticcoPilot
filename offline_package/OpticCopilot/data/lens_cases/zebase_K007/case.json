@@ -1,0 +1,28 @@
+{
+  "id": "K_007",
+  "name": "4,251,131a microscope objective 60x",
+  "description": "60X Microscope Objective 150",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_007.ZMX",
+  "focal_length": 2.566990699478783,
+  "f_number": 3.2087383743484788,
+  "fov": 16.0,
+  "field_points": [
+    0.0,
+    5.66,
+    8.0
+  ],
+  "wavelengths": [
+    0.55,
+    0.47,
+    0.68
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "___BLANK"
+  ],
+  "metrics_source": "ZOS-API"
+}

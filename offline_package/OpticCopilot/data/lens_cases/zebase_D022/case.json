@@ -1,0 +1,25 @@
+{
+  "id": "D_022",
+  "name": "TIMES FOUR LASER BEAM EXPANDER",
+  "description": "4X laser beam expander",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_022.zmx",
+  "focal_length": 24.994833128081993,
+  "f_number": 4.998966625616399,
+  "fov": 0.2,
+  "field_points": [
+    0.0,
+    0.1
+  ],
+  "wavelengths": [
+    0.6
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "PK50"
+  ],
+  "metrics_source": "ZOS-API"
+}

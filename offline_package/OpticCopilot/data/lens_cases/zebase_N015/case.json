@@ -1,0 +1,24 @@
+{
+  "id": "N_015",
+  "name": "F/8 RITCHEY-CHRETIEN",
+  "description": "F/8 Ritchey-Chretien  208",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_015.ZMX",
+  "focal_length": 1599.96604554062,
+  "f_number": 7.999830227703099,
+  "fov": 1.0,
+  "field_points": [
+    0.0,
+    0.375,
+    0.5
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

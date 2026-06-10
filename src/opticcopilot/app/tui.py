@@ -140,6 +140,43 @@ class TUI:
             parts.append(Text("（输入编号选择，或直接输入自定义答复）", style="dim"))
         return Group(*parts)
 
+    async def confirm_write(self, tool_name: str, tool_input: dict[str, Any]) -> str:
+        """写操作确认门禁：展示工具与参数，等待用户决定（终端或 WebUI 皆可作答）。
+
+        返回: "allow" | "allow_tool" | "allow_all" | "deny[:原因]"
+        """
+        args = json.dumps(tool_input, ensure_ascii=False, indent=2, default=str)
+        self.console.print(Panel(
+            Text(f"工具: {tool_name}\n参数:\n{_shorten(args, 1200)}"),
+            title="⚠ 写操作确认（将修改 Zemax 系统/文件）",
+            border_style="red",
+        ))
+        self.bus.emit("permission_request", tool=tool_name, input=tool_input)
+        prompt = "允许？[y=允许一次 / a=本会话总是允许该工具 / all=本会话全部放行 / n[ 原因]=拒绝]> "
+        while True:
+            item = await self.hub.get_input(prompt, slash_complete=False)
+            if item["kind"] != "text" or not item["text"]:
+                continue
+            if item.get("source") == "web":
+                self.console.print(f"[dim]（来自 WebUI）[/]{item['text']}")
+            raw = item["text"].strip()
+            lowered = raw.lower()
+            decision = None
+            if lowered in ("y", "yes", "允许"):
+                decision = "allow"
+            elif lowered in ("a", "always"):
+                decision = "allow_tool"
+            elif lowered == "all":
+                decision = "allow_all"
+            elif lowered.startswith("n") or raw.startswith("拒绝"):
+                reason = raw[1:].lstrip(": ，,") if lowered.startswith("n") else raw[2:].lstrip(": ，,")
+                decision = f"deny:{reason}" if reason else "deny"
+            if decision is None:
+                self.console.print("[dim]请输入 y / a / all / n[/]")
+                continue
+            self.bus.emit("permission_decision", tool=tool_name, decision=decision)
+            return decision
+
     @staticmethod
     def _resolve_option(raw: str, options: list[dict[str, Any]]) -> str:
         if options and raw.isdigit():

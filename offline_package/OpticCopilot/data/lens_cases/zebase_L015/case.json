@@ -1,0 +1,33 @@
+{
+  "id": "L_015",
+  "name": "DOUBLE GAUSS OBJECTIVE USP 3552829",
+  "description": "Double Gauss objective  166",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_015.ZMX",
+  "focal_length": 100.00000000893841,
+  "f_number": 1.3908882909312472,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 71.8965,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "F7",
+    "LAC8",
+    "LAK9",
+    "NBFD12",
+    "SF56A",
+    "TAFD10"
+  ],
+  "metrics_source": "ZOS-API"
+}

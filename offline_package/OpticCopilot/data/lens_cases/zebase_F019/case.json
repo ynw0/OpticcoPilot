@@ -1,0 +1,32 @@
+{
+  "id": "F_019",
+  "name": "GLATZEL W/A USP3915558 EX8",
+  "description": "Wide-angle objective",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_019.zmx",
+  "focal_length": 39.999999975230345,
+  "f_number": 1.4000209994480537,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    21.0,
+    30.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 28.571,
+  "elements": 5,
+  "surfaces": 20,
+  "glasses": [
+    "BAF3",
+    "LAFN21",
+    "LAK8",
+    "LLF1",
+    "SF57"
+  ],
+  "metrics_source": "ZOS-API"
+}

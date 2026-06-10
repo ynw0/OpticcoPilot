@@ -1,0 +1,28 @@
+{
+  "id": "A_024",
+  "name": "FK51-ZKN7 APOCHROMATIC DOUBLET",
+  "description": "Achromatic Doublet",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_024.zmx",
+  "focal_length": 999.9975532014303,
+  "f_number": 7.999980425611442,
+  "fov": 1.0,
+  "field_points": [
+    0.0,
+    0.5
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 125.0,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "FK51",
+    "ZKN7"
+  ],
+  "metrics_source": "ZOS-API"
+}

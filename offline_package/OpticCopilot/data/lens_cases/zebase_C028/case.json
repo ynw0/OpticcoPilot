@@ -1,0 +1,32 @@
+{
+  "id": "C_028",
+  "name": "ERFLE EYEPIECE 30 DEGREE",
+  "description": "Erfle eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_028.zmx",
+  "focal_length": 25.06553018204681,
+  "f_number": 5.013106036409362,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    22.0,
+    30.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 3,
+  "surfaces": 11,
+  "glasses": [
+    "BK7",
+    "F4",
+    "SF12",
+    "SK3",
+    "SSK4A"
+  ],
+  "metrics_source": "ZOS-API"
+}

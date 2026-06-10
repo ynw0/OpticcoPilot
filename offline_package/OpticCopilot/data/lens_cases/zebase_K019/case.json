@@ -1,0 +1,33 @@
+{
+  "id": "K_019",
+  "name": "BOEGEHOLD USP 2206155 MODIFIED",
+  "description": "064NA microscope objective 156",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_019.zmx",
+  "focal_length": 5.200004935279685,
+  "f_number": 0.7692314993017285,
+  "fov": 3.0,
+  "field_points": [
+    0.0,
+    1.0,
+    1.5
+  ],
+  "wavelengths": [
+    0.5461,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 6.76,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "BAK2",
+    "BK7",
+    "LAKN7",
+    "SF1",
+    "SF2",
+    "SK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

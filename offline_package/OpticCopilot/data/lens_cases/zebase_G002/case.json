@@ -1,0 +1,35 @@
+{
+  "id": "G_002",
+  "name": "F/2.8 SLR TELEPHOTO LENS",
+  "description": "Telephoto lens",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_002.ZMX",
+  "focal_length": 180.06601959364508,
+  "f_number": 5.957322159519787,
+  "fov": 13.7,
+  "field_points": [
+    0.0,
+    4.8,
+    6.85
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 5,
+  "surfaces": 18,
+  "glasses": [
+    "F5",
+    "FPL53",
+    "K10",
+    "LLF6",
+    "PK2",
+    "SF1",
+    "SF5",
+    "ZK1"
+  ],
+  "metrics_source": "ZOS-API"
+}

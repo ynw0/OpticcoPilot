@@ -1,0 +1,23 @@
+{
+  "id": "N_062",
+  "name": "F/4 Three-mirror Cassegrain",
+  "description": "F/4 Three-mirror Cassegrain  231",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_062.ZMX",
+  "focal_length": -805.6089805211036,
+  "f_number": 4.028044902605518,
+  "fov": 2.4,
+  "field_points": [
+    1.0,
+    1.2
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 9,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

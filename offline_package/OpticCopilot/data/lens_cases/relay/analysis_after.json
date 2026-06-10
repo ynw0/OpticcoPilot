@@ -1,0 +1,41 @@
+{
+  "case": "relay",
+  "phase": "after",
+  "timestamp": "2026-05-28T07:48:23.502669+00:00",
+  "mtf": null,
+  "spot_diagram": {
+    "coordinates": {},
+    "rms_radius": {},
+    "geo_radius": {},
+    "field_positions": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        2.0
+      ]
+    ]
+  },
+  "system_metrics": {
+    "efl": null,
+    "f_number": null,
+    "ttl": null,
+    "distortion": {},
+    "cra": [
+      0.0,
+      2.0
+    ],
+    "image_height": 2.0
+  },
+  "errors": [
+    "MTF failed: MTF analysis failed: 'IAR_DataSeries' object has no attribute 'Label'"
+  ],
+  "optimization": {
+    "initial_merit": 0.01320196514430915,
+    "final_merit": 0.013201962709112247,
+    "improved": true,
+    "iterations": 5
+  }
+}

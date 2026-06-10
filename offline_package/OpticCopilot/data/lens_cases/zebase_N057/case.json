@@ -1,0 +1,24 @@
+{
+  "id": "N_057",
+  "name": "F/4 Shafer Two-mirror, Three-reflection",
+  "description": "F/4 Shafer two-mirror, three reflection 229",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_057.ZMX",
+  "focal_length": -800.5501683640024,
+  "f_number": 4.002750841820012,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 8,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

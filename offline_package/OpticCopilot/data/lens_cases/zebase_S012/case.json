@@ -1,0 +1,32 @@
+{
+  "id": "S_012",
+  "name": "XEROGRAPHIC ZOOM",
+  "description": "Xerographic zoom copy lens  286",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_012.ZMX",
+  "focal_length": 356.5373497389073,
+  "f_number": 26.706916783231506,
+  "fov": 281.6,
+  "field_points": [
+    0.0,
+    70.4,
+    140.8
+  ],
+  "wavelengths": [
+    0.4799,
+    0.51,
+    0.54607,
+    0.59,
+    0.6438
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "LF5",
+    "SK10",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

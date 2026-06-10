@@ -1,0 +1,24 @@
+{
+  "id": "N_034",
+  "name": "F/1.25 Anastigmatic Flat-image Schwarzschild",
+  "description": "F/125 Anastigmatic flat-image Schwarzschild217",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_034.ZMX",
+  "focal_length": 249.979640813547,
+  "f_number": 1.249898204067735,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 5,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

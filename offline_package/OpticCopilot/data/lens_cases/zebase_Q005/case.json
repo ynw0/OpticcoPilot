@@ -1,0 +1,26 @@
+{
+  "id": "Q_005",
+  "name": "LASER DIODE NA=.6",
+  "description": "060 NA laser diode collimator  273",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Q_005.zmx",
+  "focal_length": 6.49985757812691,
+  "f_number": 0.8333150741188347,
+  "fov": 0.5,
+  "field_points": [
+    0.0,
+    0.25
+  ],
+  "wavelengths": [
+    0.78
+  ],
+  "entrance_pupil_diameter": 7.8,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "SF5",
+    "SK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

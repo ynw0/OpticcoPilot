@@ -1,0 +1,29 @@
+{
+  "id": "X_002",
+  "name": "Gradient index doublet",
+  "description": "Gradient index doublet  337",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\X_002.ZMX",
+  "focal_length": 30.733675855887007,
+  "f_number": 1.2293470342354802,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    2.0,
+    1.4
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 25.0,
+  "elements": 1,
+  "surfaces": 5,
+  "glasses": [
+    "BK7",
+    "G2SFN"
+  ],
+  "metrics_source": "ZOS-API"
+}

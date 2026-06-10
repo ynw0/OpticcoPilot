@@ -1,0 +1,28 @@
+{
+  "id": "N_037",
+  "name": "F/1.25 Wright",
+  "description": "F/125 Wright 219",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_037.ZMX",
+  "focal_length": 266.09775027617263,
+  "f_number": 1.3304887513808632,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 7,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

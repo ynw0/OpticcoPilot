@@ -1,0 +1,32 @@
+{
+  "id": "K_015",
+  "name": "KURIHARA USP 4624535 DERIVATIVE",
+  "description": "20X microscope objective  154",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_015.zmx",
+  "focal_length": 8.164749286348183,
+  "f_number": 1.2927088800424609,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    -7.0,
+    -10.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 6.316,
+  "elements": 4,
+  "surfaces": 14,
+  "glasses": [
+    "BAFN10",
+    "BK7",
+    "LAF3",
+    "LAK9",
+    "SF6"
+  ],
+  "metrics_source": "ZOS-API"
+}

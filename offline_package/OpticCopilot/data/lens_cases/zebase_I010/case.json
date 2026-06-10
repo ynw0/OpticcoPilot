@@ -1,0 +1,31 @@
+{
+  "id": "I_010",
+  "name": "DOI REARSTOP USP4298252",
+  "description": "Rear stop triplet objective",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\I_010.zmx",
+  "focal_length": 25.083928184410958,
+  "f_number": 2.8001705943749675,
+  "fov": 52.0,
+  "field_points": [
+    0.0,
+    22.0,
+    26.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 8.958,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "LAH55",
+    "LAH66",
+    "PBH1",
+    "PBM28"
+  ],
+  "metrics_source": "ZOS-API"
+}

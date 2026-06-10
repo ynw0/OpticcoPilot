@@ -9,6 +9,8 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    PermissionResultAllow,
+    PermissionResultDeny,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -18,7 +20,7 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from opticcopilot.app.mcp_bridge import build_mcp_server
+from opticcopilot.app.mcp_bridge import build_mcp_server, split_tool_names
 from opticcopilot.app.provider_config import ProviderConfig
 from opticcopilot.app.tui import TUI
 
@@ -52,11 +54,16 @@ class OpticSession:
         self.tui = tui
         provider = provider or ProviderConfig()
         server, tool_names = build_mcp_server(tui.ask_user)
+        read_only, write_tools = split_tool_names(tool_names)
+        self._write_tools = set(write_tools)
+        self._session_allowed: set[str] = set()  # 本会话"总是允许"的写工具
+        self._allow_all = False
+        # 只读工具自动放行；写工具不进 allowed_tools，触发 can_use_tool 用户门禁
         self.options = ClaudeAgentOptions(
             system_prompt=_PROMPT_PATH.read_text(encoding="utf-8"),
             mcp_servers={"optic": server},
-            allowed_tools=tool_names + ["Read", "Glob", "Grep"],
-            permission_mode="bypassPermissions",
+            allowed_tools=read_only + ["Read", "Glob", "Grep"],
+            can_use_tool=self._gate_tool,
             cwd=str(repo_root),
             setting_sources=[],
             env=provider.sdk_env(),
@@ -68,6 +75,28 @@ class OpticSession:
         self.total_cost_usd: float | None = None
         self.sdk_session_id: str | None = None
         self._on_sdk_session = on_sdk_session  # callback(sdk_session_id)
+
+    async def _gate_tool(self, tool_name: str, tool_input: dict[str, Any], context: Any):
+        """写操作硬门禁：未经用户确认，AI 无法写入 Zemax/文件。"""
+        if tool_name not in self._write_tools:
+            return PermissionResultAllow()  # 非写工具（理论上不会走到这）
+        if self._allow_all or tool_name in self._session_allowed:
+            return PermissionResultAllow()
+        decision = await self.tui.confirm_write(
+            self._short_name(tool_name), tool_input
+        )
+        if decision == "allow":
+            return PermissionResultAllow()
+        if decision == "allow_tool":
+            self._session_allowed.add(tool_name)
+            return PermissionResultAllow()
+        if decision == "allow_all":
+            self._allow_all = True
+            return PermissionResultAllow()
+        reason = decision[len("deny:"):].strip() if decision.startswith("deny:") else ""
+        return PermissionResultDeny(
+            message="用户拒绝执行该写操作。" + (f"原因：{reason}" if reason else "请调整方案或与用户商量。")
+        )
 
     async def __aenter__(self) -> OpticSession:
         await self.client.connect()

@@ -1,0 +1,29 @@
+{
+  "id": "F_003",
+  "name": "WIDE ANGLE MOTION PICTURE LENS",
+  "description": "100 deg field of view projection lens",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_003.ZMX",
+  "focal_length": 18.544083815788273,
+  "f_number": 2.028005666643512,
+  "fov": 100.0,
+  "field_points": [
+    0.0,
+    35.0,
+    50.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 9.144,
+  "elements": 6,
+  "surfaces": 23,
+  "glasses": [
+    "SF1",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

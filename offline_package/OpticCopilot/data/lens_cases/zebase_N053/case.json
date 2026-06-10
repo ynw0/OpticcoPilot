@@ -1,0 +1,28 @@
+{
+  "id": "N_053",
+  "name": "F/1.25 Shenker",
+  "description": "F/125 Shenker 227",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_053.ZMX",
+  "focal_length": 248.4046968111774,
+  "f_number": 1.242023484055887,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    1.4,
+    2.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

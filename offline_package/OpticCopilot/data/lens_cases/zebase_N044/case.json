@@ -1,0 +1,28 @@
+{
+  "id": "N_044",
+  "name": "F/2 Maksutov",
+  "description": "F/2 Maksutov 222",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_044.ZMX",
+  "focal_length": 395.01430048449663,
+  "f_number": 1.9750715024224832,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    21.0,
+    30.0
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 8,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

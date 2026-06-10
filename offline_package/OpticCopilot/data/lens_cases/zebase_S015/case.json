@@ -1,0 +1,29 @@
+{
+  "id": "S_015",
+  "name": "4,666,256a microscope objective, var cov glas",
+  "description": "Microscope objective, 3 cover glass designs  288",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_015.ZMX",
+  "focal_length": 2.647367778725157,
+  "f_number": 3.781953969607367,
+  "fov": 0.26,
+  "field_points": [
+    0.0,
+    0.091,
+    0.13
+  ],
+  "wavelengths": [
+    0.55,
+    0.47,
+    0.68
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 7,
+  "surfaces": 22,
+  "glasses": [
+    "K5",
+    "XXX"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,36 @@
+{
+  "id": "F_007",
+  "name": "WIDE ANGLE PROJECTION LENS",
+  "description": "210 deg field of view projection lens",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_007.ZMX",
+  "focal_length": 19.248797222842775,
+  "f_number": 1.9942806903069599,
+  "fov": 210.0,
+  "field_points": [
+    0.0,
+    30.0,
+    60.0,
+    105.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 9.652,
+  "elements": 7,
+  "surfaces": 28,
+  "glasses": [
+    "K5",
+    "LAKN7",
+    "PK2",
+    "SF1",
+    "SF3",
+    "SF5",
+    "SF8",
+    "SSKN5"
+  ],
+  "metrics_source": "ZOS-API"
+}

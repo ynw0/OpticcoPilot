@@ -1,0 +1,38 @@
+{
+  "id": "S_028",
+  "name": "BETENSKY MACRO ZOOM USP4466708",
+  "description": "Macro zoom lens 294",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_028.zmx",
+  "focal_length": 166.17422217292912,
+  "f_number": 43.37167149682339,
+  "fov": 12.0,
+  "field_points": [
+    0.0,
+    4.0,
+    6.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 6,
+  "surfaces": 23,
+  "glasses": [
+    "CF4",
+    "FC5",
+    "K11",
+    "LAH54",
+    "LASF36A",
+    "PBH71",
+    "SF57",
+    "SF6",
+    "TAF1",
+    "TAF2",
+    "TAFD13"
+  ],
+  "metrics_source": "ZOS-API"
+}

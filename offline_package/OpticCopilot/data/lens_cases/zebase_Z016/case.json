@@ -1,0 +1,23 @@
+{
+  "id": "Z_016",
+  "name": "LDWG TEST LENS 10",
+  "description": "LDWG test lens 10, paraxial lens 350",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_016.ZMX",
+  "focal_length": 99.99999999999997,
+  "f_number": 99.99999999999997,
+  "fov": 90.0,
+  "field_points": [
+    0.0,
+    45.0
+  ],
+  "wavelengths": [
+    1.0
+  ],
+  "entrance_pupil_diameter": 1.0,
+  "elements": null,
+  "surfaces": 3,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

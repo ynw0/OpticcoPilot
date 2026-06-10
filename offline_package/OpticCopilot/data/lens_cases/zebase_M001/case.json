@@ -1,0 +1,31 @@
+{
+  "id": "M_001",
+  "name": "RELAY LENS W/O FIELD LENS",
+  "description": "Symmetric one-to-one relay lens 177",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_001.ZMX",
+  "focal_length": 117.88569584381135,
+  "f_number": 2.497938174224493,
+  "fov": 30.48,
+  "field_points": [
+    0.0,
+    10.16,
+    15.24
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 47.1932,
+  "elements": 5,
+  "surfaces": 20,
+  "glasses": [
+    "BASF5",
+    "KZFS1",
+    "LAKN12",
+    "SSK4A"
+  ],
+  "metrics_source": "ZOS-API"
+}

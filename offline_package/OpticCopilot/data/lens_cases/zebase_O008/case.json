@@ -1,0 +1,26 @@
+{
+  "id": "O_008",
+  "name": "F/4 Off-axis, Eccentric Paul-Gregorian",
+  "description": "F/4 Off-axis, eccentric Paul-Gregorian  250",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\O_008.ZMX",
+  "focal_length": -775.300001251508,
+  "f_number": 3.87650000625754,
+  "fov": 4.0,
+  "field_points": [
+    1.0,
+    1.0,
+    1.0,
+    1.7,
+    2.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 8,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

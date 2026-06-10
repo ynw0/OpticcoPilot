@@ -1,0 +1,30 @@
+{
+  "case": "microscope",
+  "phase": "before",
+  "timestamp": "2026-05-28T07:48:49.625367+00:00",
+  "mtf": null,
+  "spot_diagram": {
+    "coordinates": {},
+    "rms_radius": {},
+    "geo_radius": {},
+    "field_positions": [
+      [
+        0.0,
+        0.0
+      ]
+    ]
+  },
+  "system_metrics": {
+    "efl": null,
+    "f_number": null,
+    "ttl": null,
+    "distortion": {},
+    "cra": [
+      0.0
+    ],
+    "image_height": null
+  },
+  "errors": [
+    "MTF failed: MTF analysis failed: 'IAR_DataSeries' object has no attribute 'Label'"
+  ]
+}

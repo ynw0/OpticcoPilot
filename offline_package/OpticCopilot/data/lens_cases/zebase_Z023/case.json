@@ -1,0 +1,27 @@
+{
+  "id": "Z_023",
+  "name": "BEAM STRETCHER W/ACHROMAT, 4 PASSES",
+  "description": "4 pass beam stretcher 354",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_023.ZMX",
+  "focal_length": null,
+  "f_number": null,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.78,
+    0.79,
+    0.8
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 8,
+  "surfaces": 75,
+  "glasses": [
+    "BK7",
+    "SF5"
+  ],
+  "metrics_source": "ZOS-API"
+}

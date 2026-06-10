@@ -1,0 +1,29 @@
+{
+  "id": "T_008",
+  "name": "INFRARED OBJECTIVE USP 3321264",
+  "description": "Infrared objective 304",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_008.ZMX",
+  "focal_length": 99.99721590825665,
+  "f_number": 1.4999574886451053,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    7.07,
+    10.0
+  ],
+  "wavelengths": [
+    2.5,
+    3.2,
+    4.0
+  ],
+  "entrance_pupil_diameter": 66.6667,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "GERMANIUM",
+    "SILICON"
+  ],
+  "metrics_source": "ZOS-API"
+}

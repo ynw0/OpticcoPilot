@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 from opticcopilot.core.logging_config import get_logger
 from opticcopilot.core.types import MeritFunctionConfig
 from opticcopilot.zemax.exceptions import ZemaxSystemError
-from opticcopilot.zemax.merit_templates import load_merit_template
 from opticcopilot.zemax.utils import _unwrap_system
 
 if TYPE_CHECKING:
@@ -175,16 +174,17 @@ def _find_operand_cell_index(operand: Any, normalized_param: str) -> int | None:
 
 def build_merit_function(
     system: ZemaxSystemProtocol,
-    template_name: str | dict[str, Any],
+    merit_config: dict[str, Any],
     constraints: dict[str, Any] | None = None,
     write_diagnostics: bool = True,
 ) -> MeritFunctionConfig:
-    """Load a JSON template and create a ZOS-API merit function.
+    """Create a ZOS-API merit function from an explicit AI/user-confirmed config.
 
     Args:
         system: Optical system interface (or connection wrapper).
-        template_name: Name of the template file (without ``.json`` extension),
-            or a generated merit configuration dict with an ``operands`` key.
+        merit_config: Merit configuration dict with an ``operands`` key
+            (operand types, targets, weights decided by the AI and confirmed
+            by the user — no canned templates).
         constraints: Optional dict of constraint overrides.
             Supported keys include ``efl``, ``f_number`` / ``f-number`` / ``fno``,
             ``ttl``, ``bfl``, ``mtf``, ``rms_spot`` / ``rms spot``,
@@ -199,32 +199,19 @@ def build_merit_function(
     """
     constraints = constraints or {}
 
-    template_label = (
-        template_name.get("type", "generated_config")
-        if isinstance(template_name, dict)
-        else template_name
+    if not isinstance(merit_config, dict) or not (
+        merit_config.get("operands") or merit_config.get("use_default_image_quality_merit")
+    ):
+        raise ZemaxSystemError(
+            "merit_config must be a dict with an 'operands' list "
+            "(or use_default_image_quality_merit=True); canned templates are not supported"
+        )
+    template_label = merit_config.get("type", "generated_config")
+    operands = _normalize_merit_operands(merit_config.get("operands", []))
+    use_default_image_quality = bool(merit_config.get("use_default_image_quality_merit"))
+    default_image_quality_settings: dict[str, Any] = dict(
+        merit_config.get("default_image_quality", {})
     )
-    use_default_image_quality = False
-    default_image_quality_settings: dict[str, Any] = {}
-    if isinstance(template_name, dict):
-        operands = _normalize_merit_operands(template_name.get("operands", []))
-        use_default_image_quality = bool(
-            template_name.get("use_default_image_quality_merit")
-        )
-        default_image_quality_settings = dict(
-            template_name.get("default_image_quality", {})
-        )
-    else:
-        try:
-            template = load_merit_template(template_name)
-        except FileNotFoundError as exc:
-            logger.error("Merit template not found", template=template_name, error=str(exc))
-            raise ZemaxSystemError(f"Merit template not found: {template_name}") from exc
-        except Exception as exc:
-            logger.error("Failed to load merit template", template=template_name, error=str(exc))
-            raise ZemaxSystemError(f"Failed to load merit template '{template_name}': {exc}") from exc
-
-        operands = _normalize_merit_operands(template.get("operands", []))
 
     # Apply constraint overrides
     for key, value in constraints.items():

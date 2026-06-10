@@ -1,0 +1,28 @@
+{
+  "id": "S_019",
+  "name": "Zoom lens, 29-146mm, 4963006",
+  "description": "Zoom lens, 29-146 mm  290",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_019.ZMX",
+  "focal_length": 28.781937968094713,
+  "f_number": 7.019984870267003,
+  "fov": 32.0,
+  "field_points": [
+    0.0,
+    16.0,
+    11.2
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 9,
+  "surfaces": 34,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

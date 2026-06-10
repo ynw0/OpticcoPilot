@@ -1,0 +1,32 @@
+{
+  "id": "F_020",
+  "name": "F/2 WIDE ANGLE USP 3976465",
+  "description": "Wide-angle objective",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_020.zmx",
+  "focal_length": 21.006471851562804,
+  "f_number": 2.069886192472705,
+  "fov": 90.0,
+  "field_points": [
+    0.0,
+    27.0,
+    38.0,
+    45.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 5,
+  "surfaces": 21,
+  "glasses": [
+    "BASF54",
+    "LAK9",
+    "SF4",
+    "SK11"
+  ],
+  "metrics_source": "ZOS-API"
+}

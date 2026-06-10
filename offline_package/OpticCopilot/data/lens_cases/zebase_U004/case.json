@@ -1,0 +1,32 @@
+{
+  "id": "U_004",
+  "name": "ULTRAVIOLET 1/24 REDUCER USP 4050779",
+  "description": "Ultraviolet 1:24 reducer  314",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\U_004.ZMX",
+  "focal_length": 1.26374856937709,
+  "f_number": 1.2405868135677796,
+  "fov": 14.96,
+  "field_points": [
+    0.0,
+    5.29,
+    7.48
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 1.01867,
+  "elements": 5,
+  "surfaces": 20,
+  "glasses": [
+    "BASF10",
+    "BK10",
+    "LAKN14",
+    "LAKN22",
+    "SF16"
+  ],
+  "metrics_source": "ZOS-API"
+}

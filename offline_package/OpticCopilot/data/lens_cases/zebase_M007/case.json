@@ -1,0 +1,38 @@
+{
+  "id": "M_007",
+  "name": "65 MM FORMAT PERISCOPE",
+  "description": "Periscope  180",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_007.ZMX",
+  "focal_length": -37.0949088684621,
+  "f_number": 8.113497127835105,
+  "fov": 71.4,
+  "field_points": [
+    0.0,
+    24.99,
+    35.7
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 4.572,
+  "elements": 9,
+  "surfaces": 32,
+  "glasses": [
+    "FK51",
+    "K7",
+    "LAF2",
+    "LAF20",
+    "LAFN23",
+    "LAKN12",
+    "LAKN22",
+    "PK2",
+    "SF1",
+    "SF5",
+    "SK4"
+  ],
+  "metrics_source": "ZOS-API"
+}

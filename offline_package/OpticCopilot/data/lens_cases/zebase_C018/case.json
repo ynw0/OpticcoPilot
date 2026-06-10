@@ -1,0 +1,32 @@
+{
+  "id": "C_018",
+  "name": "MAGNIFYING OBJECTIVE USP 4183624",
+  "description": "Magnifying objective",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_018.ZMX",
+  "focal_length": 100.00000000008727,
+  "f_number": 0.6088761972033542,
+  "fov": 60.0,
+  "field_points": [
+    0.0,
+    21.0,
+    30.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 164.237,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "LAF2",
+    "LASFN9",
+    "SF12",
+    "SF63",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

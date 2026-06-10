@@ -1,0 +1,24 @@
+{
+  "id": "N_056",
+  "name": "F/4 Two-mirror, Three-reflection Objective",
+  "description": "F/4 Two-mirror, three-reflection objective 228",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_056.ZMX",
+  "focal_length": 800.23238013045,
+  "f_number": 4.00116190065225,
+  "fov": 1.4,
+  "field_points": [
+    0.0,
+    0.49,
+    0.7
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 7,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

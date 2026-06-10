@@ -1,0 +1,34 @@
+{
+  "id": "K_005",
+  "name": "98X IMMERSION  OBJECTIVE",
+  "description": "98X oil immersion lens  149",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_005.ZMX",
+  "focal_length": 1.802184746541436,
+  "f_number": 0.3877166960417874,
+  "fov": 15.99999848,
+  "field_points": [
+    0.0,
+    5.59999896,
+    7.99999924
+  ],
+  "wavelengths": [
+    0.55,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 4.6482,
+  "elements": 5,
+  "surfaces": 13,
+  "glasses": [
+    "BK7",
+    "CAF2",
+    "F2",
+    "K5",
+    "SK14",
+    "TYPEA",
+    "WATER"
+  ],
+  "metrics_source": "ZOS-API"
+}

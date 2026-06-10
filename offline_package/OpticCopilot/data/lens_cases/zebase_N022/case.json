@@ -1,0 +1,30 @@
+{
+  "id": "N_022",
+  "name": "Dual-magnification Cassegrain",
+  "description": "Dual-magnification Cassegrain  211",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_022.ZMX",
+  "focal_length": 223.84338046267013,
+  "f_number": 1.1192169023133507,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    3.3,
+    3.8,
+    4.2
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 2,
+  "surfaces": 14,
+  "glasses": [
+    "GERMANIUM",
+    "SAPPHIRE",
+    "SILICON"
+  ],
+  "metrics_source": "ZOS-API"
+}

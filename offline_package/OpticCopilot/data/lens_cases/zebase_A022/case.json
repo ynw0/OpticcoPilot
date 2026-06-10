@@ -1,0 +1,29 @@
+{
+  "id": "A_022",
+  "name": "ACHROMATIC DOUBLET",
+  "description": "Achromatic doublet",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_022.ZMX",
+  "focal_length": 1219.36270561595,
+  "f_number": 152.42033820199376,
+  "fov": 1.5,
+  "field_points": [
+    0.0,
+    0.4,
+    0.75
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "BK7",
+    "SF2"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "C_002",
+  "name": "10X EYEPIECE",
+  "description": "10X Eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_002.ZMX",
+  "focal_length": 25.40895795283253,
+  "f_number": 5.081791590566506,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "PK2",
+    "PSK3",
+    "SF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

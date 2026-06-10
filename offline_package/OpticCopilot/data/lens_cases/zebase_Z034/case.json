@@ -1,0 +1,28 @@
+{
+  "id": "Z_034",
+  "name": "F/1.67 MAK/CASS SPECTROGRAPH  WYNNE",
+  "description": "Maksutov - Cassegrain spectrograph 359",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_034.zmx",
+  "focal_length": 249.99009056619207,
+  "f_number": 1.7105854578473965,
+  "fov": 10.0,
+  "field_points": [
+    0.0,
+    3.5,
+    5.0
+  ],
+  "wavelengths": [
+    0.44,
+    0.68,
+    0.35
+  ],
+  "entrance_pupil_diameter": 146.143,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "UBK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

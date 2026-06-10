@@ -1,0 +1,22 @@
+{
+  "id": "Z_020",
+  "name": "Relay between ellipsoidal section focal points",
+  "description": "Two ellipse relay 352",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_020.ZMX",
+  "focal_length": -2.133883476951834,
+  "f_number": null,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": null,
+  "surfaces": 6,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

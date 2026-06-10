@@ -1,0 +1,24 @@
+{
+  "id": "D_002",
+  "name": "5X HENE BEAM EXPANDER",
+  "description": "5X Galilean laser beam expander",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_002.ZMX",
+  "focal_length": -88738.34273162863,
+  "f_number": 29579.447577209543,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.6328
+  ],
+  "entrance_pupil_diameter": 3.0,
+  "elements": 1,
+  "surfaces": 7,
+  "glasses": [
+    "SF8"
+  ],
+  "metrics_source": "ZOS-API"
+}

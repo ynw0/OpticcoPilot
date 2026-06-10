@@ -1,0 +1,30 @@
+{
+  "id": "C_025",
+  "name": "BUCHROEDER ELLIPSOID EP AO27.16",
+  "description": "Distortionless eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_025.zmx",
+  "focal_length": 25.00010156317348,
+  "f_number": 5.000020312634696,
+  "fov": 45.0,
+  "field_points": [
+    0.0,
+    15.0,
+    22.5
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 5.0,
+  "elements": 3,
+  "surfaces": 11,
+  "glasses": [
+    "SF4",
+    "SK16",
+    "SSK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

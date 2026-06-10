@@ -1,0 +1,30 @@
+{
+  "id": "L_019",
+  "name": "SIX-GLASS F/2 SPLIT DOUBLE GAUSS",
+  "description": "Double Gauss objective  168",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_019.zmx",
+  "focal_length": 100.00021789298235,
+  "f_number": 2.000004357859647,
+  "fov": 42.0,
+  "field_points": [
+    0.0,
+    14.7,
+    21.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 50.0,
+  "elements": 3,
+  "surfaces": 14,
+  "glasses": [
+    "LAFN21",
+    "SF19",
+    "SF55"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "M_027",
+  "name": "UNIT MAGNIFICATION RELAY",
+  "description": "Unit magnification relay 190",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_027.zmx",
+  "focal_length": 4133.10670897947,
+  "f_number": 1751.2859772264421,
+  "fov": 4.0,
+  "field_points": [
+    0.0,
+    -2.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "SF19",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

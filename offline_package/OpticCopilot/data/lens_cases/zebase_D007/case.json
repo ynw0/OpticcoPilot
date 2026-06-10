@@ -1,0 +1,29 @@
+{
+  "id": "D_007",
+  "name": "DOOR VIEWER",
+  "description": "Door viewer",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_007.ZMX",
+  "focal_length": -1733.7366600245832,
+  "f_number": 1905.2051209061353,
+  "fov": 150.0,
+  "field_points": [
+    0.0,
+    25.0,
+    50.0,
+    75.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 0.91,
+  "elements": 2,
+  "surfaces": 12,
+  "glasses": [
+    "K5"
+  ],
+  "metrics_source": "ZOS-API"
+}

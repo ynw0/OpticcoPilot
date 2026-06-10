@@ -1,0 +1,22 @@
+{
+  "id": "Z_005",
+  "name": "ALTERNATE SURFACE PARABOLIC REFLECTOR",
+  "description": "Alternate surface parabolic reflector 345",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\Z_005.ZMX",
+  "focal_length": 12.5,
+  "f_number": 0.8333333333333334,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": null,
+  "surfaces": 7,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,29 @@
+{
+  "id": "T_004",
+  "name": "COOKE TRIPLET ANASTIGMAT",
+  "description": "Infrared triplet  302",
+  "type": "cooke_triplet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\T_004.ZMX",
+  "focal_length": 253.92255054673674,
+  "f_number": 1.9993901617853287,
+  "fov": 8.0,
+  "field_points": [
+    0.0,
+    2.8,
+    4.0
+  ],
+  "wavelengths": [
+    8.0,
+    10.0,
+    12.0
+  ],
+  "entrance_pupil_diameter": 127.0,
+  "elements": 2,
+  "surfaces": 8,
+  "glasses": [
+    "GERMANIUM",
+    "ZNSE"
+  ],
+  "metrics_source": "ZOS-API"
+}

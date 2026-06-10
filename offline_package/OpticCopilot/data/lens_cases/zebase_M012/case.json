@@ -1,0 +1,28 @@
+{
+  "id": "M_012",
+  "name": "2X CONDENSER FOR 10X PROJ. SYSTEM",
+  "description": "Condenser system for 10X projection182",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_012.ZMX",
+  "focal_length": 2490.400408713805,
+  "f_number": 13.693751422567441,
+  "fov": 32.0,
+  "field_points": [
+    0.0,
+    16.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 181.864,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "BK7",
+    "PYREX"
+  ],
+  "metrics_source": "ZOS-API"
+}

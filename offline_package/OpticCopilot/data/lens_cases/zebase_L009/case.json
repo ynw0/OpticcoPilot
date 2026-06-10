@@ -1,0 +1,34 @@
+{
+  "id": "L_009",
+  "name": "PHOTOGRAPHIC OBJECTIVE  USP 2379392",
+  "description": "Photographic objective 163",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_009.ZMX",
+  "focal_length": 0.9226575819442095,
+  "f_number": 0.6151050546294731,
+  "fov": 30.0,
+  "field_points": [
+    0.0,
+    10.0,
+    15.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 15,
+  "glasses": [
+    "BAF51",
+    "FN11",
+    "LAFN28",
+    "LAKN12",
+    "LASFN30",
+    "SF8",
+    "SK10"
+  ],
+  "metrics_source": "ZOS-API"
+}

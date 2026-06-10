@@ -378,13 +378,7 @@ class OptimizeLensInput(BaseModel):
     model_config = {"extra": "forbid"}
 
     system_id: str = Field(description="System identifier")
-    template_name: str = Field(default="", description="Merit function template name")
     cycles: str = Field(default="5", description="Number of optimization cycles")
-    requirements: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Structured design requirements for intelligent native-Zemax merit construction",
-    )
-    lens_form: str = Field(default="", description="Selected lens form")
     variable_selection: dict[str, Any] = Field(
         default_factory=dict,
         description="AI/user-confirmed variable plan for Zemax optimization",
@@ -419,17 +413,19 @@ class BuildMeritFunctionInput(BaseModel):
     model_config = {"extra": "forbid"}
 
     system_id: str = Field(description="System identifier")
-    template_name: str = Field(default="", description="Merit function template name")
     merit_config: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Explicit AI/user-confirmed merit configuration",
+        description=(
+            "Explicit AI/user-confirmed merit configuration: "
+            "{'operands': [{'type': ..., 'target': ..., 'weight': ..., 'params': {...}}, ...]} "
+            "and/or 'use_default_image_quality_merit': true with 'default_image_quality' settings"
+        ),
     )
     constraints: dict = Field(default_factory=dict, description="Optimization constraints")
 
     @model_validator(mode="after")
-    def _require_template_or_config(self) -> BuildMeritFunctionInput:
-        if not self.template_name and not self.merit_config:
-            raise ValueError("template_name or merit_config is required")
+    def _require_config(self) -> BuildMeritFunctionInput:
+        if not self.merit_config:
+            raise ValueError("merit_config is required (canned templates are not supported)")
         return self
 
 

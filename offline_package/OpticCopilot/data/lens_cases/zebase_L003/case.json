@@ -1,0 +1,30 @@
+{
+  "id": "L_003",
+  "name": "DOUBLE GAUSS",
+  "description": "F/1 double Gauss lens  160",
+  "type": "double_gauss",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_003.ZMX",
+  "focal_length": 101.62769387025274,
+  "f_number": 1.0002725774631176,
+  "fov": 5.0,
+  "field_points": [
+    0.0,
+    1.75,
+    2.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 101.6,
+  "elements": 3,
+  "surfaces": 13,
+  "glasses": [
+    "LAF2",
+    "PSK3",
+    "SF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

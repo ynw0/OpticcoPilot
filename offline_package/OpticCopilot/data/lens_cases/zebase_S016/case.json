@@ -1,0 +1,28 @@
+{
+  "id": "S_016",
+  "name": "Zoom endoscope objective, 1 to 1.4mm, embodiment 1, 4976522",
+  "description": "Zoom endoscope objective  288",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_016.ZMX",
+  "focal_length": 1.00003223109357,
+  "f_number": 2.529933796533015,
+  "fov": 1.6,
+  "field_points": [
+    0.0,
+    0.566,
+    0.8
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 0.39528,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

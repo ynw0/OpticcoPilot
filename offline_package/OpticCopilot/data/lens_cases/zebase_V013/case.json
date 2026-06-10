@@ -1,0 +1,34 @@
+{
+  "id": "V_013",
+  "name": "HIROSE PROJECTION USP 4753523 EX 3",
+  "description": "Projection objective323",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_013.zmx",
+  "focal_length": 192.50494636535998,
+  "f_number": 9.640189612166857,
+  "fov": 270.0,
+  "field_points": [
+    0.0,
+    -70.0,
+    -105.0,
+    -135.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 19.969,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "LAF11A",
+    "LAF2",
+    "LAK28",
+    "LAKN13",
+    "NBFD2",
+    "SK11"
+  ],
+  "metrics_source": "ZOS-API"
+}

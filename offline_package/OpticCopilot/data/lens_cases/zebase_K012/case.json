@@ -1,0 +1,34 @@
+{
+  "id": "K_012",
+  "name": "MATSUBARA MICRO OG USP 3925910",
+  "description": "20X Microscope objective  152",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_012.zmx",
+  "focal_length": 10.259721567165554,
+  "f_number": 1.3603449439360322,
+  "fov": 14.0,
+  "field_points": [
+    0.0,
+    -5.0,
+    -7.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 7.542,
+  "elements": 5,
+  "surfaces": 17,
+  "glasses": [
+    "BAM12",
+    "FK51",
+    "LF5",
+    "LLF1",
+    "PBL21",
+    "PHM52",
+    "SK11"
+  ],
+  "metrics_source": "ZOS-API"
+}

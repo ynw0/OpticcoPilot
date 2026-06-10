@@ -1,0 +1,28 @@
+{
+  "id": "N_005",
+  "name": "CASSEGRAIN LENS",
+  "description": "10-in focal length Cassegrain lens  203",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_005.ZMX",
+  "focal_length": 254.01759735917545,
+  "f_number": 1.2300975165333772,
+  "fov": 9.0,
+  "field_points": [
+    0.0,
+    3.15,
+    4.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 206.502,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

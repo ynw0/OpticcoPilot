@@ -1,0 +1,30 @@
+{
+  "id": "N_047",
+  "name": "F/1 Gabor",
+  "description": "F/1 Gabor  224",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_047.ZMX",
+  "focal_length": 196.32509223015876,
+  "f_number": 0.9816254611507937,
+  "fov": 1.6,
+  "field_points": [
+    0.0,
+    0.56,
+    0.8
+  ],
+  "wavelengths": [
+    0.48,
+    0.58,
+    0.68
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 2,
+  "surfaces": 10,
+  "glasses": [
+    "BK7",
+    "SF5",
+    "SK1"
+  ],
+  "metrics_source": "ZOS-API"
+}

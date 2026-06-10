@@ -1,0 +1,15 @@
+{
+  "name": "microscope",
+  "description": "Microscope objective lens: high magnification, high NA system for specimen imaging",
+  "type": "microscope",
+  "specs": {
+    "EFL": 4.0,
+    "NA": 0.95,
+    "FOV": 18.0,
+    "magnification": 40.0,
+    "working_distance": 0.3,
+    "cover_glass_thickness": 0.17,
+    "tube_length": 160.0
+  },
+  "application": "Biological microscopy, materials science, semiconductor inspection, medical diagnostics"
+}

@@ -1,0 +1,32 @@
+{
+  "id": "G_020",
+  "name": "MATSUO REAR STOP TELE USP 4274711 EX2",
+  "description": "Rear stop telephoto objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\G_020.zmx",
+  "focal_length": 135.0004144530614,
+  "f_number": 2.801129047682569,
+  "fov": 16.0,
+  "field_points": [
+    0.0,
+    6.0,
+    8.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 48.195,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "BK7",
+    "PSK2",
+    "SF10",
+    "SF5",
+    "SF6"
+  ],
+  "metrics_source": "ZOS-API"
+}

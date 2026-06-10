@@ -1,0 +1,30 @@
+{
+  "id": "M_028",
+  "name": "ENDOSCOPE OBJECTIVE USP 4984878",
+  "description": "Endoscope objective 190",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_028.zmx",
+  "focal_length": 4.9987137777429975,
+  "f_number": 3.000428438021007,
+  "fov": 90.0,
+  "field_points": [
+    0.0,
+    30.0,
+    45.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 1.666,
+  "elements": 2,
+  "surfaces": 11,
+  "glasses": [
+    "BAH26",
+    "BSM2",
+    "LAL18"
+  ],
+  "metrics_source": "ZOS-API"
+}

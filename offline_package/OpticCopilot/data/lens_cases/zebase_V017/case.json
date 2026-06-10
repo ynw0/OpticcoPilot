@@ -1,0 +1,27 @@
+{
+  "id": "V_017",
+  "name": "SHAFER MICROLITHOGRAPHIC USP 4770477",
+  "description": "Microlithographic projection lens 325",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_017.zmx",
+  "focal_length": 140.11533840597224,
+  "f_number": 1.668039742928241,
+  "fov": 120.0,
+  "field_points": [
+    0.0,
+    -42.0,
+    -60.0
+  ],
+  "wavelengths": [
+    0.4047
+  ],
+  "entrance_pupil_diameter": 84.0,
+  "elements": 7,
+  "surfaces": 30,
+  "glasses": [
+    "LF5",
+    "SILICA"
+  ],
+  "metrics_source": "ZOS-API"
+}

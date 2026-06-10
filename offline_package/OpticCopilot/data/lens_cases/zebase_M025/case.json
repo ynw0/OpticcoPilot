@@ -1,0 +1,29 @@
+{
+  "id": "M_025",
+  "name": "UNIT MAGNIFICATION TELECENTRIC RELAY",
+  "description": "Telecentric unit magnification relay 189",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_025.zmx",
+  "focal_length": 602.8764358207693,
+  "f_number": 234.68454572450614,
+  "fov": 5.0,
+  "field_points": [
+    0.0,
+    -1.5,
+    -2.5
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "BASF2",
+    "SK2"
+  ],
+  "metrics_source": "ZOS-API"
+}

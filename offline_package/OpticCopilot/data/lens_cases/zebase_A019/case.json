@@ -1,0 +1,29 @@
+{
+  "id": "A_019",
+  "name": "TELESCOPE OBJECTIVE",
+  "description": "Telescope objective",
+  "type": "telephoto",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\A_019.ZMX",
+  "focal_length": 100.00000304234156,
+  "f_number": 2.8000224853654467,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.646
+  ],
+  "entrance_pupil_diameter": 35.714,
+  "elements": 1,
+  "surfaces": 6,
+  "glasses": [
+    "F3",
+    "FK5"
+  ],
+  "metrics_source": "ZOS-API"
+}

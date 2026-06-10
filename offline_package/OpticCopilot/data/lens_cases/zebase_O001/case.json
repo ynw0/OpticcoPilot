@@ -1,0 +1,26 @@
+{
+  "id": "O_001",
+  "name": "F/4 PARABOLOID : ECCENTRIC- PUPIL",
+  "description": "F/4 Paraboloid: Eccentric-pupil  247",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\O_001.ZMX",
+  "focal_length": 800.0,
+  "f_number": 4.0,
+  "fov": 0.5,
+  "field_points": [
+    0.0,
+    0.25,
+    -0.25,
+    0.0,
+    0.0
+  ],
+  "wavelengths": [
+    0.55
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": null,
+  "surfaces": 5,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

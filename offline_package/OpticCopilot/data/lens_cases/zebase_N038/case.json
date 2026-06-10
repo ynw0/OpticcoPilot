@@ -1,0 +1,28 @@
+{
+  "id": "N_038",
+  "name": "F/4 WRIGHT-NEWTONIAN",
+  "description": "F/4 Wright-Newtonian 219",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\N_038.ZMX",
+  "focal_length": 800.0,
+  "f_number": 4.0,
+  "fov": 2.0,
+  "field_points": [
+    0.0,
+    0.7,
+    1.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 200.0,
+  "elements": 1,
+  "surfaces": 7,
+  "glasses": [
+    "BK7"
+  ],
+  "metrics_source": "ZOS-API"
+}

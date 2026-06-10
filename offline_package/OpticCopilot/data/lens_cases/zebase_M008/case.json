@@ -1,0 +1,33 @@
+{
+  "id": "M_008",
+  "name": "ENDOSCOPE",
+  "description": "Endoscope  180",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_008.ZMX",
+  "focal_length": -1.7014092902264957,
+  "f_number": 3.044755351156936,
+  "fov": 50.0,
+  "field_points": [
+    0.0,
+    17.5,
+    25.0
+  ],
+  "wavelengths": [
+    0.55,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 0.5588,
+  "elements": 9,
+  "surfaces": 28,
+  "glasses": [
+    "BK7",
+    "LAFN21",
+    "LAKN12",
+    "SF4",
+    "SK16",
+    "WATER"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "M_032",
+  "name": "APOCHROMAT USP 4955701 EX 1",
+  "description": "Apochromatic unit relay 192",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_032.zmx",
+  "focal_length": 100.00151139615755,
+  "f_number": 7.973966302221318,
+  "fov": 150.0,
+  "field_points": [
+    0.0,
+    -50.0,
+    -75.0
+  ],
+  "wavelengths": [
+    0.58756,
+    0.65627,
+    0.48613
+  ],
+  "entrance_pupil_diameter": 12.541,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "KZFSN4",
+    "LAL56",
+    "LAL58"
+  ],
+  "metrics_source": "ZOS-API"
+}

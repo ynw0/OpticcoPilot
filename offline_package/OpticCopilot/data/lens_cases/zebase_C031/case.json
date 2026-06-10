@@ -1,0 +1,30 @@
+{
+  "id": "C_031",
+  "name": "NAGLER EYEPIECE USP4286844 EX1",
+  "description": "Nagler eyepiece",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\C_031.zmx",
+  "focal_length": 9.997752499309811,
+  "f_number": 4.000701280236019,
+  "fov": 80.0,
+  "field_points": [
+    0.0,
+    22.0,
+    32.0,
+    40.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 2.499,
+  "elements": 4,
+  "surfaces": 14,
+  "glasses": [
+    "SF1",
+    "SK16"
+  ],
+  "metrics_source": "ZOS-API"
+}

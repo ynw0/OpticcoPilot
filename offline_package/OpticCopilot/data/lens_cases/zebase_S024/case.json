@@ -1,0 +1,28 @@
+{
+  "id": "S_024",
+  "name": "Zoom copier lens, 4907865",
+  "description": "Zoom copier lens 292",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_024.ZMX",
+  "focal_length": 0.9948775449438968,
+  "f_number": 4.98560533672712,
+  "fov": 57.94746,
+  "field_points": [
+    0.0,
+    20.48,
+    28.97373
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 0.19955,
+  "elements": 3,
+  "surfaces": 16,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

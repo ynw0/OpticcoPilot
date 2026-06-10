@@ -1,0 +1,37 @@
+{
+  "id": "S_029",
+  "name": "USP 4846562 EX 6 BETENSKY FIG 1",
+  "description": "Zoom lens 295",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_029.zmx",
+  "focal_length": 28.237599741451653,
+  "f_number": 7.843777705958792,
+  "fov": 73.8,
+  "field_points": [
+    0.0,
+    25.8,
+    36.9
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 7,
+  "surfaces": 26,
+  "glasses": [
+    "BK7",
+    "LAFN28",
+    "LAK28",
+    "LASFN9",
+    "NBFD8",
+    "PSK53A",
+    "SF57",
+    "SF6",
+    "SK5",
+    "TAF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

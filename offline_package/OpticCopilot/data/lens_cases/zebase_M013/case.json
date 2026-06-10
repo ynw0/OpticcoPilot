@@ -1,0 +1,24 @@
+{
+  "id": "M_013",
+  "name": "XENON ARC REFLECTOR",
+  "description": "Xenon arc reflector 183",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\M_013.ZMX",
+  "focal_length": 34.37127999636599,
+  "f_number": 0.08457499999105805,
+  "fov": 0.0,
+  "field_points": [
+    0.0
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 406.4,
+  "elements": null,
+  "surfaces": 3,
+  "glasses": [],
+  "metrics_source": "ZOS-API"
+}

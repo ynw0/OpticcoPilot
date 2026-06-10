@@ -1,0 +1,28 @@
+{
+  "id": "S_023",
+  "name": "zoom lens, example 1, 39-102mm, 4854682",
+  "description": "Zoom lens, 39-102 mm  292",
+  "type": "zoom",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\S_023.ZMX",
+  "focal_length": 102.32018915972077,
+  "f_number": 15.98752955620637,
+  "fov": 22.12466,
+  "field_points": [
+    0.0,
+    -7.82,
+    -11.06233
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 6,
+  "surfaces": 28,
+  "glasses": [
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

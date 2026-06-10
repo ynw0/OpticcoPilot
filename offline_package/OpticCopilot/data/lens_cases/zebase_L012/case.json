@@ -1,0 +1,32 @@
+{
+  "id": "L_012",
+  "name": "LARGE APERTURE PHOTO LENS USP 3938884",
+  "description": "Large aperture photographic lens  164",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\L_012.ZMX",
+  "focal_length": 1.0000308927202801,
+  "f_number": 0.8333590772669002,
+  "fov": 43.0,
+  "field_points": [
+    0.0,
+    15.0,
+    21.5
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 16,
+  "glasses": [
+    "FD11",
+    "S-LAH51",
+    "S-LAH52",
+    "S-LAH53",
+    "SF56A"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,9 +1,0 @@
-{
-  "name": "High MTF",
-  "description": "High MTF merit: MTF at specific frequencies + EFL",
-  "operands": [
-    {"type": "MTFA", "target": 0, "weight": 1.0, "comment": "MTF at primary frequency"},
-    {"type": "MTFA", "target": 0, "weight": 0.8, "comment": "MTF at secondary frequency"},
-    {"type": "EFFL", "target": 0, "weight": 0.5, "comment": "EFL constraint"}
-  ]
-}

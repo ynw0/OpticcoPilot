@@ -1,0 +1,28 @@
+{
+  "id": "B_002",
+  "name": "Apochromat with liquid element, table 1,4966448",
+  "description": "Liquid element apochromat",
+  "type": "cemented_doublet",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\B_002.ZMX",
+  "focal_length": 254.464009647381,
+  "f_number": 10.02185860475135,
+  "fov": 1.14588,
+  "field_points": [
+    0.0,
+    -0.57294
+  ],
+  "wavelengths": [
+    0.58756,
+    0.48613,
+    0.65627
+  ],
+  "entrance_pupil_diameter": 25.3909,
+  "elements": 3,
+  "surfaces": 11,
+  "glasses": [
+    "K5",
+    "MOD"
+  ],
+  "metrics_source": "ZOS-API"
+}

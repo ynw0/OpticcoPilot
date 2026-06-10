@@ -1,0 +1,26 @@
+{
+  "id": "U_003",
+  "name": "4,891,663 EX 1, UV",
+  "description": "Silica UV lens  314",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\U_003.ZMX",
+  "focal_length": 191.32644821190402,
+  "f_number": 112.54496953641413,
+  "fov": 20.0,
+  "field_points": [
+    0.0,
+    7.0,
+    10.0
+  ],
+  "wavelengths": [
+    0.229
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 6,
+  "surfaces": 24,
+  "glasses": [
+    "SILICA"
+  ],
+  "metrics_source": "ZOS-API"
+}

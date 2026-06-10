@@ -1,0 +1,17 @@
+{
+  "name": "Double Gauss",
+  "type": "double_gauss",
+  "focal_length": 50.0,
+  "f_number": 2.0,
+  "fov": 46.0,
+  "elements": 6,
+  "description": "Classic Double Gauss design with six elements in four groups. Excellent correction for wide-aperture applications. Symmetric design provides natural distortion and lateral color correction.",
+  "surfaces": [
+    {"radius": 45.0, "thickness": 6.0, "glass": "N-BK7"},
+    {"radius": -80.0, "thickness": 3.0, "glass": "N-F2"},
+    {"radius": 200.0, "thickness": 10.0, "glass": "air"},
+    {"radius": 40.0, "thickness": 8.0, "glass": "N-BK7"},
+    {"radius": -40.0, "thickness": 4.0, "glass": "N-F2"},
+    {"radius": -200.0, "thickness": 2.0, "glass": "air"}
+  ]
+}

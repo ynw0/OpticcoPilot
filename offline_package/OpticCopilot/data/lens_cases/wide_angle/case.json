@@ -1,0 +1,17 @@
+{
+  "name": "Wide Angle",
+  "type": "wide_angle",
+  "focal_length": 24.0,
+  "f_number": 2.8,
+  "fov": 84.0,
+  "elements": 8,
+  "description": "Retrofocus wide-angle design with 84-degree field of view. Uses a negative front group followed by a positive rear group to achieve long back focal distance.",
+  "surfaces": [
+    {"radius": 60.0, "thickness": 5.0, "glass": "N-BK7"},
+    {"radius": 25.0, "thickness": 12.0, "glass": "air"},
+    {"radius": -30.0, "thickness": 3.0, "glass": "N-F2"},
+    {"radius": 40.0, "thickness": 8.0, "glass": "air"},
+    {"radius": 40.0, "thickness": 6.0, "glass": "N-BK7"},
+    {"radius": -40.0, "thickness": 35.0, "glass": "air"}
+  ]
+}

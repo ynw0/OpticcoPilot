@@ -1,0 +1,32 @@
+{
+  "id": "V_011",
+  "name": "7MM ULTRAFICHE LENS USP 3998528",
+  "description": "7mm Ultrafiche lens 322",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_011.ZMX",
+  "focal_length": 0.2719052848685342,
+  "f_number": 0.059109844536637875,
+  "fov": 21.2,
+  "field_points": [
+    0.0,
+    -7.0,
+    -10.6
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": null,
+  "elements": 4,
+  "surfaces": 18,
+  "glasses": [
+    "BK7",
+    "FD11",
+    "FD6",
+    "LAK16A",
+    "LAK9"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,29 @@
+{
+  "id": "K_009",
+  "name": "TIMES 10 LISTER OG NA=0.25",
+  "description": "10X microscope objective  151",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\K_009.zmx",
+  "focal_length": 16.328973201613678,
+  "f_number": 1.9210556707780797,
+  "fov": 18.0,
+  "field_points": [
+    0.0,
+    -6.0,
+    -9.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 8.5,
+  "elements": 2,
+  "surfaces": 8,
+  "glasses": [
+    "BAK2",
+    "SF5"
+  ],
+  "metrics_source": "ZOS-API"
+}

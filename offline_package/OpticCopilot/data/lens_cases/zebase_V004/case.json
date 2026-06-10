@@ -1,0 +1,29 @@
+{
+  "id": "V_004",
+  "name": "PLASTIC PROJECTION LENS",
+  "description": "Plastic projection lens 318",
+  "type": "general",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_004.ZMX",
+  "focal_length": 254.3075404923938,
+  "f_number": 2.002421578680266,
+  "fov": 29.0,
+  "field_points": [
+    0.0,
+    10.15,
+    14.5
+  ],
+  "wavelengths": [
+    0.486,
+    0.587,
+    0.656
+  ],
+  "entrance_pupil_diameter": 127.0,
+  "elements": 3,
+  "surfaces": 12,
+  "glasses": [
+    "ACRYLIC",
+    "POLYSTYR"
+  ],
+  "metrics_source": "ZOS-API"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "D_013",
+  "name": "AFOCAL OBJECTIVE USP 4171872",
+  "description": "Afocal objective",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\D_013.ZMX",
+  "focal_length": 145.9032468750318,
+  "f_number": 7.9946984589058525,
+  "fov": 40.0,
+  "field_points": [
+    0.0,
+    14.0,
+    20.0
+  ],
+  "wavelengths": [
+    0.4861327,
+    0.5875618,
+    0.6562725
+  ],
+  "entrance_pupil_diameter": 18.25,
+  "elements": 2,
+  "surfaces": 9,
+  "glasses": [
+    "FK3",
+    "LAF3",
+    "LAK10"
+  ],
+  "metrics_source": "ZOS-API"
+}

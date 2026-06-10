@@ -25,6 +25,19 @@ from opticcopilot.tools.registry import ToolRegistry, register_all
 
 SERVER_NAME = "optic"
 
+# 写操作工具：会修改 Zemax 系统/文件，必须经用户确认门禁（agent.py can_use_tool）。
+# 这是硬约束——即使系统提示失效，AI 也无法绕过用户直接写入。
+WRITE_TOOLS = {
+    "create_lens_system",
+    "apply_first_order_prescription",
+    "save_lens_file",
+    "build_merit_function",
+    "optimize_lens",
+    "restore_snapshot",
+    "zosapi_set",
+    "zosapi_call",
+}
+
 # Single worker thread: all ZOS-API calls share the pythonnet connection,
 # which must stay on the thread that created it.
 _ZEMAX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="zemax")
@@ -172,3 +185,12 @@ def build_mcp_server(ask_user: AskUserFn) -> tuple[McpSdkServerConfig, list[str]
     server = create_sdk_mcp_server(SERVER_NAME, "1.0.0", tools)
     qualified = [f"mcp__{SERVER_NAME}__{t.name}" for t in tools]
     return server, qualified
+
+
+def split_tool_names(qualified: list[str]) -> tuple[list[str], list[str]]:
+    """把全限定工具名分成（只读自动放行, 写操作需确认）两组。"""
+    read_only, writes = [], []
+    for name in qualified:
+        short = name.removeprefix(f"mcp__{SERVER_NAME}__")
+        (writes if short in WRITE_TOOLS else read_only).append(name)
+    return read_only, writes

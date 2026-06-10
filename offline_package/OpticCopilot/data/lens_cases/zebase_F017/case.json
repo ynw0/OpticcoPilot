@@ -1,0 +1,36 @@
+{
+  "id": "F_017",
+  "name": "FUJIE WIDE ANGLE USP 4690517",
+  "description": "Wide-angle objective",
+  "type": "wide_angle",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\F_017.zmx",
+  "focal_length": 20.000072596293606,
+  "f_number": 2.801130615727396,
+  "fov": 94.0,
+  "field_points": [
+    0.0,
+    20.0,
+    35.0,
+    47.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 7.14,
+  "elements": 6,
+  "surfaces": 24,
+  "glasses": [
+    "BAF3",
+    "F1",
+    "LAK8",
+    "SF4",
+    "SF5",
+    "SFL56",
+    "SK16",
+    "TAF1"
+  ],
+  "metrics_source": "ZOS-API"
+}

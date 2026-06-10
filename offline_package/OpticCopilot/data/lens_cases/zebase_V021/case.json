@@ -1,0 +1,32 @@
+{
+  "id": "V_021",
+  "name": "IWASAKI MICROFILM PROJ USP4790638 EX4",
+  "description": "Microfilm projection lens 327",
+  "type": "objective",
+  "source": "zebase",
+  "source_file": "C:\\OpticCopilot\\ZEBASE\\V_021.zmx",
+  "focal_length": 80.12256263584297,
+  "f_number": 4.200616684274036,
+  "fov": 864.0,
+  "field_points": [
+    0.0,
+    -300.0,
+    -432.0
+  ],
+  "wavelengths": [
+    0.5876,
+    0.6563,
+    0.4861
+  ],
+  "entrance_pupil_diameter": 19.074,
+  "elements": 3,
+  "surfaces": 15,
+  "glasses": [
+    "BAF3",
+    "BK7",
+    "SF3",
+    "SF4",
+    "SF5"
+  ],
+  "metrics_source": "ZOS-API"
+}

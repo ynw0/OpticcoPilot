@@ -53,10 +53,9 @@ def build_merit_function(**kwargs: Any) -> ToolResult:
     system, error = _load_requested_system("build_merit_function", inp.system_id)
     if error:
         return error
-    template_or_config: str | dict[str, Any] = inp.merit_config or inp.template_name
     config = build_merit_function(
         system,
-        template_or_config,
+        inp.merit_config,
         inp.constraints,
     )
     return ToolResult.ok(

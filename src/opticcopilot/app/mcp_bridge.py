@@ -106,7 +106,7 @@ _ZEBASE_SCHEMA = {
         "keywords": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "英文关键词（ZMX 头部为英文），如 ['double','gauss'] 或 ['telephoto']",
+            "description": "英文关键词列表（ZMX 文件头部的 NAME/NOTE 为英文，需用英文词检索）",
         },
         "max_results": {"type": "integer", "description": "最多返回条数，默认 30"},
     },

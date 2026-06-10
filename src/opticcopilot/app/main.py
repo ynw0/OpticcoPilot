@@ -12,13 +12,15 @@ from rich.console import Console
 
 from opticcopilot.app.agent import OpticSession
 from opticcopilot.app.events import EventBus
+from opticcopilot.app.provider_config import load_provider_config
+from opticcopilot.app.provider_setup import run_provider_wizard
 from opticcopilot.app.tui import TUI
 from opticcopilot.app import webui
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-async def amain() -> None:
+async def amain(reconfigure: bool = False) -> None:
     port = int(os.environ.get("OPTICCOPILOT_WEBUI_PORT", "8765"))
     url = f"http://127.0.0.1:{port}"
 
@@ -26,15 +28,21 @@ async def amain() -> None:
     console = Console()
     tui = TUI(console, bus)
 
+    # 首次启动（或 --reconfigure）：配置模型提供方
+    provider = load_provider_config()
+    if provider is None or reconfigure:
+        provider = await run_provider_wizard(console)
+
     webui_stop = asyncio.Event()
     webui_task = asyncio.create_task(webui.serve(bus, port=port, stop=webui_stop))
     await asyncio.sleep(0.3)  # let uvicorn bind before announcing
     tui.banner(url)
+    tui.render_status(f"模型提供方: {provider.describe()}")
     if os.environ.get("OPTICCOPILOT_OPEN_BROWSER", "1") != "0":
         webbrowser.open(url)
 
     try:
-        async with OpticSession(tui, REPO_ROOT) as session:
+        async with OpticSession(tui, REPO_ROOT, provider) as session:
             while True:
                 user_input = await tui.read_user_input()
                 if user_input.lower() in {"exit", "quit", "/exit", "/quit"}:
@@ -51,8 +59,9 @@ def run() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure = "--reconfigure" in sys.argv
     try:
-        asyncio.run(amain())
+        asyncio.run(amain(reconfigure=reconfigure))
     except KeyboardInterrupt:
         pass
 

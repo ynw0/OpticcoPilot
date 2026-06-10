@@ -47,7 +47,7 @@ web = [
     "python-multipart>=0.0.18",
 ]
 llm = [
-    "litellm>=1.50.0",
+    "litellm[proxy]>=1.50.0",
 ]
 # WeasyPrint requires system packages: apt install libpango-1.0-0 libharfbuzz0b libpangoft2-1.0-0
 report = [

@@ -42,6 +42,15 @@ WebUI 仅作为只读镜像渲染：
 
 启动后：
 
+- **首次启动会进入模型提供方配置向导**（之后可用 `--reconfigure` 重新配置）：
+  1. **Claude 官方**（默认，开发/验证推荐）— 复用本机 claude CLI 的登录凭据，
+     不需要单独的 API key；
+  2. **自定义 Anthropic 兼容端点** — 填 base_url / token / 模型名；
+  3. **本地模型（LiteLLM Proxy）** — 接 vLLM / SGLang 等 OpenAI 兼容推理服务。
+     向导会生成 `configs/litellm_config.yaml`，先运行 `.\scripts\start_litellm.ps1`
+     启动 proxy（默认 127.0.0.1:4000），再启动应用。
+     注意：本地模型必须支持工具调用（function calling），且智能程度直接决定
+     设计质量——复杂光学流程建议先用 Claude 官方模型开发验证。
 - 终端进入 TUI 会话，直接用自然语言提需求（如"设计一个 50mm f/2 双高斯"）。
 - WebUI 镜像自动起在 `http://localhost:8765`，浏览器打开即可旁观全过程。
 - AI 通过 `ask_user` 工具发起交互提问（选起始结构、确认评价函数、选优化类型、

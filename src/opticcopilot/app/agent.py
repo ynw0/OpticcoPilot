@@ -19,6 +19,7 @@ from claude_agent_sdk import (
 )
 
 from opticcopilot.app.mcp_bridge import build_mcp_server
+from opticcopilot.app.provider_config import ProviderConfig
 from opticcopilot.app.tui import TUI
 
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "system.md"
@@ -40,8 +41,9 @@ def _block_text(content: Any) -> str:
 
 
 class OpticSession:
-    def __init__(self, tui: TUI, repo_root: Path) -> None:
+    def __init__(self, tui: TUI, repo_root: Path, provider: ProviderConfig | None = None) -> None:
         self.tui = tui
+        provider = provider or ProviderConfig()
         server, tool_names = build_mcp_server(tui.ask_user)
         self.options = ClaudeAgentOptions(
             system_prompt=_PROMPT_PATH.read_text(encoding="utf-8"),
@@ -50,6 +52,8 @@ class OpticSession:
             permission_mode="bypassPermissions",
             cwd=str(repo_root),
             setting_sources=[],
+            env=provider.sdk_env(),
+            model=provider.sdk_model(),
         )
         self.client = ClaudeSDKClient(self.options)
         self._tool_names: dict[str, str] = {}

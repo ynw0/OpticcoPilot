@@ -1,6 +1,0 @@
-surface,type,comment,radius,thickness,glass,semi_diameter
-0,标准面,,Infinity,inf,,inf
-1,标准面,,Infinity,5.0,,10.0
-2,偶次非球面,,48.111363558986035,10.0,BK7,15.0
-3,偶次非球面,,-69.14002950912338,52.461282984,,15.0
-4,标准面,,Infinity,inf,,5.0671890987019435

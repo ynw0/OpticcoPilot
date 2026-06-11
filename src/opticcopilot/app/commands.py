@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 HELP_TEXT = """可用命令：
   /help            显示本帮助
-  /model           查看当前模型
-  /model <名称>    热切换模型（不丢当前对话），如 /model claude-sonnet-4-6
+  /model           打开模型选择列表（↑↓ 选择，Enter 确认，Esc 取消）
+  /model <名称>    直接热切换模型（不丢当前对话）
   /provider        重新配置模型提供方（官方 Claude / 自定义端点 / 本地 LiteLLM），会开新对话
   /new             开新会话（旧会话保留在历史里）
   /sessions        列出历史会话；/sessions <编号> 切换过去（WebUI 侧边栏点击同效）
@@ -31,6 +31,23 @@ HELP_TEXT = """可用命令：
   /status          查看提供方、模型、上下文用量、Zemax 状态与本会话花费
   /exit            退出（exit / quit 也可以）
 直接输入文字即与 AI 对话，可随时插话引导设计方向。"""
+
+
+async def _apply_model(
+    target: str, tui: TUI, session: OpticSession, provider: ProviderConfig
+) -> None:
+    """切换模型（"default"/空 = 端点默认），保存配置并同步状态。"""
+    model_value = "" if target in ("default", "") else target
+    try:
+        await session.client.set_model(model_value or None)
+    except Exception as exc:  # noqa: BLE001 — 切换失败如实报告
+        tui.render_status(f"切换模型失败: {exc}")
+        return
+    provider.model = model_value
+    save_provider_config(provider)
+    shown = model_value or "端点默认"
+    tui.bus.emit("provider_status", text=provider.describe(), model=shown)
+    tui.render_status(f"✓ 已切换模型: {shown}（当前对话保留）")
 
 
 async def handle_command(
@@ -52,20 +69,16 @@ async def handle_command(
         return "continue"
 
     if cmd == "/model":
-        if not arg:
-            current = provider.model or "（提供方默认）"
-            tui.render_status(f"当前模型: {current} | 提供方: {provider.describe()}\n"
-                              f"切换: /model <模型名>")
-            return "continue"
-        try:
-            await session.client.set_model(arg)
-        except Exception as exc:  # noqa: BLE001 — 切换失败如实报告
-            tui.render_status(f"切换模型失败: {exc}")
-            return "continue"
-        provider.model = arg
-        save_provider_config(provider)
-        tui.bus.emit("provider_status", text=provider.describe(), model=arg)
-        tui.render_status(f"✓ 已切换模型: {arg}（当前对话保留）")
+        target = arg
+        if not target:
+            from opticcopilot.app.model_picker import pick_model
+
+            selected = await pick_model(tui, session, provider.model)
+            if selected is None:
+                tui.render_status("已取消")
+                return "continue"
+            target = selected
+        await _apply_model(target, tui, session, provider)
         return "continue"
 
     if cmd == "/provider":

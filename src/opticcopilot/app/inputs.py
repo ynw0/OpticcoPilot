@@ -21,7 +21,7 @@ from prompt_toolkit.patch_stdout import patch_stdout
 
 SLASH_COMMANDS = {
     "/help": "显示帮助",
-    "/model": "查看或热切换模型（/model <名称>）",
+    "/model": "选择模型（↑↓ 列表）或 /model <名称> 直接切换",
     "/provider": "重新配置模型提供方",
     "/new": "开新会话",
     "/sessions": "历史会话列表与切换（/sessions <编号>）",
@@ -57,6 +57,10 @@ class InputHub:
         self._tty = sys.stdin.isatty()
         self._pt_session: PromptSession | None = None
         self._completer = SlashCompleter()
+
+    @property
+    def is_tty(self) -> bool:
+        return self._tty
 
     def start(self) -> None:
         self._loop = asyncio.get_running_loop()

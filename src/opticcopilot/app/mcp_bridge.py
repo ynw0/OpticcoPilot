@@ -22,6 +22,7 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from claude_agent_sdk.types import McpSdkServerConfig
 
 from opticcopilot.tools.registry import ToolRegistry, register_all
+from opticcopilot.tools.zemax_native import NATIVE_WRITE_TOOLS
 
 SERVER_NAME = "optic"
 
@@ -36,7 +37,7 @@ WRITE_TOOLS = {
     "restore_snapshot",
     "zosapi_set",
     "zosapi_call",
-}
+} | set(NATIVE_WRITE_TOOLS)
 
 # Single worker thread: all ZOS-API calls share the pythonnet connection,
 # which must stay on the thread that created it.
@@ -173,50 +174,6 @@ def _make_search_zebase() -> Any:
     return handler
 
 
-_ZEMAX_CONNECT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "mode": {
-            "type": "string",
-            "enum": ["standalone", "interactive"],
-            "description": "standalone=后台启动新实例；interactive=连接已在 GUI 开启 "
-                           "Interactive Extension 的 OpticStudio。缺省用配置文件设置。",
-        },
-    },
-}
-
-
-def _make_zemax_connect() -> Any:
-    @tool(
-        "zemax_connect",
-        "建立与 Zemax OpticStudio 的 ZOS-API 连接。其余光学工具都需要先连接；"
-        "未连接时先调用本工具（用户 GUI 已开 Interactive Extension 时用 interactive 模式）。",
-        _ZEMAX_CONNECT_SCHEMA,
-    )
-    async def handler(args: dict[str, Any]) -> dict[str, Any]:
-        def _connect() -> dict[str, Any]:
-            from opticcopilot.config.settings import get_settings
-            from opticcopilot.zemax.connection import ZemaxConnection
-
-            mode = args.get("mode") or get_settings().zemax.mode
-            conn = ZemaxConnection()
-            conn.connect(mode)
-            return {
-                "connected": conn.is_connected,
-                "mode": conn.connection_mode,
-                "zemax_directory": conn.zemax_directory,
-            }
-
-        loop = asyncio.get_running_loop()
-        try:
-            result = await loop.run_in_executor(_ZEMAX_EXECUTOR, _connect)
-        except Exception as exc:  # noqa: BLE001
-            return _text_result(f"{type(exc).__name__}: {exc}", is_error=True)
-        return _text_result(result)
-
-    return handler
-
-
 def build_mcp_server(ask_user: AskUserFn) -> tuple[McpSdkServerConfig, list[str]]:
     """Build the in-process MCP server and return it with fully-qualified tool names."""
     registry = ToolRegistry()
@@ -225,7 +182,6 @@ def build_mcp_server(ask_user: AskUserFn) -> tuple[McpSdkServerConfig, list[str]
     tools = [_bridge_registry_tool(registry, name) for name in registry.list_tools()]
     tools.append(_make_ask_user(ask_user))
     tools.append(_make_search_zebase())
-    tools.append(_make_zemax_connect())
 
     server = create_sdk_mcp_server(SERVER_NAME, "1.0.0", tools)
     qualified = [f"mcp__{SERVER_NAME}__{t.name}" for t in tools]

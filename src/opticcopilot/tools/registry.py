@@ -71,9 +71,7 @@ class ToolRegistry:
         try:
             validated_input = schema_in(**kwargs)
         except Exception as e:
-            raise ToolValidationError(
-                f"Input validation failed for {tool_name}: {e}"
-            ) from e
+            raise ToolValidationError(f"Input validation failed for {tool_name}: {e}") from e
 
         result = func(**validated_input.model_dump())
 
@@ -84,9 +82,7 @@ class ToolRegistry:
             try:
                 schema_out(**result.data)
             except Exception as e:
-                raise ToolValidationError(
-                    f"Output validation failed for {tool_name}: {e}"
-                ) from e
+                raise ToolValidationError(f"Output validation failed for {tool_name}: {e}") from e
 
         return result
 
@@ -100,6 +96,7 @@ def register_all(registry: ToolRegistry) -> None:
         prescription,
         reporting,
         versioning,
+        zemax_native,
         zosapi,
     )
     from opticcopilot.tools.schemas import (
@@ -127,10 +124,10 @@ def register_all(registry: ToolRegistry) -> None:
         SaveLensFileOutput,
         SaveSnapshotInput,
         SaveSnapshotOutput,
-        SearchOpticalKnowledgeInput,
-        SearchOpticalKnowledgeOutput,
         SearchLensCasesInput,
         SearchLensCasesOutput,
+        SearchOpticalKnowledgeInput,
+        SearchOpticalKnowledgeOutput,
         ZOSAPICallInput,
         ZOSAPICallOutput,
         ZOSAPIGetInput,
@@ -257,3 +254,4 @@ def register_all(registry: ToolRegistry) -> None:
         ZOSAPICallInput,
         ZOSAPICallOutput,
     )
+    zemax_native.register_zemax_native_tools(registry)

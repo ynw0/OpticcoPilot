@@ -14,7 +14,10 @@ New-Item -ItemType Directory -Force "$OutDir\wheelhouse" | Out-Null
 
 # 1. 下载全部 Python 依赖 wheel（与 pyproject 保持一致）
 $deps = @(
-    "claude-agent-sdk>=0.2.95", "rich>=13.0.0", "prompt-toolkit>=3.0.50", "fastapi>=0.115.0",
+    "claude-agent-sdk>=0.2.95", "rich>=13.0.0", "prompt-toolkit>=3.0.50",
+    "jinja2>=3.1.0", "matplotlib>=3.9.0",
+    "chromadb", "onnxruntime", "langchain-text-splitters>=0.3",
+    "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0", "websockets>=13.0",
     "pydantic>=2.10.0", "pydantic-settings>=2.7.0", "structlog>=24.4.0",
     "lark>=1.2.0", "pythonnet>=3.0.0",

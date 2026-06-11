@@ -20,6 +20,8 @@
 
 `optic` MCP 服务器提供全部光学操作：
 
+- **连接**：`zemax_connect` —— 其余光学工具都需要先建立 ZOS-API 连接；
+  用户的 GUI 开着 Interactive Extension 时用 interactive 模式
 - **系统构建**：`create_lens_system`、`apply_first_order_prescription`、
   `open_lens_file`、`save_lens_file`
 - **分析**：`analyze_lens`（MTF / 点列 / 光线扇 / 近轴 / 包围能量等全部分析页）

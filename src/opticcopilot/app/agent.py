@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -105,11 +106,45 @@ class OpticSession:
     async def __aexit__(self, *exc: Any) -> None:
         await self.client.disconnect()
 
+    # 上游（含中转）阵发性故障的特征；命中则自动退避重试
+    _TRANSIENT_MARKERS = (
+        "403", "request not allowed", "overloaded", "529", "500", "502", "503",
+        "rate limit", "connection error",
+    )
+    _RETRY_DELAYS = (10, 30, 60)
+
     async def ask(self, prompt: str) -> None:
-        """Send one user turn and render the full response stream."""
-        await self.client.query(prompt)
-        async for message in self.client.receive_response():
-            self._dispatch(message)
+        """Send one user turn and render the full response stream.
+
+        Transient upstream errors (relay 403 bursts, overload, 5xx) are retried
+        automatically with backoff; only the final outcome emits turn_end.
+        """
+        attempt = 0
+        while True:
+            await self.client.query(prompt)
+            result: ResultMessage | None = None
+            async for message in self.client.receive_response():
+                if isinstance(message, ResultMessage):
+                    result = message  # 先压住，确定不重试再渲染 turn_end
+                else:
+                    self._dispatch(message)
+            if (
+                result is not None
+                and result.is_error
+                and attempt < len(self._RETRY_DELAYS)
+                and any(m in str(result.result or "").lower() for m in self._TRANSIENT_MARKERS)
+            ):
+                delay = self._RETRY_DELAYS[attempt]
+                attempt += 1
+                self.tui.render_status(
+                    f"上游瞬时错误（{str(result.result)[:80]}），"
+                    f"{delay}s 后自动重试 {attempt}/{len(self._RETRY_DELAYS)}"
+                )
+                await asyncio.sleep(delay)
+                continue
+            if result is not None:
+                self._dispatch(result)
+            return
 
     def _dispatch(self, message: Any) -> None:
         if isinstance(message, AssistantMessage):

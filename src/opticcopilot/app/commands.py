@@ -21,8 +21,9 @@ if TYPE_CHECKING:
 
 HELP_TEXT = """可用命令：
   /help            显示本帮助
-  /model           打开模型选择列表（↑↓ 选择，Enter 确认，Esc 取消）
+  /model           模型选择列表（↑↓+Enter）；支持思考深度的模型会接着弹深度选择
   /model <名称>    直接热切换模型（不丢当前对话）
+  （AI 回合执行中按 Esc 可中断本轮）
   /provider        重新配置模型提供方（官方 Claude / 自定义端点 / 本地 LiteLLM），会开新对话
   /new             开新会话（旧会话保留在历史里）
   /sessions        列出历史会话；/sessions <编号> 切换过去（WebUI 侧边栏点击同效）
@@ -69,16 +70,24 @@ async def handle_command(
         return "continue"
 
     if cmd == "/model":
-        target = arg
-        if not target:
-            from opticcopilot.app.model_picker import pick_model
+        if arg:
+            await _apply_model(arg, tui, session, provider)
+            return "continue"
+        from opticcopilot.app.model_picker import pick_model_and_effort
 
-            selected = await pick_model(tui, session, provider.model)
-            if selected is None:
-                tui.render_status("已取消")
-                return "continue"
-            target = selected
-        await _apply_model(target, tui, session, provider)
+        picked = await pick_model_and_effort(tui, session, provider)
+        if picked is None:
+            tui.render_status("已取消")
+            return "continue"
+        model_value, effort = picked
+        await _apply_model(model_value, tui, session, provider)
+        if effort != (provider.effort or ""):
+            provider.effort = effort
+            save_provider_config(provider)
+            tui.render_status(
+                f"思考深度: {effort or '默认'}（重启会话生效，对话经 resume 续接）"
+            )
+            return "resume_restart"
         return "continue"
 
     if cmd == "/provider":
@@ -89,6 +98,8 @@ async def handle_command(
 
     if cmd in ("/status", "/context", "/cost"):
         lines = [f"提供方: {provider.describe()}"]
+        if provider.effort:
+            lines.append(f"思考深度: {provider.effort}")
         try:
             usage = await session.client.get_context_usage()
             lines.append(f"模型: {usage['model']}")

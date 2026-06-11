@@ -69,6 +69,7 @@ class OpticSession:
             setting_sources=[],
             env=provider.sdk_env(),
             model=provider.sdk_model(),
+            effort=provider.sdk_effort(),
             resume=resume,
         )
         self.client = ClaudeSDKClient(self.options)
@@ -76,6 +77,7 @@ class OpticSession:
         self.total_cost_usd: float | None = None
         self.sdk_session_id: str | None = None
         self._on_sdk_session = on_sdk_session  # callback(sdk_session_id)
+        self._last_context: dict[str, Any] | None = None
 
     async def _gate_tool(self, tool_name: str, tool_input: dict[str, Any], context: Any):
         """写操作硬门禁：未经用户确认，AI 无法写入 Zemax/文件。"""
@@ -143,6 +145,10 @@ class OpticSession:
                 await asyncio.sleep(delay)
                 continue
             if result is not None:
+                try:
+                    self._last_context = dict(await self.client.get_context_usage())
+                except Exception:  # noqa: BLE001 — 用量获取失败不影响回合结束
+                    self._last_context = None
                 self._dispatch(result)
             return
 
@@ -173,7 +179,9 @@ class OpticSession:
                 self.sdk_session_id = message.session_id
                 if self._on_sdk_session:
                     self._on_sdk_session(message.session_id)
-            self.tui.render_turn_end(message.duration_ms, message.total_cost_usd)
+            self.tui.render_turn_end(
+                message.duration_ms, message.total_cost_usd, self._last_context
+            )
             if message.is_error:
                 self.tui.render_status(f"本轮出错: {message.result or message.subtype}")
         elif isinstance(message, SystemMessage):

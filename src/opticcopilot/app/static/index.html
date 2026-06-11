@@ -199,7 +199,11 @@ function render(e) {
       const bits = [];
       if (e.duration_ms != null) bits.push((e.duration_ms / 1000).toFixed(1) + 's');
       if (e.cost_usd != null) bits.push('$' + Number(e.cost_usd).toFixed(4));
-      add('— 本轮结束 ' + (bits.length ? '(' + bits.join(', ') + ')' : '') + ' —', 'turn');
+      if (e.context_tokens != null) {
+        bits.push('上下文 ' + e.context_tokens.toLocaleString() + '/' +
+                  e.context_max.toLocaleString() + ' (' + Number(e.context_pct).toFixed(1) + '%)');
+      }
+      add('— 本轮结束 ' + (bits.length ? '(' + bits.join(' · ') + ')' : '') + ' —', 'turn');
       break;
     }
     case 'status':

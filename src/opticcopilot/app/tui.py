@@ -65,15 +65,26 @@ class TUI:
         self.console.print(Text(f"{mark} {name} {_shorten(text, 200)}", style=style))
         self.bus.emit("tool_result", name=name, text=text, is_error=is_error)
 
-    def render_turn_end(self, duration_ms: int | None, cost_usd: float | None) -> None:
+    def render_turn_end(
+        self,
+        duration_ms: int | None,
+        cost_usd: float | None,
+        context: dict[str, Any] | None = None,
+    ) -> None:
         bits = []
         if duration_ms is not None:
             bits.append(f"{duration_ms / 1000:.1f}s")
         if cost_usd is not None:
             bits.append(f"${cost_usd:.4f}")
+        ctx_payload: dict[str, Any] = {}
+        if context and context.get("maxTokens"):
+            total, cap = int(context["totalTokens"]), int(context["maxTokens"])
+            pct = context.get("percentage", total / cap * 100)
+            bits.append(f"上下文 {total:,}/{cap:,} ({pct:.1f}%)")
+            ctx_payload = {"context_tokens": total, "context_max": cap, "context_pct": pct}
         if bits:
-            self.console.print(Text(f"— 本轮结束 ({', '.join(bits)}) —", style="dim"), justify="center")
-        self.bus.emit("turn_end", duration_ms=duration_ms, cost_usd=cost_usd)
+            self.console.print(Text(f"— 本轮结束 ({' · '.join(bits)}) —", style="dim"), justify="center")
+        self.bus.emit("turn_end", duration_ms=duration_ms, cost_usd=cost_usd, **ctx_payload)
 
     def render_status(self, text: str) -> None:
         self.console.print(Text(text, style="dim"))

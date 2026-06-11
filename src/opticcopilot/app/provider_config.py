@@ -27,6 +27,7 @@ class ProviderConfig:
     base_url: str = ""
     auth_token: str = ""
     model: str = ""  # 留空 = 端点默认模型
+    effort: str = ""  # 思考深度（low/medium/high/xhigh/max），留空 = 端点默认
     # litellm 模式下记录后端信息，便于展示与重新生成 proxy 配置
     backend: dict[str, str] = field(default_factory=dict)
 
@@ -50,6 +51,9 @@ class ProviderConfig:
 
     def sdk_model(self) -> str | None:
         return self.model or None
+
+    def sdk_effort(self) -> str | None:
+        return self.effort or None
 
     def describe(self) -> str:
         if self.mode == "claude":

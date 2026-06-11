@@ -57,6 +57,8 @@ class InputHub:
         self._tty = sys.stdin.isatty()
         self._pt_session: PromptSession | None = None
         self._completer = SlashCompleter()
+        # 提示符激活时 Esc 监听器必须停手，否则会偷走用户正在输入的按键
+        self.prompt_active = False
 
     @property
     def is_tty(self) -> bool:
@@ -128,6 +130,7 @@ class InputHub:
 
     async def _prompt_once(self, prompt: str, slash_complete: bool) -> dict[str, Any]:
         assert self._pt_session is not None
+        self.prompt_active = True
         try:
             with patch_stdout():
                 text = await self._pt_session.prompt_async(
@@ -137,4 +140,51 @@ class InputHub:
                 )
         except (EOFError, KeyboardInterrupt):
             return {"kind": "text", "text": "exit", "source": "tui"}
+        finally:
+            self.prompt_active = False
         return {"kind": "text", "text": text.strip(), "source": "tui"}
+
+
+class EscWatcher:
+    """Agent 回合执行期间监听 Esc 键以中断本轮（仅 TTY/Windows 控制台）。
+
+    提示符激活（hub.prompt_active）时不读键；回合内其他按键会被消耗，
+    属已知取舍——回合期间本就没有输入消费方。
+    """
+
+    def __init__(self, hub: InputHub, on_esc: Any) -> None:
+        self._hub = hub
+        self._on_esc = on_esc  # 无参回调（在事件循环线程外调用，需自行线程安全）
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> EscWatcher:
+        if not self._hub.is_tty:
+            return self
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._watch, daemon=True, name="esc-watcher")
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._stop.set()
+
+    def _watch(self) -> None:
+        try:
+            import msvcrt
+        except ImportError:
+            return
+        import time as _time
+
+        fired = False
+        while not self._stop.is_set():
+            if self._hub.prompt_active:
+                _time.sleep(0.1)
+                continue
+            if msvcrt.kbhit():
+                ch = msvcrt.getwch()
+                if ch == "\x1b" and not fired:
+                    fired = True
+                    self._on_esc()
+            else:
+                _time.sleep(0.05)

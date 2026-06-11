@@ -13,7 +13,7 @@ from rich.console import Console
 from opticcopilot.app.agent import OpticSession
 from opticcopilot.app.commands import handle_command
 from opticcopilot.app.events import EventBus
-from opticcopilot.app.inputs import InputHub
+from opticcopilot.app.inputs import EscWatcher, InputHub
 from opticcopilot.app.provider_config import ProviderConfig, load_provider_config
 from opticcopilot.app.provider_setup import run_provider_wizard
 from opticcopilot.app.sessions import SessionStore
@@ -122,6 +122,10 @@ async def amain(reconfigure: bool = False) -> None:
                             tui.render_status("已开启新会话")
                             resume = None
                             restart = True
+                        elif action == "resume_restart":
+                            # 配置变更（如思考深度）需要新会话进程，经 resume 续接对话
+                            resume = session.sdk_session_id
+                            restart = True
                         elif action.startswith("switch:"):
                             sdk_id = _switch_session(bus, store, tui, action.split(":", 1)[1])
                             resume = sdk_id
@@ -129,7 +133,16 @@ async def amain(reconfigure: bool = False) -> None:
                         continue
 
                     bus.emit("user_text", text=text)
-                    await session.ask(text)
+                    loop = asyncio.get_running_loop()
+
+                    def _interrupt() -> None:
+                        asyncio.run_coroutine_threadsafe(session.client.interrupt(), loop)
+                        loop.call_soon_threadsafe(
+                            tui.render_status, "⏹ 已发送中断（Esc），等 AI 停在安全点…"
+                        )
+
+                    with EscWatcher(hub, _interrupt):
+                        await session.ask(text)
                     bus.emit("sessions_list", sessions=store.list())
     finally:
         webui_stop.set()

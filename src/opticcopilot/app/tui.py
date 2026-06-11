@@ -80,8 +80,9 @@ class TUI:
         if context and context.get("maxTokens"):
             total, cap = int(context["totalTokens"]), int(context["maxTokens"])
             pct = context.get("percentage", total / cap * 100)
-            bits.append(f"上下文 {total:,}/{cap:,} ({pct:.1f}%)")
             ctx_payload = {"context_tokens": total, "context_max": cap, "context_pct": pct}
+            if self.hub is not None:  # 常驻在输入提示符下方的状态栏，而非回合结束行
+                self.hub.statusline = f" 上下文 {total:,}/{cap:,} ({pct:.1f}%)"
         if bits:
             self.console.print(Text(f"— 本轮结束 ({' · '.join(bits)}) —", style="dim"), justify="center")
         self.bus.emit("turn_end", duration_ms=duration_ms, cost_usd=cost_usd, **ctx_payload)

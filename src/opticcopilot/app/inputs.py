@@ -59,6 +59,8 @@ class InputHub:
         self._completer = SlashCompleter()
         # 提示符激活时 Esc 监听器必须停手，否则会偷走用户正在输入的按键
         self.prompt_active = False
+        # 常驻状态栏文本（上下文用量等），提示符激活时钉在终端底部
+        self.statusline = ""
 
     @property
     def is_tty(self) -> bool:
@@ -137,6 +139,7 @@ class InputHub:
                     prompt,
                     completer=self._completer if slash_complete else None,
                     complete_while_typing=True,
+                    bottom_toolbar=(lambda: self.statusline) if self.statusline else None,
                 )
         except (EOFError, KeyboardInterrupt):
             return {"kind": "text", "text": "exit", "source": "tui"}

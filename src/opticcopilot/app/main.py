@@ -85,6 +85,7 @@ async def amain(reconfigure: bool = False) -> None:
     try:
         exiting = False
         while not exiting:
+            hub.statusline = ""  # 换会话后旧上下文用量已失效，待下一轮刷新
             session = OpticSession(
                 tui, REPO_ROOT, provider, resume=resume,
                 on_sdk_session=lambda sid: store.set_sdk_session_id(store.current_id, sid),

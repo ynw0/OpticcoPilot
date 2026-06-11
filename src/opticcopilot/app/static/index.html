@@ -88,6 +88,7 @@
   <h1>🔭 OpticCopilot</h1>
   <span id="provider" style="color:var(--dim);font-size:12px"></span>
   <span id="status">连接中…</span>
+  <span id="ctx" style="color:var(--dim);font-size:12px"></span>
 </header>
 <div id="layout">
   <aside id="sidebar">
@@ -135,6 +136,13 @@ function md(src) {
   });
   html = html.replace(/\n/g, '<br>');
   return html.replace(/\x00(\d+)\x00/g, (_, i) => fences[+i]);
+}
+const ctxEl = document.getElementById('ctx');
+function setCtx(tokens, max, pct) {
+  if (tokens == null) { ctxEl.textContent = ''; return; }
+  ctxEl.textContent = '上下文 ' + tokens.toLocaleString() + '/' + max.toLocaleString() +
+                      ' (' + Number(pct).toFixed(1) + '%)';
+  ctxEl.style.color = pct >= 80 ? 'var(--warn)' : 'var(--dim)';
 }
 function add(html, cls) {
   const div = document.createElement('div');
@@ -199,10 +207,7 @@ function render(e) {
       const bits = [];
       if (e.duration_ms != null) bits.push((e.duration_ms / 1000).toFixed(1) + 's');
       if (e.cost_usd != null) bits.push('$' + Number(e.cost_usd).toFixed(4));
-      if (e.context_tokens != null) {
-        bits.push('上下文 ' + e.context_tokens.toLocaleString() + '/' +
-                  e.context_max.toLocaleString() + ' (' + Number(e.context_pct).toFixed(1) + '%)');
-      }
+      if (e.context_tokens != null) setCtx(e.context_tokens, e.context_max, e.context_pct);
       add('— 本轮结束 ' + (bits.length ? '(' + bits.join(' · ') + ')' : '') + ' —', 'turn');
       break;
     }
@@ -212,6 +217,7 @@ function render(e) {
       add('— 会话开始 —', 'turn'); break;
     case 'session_switched':
       feed.innerHTML = '';
+      setCtx(null);  // 回放会以目标会话最后一次 turn_end 重新填充
       (e.events || []).forEach(render);
       add('— 已切换到此会话 —', 'turn');
       break;
@@ -268,7 +274,7 @@ function connect() {
   ws.onopen = () => { statusEl.textContent = '实时同步'; statusEl.className = 'live'; refreshSessions(); };
   ws.onmessage = m => {
     const e = JSON.parse(m.data);
-    if (e.type === 'history') { feed.innerHTML = ''; e.events.forEach(render); }
+    if (e.type === 'history') { feed.innerHTML = ''; setCtx(null); e.events.forEach(render); }
     else render(e);
     if (['user_text', 'turn_end'].includes(e.type)) refreshSessions();
   };

@@ -586,17 +586,20 @@ def _run_optimization_tool(name: str, args: dict[str, Any]) -> ToolResult:
     if name == "zemax_search_operands":
         query = str(_pick(args, "query", "search", "term", default="")).upper()
         limit = int(_pick(args, "limit", "maxResults", default=50))
-        values = _merit_operand_names()
+        values, source = _merit_operand_names()
         matches = [v for v in values if not query or query in v.upper()][:limit]
-        return _ok(name, {"query": query, "operands": [{"name": item} for item in matches]})
+        return _ok(
+            name,
+            {"query": query, "operands": [{"name": item} for item in matches], "source": source},
+        )
     if name == "zemax_operand_help":
         operand = str(_pick(args, "operandType", "operand", "type", default="")).upper()
-        names = _merit_operand_names()
+        names, source = _merit_operand_names()
         if operand and operand not in names:
             return _fail(
                 name,
                 f"Unknown operand type: {operand}",
-                details={"suggestions": [v for v in names if operand in v][:10]},
+                details={"suggestions": [v for v in names if operand in v][:10], "source": source},
             )
         return _ok(
             name,
@@ -613,7 +616,7 @@ def _run_optimization_tool(name: str, args: dict[str, Any]) -> ToolResult:
                     "Data5",
                     "Data6",
                 ],
-                "source": "ZOSAPI.Editors.MFE.MeritOperandType",
+                "source": source,
             },
         )
     if name == "zemax_get_variables":
@@ -627,7 +630,18 @@ def _run_optimization_tool(name: str, args: dict[str, Any]) -> ToolResult:
         for item in constraints or []:
             number = int(_pick(dict(item), "VariableNumber", "variableNumber", "number"))
             _VARIABLE_CONSTRAINTS[number] = dict(item)
-        return _ok(name, {"constraints": _VARIABLE_CONSTRAINTS})
+        return _ok(
+            name,
+            {
+                "constraints": _VARIABLE_CONSTRAINTS,
+                "applied_to_zemax": False,
+                "note": (
+                    "Constraints are session bookkeeping only; the optimizer does NOT "
+                    "enforce them. To constrain variables in optimization, add merit "
+                    "operands (e.g. MNCT/MXCT/CVVA bounds) via zemax_add_operand."
+                ),
+            },
+        )
     if name == "zemax_optimize":
         return _run_local_optimizer(system, name, args)
     if name == "zemax_hammer":
@@ -1387,18 +1401,23 @@ def _solve_param_attr(param: str) -> str:
     }[param]
 
 
-def _merit_operand_names() -> list[str]:
+def _merit_operand_names() -> tuple[list[str], str]:
+    """Return (operand names, source). Source must reflect reality:
+    full real reflection from ZOSAPI, or the small builtin API-name fallback."""
     try:
         import ZOSAPI  # type: ignore[import-not-found]
 
         enum_cls = ZOSAPI.Editors.MFE.MeritOperandType
-        return sorted(str(item) for item in enum_cls.GetNames(enum_cls))
+        return (
+            sorted(str(item) for item in enum_cls.GetNames(enum_cls)),
+            "real_zosapi_reflection:ZOSAPI.Editors.MFE.MeritOperandType",
+        )
     except Exception:
         common = (
             "EFFL TOTR TOTL RSCE RSCH REAY REAX MTFT MTFS OPDX OPDY OPDM "
             "DIMX DIMY DMFS BLNK"
         ).split()
-        return sorted(common)
+        return sorted(common), "builtin_partial_fallback_zosapi_unavailable"
 
 
 def _tool_result_to_native(name: str, result: Any) -> ToolResult:
@@ -1648,7 +1667,21 @@ def _fail(
     )
 
 
+_SPECIAL_DESCRIPTIONS = {
+    "zemax_set_variable_constraints": (
+        "Record variable constraints for reference only — NOT enforced by the optimizer; "
+        "express real bounds as merit operands via zemax_add_operand."
+    ),
+    "zemax_multistart_stop": (
+        "Request multistart stop. Note: tools execute serially on one Zemax thread, so this "
+        "can only take effect between runs, not while zemax_multistart_optimize is executing."
+    ),
+}
+
+
 def _tool_description(name: str) -> str:
+    if name in _SPECIAL_DESCRIPTIONS:
+        return _SPECIAL_DESCRIPTIONS[name]
     if name in ANALYSIS_METHODS:
         return f"Run real OpticStudio analysis page: {ANALYSIS_METHODS[name][1]}."
     if name in SPECIAL_ANALYSIS_TOOLS:

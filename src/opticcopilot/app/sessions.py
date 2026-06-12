@@ -98,6 +98,16 @@ class SessionStore:
         self.current_id = session_id
         return True
 
+    def delete(self, session_id: str) -> bool:
+        """删除历史会话（事件记录连同元数据）；当前会话不允许删。"""
+        if session_id == self.current_id:
+            return False
+        path = self._path(session_id)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
+
     # ---- 记录更新 ----
 
     def append_event(self, event: dict[str, Any]) -> None:

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from opticcopilot.app.provider_config import ProviderConfig, save_provider_config
@@ -26,7 +27,8 @@ HELP_TEXT = """可用命令：
   （AI 回合执行中按 Esc 可中断本轮）
   /provider        重新配置模型提供方（官方 Claude / 自定义端点 / 本地 LiteLLM），会开新对话
   /new             开新会话（旧会话保留在历史里）
-  /sessions        列出历史会话；/sessions <编号> 切换过去（WebUI 侧边栏点击同效）
+  /sessions        切换会话（↑↓ 列表，Esc 取消）；/sessions <编号> 直接切换
+  /delete          删除历史会话（↑↓ 列表选择，y 确认）；/delete <编号> 直接删；WebUI 悬停 ✕ 同效
   /mcp             查看 MCP 服务器与工具状态
   /zemax           查看 Zemax 连接状态
   /status          查看提供方、模型、上下文用量、Zemax 状态与本会话花费
@@ -36,6 +38,14 @@ HELP_TEXT = """可用命令：
   /files           列出当前上下文中的文件（SDK 官方输出）
   /exit            退出（exit / quit 也可以）
 直接输入文字即与 AI 对话，可随时插话引导设计方向。"""
+
+
+def _session_desc(s: dict) -> str:
+    """选择器里的会话说明：更新时间 + 镜头文件。"""
+    parts = [time.strftime("%m-%d %H:%M", time.localtime(s.get("updated_at", 0)))]
+    if s.get("active_file"):
+        parts.append(str(s["active_file"]))
+    return " · ".join(parts)
 
 
 async def _apply_model(
@@ -112,7 +122,7 @@ async def handle_command(
         if provider.effort:
             lines.append(f"思考深度: {provider.effort}")
         try:
-            usage = await session.client.get_context_usage()
+            usage = await session.get_context_usage()
             lines.append(f"模型: {usage['model']}")
             lines.append(
                 f"上下文: {usage['totalTokens']:,} / {usage['maxTokens']:,} tokens"
@@ -153,6 +163,15 @@ async def handle_command(
             tui.render_status("会话存储不可用")
             return "continue"
         sessions = store.list()
+        if not arg and tui.hub is not None and tui.hub.is_tty:
+            from opticcopilot.app.model_picker import inline_select
+
+            choices = [(s["id"], s["title"], _session_desc(s)) for s in sessions]
+            picked = await inline_select("切换会话", choices, store.current_id or "")
+            if picked is None or picked == store.current_id:
+                tui.render_status("已取消" if picked is None else "已经在该会话中")
+                return "continue"
+            return f"switch:{picked}"
         if not arg:
             lines = []
             for i, s in enumerate(sessions, 1):
@@ -169,6 +188,48 @@ async def handle_command(
                 return "continue"
             return f"switch:{target['id']}"
         tui.render_status(f"无效编号: {arg}")
+        return "continue"
+
+    if cmd == "/delete":
+        if store is None:
+            tui.render_status("会话存储不可用")
+            return "continue"
+        sessions = store.list()
+        target = None
+        if arg:
+            if arg.isdigit() and 1 <= int(arg) <= len(sessions):
+                target = sessions[int(arg) - 1]
+            else:
+                tui.render_status(f"无效编号: {arg}（编号见 /sessions）")
+                return "continue"
+        elif tui.hub is not None and tui.hub.is_tty:
+            from opticcopilot.app.model_picker import inline_select
+
+            candidates = [s for s in sessions if not s["is_current"]]
+            if not candidates:
+                tui.render_status("没有可删除的历史会话（当前会话不可删）")
+                return "continue"
+            choices = [(s["id"], s["title"], _session_desc(s)) for s in candidates]
+            picked = await inline_select("删除会话", choices, candidates[0]["id"])
+            if picked is None:
+                tui.render_status("已取消")
+                return "continue"
+            target = next(s for s in candidates if s["id"] == picked)
+        else:
+            tui.render_status("用法: /delete <编号>（编号见 /sessions）")
+            return "continue"
+        if target["is_current"]:
+            tui.render_status("当前会话不可删除——先 /new 或切到其他会话")
+            return "continue"
+        item = await tui.hub.get_input(
+            f"确认删除「{target['title']}」？[y/N]> ", slash_complete=False
+        )
+        if item.get("kind") == "text" and item.get("text", "").strip().lower() in ("y", "yes", "是"):
+            store.delete(target["id"])
+            tui.render_status(f"✓ 已删除会话: {target['title']}")
+            tui.bus.emit("sessions_list", sessions=store.list())
+        else:
+            tui.render_status("已取消")
         return "continue"
 
     tui.render_status(f"未知命令: {cmd}（/help 查看可用命令）")

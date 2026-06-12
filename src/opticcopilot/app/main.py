@@ -139,6 +139,7 @@ async def amain(reconfigure: bool = False) -> None:
                     loop = asyncio.get_running_loop()
 
                     def _interrupt() -> None:
+                        session.request_interrupt()
                         asyncio.run_coroutine_threadsafe(session.client.interrupt(), loop)
                         loop.call_soon_threadsafe(
                             tui.render_status, "⏹ 已发送中断（Esc），等 AI 停在安全点…"

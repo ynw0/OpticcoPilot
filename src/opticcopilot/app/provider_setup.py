@@ -39,13 +39,17 @@ async def _ask(console: Console, prompt: str, default: str = "", hub: Any = None
             return default
 
 
-async def _fetch_model_ids(models_url: str, headers: dict[str, str]) -> list[str]:
-    """拉取模型列表（OpenAI/Anthropic 兼容的 GET …/models，响应 data[].id）。失败抛异常。"""
+async def _fetch_models(models_url: str, headers: dict[str, str]) -> list[dict]:
+    """拉取模型列表（OpenAI/Anthropic 兼容的 GET …/models）。失败抛异常。
+
+    返回 [{"id": ..., "context_window": int|None}]；vLLM 在响应里带
+    max_model_len，顺手读出真实上下文窗口（其他后端无此字段则为 None）。
+    """
     req = urllib.request.Request(models_url)
     for key, value in headers.items():
         req.add_header(key, value)
 
-    def _get() -> list[str]:
+    def _get() -> list[dict]:
         if is_direct_host(models_url):
             # 本机/局域网端点必须绕过系统代理（Clash 等会截走请求返回 502）
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -53,10 +57,14 @@ async def _fetch_model_ids(models_url: str, headers: dict[str, str]) -> list[str
             opener = urllib.request.build_opener()
         with opener.open(req, timeout=10) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-        ids = [str(m["id"]) for m in payload.get("data", []) if isinstance(m, dict) and m.get("id")]
-        if not ids:
+        models = [
+            {"id": str(m["id"]), "context_window": m.get("max_model_len") or None}
+            for m in payload.get("data", [])
+            if isinstance(m, dict) and m.get("id")
+        ]
+        if not models:
             raise ValueError("端点返回的模型列表为空")
-        return ids
+        return models
 
     return await asyncio.to_thread(_get)
 
@@ -65,21 +73,25 @@ async def _pick_model(
     console: Console,
     hub: Any,
     title: str,
-    model_ids: list[str],
+    models: list[dict],
     allow_default: bool = False,
 ) -> str:
     """从拉取的模型列表中选一个；allow_default 时可返回 "" 表示端点默认。"""
     choices: list[tuple[str, str, str]] = []
     if allow_default:
         choices.append(("", "端点默认", "不指定模型，由端点决定"))
-    choices += [(m, m, "") for m in model_ids]
+    choices += [
+        (m["id"], m["id"],
+         f"上下文 {m['context_window']:,}" if m.get("context_window") else "")
+        for m in models
+    ]
     choices.append((_PICK_CUSTOM, "自定义输入模型名…", ""))
 
     picked: str | None
     if hub is not None and hub.is_tty:
         from opticcopilot.app.model_picker import inline_select
 
-        picked = await inline_select(title, choices, model_ids[0])
+        picked = await inline_select(title, choices, models[0]["id"])
     else:
         lines = [title] + [f"  {i}. {label}" for i, (_, label, _) in enumerate(choices, 1)]
         lines.append("输入编号选择，或直接输入模型名")
@@ -113,7 +125,7 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
         )).rstrip("/")
         auth_token = await _ask(console, "认证 token", hub=hub)
         try:
-            model_ids = await _fetch_model_ids(
+            models = await _fetch_models(
                 f"{base_url}/v1/models",
                 {
                     "x-api-key": auth_token,
@@ -123,9 +135,9 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
             )
         except Exception as exc:  # noqa: BLE001 — 拉不到列表退回手动输入
             console.print(f"[yellow]获取模型列表失败（{exc}），请手动输入[/]")
-            model_ids = []
-        if model_ids:
-            model = await _pick_model(console, hub, "选择模型", model_ids, allow_default=True)
+            models = []
+        if models:
+            model = await _pick_model(console, hub, "选择模型", models, allow_default=True)
         else:
             model = await _ask(console, "模型名（输入 - 表示用端点默认）", default="-", hub=hub)
             model = "" if model == "-" else model
@@ -148,17 +160,24 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
         )
         backend_key = "" if backend_key == "-" else backend_key
         try:
-            model_ids = await _fetch_model_ids(
+            models = await _fetch_models(
                 backend_base.rstrip("/") + "/models",
                 {"Authorization": f"Bearer {backend_key}"} if backend_key else {},
             )
         except Exception as exc:  # noqa: BLE001
             console.print(f"[yellow]获取模型列表失败（{exc}），请手动输入[/]")
-            model_ids = []
-        if model_ids:
-            backend_model = await _pick_model(console, hub, "选择后端模型", model_ids)
+            models = []
+        if models:
+            backend_model = await _pick_model(console, hub, "选择后端模型", models)
         else:
             backend_model = await _ask(console, "后端模型名（如 Qwen/Qwen3-32B）", hub=hub)
+        # vLLM 响应带 max_model_len——读出真实上下文窗口，用于压缩阈值与用量显示
+        picked = next((m for m in models if m["id"] == backend_model), None)
+        context_window = (picked or {}).get("context_window")
+        if context_window:
+            console.print(f"[green]✓ 模型上下文窗口: {context_window:,} tokens（自动读取）[/]")
+        else:
+            console.print("[dim]端点未提供上下文窗口信息，按默认 200,000 处理[/]")
         proxy_port = await _ask(console, "LiteLLM Proxy 端口", default="4000", hub=hub)
         master_key = f"sk-opticcopilot-{secrets.token_hex(8)}"
         config_path = write_litellm_config(
@@ -176,6 +195,7 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
                 "model": backend_model,
                 "api_key": backend_key,
                 "proxy_port": proxy_port,
+                **({"context_window": context_window} if context_window else {}),
             },
         )
         console.print(Panel.fit(

@@ -50,8 +50,8 @@ class ProviderConfig:
     auth_token: str = ""
     model: str = ""  # 留空 = 端点默认模型
     effort: str = ""  # 思考深度（low/medium/high/xhigh/max），留空 = 端点默认
-    # litellm 模式下记录后端信息，便于展示与重新生成 proxy 配置
-    backend: dict[str, str] = field(default_factory=dict)
+    # litellm 模式下记录后端信息（含 context_window: int），便于展示与重新生成 proxy 配置
+    backend: dict = field(default_factory=dict)
 
     def sdk_env(self) -> dict[str, str]:
         """传给 claude CLI 子进程的环境变量。"""
@@ -63,6 +63,11 @@ class ProviderConfig:
             # 非官方端点（含离线环境）：关掉 CLI 的遥测/更新检查等非必要外联
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         }
+        # 后端真实上下文窗口（vLLM max_model_len）：注入 CLI 的 auto-compact
+        # 窗口上限，压缩在后端真实上限之前主动触发，而不是 200k 假设值
+        window = self.context_window()
+        if window:
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(window)
         # 本机/局域网端点必须绕过系统 HTTP 代理，否则代理会截走请求（502）
         if is_direct_host(self.base_url):
             host = urlparse(self.base_url).hostname or ""
@@ -74,6 +79,11 @@ class ProviderConfig:
 
     def sdk_model(self) -> str | None:
         return self.model or None
+
+    def context_window(self) -> int | None:
+        """后端真实上下文窗口（配置向导从 vLLM max_model_len 读取），未知为 None。"""
+        value = self.backend.get("context_window") if self.backend else None
+        return int(value) if value else None
 
     def sdk_effort(self) -> str | None:
         return self.effort or None

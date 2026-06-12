@@ -82,6 +82,10 @@ def create_app(
                     hub.push_text(str(message.get("text", "")), source="web")
                 elif message.get("type") == "switch_session":
                     hub.push_switch(str(message.get("id", "")))
+                elif message.get("type") == "delete_session" and store:
+                    # 当前会话 delete() 拒绝；前端也不给当前会话画删除按钮
+                    if store.delete(str(message.get("id", ""))):
+                        bus.emit("sessions_list", sessions=store.list())
         except (WebSocketDisconnect, ConnectionError):
             pass
         finally:

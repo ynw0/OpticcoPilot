@@ -54,6 +54,7 @@ class OpticSession:
     ) -> None:
         self.tui = tui
         provider = provider or ProviderConfig()
+        self._context_cap = provider.context_window()  # 后端真实窗口（未知为 None）
         server, tool_names = build_mcp_server(tui.ask_user)
         read_only, _write_tools = split_tool_names(tool_names)
         self._session_allowed: set[str] = set()  # 本会话"总是允许"的工具
@@ -78,6 +79,7 @@ class OpticSession:
         self.sdk_session_id: str | None = None
         self._on_sdk_session = on_sdk_session  # callback(sdk_session_id)
         self._last_context: dict[str, Any] | None = None
+        self._interrupt_requested = False  # Esc 中断标记（watcher 线程置位）
 
     async def _gate_tool(self, tool_name: str, tool_input: dict[str, Any], context: Any):
         """硬门禁：凡未列入 allowed_tools 自动放行的工具，未经用户确认一律不执行。
@@ -103,6 +105,10 @@ class OpticSession:
             message="用户拒绝执行该写操作。" + (f"原因：{reason}" if reason else "请调整方案或与用户商量。")
         )
 
+    def request_interrupt(self) -> None:
+        """标记本轮被用户中断（Esc）；错误结果将显示为中断而非报错。"""
+        self._interrupt_requested = True
+
     async def __aenter__(self) -> OpticSession:
         await self.client.connect()
         return self
@@ -124,6 +130,7 @@ class OpticSession:
         automatically with backoff; only the final outcome emits turn_end.
         """
         attempt = 0
+        self._interrupt_requested = False
         while True:
             await self.client.query(prompt)
             result: ResultMessage | None = None
@@ -148,11 +155,21 @@ class OpticSession:
                 continue
             if result is not None:
                 try:
-                    self._last_context = dict(await self.client.get_context_usage())
+                    self._last_context = await self.get_context_usage()
                 except Exception:  # noqa: BLE001 — 用量获取失败不影响回合结束
                     self._last_context = None
                 self._dispatch(result)
             return
+
+    async def get_context_usage(self) -> dict[str, Any]:
+        """上下文用量。CLI 对自定义/本地模型一律按 200k 默认窗口上报，
+        配置里有后端真实窗口（vLLM max_model_len）时覆盖为真实值。"""
+        usage = dict(await self.client.get_context_usage())
+        cap = self._context_cap
+        if cap and usage.get("maxTokens") and cap < int(usage["maxTokens"]):
+            usage["maxTokens"] = cap
+            usage["percentage"] = int(usage.get("totalTokens", 0)) / cap * 100
+        return usage
 
     def _dispatch(self, message: Any) -> None:
         if isinstance(message, AssistantMessage):
@@ -185,7 +202,10 @@ class OpticSession:
                 message.duration_ms, message.total_cost_usd, self._last_context
             )
             if message.is_error:
-                self.tui.render_status(f"本轮出错: {message.result or message.subtype}")
+                if self._interrupt_requested:
+                    self.tui.render_status("⏹ 本轮已中断，可继续输入")
+                else:
+                    self.tui.render_status(f"本轮出错: {message.result or message.subtype}")
         elif isinstance(message, SystemMessage):
             pass  # init/info noise — mirror nothing
 

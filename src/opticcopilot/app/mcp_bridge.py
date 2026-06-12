@@ -15,7 +15,6 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -120,56 +119,54 @@ _ZEBASE_SCHEMA = {
         "keywords": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "英文关键词列表（ZMX 文件头部的 NAME/NOTE 为英文，需用英文词检索）",
+            "description": "英文关键词（匹配名称/分类/描述，如 double gauss / telephoto / eyepiece）",
+        },
+        "efl_min": {"type": "number", "description": "有效焦距下限 (mm)"},
+        "efl_max": {"type": "number", "description": "有效焦距上限 (mm)"},
+        "fno_min": {"type": "number", "description": "F 数下限"},
+        "fno_max": {"type": "number", "description": "F 数上限（如要 ≤2.8 的快镜头填 2.8）"},
+        "half_fov_min": {"type": "number", "description": "半视场角下限 (度)"},
+        "half_fov_max": {"type": "number", "description": "半视场角上限 (度)"},
+        "elements_min": {"type": "integer", "description": "玻璃元件数下限"},
+        "elements_max": {"type": "integer", "description": "玻璃元件数上限"},
+        "category": {
+            "type": "string",
+            "description": "分类：单字母前缀（A-Z）或分类名子串（如 microscope）",
         },
         "max_results": {"type": "integer", "description": "最多返回条数，默认 30"},
     },
-    "required": ["keywords"],
 }
 
 
-def _zebase_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "ZEBASE"
-
-
-_zebase_index: list[dict[str, str]] | None = None
-
-
-def _load_zebase_index() -> list[dict[str, str]]:
-    """Read NAME/NOTE header lines of every ZEBASE .ZMX once and cache them."""
-    global _zebase_index
-    if _zebase_index is None:
-        index = []
-        for path in sorted(_zebase_dir().glob("*.[zZ][mM][xX]")):
-            raw = path.read_bytes()[:2048]
-            head = raw.decode("utf-16" if b"\x00" in raw[:4] else "latin-1", errors="ignore")
-            lines = [ln.strip() for ln in head.splitlines()]
-            name = next((ln[5:] for ln in lines if ln.startswith("NAME ")), "")
-            notes = " ".join(ln[7:] for ln in lines if ln.startswith("NOTE ") and len(ln) > 7)
-            index.append({"file": str(path), "name": name, "notes": notes})
-        _zebase_index = index
-    return _zebase_index
-
-
 def _make_search_zebase() -> Any:
+    from opticcopilot.app.zebase_index import ZEBASE_DIR, load_index, search_entries
+
     @tool(
         "search_zebase",
-        "按关键词检索 ZEBASE 起始结构库（518 个 .ZMX）的 NAME/NOTE 头部，"
-        "返回候选文件路径。候选可用 open_lens_file 打开做真实分析。",
+        "检索 ZEBASE 起始结构库（518 个 .ZMX）：关键词 + 规格过滤"
+        "（EFL/F 数/半视场/元件数均为真实光线追迹值）。至少给一个条件。"
+        "返回的 file 可拼 ZEBASE 目录路径后用 open_lens_file 打开做真实分析。",
         _ZEBASE_SCHEMA,
     )
     async def handler(args: dict[str, Any]) -> dict[str, Any]:
-        keywords = [str(k).lower() for k in args.get("keywords", []) if str(k).strip()]
-        if not keywords:
-            return _text_result("keywords 不能为空", is_error=True)
+        filters = {
+            k: args.get(k)
+            for k in (
+                "keywords", "efl_min", "efl_max", "fno_min", "fno_max",
+                "half_fov_min", "half_fov_max", "elements_min", "elements_max",
+                "category",
+            )
+            if args.get(k) is not None
+        }
+        if not filters:
+            return _text_result("至少提供一个检索条件（关键词或规格过滤）", is_error=True)
         limit = int(args.get("max_results") or 30)
-        index = await asyncio.to_thread(_load_zebase_index)
-        matches = [
-            entry
-            for entry in index
-            if all(k in (entry["name"] + " " + entry["notes"]).lower() for k in keywords)
+        entries = await asyncio.to_thread(load_index)
+        matches = search_entries(entries, **filters)
+        results = [
+            {**e, "file": str(ZEBASE_DIR / e["file"])} for e in matches[:limit]
         ]
-        return _text_result({"total": len(matches), "results": matches[:limit]})
+        return _text_result({"total": len(matches), "results": results})
 
     return handler
 

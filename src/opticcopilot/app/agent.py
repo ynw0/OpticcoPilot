@@ -55,15 +55,15 @@ class OpticSession:
         self.tui = tui
         provider = provider or ProviderConfig()
         server, tool_names = build_mcp_server(tui.ask_user)
-        read_only, write_tools = split_tool_names(tool_names)
-        self._write_tools = set(write_tools)
-        self._session_allowed: set[str] = set()  # 本会话"总是允许"的写工具
+        read_only, _write_tools = split_tool_names(tool_names)
+        self._session_allowed: set[str] = set()  # 本会话"总是允许"的工具
         self._allow_all = False
-        # 只读工具自动放行；写工具不进 allowed_tools，触发 can_use_tool 用户门禁
+        # 只读工具自动放行；其余一切工具（MCP 写工具、内置 Write/Edit/Bash、
+        # 未来新增的未知工具）都进 can_use_tool 用户门禁——默认拒绝而非默认放行
         self.options = ClaudeAgentOptions(
             system_prompt=_PROMPT_PATH.read_text(encoding="utf-8"),
             mcp_servers={"optic": server},
-            allowed_tools=read_only + ["Read", "Glob", "Grep"],
+            allowed_tools=read_only + ["Read", "Glob", "Grep", "TodoWrite"],
             can_use_tool=self._gate_tool,
             cwd=str(repo_root),
             setting_sources=[],
@@ -80,9 +80,11 @@ class OpticSession:
         self._last_context: dict[str, Any] | None = None
 
     async def _gate_tool(self, tool_name: str, tool_input: dict[str, Any], context: Any):
-        """写操作硬门禁：未经用户确认，AI 无法写入 Zemax/文件。"""
-        if tool_name not in self._write_tools:
-            return PermissionResultAllow()  # 非写工具（理论上不会走到这）
+        """硬门禁：凡未列入 allowed_tools 自动放行的工具，未经用户确认一律不执行。
+
+        覆盖 MCP 写工具与 SDK 内置工具（Write/Edit/Bash 等）——后者同样能改文件、
+        跑命令，放过它们等于门禁形同虚设。
+        """
         if self._allow_all or tool_name in self._session_allowed:
             return PermissionResultAllow()
         decision = await self.tui.confirm_write(

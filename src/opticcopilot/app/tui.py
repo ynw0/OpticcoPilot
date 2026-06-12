@@ -160,7 +160,7 @@ class TUI:
         args = json.dumps(tool_input, ensure_ascii=False, indent=2, default=str)
         self.console.print(Panel(
             Text(f"工具: {tool_name}\n参数:\n{_shorten(args, 1200)}"),
-            title="⚠ 写操作确认（将修改 Zemax 系统/文件）",
+            title="⚠ 操作确认（将修改 Zemax/文件或执行命令）",
             border_style="red",
         ))
         self.bus.emit("permission_request", tool=tool_name, input=tool_input)

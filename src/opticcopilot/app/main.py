@@ -14,6 +14,7 @@ from opticcopilot.app.agent import OpticSession
 from opticcopilot.app.commands import handle_command
 from opticcopilot.app.events import EventBus
 from opticcopilot.app.inputs import EscWatcher, InputHub
+from opticcopilot.app.litellm_proxy import ensure_proxy
 from opticcopilot.app.provider_config import ProviderConfig, load_provider_config
 from opticcopilot.app.provider_setup import run_provider_wizard
 from opticcopilot.app.sessions import SessionStore
@@ -86,6 +87,7 @@ async def amain(reconfigure: bool = False) -> None:
         exiting = False
         while not exiting:
             hub.statusline = ""  # 换会话后旧上下文用量已失效，待下一轮刷新
+            await ensure_proxy(provider, tui.render_status)  # litellm 模式自动拉起 proxy
             session = OpticSession(
                 tui, REPO_ROOT, provider, resume=resume,
                 on_sdk_session=lambda sid: store.set_sdk_session_id(store.current_id, sid),

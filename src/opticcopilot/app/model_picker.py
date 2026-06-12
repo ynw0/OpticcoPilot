@@ -106,11 +106,11 @@ _EFFORT_HINTS = {
 
 async def _select(tui: TUI, title: str, choices: list[Choice], current: str) -> str | None:
     if tui.hub is not None and tui.hub.is_tty:
-        return await _inline_select(title, choices, current)
+        return await inline_select(title, choices, current)
     return await _numbered_select(tui, title, choices, current)
 
 
-async def _inline_select(title: str, choices: list[Choice], current: str) -> str | None:
+async def inline_select(title: str, choices: list[Choice], current: str) -> str | None:
     """内嵌式方向键选择：› 光标、加粗选中项、灰色说明，Esc 取消，完成后自动清除。"""
     from prompt_toolkit.application import Application
     from prompt_toolkit.formatted_text import FormattedText

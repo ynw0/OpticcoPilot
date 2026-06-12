@@ -30,6 +30,10 @@ HELP_TEXT = """可用命令：
   /mcp             查看 MCP 服务器与工具状态
   /zemax           查看 Zemax 连接状态
   /status          查看提供方、模型、上下文用量、Zemax 状态与本会话花费
+  /compact         压缩对话历史保留摘要（可附自定义指示：/compact 保留全部设计规格）
+  /context         查看上下文构成明细（SDK 官方输出）
+  /cost            查看订阅/接口用量与费用（SDK 官方输出）
+  /files           列出当前上下文中的文件（SDK 官方输出）
   /exit            退出（exit / quit 也可以）
 直接输入文字即与 AI 对话，可随时插话引导设计方向。"""
 
@@ -96,7 +100,14 @@ async def handle_command(
     if cmd in ("/new", "/clear"):
         return "restart"
 
-    if cmd in ("/status", "/context", "/cost"):
+    # SDK/CLI 内建命令透传：输出以合成 AssistantMessage 流回，ask() 管线直接渲染。
+    # /compact 压缩后 ask() 会刷新上下文用量，终端状态栏与 WebUI 角落同步骤降。
+    if cmd in ("/compact", "/context", "/cost", "/files"):
+        tui.bus.emit("user_text", text=line)
+        await session.ask(line)
+        return "continue"
+
+    if cmd == "/status":
         lines = [f"提供方: {provider.describe()}"]
         if provider.effort:
             lines.append(f"思考深度: {provider.effort}")

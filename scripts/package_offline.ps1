@@ -1,9 +1,10 @@
-# 在联网机器上运行：打一个可拷到离线电脑的完整安装包。
-# 用法: .\scripts\package_offline.ps1 [-OutDir D:\opticcopilot_offline] [-IncludeLiteLLM]
-param(
+﻿param(
     [string]$OutDir = "",
     [switch]$IncludeLiteLLM
 )
+
+# 在联网机器上运行：打一个可拷到离线电脑的完整安装包。
+# 用法: .\scripts\package_offline.ps1 [-OutDir D:\opticcopilot_offline] [-IncludeLiteLLM]
 
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo ".venv\Scripts\python.exe"
@@ -11,6 +12,10 @@ if (-not $OutDir) { $OutDir = Join-Path $repo "offline_package" }
 
 Write-Host "==> 输出目录: $OutDir"
 New-Item -ItemType Directory -Force "$OutDir\wheelhouse" | Out-Null
+$pythonVersion = & $python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+if ($LASTEXITCODE -ne 0 -or -not $pythonVersion) { Write-Error "无法获取打包 Python 版本"; exit 1 }
+$pythonVersion = $pythonVersion.Trim()
+Set-Content -Path (Join-Path $OutDir "python-version.txt") -Value $pythonVersion -Encoding UTF8
 
 # 1. 下载全部 Python 依赖 wheel（与 pyproject 保持一致）
 $deps = @(
@@ -30,13 +35,15 @@ if ($LASTEXITCODE -ne 0) { Write-Error "依赖下载失败"; exit 1 }
 # 2. 拷贝项目源码（排除环境与缓存）
 Write-Host "==> 拷贝项目源码"
 $src = Join-Path $OutDir "OpticCopilot"
-robocopy $repo $src /E /XD .venv .git node_modules offline_package Claude-Code-main OpticPlugin .mypy_cache logs build wheelhouse .tmp_smoke .omo .sisyphus __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS | Out-Null
+robocopy $repo $src /E /XD .venv .git .claude node_modules offline_package Claude-Code-main OpticPlugin .mypy_cache .pytest_cache .ruff_cache logs build wheelhouse .tmp_smoke .omo .sisyphus __pycache__ data\vector_store data\processed data\diagnostics data\logs data\outputs data\versions data\conversations data\sessions /XF *.pyc .env model_provider.json litellm_config.yaml /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Error "源码拷贝失败"; exit 1 }
 
 # 3. claude CLI（自包含单文件二进制，离线机不需要登录，
 #    用本地模型时凭 ANTHROPIC_AUTH_TOKEN 即可工作）
 Write-Host "==> 拷贝 claude CLI"
-Copy-Item "$env:USERPROFILE\.local\bin\claude.exe" (Join-Path $OutDir "claude.exe")
+$claude = "$env:USERPROFILE\.local\bin\claude.exe"
+if (-not (Test-Path $claude)) { Write-Error "未找到 $claude"; exit 1 }
+Copy-Item $claude (Join-Path $OutDir "claude.exe") -Force
 
 Write-Host @"
 

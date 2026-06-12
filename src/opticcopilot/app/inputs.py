@@ -28,6 +28,10 @@ SLASH_COMMANDS = {
     "/mcp": "MCP 服务器状态",
     "/zemax": "Zemax 连接状态",
     "/status": "上下文用量 / Zemax / 花费",
+    "/compact": "压缩对话历史保留摘要（可附自定义指示）",
+    "/context": "上下文构成明细",
+    "/cost": "订阅/接口用量与费用",
+    "/files": "上下文中的文件列表",
     "/exit": "退出",
 }
 

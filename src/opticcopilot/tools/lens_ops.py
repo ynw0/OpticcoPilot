@@ -449,13 +449,23 @@ def open_lens_file(**kwargs: Any) -> ToolResult:
         )
 
     system = ZemaxConnection().open_system(str(path.resolve()))
-    return ToolResult.ok(
-        OpenLensFileOutput(
-            system_id=str(id(system)),
-            name=getattr(system, "Title", "unknown"),
-            success=True,
-        ).model_dump()
-    )
+    data = OpenLensFileOutput(
+        system_id=str(id(system)),
+        name=getattr(system, "Title", "unknown"),
+        success=True,
+    ).model_dump()
+    # 开局体检：EFL≈无穷大 = 光线追迹失败，最常见是玻璃库缺玻璃。立刻告警，
+    # 免得后续所有分析都返回空、模型对着 1e10 反复试错。
+    try:
+        from opticcopilot.zemax.analysis import get_system_metrics
+
+        metrics = get_system_metrics(system)
+        if metrics.get("efl_suspect"):
+            data["warning"] = metrics.get("efl_note") or "EFL 异常，疑似玻璃库缺失材料。"
+            data["efl_suspect"] = True
+    except Exception as exc:  # noqa: BLE001 — 体检失败不应阻断打开
+        logger.warning("open_lens_file health check failed: %s", exc)
+    return ToolResult.ok(data)
 
 
 @requires_zemax("save_lens_file")
@@ -653,6 +663,11 @@ def analyze_lens(**kwargs: Any) -> ToolResult:
         )
     params = _build_analysis_params(system, results)
     interpretation = _build_optical_interpretation(params, results, analysis_errors)
+    # 在 params/interpretation（基于完整 results 算的真实指标）算好之后，再把原始
+    # 光线坐标等超长数组压成 RMS/几何半径等汇总，避免回读几十万字符的原始表。
+    from opticcopilot.tools.zemax_native import _compact_analysis
+
+    results = _compact_analysis(results)
     return ToolResult.ok(
         AnalyzeLensOutput(
             results=results,

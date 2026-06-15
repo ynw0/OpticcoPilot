@@ -1574,7 +1574,37 @@ def get_system_metrics(system: Any) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("Failed to parse image height", error=str(exc))
 
+    # EFL≈1e10 是 Zemax 的"无穷大"哨兵：光线追迹失败的信号。最常见原因是玻璃库
+    # 缺少系统用到的玻璃（材料无法解析），此时所有分析都返回空/异常值。
+    efl = metrics.get("efl")
+    if isinstance(efl, (int, float)) and abs(efl) >= 1e9:
+        metrics["efl_suspect"] = True
+        glasses = detect_unresolved_glass_candidates(sys)
+        note = "EFL≈无穷大，通常意味着光线追迹失败；最常见原因是玻璃库缺少系统用到的玻璃。"
+        if glasses:
+            note += f" 系统使用的玻璃（请在 Zemax 玻璃库中核对是否齐全）：{', '.join(glasses)}。"
+        metrics["efl_note"] = note
+
     return metrics
+
+
+def detect_unresolved_glass_candidates(system: Any) -> list[str]:
+    """列出系统 LDE 用到的非空玻璃名（去重，保序）。
+
+    用于 EFL 异常时提示用户核对玻璃库——不做目录枚举（版本相关、易碎），
+    把"哪块缺失"留给用户在 Zemax 界面确认（界面会明确标红缺失玻璃）。
+    """
+    sys = _unwrap_system(system)
+    glasses: list[str] = []
+    try:
+        lde = sys.LDE
+        for i in range(int(lde.NumberOfSurfaces)):
+            material = str(getattr(lde.GetSurfaceAt(i), "Material", "") or "").strip()
+            if material and material.upper() not in ("MIRROR", "") and material not in glasses:
+                glasses.append(material)
+    except Exception as exc:  # noqa: BLE001 — 诊断信息尽力而为
+        logger.warning("Failed to scan LDE glasses", error=str(exc))
+    return glasses
 
 
 def run_paraxial_analysis(system: Any, config_num: int | None = None) -> dict[str, Any]:

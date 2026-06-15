@@ -494,8 +494,8 @@ def _run_special_analysis_tool(name: str, args: dict[str, Any]) -> ToolResult:
 
         result = run_mtf(
             system,
-            frequency=float(_pick(args, "frequency", "maxFrequency", default=100.0)),
-            wavelength=int(_pick(args, "wavelength", default=0)),
+            max_frequency=float(_pick(args, "frequency", "maxFrequency", "max_frequency", default=100.0)),
+            wavelength=_optional_int(_pick(args, "wavelength", default=None)),
             sampling=str(_pick(args, "sampling", default="128x128")),
         )
         return _ok(name, {"analysis": _json_safe(result)})
@@ -822,13 +822,25 @@ def _run_system_settings_tool(name: str, args: dict[str, Any]) -> ToolResult:
     return _ok(name, {"property": prop, "value": _json_safe(obj)})
 
 
+# 部分分析页在某些 OpticStudio 版本/许可下不存在；指向等效的可用工具。
+_ANALYSIS_FALLBACK_HINT = {
+    "New_RMSSpot": "zemax_standard_spot（含每视场 RMS/最大光斑半径）",
+    "New_RMSField": "zemax_standard_spot",
+    "New_CardinalPoints": "analyze_lens 或 zosapi EFFL 操作数读取焦距/主面",
+}
+
+
 def _run_direct_analysis(
     system: Any, method_name: str, label: str, args: dict[str, Any]
 ) -> dict[str, Any]:
     analyses = system.Analyses
     create = getattr(analyses, method_name, None)
     if not callable(create):
-        raise RuntimeError(f"OpticStudio Analyses.{method_name} is not available")
+        hint = _ANALYSIS_FALLBACK_HINT.get(method_name)
+        suffix = f" 改用 {hint}。" if hint else ""
+        raise RuntimeError(
+            f"OpticStudio Analyses.{method_name} 在本版本不可用。{suffix}"
+        )
     analysis = create()
     close_analysis = bool(_pick(args, "close", default=True))
     try:
@@ -1626,7 +1638,10 @@ def _safe_str(value: Any) -> str:
 
 
 def _json_safe(value: Any, depth: int = 0) -> Any:
-    if depth > 4:
+    # 深度放宽到 12：原 4 会把分析结果里的深层坐标数组提前 repr() 成字符串，
+    # 导致 _compact_analysis 无法折叠它们（只认 list）。分析结果来自 model_dump，
+    # 是无环的纯 dict/list，放宽安全。
+    if depth > 12:
         return repr(value)
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -1647,8 +1662,58 @@ def _json_safe(value: Any, depth: int = 0) -> Any:
     return props or repr(value)
 
 
+_MAX_ARRAY = 32  # 超过此长度的数值数组折叠为统计量，避免 token 爆炸
+
+
+def _is_number_list(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) > _MAX_ARRAY
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _spot_summary(xs: list[float], ys: list[float]) -> dict[str, Any]:
+    """从光线落点坐标算质心参考的 RMS / 几何(最大)光斑半径。"""
+    n = min(len(xs), len(ys))
+    cx = sum(xs[:n]) / n
+    cy = sum(ys[:n]) / n
+    r2 = [(xs[i] - cx) ** 2 + (ys[i] - cy) ** 2 for i in range(n)]
+    return {
+        "ray_count": n,
+        "centroid": [cx, cy],
+        "rms_radius": (sum(r2) / n) ** 0.5,
+        "geo_radius": max(r2) ** 0.5 if r2 else 0.0,
+        "_raw_coords_omitted": True,
+    }
+
+
+def _compact_analysis(value: Any, depth: int = 0) -> Any:
+    """递归压缩分析结果：原始光线坐标→RMS/几何半径汇总；其余超长数值数组→统计量。
+
+    让分析工具回读紧凑、可用的指标，而不是几十万字符的原始光线表。
+    """
+    if depth > 6:
+        return value
+    if isinstance(value, dict):
+        xs, ys = value.get("x"), value.get("y")
+        if _is_number_list(xs) and _is_number_list(ys):
+            kept = {k: v for k, v in value.items() if k not in ("x", "y", "value")}
+            return {**_compact_analysis(kept, depth + 1), **_spot_summary(xs, ys)}
+        return {k: _compact_analysis(v, depth + 1) for k, v in value.items()}
+    if _is_number_list(value):
+        finite = [v for v in value if v == v]  # 滤 NaN
+        stat = {"_omitted_count": len(value)}
+        if finite:
+            stat |= {"min": min(finite), "max": max(finite), "mean": sum(finite) / len(finite)}
+        return stat
+    if isinstance(value, list):
+        return [_compact_analysis(v, depth + 1) for v in value]
+    return value
+
+
 def _ok(tool: str, data: dict[str, Any]) -> ToolResult:
-    return ToolResult.ok({"tool": tool, "success": True, **_json_safe(data)})
+    return ToolResult.ok({"tool": tool, "success": True, **_compact_analysis(_json_safe(data))})
 
 
 def _fail(

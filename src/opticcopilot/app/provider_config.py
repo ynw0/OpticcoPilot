@@ -90,11 +90,12 @@ class ProviderConfig:
 
     def describe(self) -> str:
         if self.mode == "claude":
-            return "Claude 官方模型（claude CLI 登录凭据）"
+            return "Claude 官方模型（Anthropic API）"
         if self.mode == "litellm":
-            backend = self.backend.get("type", "?")
-            return f"本地 LiteLLM Proxy → {backend} ({self.model or '默认模型'})"
-        return f"自定义端点 {self.base_url} ({self.model or '默认模型'})"
+            # LangGraph 引擎用 ChatOpenAI 直连后端，不再经 LiteLLM proxy
+            backend = self.backend or {}
+            return f"OpenAI 兼容后端直连 {backend.get('base_url', '?')} ({backend.get('model') or '默认模型'})"
+        return f"自定义 Anthropic 端点 {self.base_url} ({self.model or '默认模型'})"
 
 
 def load_provider_config() -> ProviderConfig | None:

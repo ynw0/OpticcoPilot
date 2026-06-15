@@ -1,6 +1,6 @@
 """Zemax 连接状态查询（只读，不主动建立连接）。
 
-状态检查跑在 mcp_bridge 的 Zemax 专用线程上，遵守 pythonnet 线程亲和。
+状态检查跑在 Zemax 专用线程上，遵守 pythonnet 线程亲和。
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from opticcopilot.app.mcp_bridge import _ZEMAX_EXECUTOR
+from opticcopilot.app.zemax_runtime import ZEMAX_EXECUTOR
 
 
 def _collect() -> dict[str, Any]:
@@ -35,7 +35,7 @@ def _collect() -> dict[str, Any]:
 
 async def get_zemax_status() -> dict[str, Any]:
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_ZEMAX_EXECUTOR, _collect)
+    return await loop.run_in_executor(ZEMAX_EXECUTOR, _collect)
 
 
 def format_zemax_status(status: dict[str, Any]) -> str:

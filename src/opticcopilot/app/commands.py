@@ -10,13 +10,12 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from opticcopilot.app.provider_config import ProviderConfig, save_provider_config
 from opticcopilot.app.zemax_status import format_zemax_status, get_zemax_status
 
 if TYPE_CHECKING:
-    from opticcopilot.app.agent import OpticSession
     from opticcopilot.app.sessions import SessionStore
     from opticcopilot.app.tui import TUI
 
@@ -49,16 +48,19 @@ def _session_desc(s: dict) -> str:
 
 
 async def _apply_model(
-    target: str, tui: TUI, session: OpticSession, provider: ProviderConfig
+    target: str, tui: TUI, session: Any, provider: ProviderConfig
 ) -> None:
-    """切换模型（"default"/空 = 端点默认），保存配置并同步状态。"""
+    """切换模型（"default"/空 = 端点默认），重建图并保存配置。"""
     model_value = "" if target in ("default", "") else target
     try:
-        await session.client.set_model(model_value or None)
+        await session.set_model(model_value or None)
     except Exception as exc:  # noqa: BLE001 — 切换失败如实报告
         tui.render_status(f"切换模型失败: {exc}")
         return
-    provider.model = model_value
+    if provider.mode == "litellm":
+        provider.backend["model"] = model_value or "local-model"
+    else:
+        provider.model = model_value
     save_provider_config(provider)
     shown = model_value or "端点默认"
     tui.bus.emit("provider_status", text=provider.describe(), model=shown)
@@ -68,7 +70,7 @@ async def _apply_model(
 async def handle_command(
     line: str,
     tui: TUI,
-    session: OpticSession,
+    session: Any,
     provider: ProviderConfig,
     store: SessionStore | None = None,
 ) -> str:
@@ -87,21 +89,25 @@ async def handle_command(
         if arg:
             await _apply_model(arg, tui, session, provider)
             return "continue"
-        from opticcopilot.app.model_picker import pick_model_and_effort
+        known = session.list_models()
+        if known and tui.hub is not None and tui.hub.is_tty:
+            from opticcopilot.app.model_picker import inline_select
 
-        picked = await pick_model_and_effort(tui, session, provider)
-        if picked is None:
-            tui.render_status("已取消")
-            return "continue"
-        model_value, effort = picked
-        await _apply_model(model_value, tui, session, provider)
-        if effort != (provider.effort or ""):
-            provider.effort = effort
-            save_provider_config(provider)
-            tui.render_status(
-                f"思考深度: {effort or '默认'}（重启会话生效，对话经 resume 续接）"
-            )
-            return "resume_restart"
+            choices = [(m, m, "当前可用") for m in known]
+            choices.append(("__input__", "自定义输入模型名…", ""))
+            picked = await inline_select("选择模型", choices, known[0])
+            if picked is None:
+                tui.render_status("已取消")
+                return "continue"
+            if picked == "__input__":
+                item = await tui.hub.get_input("模型名（留空取消）> ", slash_complete=False)
+                if item["kind"] != "text" or not item["text"]:
+                    return "continue"
+                picked = item["text"]
+            await _apply_model(picked, tui, session, provider)
+        else:
+            cur = provider.model or (provider.backend or {}).get("model") or "?"
+            tui.render_status(f"当前模型: {cur}。切换: /model <模型名>")
         return "continue"
 
     if cmd == "/provider":
@@ -110,14 +116,11 @@ async def handle_command(
     if cmd in ("/new", "/clear"):
         return "restart"
 
-    # SDK/CLI 内建命令透传：输出以合成 AssistantMessage 流回，ask() 管线直接渲染。
-    # /compact 压缩后 ask() 会刷新上下文用量，终端状态栏与 WebUI 角落同步骤降。
-    if cmd in ("/compact", "/context", "/cost", "/files"):
-        tui.bus.emit("user_text", text=line)
-        await session.ask(line)
+    if cmd in ("/compact", "/files"):
+        tui.render_status(f"{cmd} 是旧 SDK 引擎命令；LangGraph 模式下不适用。")
         return "continue"
 
-    if cmd == "/status":
+    if cmd in ("/status", "/context", "/cost"):
         lines = [f"提供方: {provider.describe()}"]
         if provider.effort:
             lines.append(f"思考深度: {provider.effort}")
@@ -140,22 +143,16 @@ async def handle_command(
         tui.render_status(format_zemax_status(await get_zemax_status()))
         return "continue"
 
-    if cmd == "/mcp":
+    if cmd in ("/mcp", "/tools"):
         try:
-            status = await session.client.get_mcp_status()
+            status = await session.mcp_status()
         except Exception as exc:  # noqa: BLE001
-            tui.render_status(f"MCP 状态获取失败: {exc}")
+            tui.render_status(f"工具状态获取失败: {exc}")
             return "continue"
-        lines = []
-        for server in status.get("mcpServers", []):
-            state = server.get("status", "?")
-            mark = "✓" if state == "connected" else "✗"
-            tools = server.get("tools") or []
-            line = f"{mark} {server['name']}: {state}，{len(tools)} 个工具"
-            if server.get("error"):
-                line += f" — {server['error']}"
-            lines.append(line)
-        tui.render_status("\n".join(lines) if lines else "没有已配置的 MCP 服务器")
+        tui.render_status(
+            f"引擎: {status['engine']}\n"
+            f"工具总数: {status['tools_total']}（{status['write_gated']} 个写操作需确认）"
+        )
         return "continue"
 
     if cmd == "/sessions":

@@ -18,8 +18,11 @@ $pythonVersion = $pythonVersion.Trim()
 Set-Content -Path (Join-Path $OutDir "python-version.txt") -Value $pythonVersion -Encoding UTF8
 
 # 1. 下载全部 Python 依赖 wheel（与 pyproject 保持一致）
+# agent 核心是 LangGraph（ChatOpenAI 直连本地后端，不再需要 LiteLLM proxy）
 $deps = @(
-    "claude-agent-sdk>=0.2.95", "rich>=13.0.0", "prompt-toolkit>=3.0.50",
+    "langgraph>=1.2.0", "langchain-core>=1.4.0",
+    "langchain-openai>=1.3.0", "langchain-anthropic>=1.4.0",
+    "rich>=13.0.0", "prompt-toolkit>=3.0.50",
     "jinja2>=3.1.0", "matplotlib>=3.9.0",
     "chromadb", "onnxruntime", "langchain-text-splitters>=0.3",
     "fastapi>=0.115.0",
@@ -28,7 +31,6 @@ $deps = @(
     "lark>=1.2.0", "pythonnet>=3.0.0",
     "pip", "setuptools", "wheel"
 )
-if ($IncludeLiteLLM) { $deps += "litellm[proxy]>=1.50.0" }
 & $python -m pip download -d "$OutDir\wheelhouse" @deps
 if ($LASTEXITCODE -ne 0) { Write-Error "依赖下载失败"; exit 1 }
 

@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
-from opticcopilot.app.mcp_bridge import build_mcp_server, split_tool_names
 from opticcopilot.tools.registry import ToolRegistry, register_all
 from opticcopilot.tools.zemax_native import (
     NATIVE_WRITE_TOOLS,
@@ -29,15 +26,12 @@ def test_registry_exposes_all_native_zemax_tools() -> None:
     assert len([name for name in names if name.startswith("zemax_")]) == 152
 
 
-def test_mcp_split_gates_native_write_tools_only() -> None:
-    def ask_user(_args: dict[str, object]) -> asyncio.Future[str]:
-        return asyncio.ensure_future(asyncio.sleep(0, result=""))
+def test_write_tools_gated_read_tools_not() -> None:
+    """LangGraph 引擎的写门禁集合覆盖全部 native 写工具，只读工具不在其中。"""
+    from opticcopilot.app.zemax_runtime import WRITE_TOOLS
 
-    _server, qualified = build_mcp_server(ask_user)
-    read_only, writes = split_tool_names(qualified)
-
-    assert "mcp__optic__zemax_connect" in read_only
-    assert "mcp__optic__zemax_status" in read_only
-    assert "mcp__optic__zemax_save_file" in writes
-    assert "mcp__optic__zemax_optimize" in writes
-    assert all(f"mcp__optic__{name}" in writes for name in NATIVE_WRITE_TOOLS)
+    assert "zemax_connect" not in WRITE_TOOLS
+    assert "zemax_get_system" not in WRITE_TOOLS
+    assert "zemax_save_file" in WRITE_TOOLS
+    assert "zemax_optimize" in WRITE_TOOLS
+    assert set(NATIVE_WRITE_TOOLS).issubset(WRITE_TOOLS)

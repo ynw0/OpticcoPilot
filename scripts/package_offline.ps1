@@ -34,8 +34,28 @@ if ($LASTEXITCODE -ne 0) { Write-Error "依赖下载失败"; exit 1 }
 
 # 2. 拷贝项目源码（排除环境与缓存）
 Write-Host "==> 拷贝项目源码"
-$src = Join-Path $OutDir "OpticCopilot"
-robocopy $repo $src /E /XD .venv .git .claude node_modules offline_package Claude-Code-main OpticPlugin .mypy_cache .pytest_cache .ruff_cache logs build wheelhouse .tmp_smoke .omo .sisyphus __pycache__ data\vector_store data\processed data\diagnostics data\logs data\outputs data\versions data\conversations data\sessions /XF *.pyc .env model_provider.json litellm_config.yaml /NFL /NDL /NJH /NJS | Out-Null
+$outDirFull = [System.IO.Path]::GetFullPath($OutDir)
+$src = Join-Path $outDirFull "OpticCopilot"
+if (Test-Path -LiteralPath $src) {
+    $srcFull = (Resolve-Path -LiteralPath $src).Path
+    if (-not $srcFull.StartsWith($outDirFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Error "拒绝清理异常目标目录: $srcFull"
+        exit 1
+    }
+    Remove-Item -LiteralPath $srcFull -Recurse -Force
+}
+# robocopy /XD 只认目录名或绝对路径——data 下的运行时目录（会话/向量库/诊断等
+# 测试环境数据）必须用绝对路径排除，相对路径会被静默忽略导致数据泄漏进离线包
+$excludeNames = @(
+    ".venv", ".git", ".claude", "node_modules", "offline_package", "Claude-Code-main",
+    "OpticPlugin", ".mypy_cache", ".pytest_cache", ".ruff_cache", "logs", "build",
+    "wheelhouse", ".tmp_smoke", ".omo", ".sisyphus", "__pycache__"
+)
+$excludeDataDirs = @(
+    "vector_store", "processed", "diagnostics", "logs", "outputs",
+    "versions", "conversations", "sessions"
+) | ForEach-Object { Join-Path $repo "data\$_" }
+robocopy $repo $src /E /XD @excludeNames @excludeDataDirs /XF *.pyc .env model_provider.json litellm_config.yaml /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Error "源码拷贝失败"; exit 1 }
 
 # 3. claude CLI（自包含单文件二进制，离线机不需要登录，

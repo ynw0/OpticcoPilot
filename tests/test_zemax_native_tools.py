@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
-from pathlib import Path
 
 from opticcopilot.app.mcp_bridge import build_mcp_server, split_tool_names
 from opticcopilot.tools.registry import ToolRegistry, register_all
@@ -12,16 +10,14 @@ from opticcopilot.tools.zemax_native import (
 )
 
 
-def _opticplugin_reference_tools() -> set[str]:
-    repo_root = Path(__file__).resolve().parents[1]
-    tool_list = repo_root / "OpticPlugin" / "references" / "tool-list.md"
-    text = tool_list.read_text(encoding="utf-8")
-    return set(re.findall(r"`(zemax_[^`]+)`", text))
-
-
-def test_native_tool_surface_matches_opticplugin_reference() -> None:
-    assert set(ZEMAX_NATIVE_TOOL_NAMES) == _opticplugin_reference_tools()
+def test_native_tool_surface_is_stable_without_external_plugin_dir() -> None:
     assert len(ZEMAX_NATIVE_TOOL_NAMES) == 152
+    assert tuple(sorted(ZEMAX_NATIVE_TOOL_NAMES)) == ZEMAX_NATIVE_TOOL_NAMES
+    assert len(set(ZEMAX_NATIVE_TOOL_NAMES)) == len(ZEMAX_NATIVE_TOOL_NAMES)
+    assert "zemax_connect" in ZEMAX_NATIVE_TOOL_NAMES
+    assert "zemax_get_system" in ZEMAX_NATIVE_TOOL_NAMES
+    assert "zemax_fft_mtf" in ZEMAX_NATIVE_TOOL_NAMES
+    assert "zemax_optimize" in ZEMAX_NATIVE_TOOL_NAMES
 
 
 def test_registry_exposes_all_native_zemax_tools() -> None:

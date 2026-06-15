@@ -27,6 +27,25 @@ class ZemaxEnvironment(BaseModel):
     nethelper_path: str | None = None
 
 
+def resolve_zemax_install_root(preferred: str | None = None) -> str | None:
+    """Resolve a usable OpticStudio install root.
+
+    ``preferred`` may come from settings or ``.env``. If it is stale, keep
+    searching instead of forcing callers to initialize ZOS-API with that bad
+    path.
+    """
+    if preferred:
+        root = _first_existing_zemax_root([preferred])
+        if root:
+            return root
+    return find_zemax_install_root()
+
+
+def common_zemax_install_roots() -> list[str]:
+    """Return common OpticStudio install roots, newest layouts first."""
+    return _common_install_roots()
+
+
 def detect_zemax_environment() -> ZemaxEnvironment:
     """Detect Zemax installation and environment.
 
@@ -132,16 +151,13 @@ def _find_zemax_dll_path_with_root() -> tuple[str | None, str | None]:
 def find_zemax_install_root() -> str | None:
     """Find the OpticStudio installation root.
 
-    Supports ANSYS v242 layout where the ZOS-API assemblies live directly under
-    ``C:\\Program Files\\ANSYS Inc\\v242\\Zemax OpticStudio`` and older layouts
-    where ``ZOSAPI_NetHelper.dll`` lives below ``ZOS-API\\Libraries``.
+    The returned path is the OpticStudio program directory containing
+    ``ZOSAPI.dll``. Zemax data directories such as ``Documents\\Zemax`` are not
+    treated as install roots even when they contain ``ZOS-API\\Libraries``.
     """
-    env_path = (
-        os.environ.get("OPTICCOPILOT_ZEMAX__INSTALLATION_PATH")
-        or os.environ.get("OPTICCOPILOT_ZEMAX_INSTALLATION_PATH")
-    )
-    if env_path and _is_zemax_root(env_path):
-        return os.path.normpath(env_path)
+    configured_root = _first_existing_zemax_root(_configured_install_root_candidates())
+    if configured_root:
+        return configured_root
 
     try:
         import winreg  # type: ignore[import-not-found]
@@ -175,6 +191,67 @@ def find_zemax_install_root() -> str | None:
     return None
 
 
+def _configured_install_root_candidates() -> list[str]:
+    candidates: list[str] = []
+    for env_name in (
+        "OPTICCOPILOT_ZEMAX__INSTALLATION_PATH",
+        "OPTICCOPILOT_ZEMAX_INSTALLATION_PATH",
+        "ZEMAX_ROOT",
+    ):
+        value = os.environ.get(env_name)
+        if value:
+            candidates.append(value)
+    return candidates
+
+
+def _first_existing_zemax_root(candidates: list[str]) -> str | None:
+    for value in candidates:
+        for root in _expand_zemax_root_candidates(value):
+            if _is_zemax_root(root):
+                return os.path.normpath(root)
+    return None
+
+
+def _expand_zemax_root_candidates(value: str) -> list[str]:
+    if not value:
+        return []
+    raw = value.strip().strip('"')
+    if not raw:
+        return []
+
+    path = Path(raw)
+    candidates = [path]
+    lower_name = path.name.lower()
+
+    if lower_name in {"zosapi.dll", "zosapi_interfaces.dll", "zosapi_nethelper.dll"}:
+        candidates.append(Path(_infer_install_root_from_dll(str(path))))
+    if lower_name == "libraries" and path.parent.name.lower() == "zos-api":
+        candidates.append(path.parent.parent)
+    if lower_name == "zos-api":
+        candidates.append(path.parent)
+    if lower_name == "zemaxdata":
+        candidates.append(path.parent)
+
+    candidates.extend(
+        [
+            path / "Zemax OpticStudio",
+            path / "OpticStudio",
+        ]
+    )
+    for version in ("v262", "v261", "v252", "v251", "v242", "v241"):
+        candidates.append(path / version / "Zemax OpticStudio")
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        text = str(candidate)
+        key = os.path.normcase(os.path.normpath(text))
+        if key not in seen:
+            seen.add(key)
+            result.append(text)
+    return result
+
+
 def _normalize_registry_root(value: str) -> str | None:
     """Normalize registry paths that may point to ZemaxData or parent dirs."""
     if not value:
@@ -186,6 +263,10 @@ def _normalize_registry_root(value: str) -> str | None:
     candidates.extend(
         [
             path / "Zemax OpticStudio",
+            path / "v262" / "Zemax OpticStudio",
+            path / "v261" / "Zemax OpticStudio",
+            path / "v252" / "Zemax OpticStudio",
+            path / "v251" / "Zemax OpticStudio",
             path / "v242" / "Zemax OpticStudio",
             path / "v241" / "Zemax OpticStudio",
         ]
@@ -198,13 +279,21 @@ def _normalize_registry_root(value: str) -> str | None:
 
 def _is_zemax_root(path: str) -> bool:
     """Return True when *path* looks like an OpticStudio install root."""
-    return os.path.isfile(os.path.join(path, "ZOSAPI.dll")) or os.path.isfile(
-        os.path.join(path, "ZOSAPI_NetHelper.dll")
-    )
+    return os.path.isfile(os.path.join(path, "ZOSAPI.dll"))
 
 
 def _common_install_roots() -> list[str]:
     return [
+        r"C:\Program Files\Ansys Zemax OpticStudio 2026 R2",
+        r"C:\Program Files\Ansys Zemax OpticStudio 2026 R1",
+        r"C:\Program Files\Ansys Zemax OpticStudio 2025 R2",
+        r"C:\Program Files\Ansys Zemax OpticStudio 2025 R1",
+        r"C:\Program Files\Ansys Zemax OpticStudio 2024 R2",
+        r"C:\Program Files\Ansys Zemax OpticStudio 2024 R1",
+        r"C:\Program Files\ANSYS Inc\v262\Zemax OpticStudio",
+        r"C:\Program Files\ANSYS Inc\v261\Zemax OpticStudio",
+        r"C:\Program Files\ANSYS Inc\v252\Zemax OpticStudio",
+        r"C:\Program Files\ANSYS Inc\v251\Zemax OpticStudio",
         r"C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio",
         r"C:\Program Files\ANSYS Inc\v241\Zemax OpticStudio",
         r"C:\Program Files\Zemax OpticStudio",

@@ -11,7 +11,7 @@ Before you begin, confirm you have the following:
 | Requirement | Details |
 |-------------|---------|
 | Operating System | Windows 10 or Windows 11 (64-bit) |
-| Zemax OpticStudio | ANSYS Zemax OpticStudio 2024 R2 (installed and licensed) |
+| Zemax OpticStudio | ANSYS Zemax OpticStudio with a valid ZOS-API capable license |
 | Python | 3.11 or newer |
 | Python.NET | `pythonnet>=3.0.0` (installed via `pip install -e ".[zemax]"`) |
 | .NET Framework | Required by pythonnet; usually already present on modern Windows |
@@ -22,12 +22,12 @@ ZOS-API is only available on Windows. Linux and macOS users can still install Op
 
 ## Step-by-Step Installation
 
-### 1. Install ANSYS Zemax OpticStudio 2024 R2
+### 1. Install ANSYS Zemax OpticStudio
 
 Download and install OpticStudio from the ANSYS customer portal or your Zemax license administrator. Note the installation directory; the default is usually:
 
 ```
-C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio
+C:\Program Files\Ansys Zemax OpticStudio 2026 R1
 ```
 
 Ensure your license is active. You can verify this by opening the OpticStudio GUI and checking the license status in the lower-right corner.
@@ -60,15 +60,20 @@ If you are on Linux or macOS, the `zemax` extra will be skipped automatically be
 If OpticStudio is installed in a non-standard location, set the path explicitly:
 
 ```bash
-set OPTICCOPILOT_ZEMAX_INSTALLATION_PATH=C:\Path\To\Zemax
+set OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=C:\Path\To\OpticStudio
 ```
 
 Or create a `.env` file in the project root:
 
 ```bash
-OPTICCOPILOT_ZEMAX_INSTALLATION_PATH=C:\Path\To\Zemax
-OPTICCOPILOT_ZEMAX_TIMEOUT_SECONDS=30
+OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=C:\Path\To\OpticStudio
+OPTICCOPILOT_ZEMAX__TIMEOUT_SECONDS=30
 ```
+
+Use the OpticStudio program directory that directly contains `ZOSAPI.dll`, for
+example `C:\Program Files\Ansys Zemax OpticStudio 2026 R1`. Do not use
+`Documents\Zemax`; that is a Zemax data directory, not the application install
+root.
 
 ---
 
@@ -88,7 +93,7 @@ Example output when everything is correctly configured:
 Zemax Environment Detection
 ----------------------------------------
   Installed:     True
-  DLL Path:      C:\Program Files\ANSYS Zemax OpticStudio 2024 R2\ZOSAPI.dll
+  DLL Path:      C:\Program Files\Ansys Zemax OpticStudio 2026 R1\ZOSAPI.dll
   Pythonnet:     3.0.4
   .NET Version:  4.8
   License:       Active
@@ -115,7 +120,7 @@ JSON Report:
 ----------------------------------------
 {
   "zemax_installed": true,
-  "dll_path": "C:\\Program Files\\ANSYS Inc\\v242\\Zemax OpticStudio\\ZOSAPI.dll",
+  "dll_path": "C:\\Program Files\\Ansys Zemax OpticStudio 2026 R1\\ZOSAPI.dll",
   "pythonnet_version": "3.0.4",
   "dotnet_version": "4.8",
   "license_status": "Active",
@@ -125,7 +130,7 @@ JSON Report:
 Human-Readable Summary:
 ----------------------------------------
   Zemax OpticStudio: INSTALLED
-  DLL Path: C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio\ZOSAPI.dll
+  DLL Path: C:\Program Files\Ansys Zemax OpticStudio 2026 R1\ZOSAPI.dll
   Python.NET: v3.0.4
   .NET Framework: 4.8
   API Compatible: Yes
@@ -170,9 +175,9 @@ or `check-env` shows `DLL Path: Not found`.
 
 **Causes and solutions:**
 
-1. **OpticStudio is not installed.** Install ANSYS Zemax OpticStudio 2024 R2.
-2. **DLLs are in a non-standard path.** Set `OPTICCOPILOT_ZEMAX_INSTALLATION_PATH` to the folder containing `ZOSAPI.dll` and `ZOSAPI_Interfaces.dll`.
-3. **Wrong OpticStudio version.** OpticCopilot targets 2024 R2. Earlier or later versions may have incompatible DLL names or API signatures.
+1. **OpticStudio is not installed.** Install ANSYS Zemax OpticStudio.
+2. **DLLs are in a non-standard path.** Set `OPTICCOPILOT_ZEMAX__INSTALLATION_PATH` to the folder containing `ZOSAPI.dll` and `ZOSAPI_Interfaces.dll`.
+3. **Wrong path type.** `OPTICCOPILOT_ZEMAX__INSTALLATION_PATH` must point to the OpticStudio program directory that contains `ZOSAPI.dll`, not `Documents\Zemax`.
 
 ### License issues
 

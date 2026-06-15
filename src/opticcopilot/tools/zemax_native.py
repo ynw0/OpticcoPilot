@@ -1,7 +1,8 @@
-"""OpticPlugin-compatible Zemax MCP tools for the in-process ``optic`` server.
+"""Zemax MCP tools for the in-process ``optic`` server.
 
-This module imports the OpticPlugin tool surface into OpticCopilot's single
-Python MCP server.  It deliberately does not start the C# stdio MCP server.
+This module keeps the established ``zemax_*`` tool surface inside
+OpticCopilot's single Python MCP server. It deliberately does not start the C#
+stdio MCP server or read an external plugin directory.
 Every tool uses the active Python/ZOS-API connection and either returns real
 readback data or a structured failure from the attempted ZOS-API path.
 """
@@ -23,10 +24,9 @@ from opticcopilot.tools.schemas import StructuredError, ToolResult, capability_n
 
 
 class ZemaxNativeInput(BaseModel):
-    """Flexible schema for OpticPlugin-compatible Zemax tools.
+    """Flexible schema for Zemax tools.
 
-    OpticPlugin exposes many small tools with heterogeneous parameters.  The
-    in-process MCP layer keeps the exact tool names and accepts the same loose
+    The in-process MCP layer keeps stable tool names and accepts a loose
     argument style while dispatching to typed Python/ZOS-API helpers.
     """
 
@@ -34,7 +34,7 @@ class ZemaxNativeInput(BaseModel):
 
 
 class ZemaxNativeOutput(BaseModel):
-    """Common output envelope for migrated OpticPlugin-compatible tools."""
+    """Common output envelope for built-in Zemax tools."""
 
     model_config = {"extra": "allow"}
 
@@ -310,7 +310,7 @@ _VARIABLE_CONSTRAINTS: dict[int, dict[str, Any]] = {}
 
 
 def register_zemax_native_tools(registry: Any) -> None:
-    """Register every OpticPlugin ``zemax_*`` tool on the current registry."""
+    """Register every built-in ``zemax_*`` tool on the current registry."""
 
     for name in ZEMAX_NATIVE_TOOL_NAMES:
         registry.register(
@@ -331,7 +331,7 @@ def _make_tool(name: str) -> Any:
 
 
 def run_zemax_native_tool(name: str, args: dict[str, Any] | None = None) -> ToolResult:
-    """Dispatch one migrated OpticPlugin-compatible tool."""
+    """Dispatch one built-in Zemax tool."""
 
     payload = dict(args or {})
     try:
@@ -1685,7 +1685,7 @@ def _tool_description(name: str) -> str:
     if name in ANALYSIS_METHODS:
         return f"Run real OpticStudio analysis page: {ANALYSIS_METHODS[name][1]}."
     if name in SPECIAL_ANALYSIS_TOOLS:
-        return f"Run migrated OpticPlugin analysis tool {name} through Python ZOS-API."
+        return f"Run Zemax analysis tool {name} through Python ZOS-API."
     if name in SYSTEM_TOOLS:
         return f"Control the active Zemax OpticStudio session: {name}."
     if name in LENS_DATA_TOOLS:
@@ -1698,4 +1698,4 @@ def _tool_description(name: str) -> str:
         return f"Read or edit Zemax material catalog/glass data: {name}."
     if name in SYSTEM_SETTINGS_TOOLS:
         return f"Read or edit OpticStudio system setting: {name}."
-    return f"Migrated OpticPlugin tool: {name}."
+    return f"Built-in Zemax tool: {name}."

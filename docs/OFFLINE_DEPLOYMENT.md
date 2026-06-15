@@ -28,7 +28,7 @@
 | **Python** | 3.12.x（64位） |
 | **内存** | ≥ 16GB（知识库向量搜索 + LLM 推理） |
 | **磁盘空间** | ≥ 2GB（解压后占用） |
-| **Zemax** | ANSYS Zemax OpticStudio 2024 R2（可选，仅光学设计功能需要） |
+| **Zemax** | ANSYS Zemax OpticStudio + 有效 ZOS-API 许可证（可选，仅光学设计功能需要） |
 | **LLM** | Ollama 或兼容 OpenAI API 的本地模型（可选，仅 AI 问答需要） |
 
 ### 准备电脑（有网络环境，用于生成离线包）
@@ -121,8 +121,11 @@ notepad .env
 
 **Zemax 路径**（如果安装了 Zemax）：
 ```env
-OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio
+OPTICCOPILOT_ZEMAX__INSTALLATION_PATH=C:\Program Files\Ansys Zemax OpticStudio 2026 R1
 ```
+
+这里必须填写直接包含 `ZOSAPI.dll` 的 OpticStudio 程序安装目录；不要填写
+`Documents\Zemax` 这类用户数据目录。
 
 **知识库路径**（默认已配置，一般无需修改）：
 ```env

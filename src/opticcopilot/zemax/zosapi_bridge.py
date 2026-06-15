@@ -1,6 +1,6 @@
 """Generic ZOS-API bridge for full-interface access.
 
-This module is intentionally low-level: it exposes the real v242 ZOS-API
+This module is intentionally low-level: it exposes the real ZOS-API
 object graph through explicit JSON paths, so OpticCopilot can inspect and
 operate interfaces that do not yet have a polished high-level tool.
 """
@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from opticcopilot.config.settings import get_settings
+from opticcopilot.zemax.env_detection import resolve_zemax_install_root
 from opticcopilot.zemax.exceptions import ZemaxConnectionError, ZemaxSystemError
 from opticcopilot.zemax.helpers import get_zemax_connection
 
@@ -32,7 +34,7 @@ def list_zosapi_inventory(
     kind: str = "",
     limit: int = 500,
 ) -> dict[str, Any]:
-    """Return reflected ZOS-API types from the installed OpticStudio v242 DLLs."""
+    """Return reflected ZOS-API types from the installed OpticStudio DLLs."""
     assemblies = _load_zosapi_assemblies()
     rows: list[dict[str, Any]] = []
     counts = {"interfaces": 0, "classes": 0, "enums": 0, "delegates": 0, "other": 0}
@@ -195,11 +197,31 @@ def _load_zosapi_assemblies() -> list[Any]:
     import clr  # type: ignore[import-not-found]
     import System
 
-    zemax = Path(r"C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio")
+    zemax = _resolve_zosapi_root()
     paths = [zemax / "ZOSAPI_Interfaces.dll", zemax / "ZOSAPI.dll"]
     for path in paths:
+        if not path.is_file():
+            raise ZemaxConnectionError(f"Required ZOS-API assembly not found: {path}")
         clr.AddReference(str(path))
     return [System.Reflection.Assembly.LoadFile(str(path)) for path in paths]
+
+
+def _resolve_zosapi_root() -> Path:
+    conn = get_zemax_connection()
+    if conn.zemax_directory:
+        connected_root = Path(conn.zemax_directory)
+        if (connected_root / "ZOSAPI.dll").is_file():
+            return connected_root
+
+    configured_root = get_settings().zemax.installation_path
+    resolved = resolve_zemax_install_root(configured_root)
+    if resolved:
+        return Path(resolved)
+    raise ZemaxConnectionError(
+        "Could not resolve OpticStudio installation root. Set "
+        "OPTICCOPILOT_ZEMAX__INSTALLATION_PATH to the directory that contains "
+        "ZOSAPI.dll."
+    )
 
 
 def _type_kind(typ: Any) -> str:

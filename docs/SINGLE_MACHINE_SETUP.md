@@ -7,9 +7,13 @@ local ZOS-API.
 ## Requirements
 
 - Windows with a valid OpticStudio license
-- ANSYS Zemax OpticStudio 2024 R2 at `C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio`
+- ANSYS Zemax OpticStudio with a valid ZOS-API capable license
 - Python 3.11 or newer
 - Project dependencies installed from this repository
+
+If OpticStudio is not in a common install location, set
+`OPTICCOPILOT_ZEMAX__INSTALLATION_PATH` in `.env` to the program directory that
+directly contains `ZOSAPI.dll`.
 
 ## Install
 

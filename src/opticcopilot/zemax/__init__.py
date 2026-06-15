@@ -1,6 +1,6 @@
 """Zemax ZOS-API integration — all optical engineering operations.
 
-Official API: ANSYS Zemax OpticStudio 2024 R2 via pythonnet (clr) + ZOSAPI.dll
+Official API: ANSYS Zemax OpticStudio via pythonnet (clr) + ZOSAPI.dll
 All functions use REAL ZOS-API calls — no simulation, no fake data.
 """
 

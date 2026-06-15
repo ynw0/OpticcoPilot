@@ -20,9 +20,8 @@ Two connection modes are supported (both required by the spec):
   (Programming tab -> Interactive Extension -> press the button to start the
   server). The GUI updates live as the API drives it.
 
-Reference: ZOS-API.chm at
-``C:\\Program Files\\ANSYS Inc\\v242\\Zemax OpticStudio\\ZOS-API\\Help\\ZOS-API.chm``
-(see "Getting Started with Python" / IZOSAPI_Application).
+Reference: ZOS-API.chm under the installed OpticStudio directory (see
+"Getting Started with Python" / IZOSAPI_Application).
 """
 
 from __future__ import annotations
@@ -34,6 +33,10 @@ from typing import Any
 
 from opticcopilot.config.settings import get_settings
 from opticcopilot.core.logging_config import get_logger
+from opticcopilot.zemax.env_detection import (
+    common_zemax_install_roots,
+    resolve_zemax_install_root,
+)
 from opticcopilot.zemax.exceptions import ZemaxConnectionError
 
 _VALID_MODES = ("standalone", "interactive")
@@ -162,14 +165,24 @@ class ZemaxConnection:
             )
             return
 
+        # Re-read .env before a connection attempt so changing the Zemax
+        # installation path does not require restarting the whole app.
+        get_settings.cache_clear()
         settings = get_settings().zemax
-        installation_path = settings.installation_path
+        configured_installation_path = settings.installation_path
+        installation_path = resolve_zemax_install_root(configured_installation_path) or ""
 
         self._logger.info(
             "Connecting to Zemax OpticStudio",
             mode=mode,
-            installation_path=installation_path or "(auto-detect)",
+            configured_installation_path=configured_installation_path or "(auto-detect)",
+            installation_path=installation_path or "(auto-detect failed)",
         )
+        if configured_installation_path and not installation_path:
+            self._logger.warning(
+                "Configured OpticStudio installation path is not usable",
+                configured_installation_path=configured_installation_path,
+            )
 
         if sys.platform != "win32":
             raise ZemaxConnectionError(
@@ -291,8 +304,7 @@ class ZemaxConnection:
             raise ZemaxConnectionError(
                 "ZOSAPI_NetHelper.dll not found and no installation_path is set. "
                 "Set OPTICCOPILOT_ZEMAX__INSTALLATION_PATH to the OpticStudio "
-                "directory (e.g. 'C:\\Program Files\\ANSYS Inc\\v242\\Zemax "
-                "OpticStudio')."
+                "directory that contains ZOSAPI.dll."
             )
         zosapi_dll = os.path.join(installation_path, "ZOSAPI.dll")
         interfaces_dll = os.path.join(installation_path, "ZOSAPI_Interfaces.dll")
@@ -347,11 +359,7 @@ class ZemaxConnection:
         except Exception:  # noqa: BLE001 - detection is best-effort
             pass
         # Common ANSYS install locations.
-        for base in (
-            r"C:\Program Files\ANSYS Inc\v242\Zemax OpticStudio",
-            r"C:\Program Files\ANSYS Inc\v241\Zemax OpticStudio",
-            r"C:\Program Files\Zemax OpticStudio",
-        ):
+        for base in common_zemax_install_roots():
             candidates.append(
                 os.path.join(base, "ZOS-API", "Libraries", "ZOSAPI_NetHelper.dll")
             )

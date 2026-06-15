@@ -1,6 +1,6 @@
 # OpticCopilot
 
-OpticCopilot 是面向 ANSYS Zemax OpticStudio 2024 R2 的 AI 主导光学设计副驾驶。
+OpticCopilot 是面向 ANSYS Zemax OpticStudio / ZOS-API 的 AI 主导光学设计副驾驶。
 
 核心思想：**LLM 是光学设计大脑，系统只是它的手和眼睛。** 系统提供 ZOS-API 执行、
 真实 Zemax 结果回读、知识检索、用户交互通道——绝不替 AI 做光学判断。
@@ -66,7 +66,9 @@ WebUI 仅作为只读镜像渲染：
 前置条件：
 
 - Windows + Python 3.11+，已安装并登录 Claude Code CLI（`claude`）。
-- ANSYS Zemax OpticStudio 2024 R2 + 有效 ZOS-API 许可证。
+- ANSYS Zemax OpticStudio + 有效 ZOS-API 许可证。若安装在非默认目录，在 `.env`
+  中设置 `OPTICCOPILOT_ZEMAX__INSTALLATION_PATH`，值必须是直接包含 `ZOSAPI.dll`
+  的 OpticStudio 程序目录。
 
 ## 离线部署
 
@@ -120,6 +122,5 @@ src/opticcopilot/
   reports/      # 报告生成
 data/knowledge/ # 光学知识 markdown
 ZEBASE/         # 起始结构库
-OpticPlugin/    # （参考）Codex 插件版本，含上游 OpticStudio MCP Server
 Claude-Code-main/ # （仅参考，勿作为代码基础）
 ```

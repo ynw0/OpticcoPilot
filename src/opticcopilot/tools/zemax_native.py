@@ -1673,40 +1673,51 @@ def _is_number_list(value: Any) -> bool:
     )
 
 
-def _spot_summary(xs: list[float], ys: list[float]) -> dict[str, Any]:
-    """从光线落点坐标算质心参考的 RMS / 几何(最大)光斑半径。"""
+def _drop_ray_cloud(value: dict[str, Any], depth: int) -> dict[str, Any]:
+    """丢弃原始光线落点坐标，只留点数与质心。
+
+    **不重算 RMS/几何半径**——那会因缺少 Zemax 的光瞳采样/波长加权而偏差 ~10%，
+    且与结果中 Zemax 自报的权威 rms_radius/geo_radius 冲突。质心是精确均值，保留无害。
+    """
+    xs, ys = value["x"], value["y"]
     n = min(len(xs), len(ys))
-    cx = sum(xs[:n]) / n
-    cy = sum(ys[:n]) / n
-    r2 = [(xs[i] - cx) ** 2 + (ys[i] - cy) ** 2 for i in range(n)]
-    return {
-        "ray_count": n,
-        "centroid": [cx, cy],
-        "rms_radius": (sum(r2) / n) ** 0.5,
-        "geo_radius": max(r2) ** 0.5 if r2 else 0.0,
-        "_raw_coords_omitted": True,
+    kept = {
+        k: _compact_analysis(v, depth + 1)
+        for k, v in value.items()
+        if k not in ("x", "y", "value")
     }
+    kept["ray_count"] = n
+    if n:
+        kept["centroid"] = [sum(xs[:n]) / n, sum(ys[:n]) / n]
+    kept["_raw_coords_omitted"] = "原始光线坐标已省略；RMS/几何光斑半径见本结果中 Zemax 自报的汇总字段"
+    return kept
+
+
+def _downsample(values: list[float]) -> dict[str, Any]:
+    """对长数值曲线等间隔降采样保形（保留形状，而非压成 min/max/mean）。
+
+    像差曲线/包围能量曲线等的形状是有诊断意义的，min/max/mean 会丢掉它。
+    """
+    n = len(values)
+    step = n / _MAX_ARRAY
+    sampled = [values[min(int(i * step), n - 1)] for i in range(_MAX_ARRAY)]
+    return {"_downsampled_from": n, "samples": sampled}
 
 
 def _compact_analysis(value: Any, depth: int = 0) -> Any:
-    """递归压缩分析结果：原始光线坐标→RMS/几何半径汇总；其余超长数值数组→统计量。
-
-    让分析工具回读紧凑、可用的指标，而不是几十万字符的原始光线表。
+    """递归压缩分析结果，保真优先：
+    - 原始光线坐标云 → 删除原始点，保留点数/质心；RMS 等用 Zemax 权威汇总（不重算）。
+    - 其他超长数值数组 → 等间隔降采样保形。
+    短数组（MTF 曲线、Zernike 系数等）原样保留。
     """
-    if depth > 6:
+    if depth > 14:
         return value
     if isinstance(value, dict):
-        xs, ys = value.get("x"), value.get("y")
-        if _is_number_list(xs) and _is_number_list(ys):
-            kept = {k: v for k, v in value.items() if k not in ("x", "y", "value")}
-            return {**_compact_analysis(kept, depth + 1), **_spot_summary(xs, ys)}
+        if _is_number_list(value.get("x")) and _is_number_list(value.get("y")):
+            return _drop_ray_cloud(value, depth)
         return {k: _compact_analysis(v, depth + 1) for k, v in value.items()}
     if _is_number_list(value):
-        finite = [v for v in value if v == v]  # 滤 NaN
-        stat = {"_omitted_count": len(value)}
-        if finite:
-            stat |= {"min": min(finite), "max": max(finite), "mean": sum(finite) / len(finite)}
-        return stat
+        return _downsample(value)
     if isinstance(value, list):
         return [_compact_analysis(v, depth + 1) for v in value]
     return value

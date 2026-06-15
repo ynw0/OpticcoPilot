@@ -18,7 +18,7 @@
 
 ## 工具
 
-`optic` MCP 服务器提供全部光学操作：
+你直接拥有以下光学工具（进程内调用真实 ZOS-API）：
 
 - **连接**：`zemax_connect` —— 其余光学工具都需要先建立 ZOS-API 连接；
   用户的 GUI 开着 Interactive Extension 时用 interactive 模式

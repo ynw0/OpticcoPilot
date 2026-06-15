@@ -59,7 +59,7 @@ def test_build_agent_wraps_tools() -> None:
     async def ask_user(args):
         return "ok"
 
-    graph, write_names, all_names = build_agent(_local_provider(), ask_user, gate)
+    graph, write_names, all_names = build_agent(_local_provider(), ask_user, gate, None)
     assert graph is not None
     assert "search_zebase" in all_names and "ask_user" in all_names
     assert len(all_names) > 100  # 注册表全部工具 + 2

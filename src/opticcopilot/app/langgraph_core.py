@@ -25,14 +25,32 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt import create_react_agent
 
-from opticcopilot.app.provider_config import ProviderConfig
+from opticcopilot.app.provider_config import REPO_ROOT, ProviderConfig
 from opticcopilot.app.zemax_runtime import WRITE_TOOLS, ZEMAX_EXECUTOR
 from opticcopilot.tools.registry import ToolRegistry, register_all
 
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "system.md"
+_CHECKPOINT_PATH = REPO_ROOT / "data" / "langgraph_checkpoints.sqlite"
+
+# 进程内共享的持久化 checkpointer：对话状态按 thread_id 存入 sqlite，跨会话切换
+# 与应用重启都能续接（替代仅进程内存活的 InMemorySaver）。
+_checkpointer: Any = None
+
+
+async def get_checkpointer() -> Any:
+    """惰性创建持久化 AsyncSqliteSaver 单例。"""
+    global _checkpointer
+    if _checkpointer is None:
+        import aiosqlite
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+        _CHECKPOINT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = await aiosqlite.connect(str(_CHECKPOINT_PATH))
+        _checkpointer = AsyncSqliteSaver(conn)
+        await _checkpointer.setup()
+    return _checkpointer
 
 # 门禁回调：confirm(tool_name, tool_input) -> "allow"|"allow_tool"|"allow_all"|"deny[:原因]"
 ConfirmFn = Callable[[str, dict[str, Any]], Awaitable[str]]
@@ -167,10 +185,12 @@ def build_agent(
     provider: ProviderConfig,
     ask_user: AskUserFn,
     gate: Callable[[str, dict[str, Any]], Awaitable[bool]],
+    checkpointer: Any,
 ) -> tuple[Any, list[str], list[str]]:
     """构建编译好的 LangGraph ReAct agent。
 
     返回 (compiled_graph, write_tool_names, all_tool_names)。
+    checkpointer 由调用方传入（见 get_checkpointer），以便跨会话共享持久化状态。
     """
     registry = ToolRegistry()
     register_all(registry)
@@ -188,7 +208,7 @@ def build_agent(
         model,
         tools,
         prompt=system_prompt,
-        checkpointer=InMemorySaver(),
+        checkpointer=checkpointer,
     )
     write_names = [n for n in names if n in WRITE_TOOLS]
     all_names = [*names, "ask_user", "search_zebase"]

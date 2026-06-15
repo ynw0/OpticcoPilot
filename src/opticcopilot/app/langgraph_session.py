@@ -13,7 +13,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from opticcopilot.app.langgraph_core import build_agent, build_chat_model
+from opticcopilot.app.langgraph_core import build_agent, get_checkpointer
 from opticcopilot.app.provider_config import ProviderConfig
 from opticcopilot.app.tui import TUI
 
@@ -37,13 +37,19 @@ class LangGraphSession:
         # thread_id 即 LangGraph checkpointer 的会话键；resume 复用同一线程恢复上下文
         self.sdk_session_id = resume or f"lg-{int(time.monotonic() * 1000)}"
         self._on_sdk_session = on_sdk_session
-        self.graph, self._write_tools, self._all_tools = build_agent(
-            self.provider, self.tui.ask_user, self._gate
-        )
+        self._checkpointer: Any = None
+        self.graph = None
+        self._write_tools: list[str] = []
+        self._all_tools: list[str] = []
         if on_sdk_session:
             on_sdk_session(self.sdk_session_id)
 
     async def __aenter__(self) -> LangGraphSession:
+        # 图在异步上下文里构建，以便接入持久化 AsyncSqliteSaver（按 thread_id 续接对话）
+        self._checkpointer = await get_checkpointer()
+        self.graph, self._write_tools, self._all_tools = build_agent(
+            self.provider, self.tui.ask_user, self._gate, self._checkpointer
+        )
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
@@ -136,9 +142,11 @@ class LangGraphSession:
     async def get_context_usage(self) -> dict[str, Any]:
         """从图状态末条 AIMessage 的 usage_metadata 读真实输入 token；
         没有则按消息长度粗估。窗口上限取后端真实窗口或 200k 默认。"""
-        config = {"configurable": {"thread_id": self.sdk_session_id}}
-        state = await asyncio.to_thread(self.graph.get_state, config)
-        messages = state.values.get("messages", []) if state else []
+        messages: list[Any] = []
+        if self.graph is not None:  # 用 aget_state：异步 checkpointer 没有同步接口
+            config = {"configurable": {"thread_id": self.sdk_session_id}}
+            state = await self.graph.aget_state(config)
+            messages = state.values.get("messages", []) if state and state.values else []
         total = 0
         for message in reversed(messages):
             usage = getattr(message, "usage_metadata", None)
@@ -165,7 +173,7 @@ class LangGraphSession:
         else:
             self.provider.model = model_value or ""
         self.graph, self._write_tools, self._all_tools = build_agent(
-            self.provider, self.tui.ask_user, self._gate
+            self.provider, self.tui.ask_user, self._gate, self._checkpointer
         )
 
     def list_models(self) -> list[str]:

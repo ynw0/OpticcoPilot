@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import urllib.request
 from typing import Any
 
@@ -15,7 +14,6 @@ from opticcopilot.app.provider_config import (
     ProviderConfig,
     is_direct_host,
     save_provider_config,
-    write_litellm_config,
 )
 
 _PICK_CUSTOM = "__custom__"
@@ -112,7 +110,7 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
         "[bold]模型提供方配置[/]\n"
         "1. [bold cyan]Claude 官方[/] — 使用本机 claude CLI 登录凭据（开发/验证推荐）\n"
         "2. [bold]自定义 Anthropic 兼容端点[/] — 填 base_url / token / 模型名\n"
-        "3. [bold]OpenAI 兼容后端 (经 LiteLLM Proxy)[/] — 本机 LM Studio / 服务器 vLLM、SGLang 等",
+        "3. [bold]OpenAI 兼容后端 (直连)[/] — 本机 LM Studio / 服务器 vLLM、SGLang 等",
         border_style="cyan",
         title="首次配置",
     ))
@@ -178,31 +176,25 @@ async def run_provider_wizard(console: Console, hub: Any = None) -> ProviderConf
             console.print(f"[green]✓ 模型上下文窗口: {context_window:,} tokens（自动读取）[/]")
         else:
             console.print("[dim]端点未提供上下文窗口信息，按默认 200,000 处理[/]")
-        proxy_port = await _ask(console, "LiteLLM Proxy 端口", default="4000", hub=hub)
-        master_key = f"sk-opticcopilot-{secrets.token_hex(8)}"
-        config_path = write_litellm_config(
-            backend_type, backend_base, backend_model, master_key,
-            backend_api_key=backend_key,
-        )
+        # LangGraph 用 ChatOpenAI 直连后端，不经任何 proxy；mode 仍叫 litellm 仅作
+        # "OpenAI 兼容后端"的内部判别值。base_url 直接指向后端。
         config = ProviderConfig(
             mode="litellm",
-            base_url=f"http://127.0.0.1:{proxy_port}",
-            auth_token=master_key,
-            model="local-model",
+            base_url=backend_base,
+            auth_token=backend_key,
+            model=backend_model,
             backend={
                 "type": backend_type,
                 "base_url": backend_base,
                 "model": backend_model,
                 "api_key": backend_key,
-                "proxy_port": proxy_port,
                 **({"context_window": context_window} if context_window else {}),
             },
         )
         console.print(Panel.fit(
-            f"已生成 LiteLLM 配置: [bold]{config_path}[/]\n"
-            f"proxy 会随应用自动启动（监听 127.0.0.1:{proxy_port}），无需手动操作；\n"
-            f"前提是后端推理服务（本机 LM Studio / 服务器 vLLM 等）已在运行。",
-            border_style="yellow",
+            f"已配置 OpenAI 兼容后端：[bold]{backend_base}[/] ({backend_model})\n"
+            f"应用通过 ChatOpenAI 直连，无需 proxy；前提是该推理服务已在运行。",
+            border_style="green",
         ))
     else:
         config = ProviderConfig(mode="claude")

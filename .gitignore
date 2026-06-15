@@ -85,6 +85,7 @@ dmypy.json
 data/vector_store/
 data/processed/
 data/*.db
+data/langgraph_checkpoints.sqlite*
 data/diagnostics/
 data/logs/
 data/outputs/

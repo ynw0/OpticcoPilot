@@ -1,6 +1,5 @@
 ﻿param(
-    [string]$Python = "python",
-    [switch]$NoLiteLLM
+    [string]$Python = "python"
 )
 
 # 在离线电脑上运行。
@@ -9,7 +8,7 @@
 $ErrorActionPreference = "Stop"
 
 $repo = Split-Path -Parent $PSScriptRoot
-$package = Split-Path -Parent $repo   # 离线包根目录（含 wheelhouse / claude.exe）
+$package = Split-Path -Parent $repo   # 离线包根目录（含 wheelhouse）
 $wheelhouse = Join-Path $package "wheelhouse"
 $versionFile = Join-Path $package "python-version.txt"
 
@@ -49,46 +48,17 @@ Invoke-Step { & $python -m pip install --no-index --find-links $wheelhouse -e "$
 $knowledgeRuntimeDeps = @("chromadb", "onnxruntime", "langchain-text-splitters")
 Invoke-Step { & $python -m pip install --no-index --find-links $wheelhouse @knowledgeRuntimeDeps } "知识库运行依赖安装失败"
 
-# litellm（如果打包时带了 -IncludeLiteLLM）
-if (-not $NoLiteLLM) {
-    $hasLiteLLM = Get-ChildItem -Path $wheelhouse -Filter "litellm-*.whl" -ErrorAction SilentlyContinue
-    if ($hasLiteLLM) {
-        Invoke-Step { & $python -m pip install --no-index --find-links $wheelhouse "litellm[proxy]" } "LiteLLM 离线安装失败"
-    } else {
-        Write-Warning "wheelhouse 中没有 litellm wheel；如需本地 LiteLLM Proxy，请在联网机打包时加 -IncludeLiteLLM。"
-    }
-}
-
-# 2. 安装 claude CLI（agent 运行时，单文件，无需登录）
-$claudeSrc = Join-Path $package "claude.exe"
-$claudeDst = "$env:USERPROFILE\.local\bin"
-if (Test-Path $claudeSrc) {
-    New-Item -ItemType Directory -Force $claudeDst | Out-Null
-    Copy-Item $claudeSrc (Join-Path $claudeDst "claude.exe") -Force
-    Write-Host "==> claude CLI 已安装到 $claudeDst"
-    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $pathParts = @($userPath -split ";" | Where-Object { $_ })
-    if (-not ($pathParts | Where-Object { $_.TrimEnd("\") -ieq $claudeDst.TrimEnd("\") })) {
-        [Environment]::SetEnvironmentVariable("Path", (($pathParts + $claudeDst) -join ";"), "User")
-        $env:Path = (($env:Path -split ";" | Where-Object { $_ }) + $claudeDst) -join ";"
-        Write-Host "==> 已把 claude CLI 目录加入用户 PATH；新终端会自动生效"
-    }
-} else {
-    Write-Warning "未找到 $claudeSrc；如需 Claude Agent SDK CLI，请确认打包机存在 claude.exe。"
-}
+# LangGraph 引擎用 ChatOpenAI 直连后端：不再需要 claude CLI，也不再需要 LiteLLM proxy。
 
 Write-Host "==> 验证关键模块"
-Invoke-Step { & $python -c "import opticcopilot, claude_agent_sdk, chromadb, onnxruntime; print('runtime imports ok')" } "关键模块导入验证失败"
-if (-not $NoLiteLLM -and (Get-ChildItem -Path $wheelhouse -Filter "litellm-*.whl" -ErrorAction SilentlyContinue)) {
-    Invoke-Step { & $python -c "import litellm; print('litellm import ok')" } "LiteLLM 导入验证失败"
-}
+Invoke-Step { & $python -c "import opticcopilot, langgraph, langchain_openai, chromadb, onnxruntime; print('runtime imports ok')" } "关键模块导入验证失败"
 
 Write-Host @"
 
 安装完成。离线机使用说明：
-1. 离线环境无法访问 Claude 官方模型，启动后在配置向导选择
-   「本地模型 (LiteLLM Proxy)」或「自定义 Anthropic 兼容端点」（局域网推理服务）。
-2. 先启动本地推理服务（vLLM/SGLang）和 LiteLLM Proxy: .\scripts\start_litellm.ps1
-3. 启动: .\.venv\Scripts\python.exe -m opticcopilot
+1. 启动: .\.venv\Scripts\python.exe -m opticcopilot
+2. 首次进入配置向导选「OpenAI 兼容后端 (直连)」，填本机 LM Studio 或
+   服务器 vLLM/SGLang 的地址（如 http://192.168.1.50:8000/v1）。
+   应用通过 ChatOpenAI 直连该后端，无需任何 proxy。
 "@
 exit 0

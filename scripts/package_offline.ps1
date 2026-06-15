@@ -22,6 +22,7 @@ Set-Content -Path (Join-Path $OutDir "python-version.txt") -Value $pythonVersion
 $deps = @(
     "langgraph>=1.2.0", "langchain-core>=1.4.0",
     "langchain-openai>=1.3.0", "langchain-anthropic>=1.4.0",
+    "langgraph-checkpoint-sqlite>=3.1.0", "aiosqlite>=0.22.0",
     "rich>=13.0.0", "prompt-toolkit>=3.0.50",
     "jinja2>=3.1.0", "matplotlib>=3.9.0",
     "chromadb", "onnxruntime", "langchain-text-splitters>=0.3",
@@ -59,13 +60,7 @@ $excludeDataDirs = @(
 ) | ForEach-Object { Join-Path $repo "data\$_" }
 robocopy $repo $src /E /XD @excludeNames @excludeDataDirs /XF *.pyc .env model_provider.json litellm_config.yaml /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Error "源码拷贝失败"; exit 1 }
-
-# 3. claude CLI（自包含单文件二进制，离线机不需要登录，
-#    用本地模型时凭 ANTHROPIC_AUTH_TOKEN 即可工作）
-Write-Host "==> 拷贝 claude CLI"
-$claude = "$env:USERPROFILE\.local\bin\claude.exe"
-if (-not (Test-Path $claude)) { Write-Error "未找到 $claude"; exit 1 }
-Copy-Item $claude (Join-Path $OutDir "claude.exe") -Force
+# LangGraph 引擎不再依赖 claude CLI 或 LiteLLM proxy，故不打包 claude.exe / litellm。
 
 Write-Host @"
 

@@ -24,7 +24,7 @@ HELP_TEXT = """可用命令：
   /model           模型选择列表（↑↓+Enter）；支持思考深度的模型会接着弹深度选择
   /model <名称>    直接热切换模型（不丢当前对话）
   （AI 回合执行中按 Esc 可中断本轮）
-  /provider        重新配置模型提供方（官方 Claude / 自定义端点 / 本地 LiteLLM），会开新对话
+  /provider        重新配置模型提供方（Claude 官方 / 自定义端点 / OpenAI 官方 / 本地模型），会开新对话
   /new             开新会话（旧会话保留在历史里）
   /sessions        切换会话（↑↓ 列表，Esc 取消）；/sessions <编号> 直接切换
   /delete          删除历史会话（↑↓ 列表选择，y 确认）；/delete <编号> 直接删；WebUI 悬停 ✕ 同效
@@ -116,8 +116,13 @@ async def handle_command(
     if cmd in ("/new", "/clear"):
         return "restart"
 
-    if cmd in ("/compact", "/files"):
-        tui.render_status(f"{cmd} 是旧 SDK 引擎命令；LangGraph 模式下不适用。")
+    if cmd == "/compact":
+        tui.render_status("正在压缩对话历史…")
+        tui.render_status(await session.compact(arg))
+        return "continue"
+
+    if cmd == "/files":
+        tui.render_status("/files 是旧 SDK 引擎命令；LangGraph 模式下不适用。")
         return "continue"
 
     if cmd in ("/status", "/context", "/cost"):

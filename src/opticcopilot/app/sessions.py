@@ -1,7 +1,7 @@
 """会话持久化：每个会话一个 JSON 文件，支持历史列表、切换与事件回放。
 
-SDK 侧的对话上下文由 claude CLI 自己持久化（resume=sdk_session_id 恢复）；
-这里保存我们自己的事件流（供 WebUI 回放）和元数据。
+对话上下文由 LangGraph checkpointer 按 thread_id（即 sdk_session_id）持久化，
+resume 时复用同一 thread_id 恢复；这里只保存事件流（供 WebUI 回放）和元数据。
 """
 
 from __future__ import annotations

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,6 @@ from opticcopilot.app.inputs import InputHub
 from opticcopilot.app.provider_config import (
     ProviderConfig,
     is_direct_host,
-    write_litellm_config,
 )
 from opticcopilot.app.tui import TUI
 from opticcopilot.app.zebase_index import load_index, parse_zmx_header, search_entries
@@ -31,7 +31,7 @@ def run(coro):
     return asyncio.run(coro)
 
 
-# ---------- 网络直连判定与 sdk_env ----------
+# ---------- 网络直连判定与代理绕过 ----------
 
 @pytest.mark.parametrize(
     ("url", "expected"),
@@ -53,38 +53,110 @@ def test_is_direct_host(url: str, expected: bool) -> None:
     assert is_direct_host(url) is expected
 
 
-def test_sdk_env_injects_no_proxy_and_compact_window() -> None:
+def test_apply_proxy_bypass_for_local_backend(monkeypatch) -> None:
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
     provider = ProviderConfig(
         mode="litellm",
         base_url="http://127.0.0.1:4000",
-        auth_token="sk-x",
         backend={"base_url": "http://192.168.1.50:8000/v1", "context_window": 40960},
     )
-    env = provider.sdk_env()
-    assert "127.0.0.1" in env["NO_PROXY"]
-    assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "40960"
+    provider.apply_proxy_bypass()  # litellm 取 backend.base_url 作判别
+    assert "192.168.1.50" in os.environ["NO_PROXY"]
+    assert "127.0.0.1" in os.environ["NO_PROXY"]
     assert provider.context_window() == 40960
 
+
+def test_apply_proxy_bypass_skips_public_endpoint(monkeypatch) -> None:
+    monkeypatch.delenv("NO_PROXY", raising=False)
     public = ProviderConfig(mode="custom", base_url="https://api.example.com", auth_token="t")
-    assert "NO_PROXY" not in public.sdk_env()
+    public.apply_proxy_bypass()
+    assert "NO_PROXY" not in os.environ
     assert public.context_window() is None
 
 
-def test_write_litellm_config_api_key(tmp_path, monkeypatch) -> None:
-    import opticcopilot.app.provider_config as pc
+# ---------- 后端上下文窗口自动识别 ----------
 
-    monkeypatch.setattr(pc, "LITELLM_CONFIG_PATH", tmp_path / "litellm.yaml")
-    path = write_litellm_config(
-        "vllm", "http://10.0.0.5:8000/v1", "Qwen/Qwen3-32B", "sk-master",
-        backend_api_key="sk-backend",
-    )
-    text = path.read_text(encoding="utf-8")
-    assert "api_key: sk-backend" in text
-    assert "hosted_vllm/Qwen/Qwen3-32B" in text
-    assert text.isascii(), "litellm 在 GBK 控制台按系统编码读配置，必须保持 ASCII"
 
-    path = write_litellm_config("sglang", "http://x/v1", "m", "k")  # 无 key → 占位
-    assert "api_key: dummy-key" in path.read_text(encoding="utf-8")
+def test_read_context_window_field_priority() -> None:
+    from opticcopilot.app import provider_setup as ps
+
+    # 通用：从 /models 自带字段按优先级识别窗口，不针对任何特定后端发专用请求
+    both = {"loaded_context_length": 4096, "max_context_length": 8192}
+    assert ps._read_context_window(both) == 4096  # loaded 优先于 max
+    assert ps._read_context_window({"max_context_length": 8192}) == 8192
+    assert ps._read_context_window({"max_model_len": 40960}) == 40960  # vLLM
+    assert ps._read_context_window({"context_length": 32768}) == 32768
+    assert ps._read_context_window({"id": "x"}) is None  # 无任何字段
+
+
+def test_fetch_models_reads_context_window(monkeypatch) -> None:
+    from opticcopilot.app import provider_setup as ps
+
+    def fake_get(url: str, headers: dict, timeout: int = 10) -> dict:
+        return {"data": [
+            {"id": "Qwen/Qwen3-32B", "max_model_len": 40960},
+            {"id": "gpt-4o"},  # 无窗口字段 → None
+        ]}
+
+    monkeypatch.setattr(ps, "_http_get_json", fake_get)
+    models = run(ps._fetch_models("http://x/v1/models", {}))
+    assert models[0] == {"id": "Qwen/Qwen3-32B", "context_window": 40960}
+    assert models[1] == {"id": "gpt-4o", "context_window": None}
+
+
+# ---------- 配置向导：各提供方分支 ----------
+
+
+class _FakeHub:
+    """按顺序吐出预设答案的假输入源（向导经 hub.get_input 取输入）。"""
+
+    def __init__(self, answers: list[str]) -> None:
+        self._answers = list(answers)
+        self.is_tty = False
+
+    async def get_input(self, prompt: str = "", slash_complete: bool = True) -> dict:
+        return {"kind": "text", "text": self._answers.pop(0)}
+
+
+def _wizard(monkeypatch, answers: list[str]):
+    from opticcopilot.app import provider_setup as ps
+
+    monkeypatch.setattr(ps, "save_provider_config", lambda c: None)  # 别覆盖真实配置
+
+    async def no_list(*args, **kwargs):
+        raise OSError("模型列表不可用")  # 强制走手动输入分支，离线可测
+
+    monkeypatch.setattr(ps, "_fetch_models", no_list)
+    console = Console(file=io.StringIO(), width=100)
+    return run(ps.run_provider_wizard(console, _FakeHub(answers)))
+
+
+def test_wizard_openai_official_branch(monkeypatch) -> None:
+    # 选 3 → base_url 用默认 → key → 模型名 → 上下文窗口手动跳过
+    cfg = _wizard(monkeypatch, ["3", "", "sk-test", "gpt-4o", "-"])
+    assert cfg.mode == "litellm"
+    assert cfg.backend["type"] == "openai"
+    assert cfg.backend["base_url"] == "https://api.openai.com/v1"
+    assert cfg.model == "gpt-4o"
+    assert cfg.auth_token == "sk-test"
+
+
+def test_wizard_local_lmstudio_branch(monkeypatch) -> None:
+    # 选 4 → 后端类型 lmstudio → 地址用默认（1234）→ key 跳过 → 模型名 → 窗口跳过
+    cfg = _wizard(monkeypatch, ["4", "lmstudio", "", "-", "google/gemma", "-"])
+    assert cfg.mode == "litellm"
+    assert cfg.backend["type"] == "lmstudio"
+    assert "1234" in cfg.backend["base_url"]  # LM Studio 默认端口
+    assert cfg.model == "google/gemma"
+    assert cfg.auth_token == ""  # "-" → 无鉴权
+
+
+def test_wizard_local_vllm_default_port(monkeypatch) -> None:
+    # 非 lmstudio 后端默认端口 8000
+    cfg = _wizard(monkeypatch, ["4", "vllm", "", "-", "Qwen/Qwen3-32B", "40960"])
+    assert "8000" in cfg.backend["base_url"]
+    assert cfg.backend["context_window"] == 40960  # 手动输入的窗口被采纳
 
 
 # ---------- ZEBASE 结构化索引（真实库数据） ----------

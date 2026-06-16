@@ -10,11 +10,23 @@ import asyncio
 import io
 from pathlib import Path
 
-import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from rich.console import Console
 
+from opticcopilot.app import langgraph_session as ls
 from opticcopilot.app.events import EventBus
-from opticcopilot.app.langgraph_core import build_agent, build_chat_model
+from opticcopilot.app.langgraph_core import (
+    build_agent,
+    build_chat_model,
+    estimate_tokens,
+    make_pre_model_hook,
+    message_text,
+    safe_cut_index,
+)
 from opticcopilot.app.langgraph_session import LangGraphSession
 from opticcopilot.app.provider_config import ProviderConfig
 from opticcopilot.app.tui import TUI
@@ -48,6 +60,25 @@ def test_build_chat_model_anthropic_for_custom() -> None:
 
     provider = ProviderConfig(mode="custom", base_url="https://api.x.com", auth_token="t", model="claude-x")
     assert isinstance(build_chat_model(provider), ChatAnthropic)
+
+
+def test_build_chat_model_claude_uses_wizard_key() -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    provider = ProviderConfig(mode="claude", auth_token="sk-ant-test", model="claude-opus-4-8")
+    model = build_chat_model(provider)
+    assert isinstance(model, ChatAnthropic)
+    assert model.anthropic_api_key.get_secret_value() == "sk-ant-test"
+
+
+def test_build_chat_model_claude_falls_back_to_env(monkeypatch) -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-env")
+    provider = ProviderConfig(mode="claude")  # 向导未填 key → 回退环境变量
+    model = build_chat_model(provider)
+    assert isinstance(model, ChatAnthropic)
+    assert model.anthropic_api_key.get_secret_value() == "sk-ant-env"
 
 
 # ---------- 工具图构建 ----------
@@ -136,3 +167,122 @@ def test_context_usage_caps_to_backend_window() -> None:
     usage = run(session.get_context_usage())
     assert usage["maxTokens"] == 32768
     assert 0 <= usage["percentage"] <= 100
+
+
+# ---------- ask() 流式：no-op pre_model_hook 回归 ----------
+
+
+class _FakeChat(BaseChatModel):
+    """支持 bind_tools 的假聊天模型：直接回一句文本（不调工具）。"""
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kw) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="你好！"))])
+
+    def bind_tools(self, tools, **kw):
+        return self
+
+
+def test_ask_tolerates_noop_pre_model_hook(monkeypatch) -> None:
+    """压缩 hook 不触发时该节点在 updates 流里回报 None，ask() 不能 None.get 崩。"""
+    fake = lambda provider: _FakeChat()  # noqa: E731
+    monkeypatch.setattr(ls, "build_chat_model", fake)
+    monkeypatch.setattr("opticcopilot.app.langgraph_core.build_chat_model", fake)
+
+    events: list = []
+    tui = TUI(Console(file=io.StringIO(), width=100), EventBus(), None)
+    tui.bus.add_listener(lambda e: events.append(e.get("type")))
+    session = LangGraphSession(tui, REPO_ROOT, _local_provider())
+    session.graph, _, _ = build_agent(
+        _local_provider(), tui.ask_user, session._gate, InMemorySaver()
+    )
+    run(session.ask("你好"))  # 修复前这里会 AttributeError: NoneType has no attribute 'get'
+    assert "assistant_text" in events
+    assert "turn_end" in events
+
+
+# ---------- 上下文压缩（摘要式） ----------
+
+
+class _FakeSummarizer:
+    """假模型：摘要请求返回固定文本，记录被调用。"""
+
+    def __init__(self) -> None:
+        self.called = False
+
+    async def ainvoke(self, messages):
+        self.called = True
+        return AIMessage(content="MOCK_SUMMARY")
+
+
+def _turns(n: int) -> list:
+    msgs: list = []
+    for i in range(n):
+        msgs.append(HumanMessage(f"问题{i}"))
+        msgs.append(AIMessage(content=f"回答{i}"))
+    return msgs
+
+
+def test_estimate_tokens_prefers_usage_then_chars() -> None:
+    usage = {"input_tokens": 1234, "output_tokens": 6, "total_tokens": 1240}
+    msgs = [HumanMessage("x" * 40), AIMessage(content="y", usage_metadata=usage)]
+    assert estimate_tokens(msgs) == 1240
+    no_usage = [HumanMessage("x" * 40)]  # 无 usage → 40 字符 // 4
+    assert estimate_tokens(no_usage) == 10
+
+
+def test_safe_cut_index_lands_on_human_boundary() -> None:
+    msgs = _turns(5)  # 5 个用户回合
+    cut = safe_cut_index(msgs, keep_turns=2)
+    assert isinstance(msgs[cut], HumanMessage)  # 切点是用户回合边界，尾段不留孤儿 ToolMessage
+    assert cut == 6  # 倒数第 2 个 HumanMessage 在索引 6
+    assert safe_cut_index(_turns(2), keep_turns=3) == 0  # 回合不够 → 不压缩
+
+
+def test_pre_model_hook_compacts_only_over_threshold() -> None:
+    model = _FakeSummarizer()
+    hook = make_pre_model_hook(model, window=10_000)
+
+    under = _turns(5)
+    under[-1].usage_metadata = {"input_tokens": 1000, "output_tokens": 0, "total_tokens": 1000}
+    assert run(hook({"messages": under})) == {}  # 远低于 0.8*window → 不压缩
+    assert model.called is False
+
+    over = _turns(5)
+    # input_tokens 超 0.8*window → 触发压缩
+    over[-1].usage_metadata = {"input_tokens": 9000, "output_tokens": 0, "total_tokens": 9000}
+    update = run(hook({"messages": over}))
+    msgs = update["messages"]
+    assert msgs[0].id == REMOVE_ALL_MESSAGES  # 先清空旧历史
+    assert "MOCK_SUMMARY" in message_text(msgs[1])  # 摘要替代早期对话
+    assert isinstance(msgs[2], HumanMessage)  # 尾段从完整回合开始
+    assert model.called is True
+
+
+def test_session_compact_rewrites_checkpoint_state(monkeypatch) -> None:
+    async def gate(name, inp):
+        return True
+
+    async def ask_user(args):
+        return "ok"
+
+    model = _FakeSummarizer()
+    monkeypatch.setattr(ls, "build_chat_model", lambda provider: model)
+
+    graph, _, _ = build_agent(_local_provider(), ask_user, gate, InMemorySaver())
+    tui = TUI(Console(file=io.StringIO(), width=100), EventBus(), None)
+    session = LangGraphSession(tui, REPO_ROOT, _local_provider())
+    session.graph = graph
+    config = {"configurable": {"thread_id": session.sdk_session_id}}
+    run(graph.aupdate_state(config, {"messages": _turns(4)}))  # 4 回合
+
+    msg = run(session.compact("保留焦距"))
+    assert "已压缩" in msg
+    assert model.called is True
+    state = run(graph.aget_state(config))
+    texts = [message_text(m) for m in state.values["messages"]]
+    assert any("MOCK_SUMMARY" in t for t in texts)  # 摘要已写入持久状态
+    assert len(state.values["messages"]) < 8  # 压缩后消息数下降

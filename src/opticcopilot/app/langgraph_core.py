@@ -17,14 +17,22 @@ we drive ourselves. Key differences from the SDK engine:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.tools import StructuredTool
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.prebuilt import create_react_agent
 
 from opticcopilot.app.provider_config import REPO_ROOT, ProviderConfig
@@ -33,6 +41,16 @@ from opticcopilot.tools.registry import ToolRegistry, register_all
 
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "system.md"
 _CHECKPOINT_PATH = REPO_ROOT / "data" / "langgraph_checkpoints.sqlite"
+
+# 上下文压缩：用量达窗口该比例时自动触发摘要，保留最近 N 个用户回合的原文
+_COMPACT_THRESHOLD = 0.8
+_COMPACT_KEEP_TURNS = 3
+_SUMMARY_INSTRUCTION = (
+    "你是对话压缩器。把下面这段早期对话压缩成简洁中文摘要，必须完整保留：用户的"
+    "设计需求与规格、已确定的关键决策、Zemax 报告过的权威指标数值（焦距/F数/MTF/"
+    "畸变/像差等，原样照抄，绝不重算或改动）、当前镜头文件与变量设置、待办与未解决"
+    "问题。丢弃寒暄与冗余中间过程。摘要要让接手者无需原文即可延续设计。"
+)
 
 # 进程内共享的持久化 checkpointer：对话状态按 thread_id 存入 sqlite，跨会话切换
 # 与应用重启都能续接（替代仅进程内存活的 InMemorySaver）。
@@ -52,6 +70,23 @@ async def get_checkpointer() -> Any:
         await _checkpointer.setup()
     return _checkpointer
 
+
+async def close_checkpointer() -> None:
+    """关闭 checkpointer 的 aiosqlite 连接。
+
+    aiosqlite 每个连接跑一个**非 daemon** 工作线程，不关连接进程退出时
+    threading._shutdown 会一直 join 它 → 卡死退不出。退出前必须显式关。
+    """
+    global _checkpointer
+    if _checkpointer is None:
+        return
+    conn = getattr(_checkpointer, "conn", None)
+    if conn is not None:
+        with contextlib.suppress(Exception):
+            await conn.close()
+    _checkpointer = None
+
+
 # 门禁回调：confirm(tool_name, tool_input) -> "allow"|"allow_tool"|"allow_all"|"deny[:原因]"
 ConfirmFn = Callable[[str, dict[str, Any]], Awaitable[str]]
 AskUserFn = Callable[[dict[str, Any]], Awaitable[str]]
@@ -62,8 +97,11 @@ def build_chat_model(provider: ProviderConfig) -> Any:
 
     - litellm 模式：直连后端 OpenAI 兼容端点（绕开 proxy），用 ChatOpenAI。
     - custom 模式：Anthropic 兼容端点，用 ChatAnthropic + base_url。
-    - claude 模式：官方 Anthropic，用 ChatAnthropic（需 ANTHROPIC_API_KEY）。
+    - claude 模式：官方 Anthropic，用 ChatAnthropic（key 来自向导，缺省回退
+      ANTHROPIC_API_KEY 环境变量）。
     """
+    # 本机/局域网后端先把 host 加进 NO_PROXY，否则系统代理会截走请求（502）
+    provider.apply_proxy_bypass()
     effort = provider.effort or None
     if provider.mode == "litellm":
         from langchain_openai import ChatOpenAI
@@ -86,7 +124,81 @@ def build_chat_model(provider: ProviderConfig) -> Any:
         )
     from langchain_anthropic import ChatAnthropic
 
-    return ChatAnthropic(model=provider.model or "claude-opus-4-8")
+    # 向导填了 key 就用它；没填则整个省略 api_key 参数，让 ChatAnthropic 自己
+    # 回退到 ANTHROPIC_API_KEY 环境变量（显式传 None 会盖掉该默认）
+    key_kw = {"api_key": provider.auth_token} if provider.auth_token else {}
+    return ChatAnthropic(
+        model=provider.model or "claude-opus-4-8",
+        **key_kw,
+        **({"thinking": {"type": "adaptive"}} if effort else {}),
+    )
+
+
+# ---------- 上下文压缩（LLM 摘要式） ----------
+
+
+def message_text(message: Any) -> str:
+    """取消息纯文本：兼容字符串内容与内容块列表（部分模型返回块列表）。"""
+    content = getattr(message, "content", message)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            blk.get("text", "") if isinstance(blk, dict) else str(blk) for blk in content
+        )
+    return str(content)
+
+
+def estimate_tokens(messages: list[Any]) -> int:
+    """优先用最近 AIMessage 的 usage_metadata 真实值，否则按 ~4 字符/token 粗估。"""
+    for message in reversed(messages):
+        usage = getattr(message, "usage_metadata", None)
+        if usage and usage.get("input_tokens"):
+            return int(usage["input_tokens"]) + int(usage.get("output_tokens", 0))
+    return sum(len(message_text(m)) for m in messages) // 4
+
+
+def safe_cut_index(messages: list[Any], keep_turns: int) -> int:
+    """求压缩切点：保留最后 keep_turns 个用户回合，切点落在 HumanMessage 边界，
+    保证尾段从一个完整回合开始（不会留下孤儿 ToolMessage 触发 API 报错）。
+    回不到那么多回合则返回 0（无需压缩）。"""
+    human_idxs = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    if len(human_idxs) <= keep_turns:
+        return 0
+    return human_idxs[-keep_turns]
+
+
+async def summarize_messages(model: Any, messages: list[Any], extra: str = "") -> str:
+    """让模型把 messages 压成摘要文本。extra 为用户 /compact 附带的自定义指示。"""
+    transcript = "\n\n".join(f"[{m.type}] {message_text(m)}" for m in messages)
+    instruction = _SUMMARY_INSTRUCTION + (f"\n额外保留要求：{extra}" if extra else "")
+    resp = await model.ainvoke(
+        [SystemMessage(content=instruction), HumanMessage(content=transcript)]
+    )
+    return message_text(resp)
+
+
+def compacted_update(summary: str, tail: list[Any]) -> dict[str, list[Any]]:
+    """构造 messages 状态更新：清空全部历史，replace 为 摘要 + 保留的尾段回合。"""
+    summary_msg = SystemMessage(content="【早期对话摘要（已压缩，权威指标原样保留）】\n" + summary)
+    return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), summary_msg, *tail]}
+
+
+def make_pre_model_hook(model: Any, window: int) -> Callable[[dict], Awaitable[dict]]:
+    """create_react_agent 的 pre_model_hook：每次调模型前若用量超阈值就自动摘要压缩。
+    用独立的 raw model（不带工具）做摘要，避免摘要请求误触发工具调用。"""
+
+    async def hook(state: dict) -> dict:
+        messages = state.get("messages", [])
+        if estimate_tokens(messages) < _COMPACT_THRESHOLD * window:
+            return {}
+        cut = safe_cut_index(messages, _COMPACT_KEEP_TURNS)
+        if cut == 0:
+            return {}
+        summary = await summarize_messages(model, messages[:cut])
+        return compacted_update(summary, messages[cut:])
+
+    return hook
 
 
 def _wrap_registry_tool(
@@ -204,15 +316,29 @@ def build_agent(
 
     model = build_chat_model(provider)
     system_prompt = _PROMPT_PATH.read_text(encoding="utf-8")
+    # 用量超阈值时自动摘要压缩；摘要用不带工具的 raw model，窗口取后端真实值或 200k
+    window = provider.context_window() or 200_000
     graph = create_react_agent(
         model,
         tools,
         prompt=system_prompt,
         checkpointer=checkpointer,
+        pre_model_hook=make_pre_model_hook(build_chat_model(provider), window),
     )
     write_names = [n for n in names if n in WRITE_TOOLS]
     all_names = [*names, "ask_user", "search_zebase"]
     return graph, write_names, all_names
 
 
-__all__ = ["build_agent", "build_chat_model", "AIMessage", "HumanMessage", "ToolMessage"]
+__all__ = [
+    "build_agent",
+    "build_chat_model",
+    "message_text",
+    "estimate_tokens",
+    "safe_cut_index",
+    "summarize_messages",
+    "compacted_update",
+    "AIMessage",
+    "HumanMessage",
+    "ToolMessage",
+]

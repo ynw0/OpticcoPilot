@@ -11,9 +11,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from opticcopilot.app.langgraph_core import build_agent, get_checkpointer
+from opticcopilot.app.langgraph_core import (
+    build_agent,
+    build_chat_model,
+    compacted_update,
+    get_checkpointer,
+    message_text,
+    safe_cut_index,
+    summarize_messages,
+)
 from opticcopilot.app.provider_config import ProviderConfig
 from opticcopilot.app.tui import TUI
 
@@ -89,6 +97,8 @@ class LangGraphSession:
                     self.tui.render_status("⏹ 本轮已中断，可继续输入")
                     break
                 for _node, update in chunk.items():
+                    if not update:  # 无状态变更的节点（如压缩 hook 跳过时）回报 None
+                        continue
                     for message in update.get("messages", []):
                         self._dispatch(message)
         except asyncio.CancelledError:
@@ -119,18 +129,7 @@ class LangGraphSession:
             is_error = '"success": false' in content.lower() or '"denied": true' in content.lower()
             self.tui.render_tool_result(name, content, is_error)
 
-    @staticmethod
-    def _text_of(message: Any) -> str:
-        content = message.content
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):  # 部分模型返回内容块列表
-            parts = [
-                blk.get("text", "") if isinstance(blk, dict) else str(blk)
-                for blk in content
-            ]
-            return "".join(parts)
-        return str(content)
+    _text_of = staticmethod(message_text)
 
     def _accumulate_cost(self, message: AIMessage) -> None:
         usage = getattr(message, "usage_metadata", None)
@@ -163,6 +162,31 @@ class LangGraphSession:
             "percentage": (total / cap * 100) if cap else 0.0,
             "model": self.provider.model or (self.provider.backend or {}).get("model") or "?",
         }
+
+    # ---- 手动压缩（/compact） ----
+
+    async def compact(self, instructions: str = "") -> str:
+        """把早期对话摘要压缩、改写进 checkpointer 状态，保留最近回合原文。
+        instructions 为用户附带的自定义保留要求。返回给用户看的结果说明。"""
+        if self.graph is None:
+            return "会话尚未就绪。"
+        config = {"configurable": {"thread_id": self.sdk_session_id}}
+        state = await self.graph.aget_state(config)
+        messages = state.values.get("messages", []) if state and state.values else []
+        cut = safe_cut_index(messages, keep_turns=2)
+        if cut == 0:
+            return "当前对话还很短，无需压缩。"
+        try:
+            model = build_chat_model(self.provider)
+            summary = await summarize_messages(model, messages[:cut], instructions)
+            # as_node 指定为 pre_model_hook：与自动压缩同一节点改写 messages，
+            # 多节点图不指定会报 Ambiguous update
+            await self.graph.aupdate_state(
+                config, compacted_update(summary, messages[cut:]), as_node="pre_model_hook"
+            )
+        except Exception as exc:  # noqa: BLE001 — 压缩失败如实报告，不动原状态
+            return f"压缩失败: {type(exc).__name__}: {exc}"
+        return f"✓ 已压缩：{cut} 条早期消息 → 摘要，保留最近 {len(messages) - cut} 条原文。"
 
     # ---- 模型热切换（/model） ----
 

@@ -1,10 +1,9 @@
 ﻿param(
-    [string]$OutDir = "",
-    [switch]$IncludeLiteLLM
+    [string]$OutDir = ""
 )
 
 # 在联网机器上运行：打一个可拷到离线电脑的完整安装包。
-# 用法: .\scripts\package_offline.ps1 [-OutDir D:\opticcopilot_offline] [-IncludeLiteLLM]
+# 用法: .\scripts\package_offline.ps1 [-OutDir D:\opticcopilot_offline]
 
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo ".venv\Scripts\python.exe"
@@ -58,7 +57,7 @@ $excludeDataDirs = @(
     "vector_store", "processed", "diagnostics", "logs", "outputs",
     "versions", "conversations", "sessions"
 ) | ForEach-Object { Join-Path $repo "data\$_" }
-robocopy $repo $src /E /XD @excludeNames @excludeDataDirs /XF *.pyc .env model_provider.json litellm_config.yaml /NFL /NDL /NJH /NJS | Out-Null
+robocopy $repo $src /E /XD @excludeNames @excludeDataDirs /XF *.pyc .env model_provider.json /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Error "源码拷贝失败"; exit 1 }
 # LangGraph 引擎不再依赖 claude CLI 或 LiteLLM proxy，故不打包 claude.exe / litellm。
 

@@ -10,16 +10,17 @@ from pathlib import Path
 
 from rich.console import Console
 
+from opticcopilot.app import webui
 from opticcopilot.app.commands import handle_command
 from opticcopilot.app.events import EventBus
 from opticcopilot.app.inputs import EscWatcher, InputHub
+from opticcopilot.app.langgraph_core import close_checkpointer
 from opticcopilot.app.langgraph_session import LangGraphSession
 from opticcopilot.app.provider_config import ProviderConfig, load_provider_config
 from opticcopilot.app.provider_setup import run_provider_wizard
 from opticcopilot.app.sessions import SessionStore
 from opticcopilot.app.tui import TUI
 from opticcopilot.app.zemax_status import get_zemax_status
-from opticcopilot.app import webui
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -149,6 +150,8 @@ async def amain(reconfigure: bool = False) -> None:
     finally:
         webui_stop.set()
         await webui_task
+        # aiosqlite checkpointer 的工作线程是非 daemon，不关连接退出会卡死
+        await close_checkpointer()
 
 
 def run() -> None:

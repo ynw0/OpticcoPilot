@@ -374,7 +374,7 @@ function updateMode() {
 function result(name, r) {
   const log = $("log");
   log.replaceChildren();
-  candidate = r.candidate;
+  candidate = r.improved === false ? null : r.candidate;
   $("candidate").hidden = !candidate;
   let s = "";
   if (name === "compare")
@@ -406,7 +406,11 @@ function result(name, r) {
       " · " +
       (r.converged ? "求解器收敛" : "求解器未收敛") +
       "\n" +
-      r.after.violations.join("\n");
+      r.after.violations.join("\n") +
+      (r.solver_violations.length
+        ? "\n求解器末点未通过复核，已保留复核后的处方。\n" +
+          r.solver_violations.join("\n")
+        : "");
   if (name === "agent")
     s =
       r.answer +

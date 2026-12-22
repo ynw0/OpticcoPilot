@@ -153,11 +153,19 @@ def optimize(lens: Lens, plan: Optimization):
 
     size = len(residual(before["lines"]))
 
+    feasible_points = {}
+
     def objective(y):
         counts["evaluations"] += 1
         try:
             candidate = modified(lens, params, y)
-            return residual(trace(candidate, rings=6, frequency=limits.frequency_lp_mm))
+            rows = trace(candidate, rings=6, frequency=limits.frequency_lp_mm)
+            values = residual(rows)
+            if not assess(rows, limits):
+                feasible_points[tuple(y)] = sum(
+                    f["rms_um"] ** 2 for row in rows for f in row["fields"]
+                )
+            return values
         except (ValueError, FloatingPointError, ArithmeticError):
             counts["invalid"] += 1
             return np.full(size, 1e8)
@@ -169,8 +177,39 @@ def optimize(lens: Lens, plan: Optimization):
         x_scale=[p.upper - p.lower for p in params],
         max_nfev=plan.max_evaluations,
     )
-    candidate = modified(lens, params, solution.x)
-    after = summary(candidate, limits)
+    # 求解器最后一次迭代可能越界。先复核末点和粗采样下表现最好的可行点。
+    candidate, after = lens, before
+    checked = set()
+
+    def consider(point):
+        nonlocal candidate, after
+        if tuple(point) in checked:
+            return None
+        checked.add(tuple(point))
+        try:
+            design = modified(lens, params, point)
+            report = summary(design, limits)
+        except (ValueError, ArithmeticError):
+            return None
+        if not report["violations"] and (
+            after["violations"] or report["rms_um"] < after["rms_um"]
+        ):
+            candidate, after = design, report
+        return report
+
+    final = consider(solution.x)
+    for point in sorted(feasible_points, key=feasible_points.get)[:4]:
+        consider(point)
+    if not before["violations"] and (final is None or final["violations"]):
+        # 沿本次优化的位移回退。只接受在较密采样下验证通过的参数。
+        lo, hi = 0.0, 1.0
+        for _ in range(10):
+            step = (lo + hi) / 2
+            report = consider(x + (solution.x - x) * step)
+            if report is not None and not report["violations"]:
+                lo = step
+            else:
+                hi = step
     return {
         "candidate": candidate.model_dump(),
         "before": before,
@@ -179,6 +218,8 @@ def optimize(lens: Lens, plan: Optimization):
         "converged": bool(solution.success)
         and counts["invalid"] < counts["evaluations"],
         "solver_status": solution.status,
+        "solver_violations": final["violations"] if final else ["求解器末点无法复核"],
+        "verification_evaluations": len(checked),
         "feasible": not after["violations"],
         "improved": not after["violations"]
         and (bool(before["violations"]) or after["rms_um"] < before["rms_um"]),

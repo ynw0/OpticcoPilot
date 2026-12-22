@@ -23,8 +23,9 @@ opticcopilot = "opticcopilot.api:main"
 opticcopilot-mcp = "opticcopilot.mcp_server:main"
 
 [tool.setuptools]
-packages = ["opticcopilot"]
+packages = ["opticcopilot", "opticcopilot.static"]
 [tool.setuptools.package-data]
-opticcopilot = ["static/*", "*.json"]
+opticcopilot = ["*.json"]
+"opticcopilot.static" = ["*.html", "*.css", "*.js"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]

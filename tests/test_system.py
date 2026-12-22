@@ -194,3 +194,18 @@ def test_current_ghosts():
 
 def test_unknown_source():
     assert client.get("/api/source/lens-unknown").status_code == 422
+
+
+def test_constrained_selection():
+    plan = Optimization(
+        variables=[
+            {"surface": 1, "parameter": "radius", "lower": 28, "upper": 32},
+            {"surface": 11, "parameter": "gap", "lower": 28, "upper": 31},
+        ],
+        limits={"efl_mm": 50, "efl_tolerance_mm": 0.1},
+    )
+    result = optimize(gauss, plan)
+    assert result["feasible"] and result["improved"]
+    actual = first_order(Lens.model_validate(result["candidate"]), 0)
+    assert abs(actual["efl_mm"] - 50) <= 0.1
+    assert result["after"]["rms_um"] < result["before"]["rms_um"]

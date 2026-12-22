@@ -21,12 +21,12 @@ def os_project(lens: Lens, line: int = 0):
         f"#! wavelength_max_nm = {high}",
         "surface,radius,thickness,material,semi_diameter,stop,conic",
     ]
-    glasses = ["[materials]", "name,kind,index,min_nm,max_nm"]
+    glasses = ["[materials]", "name,kind,index,min_nm,max_nm,absorption_per_mm"]
     for i, s in enumerate(lens.surfaces, 1):
         material = ""
         if s.index(line) != 1:
             material = f"M{i}"
-            glasses.append(f"{material},CONSTANT_INDEX,{s.index(line)},{low},{high}")
+            glasses.append(f"{material},CONSTANT_INDEX,{s.index(line)},{low},{high},0")
         rows.append(
             f"{i},{s.radius or 'inf'},{s.gap},{material},{s.clear},{int(s.stop)},{s.conic}"
         )
@@ -125,10 +125,16 @@ def cases():
 
 def load_source(key: str):
     if key.startswith("lens-"):
+        from os_optics_lens.errors import LensError
         from os_optics_lens.store import Index
 
-        with Index.open() as index:
-            return json.loads(index.project_bytes(index.get_record(key)["record_pk"]))
+        try:
+            with Index.open() as index:
+                return json.loads(
+                    index.project_bytes(index.get_record(key)["record_pk"])
+                )
+        except LensError as exc:
+            raise ValueError(str(exc)) from exc
     for case in cases():
         if case["name"] == key:
             return json.loads(
@@ -162,3 +168,94 @@ def native_analysis(
         fn = {"imaging": results.imaging, "ghosts": results.ghosts}[analysis]
         out["analysis"] = fn(monitor, settings).model_dump(mode="json", by_alias=True)
     return out
+
+
+def ghosts(
+    lens: Lens, line: int, waist_mm: float, power_w: float, order: int, detail: bool
+):
+    """轴上高斯光束，束腰位于第一面前 25 mm，未镀膜、无体吸收。"""
+    if line >= len(lens.wavelengths):
+        raise ValueError("谱线序号超出当前处方。")
+    p = os_project(lens, line)
+    p["components"].append(
+        {
+            "custom_part": {"custom_part_key": "beam", "description": "Gaussian beam"},
+            "instance_id": "beam",
+            "nominal_pose": {
+                "position_mm": [0, 0, -25],
+                "quaternion_wxyz": [1, 0, 0, 0],
+            },
+            "optical_role": "source",
+            "retained_dofs": [],
+            "selected_parameters": [],
+            "source_model": {
+                "model_kind": "GAUSSIAN_BEAM",
+                "m2": 1,
+                "polarization": {"kind": "UNPOLARIZED"},
+                "power_w": power_w,
+                "waist_position_mm": 0,
+                "waist_radius_mm": waist_mm,
+                "wavelength_nm": lens.wavelengths[line],
+            },
+        }
+    )
+    p["observations"] = [
+        {
+            "observation_id": "sensor",
+            "absorbing": True,
+            "medium": "air",
+            "pose": {
+                "position_mm": [0, 0, sum(s.gap for s in lens.surfaces)],
+                "quaternion_wxyz": [1, 0, 0, 0],
+            },
+        }
+    ]
+    data = native_analysis(
+        p,
+        monitor="sensor",
+        analysis="ghosts",
+        settings={"max_listed": 4096, "max_bounce_order": order},
+    )
+    a = data["analysis"]
+    quantities = {q["quantity_id"]: q for q in a["quantities"]}
+    grouped = {}
+    for row in a["arrays"].get("beam#0.ghosts", []):
+        if not row["reaches_image_plane"]:
+            continue
+        q = next(
+            (quantities[k] for k in row["quantities"] if k.endswith(".relative_power")),
+            None,
+        )
+        known = q and q["state"] in ("KNOWN", "KNOWN_ZERO")
+        # 非偏振光被分为两个互不相干的分量，它们的功率均以总主光束为基准。
+        key = tuple(row["bounce_surfaces"])
+        path = grouped.setdefault(
+            key, {"surfaces": list(key), "components": [], "relative_to_primary": 0.0}
+        )
+        path["components"].append(
+            {"path_id": row["path_id"], "state": q["state"] if q else "UNAVAILABLE"}
+        )
+        if not known:
+            path["relative_to_primary"] = None
+        elif path["relative_to_primary"] is not None:
+            path["relative_to_primary"] += q["value"]
+    paths = sorted(
+        grouped.values(), key=lambda path: -(path["relative_to_primary"] or 0)
+    )
+    coverage = a["arrays"].get("beam#0.completeness")
+    if coverage and coverage["listed"] < coverage["enumerated_ghost_paths"]:
+        for path in paths:
+            if len(path["components"]) < 2:
+                path["relative_to_primary"] = None
+    result = {
+        "wavelength_nm": lens.wavelengths[line],
+        "complete": a["execution"]["complete"],
+        "coverage": coverage,
+        "paths": paths if detail else paths[:12],
+        "image_path_count": len(paths),
+        "issues": a["issues"],
+        "assumptions": "轴上非偏振高斯光束，束腰在首面前 25 mm，理想无吸收材料，裸表面，按指定反射阶数计算。",
+    }
+    if detail:
+        result["native"] = data
+    return result

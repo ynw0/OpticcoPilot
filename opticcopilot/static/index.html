@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OpticcoPilot · 光学设计</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <svg
+        width="35"
+        height="35"
+        viewBox="0 0 36 36"
+        fill="none"
+        stroke="#71e3ce"
+        stroke-width="1.6"
+      >
+        <circle cx="18" cy="18" r="15" />
+        <path
+          d="M18 3 Q3 18 18 33 Q33 18 18 3 M2 18H34 M5 10 H15 L32 18 15 26 H5"
+        />
+      </svg>
+      <b>OpticcoPilot</b><span class="rule"></span
+      ><input id="name" aria-label="项目名" />
+      <div class="grow"></div>
+      <button id="open">打开处方</button
+      ><input hidden type="file" id="file" accept=".json" /><button id="save">
+        保存处方</button
+      ><button id="undo" disabled>撤销</button>
+    </header>
+    <main>
+      <section class="card editor">
+        <h2>镜头处方 <small>长度单位 mm</small></h2>
+        <div class="params">
+          <label>入瞳直径<input id="epd" type="number" step="any" /></label
+          ><label>波长 nm<input id="waves" /></label
+          ><label>视场 °<input id="fields" /></label>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>面</th>
+                <th>半径</th>
+                <th>厚度</th>
+                <th>折射率</th>
+                <th>通光半径</th>
+                <th>圆锥系数</th>
+                <th>光阑</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="bar">
+          <button id="add">插入面</button><button id="remove">删除面</button
+          ><span class="grow"></span><span id="count"></span>
+        </div>
+        <p class="hint">
+          半径留空表示平面。最后一面的厚度为像面距离。多条谱线的折射率按波长顺序用逗号分隔。
+        </p>
+        <div class="bar">
+          <label
+            >空间频率
+            <input id="frequency" type="number" min="0" value="50" />
+            lp/mm</label
+          ><button class="primary" id="run">追迹与分析</button>
+        </div>
+        <div class="bar">
+          <button id="compare">核对近轴结果</button
+          ><button id="focus">联合调焦</button>
+        </div>
+      </section>
+      <div class="work">
+        <section class="card">
+          <h2>
+            光路剖面
+            <select id="line" aria-label="选择谱线"></select>
+          </h2>
+          <div id="stats" class="metrics"></div>
+          <div class="drawing">
+            <svg id="layout" viewBox="0 0 720 340"></svg>
+          </div>
+          <div class="legend" id="legend"></div>
+        </section>
+        <section class="card">
+          <h2>像质分析 <small id="mtftitle"></small></h2>
+          <div class="plots">
+            <div>
+              <h3>点列图 · 相同标尺</h3>
+              <canvas width="560" height="300" id="spots"></canvas>
+            </div>
+            <div>
+              <h3>FFT MTF · 实线 T / 虚线 S</h3>
+              <canvas width="560" height="300" id="mtf"></canvas>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>视场</th>
+                <th>通过光线</th>
+                <th>RMS 半径 μm</th>
+                <th>MTF T</th>
+                <th>MTF S</th>
+              </tr>
+            </thead>
+            <tbody id="quality"></tbody>
+          </table>
+        </section>
+      </div>
+      <section class="card side">
+        <h2>设计工具 <small id="model"></small></h2>
+        <div class="panel">
+          <select id="mode" aria-label="设计工具">
+            <option value="agent">AI 设计助手</option>
+            <option value="optimize">多变量优化</option>
+            <option value="tolerance">蒙特卡洛公差</option>
+            <option value="illuminate">照明与遮挡</option>
+            <option value="ghosts">当前镜头的鬼像</option>
+            <option value="search">检索离线处方</option>
+            <option value="reference">OS Optics 案例与鬼像</option>
+          </select>
+          <div id="sourceBlock" hidden>
+            <select id="source" aria-label="离线案例"></select>
+          </div>
+          <p class="hint" id="desc"></p>
+          <textarea
+            rows="6"
+            id="args"
+            spellcheck="false"
+            aria-label="任务或计算参数"
+          ></textarea>
+          <button class="primary" id="launch">执行任务</button>
+        </div>
+        <div class="bar">
+          <strong>计算记录</strong
+          ><button id="download" disabled>导出结果</button>
+        </div>
+        <div id="status" role="status"></div>
+        <div id="log"></div>
+        <div class="panel" id="candidate" hidden>
+          <button id="apply" class="primary">采用此候选处方</button>
+        </div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

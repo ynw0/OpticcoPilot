@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field
 
 from .design import Optimization, Tolerance, optimize, tolerance
-from .engines import compare, load_source, native_analysis, search_lenses
+from .engines import compare, ghosts, load_source, native_analysis, search_lenses
 from .illumination import Illumination, illuminate
 from .imaging import trace
 from .model import Lens, Model, Positive
@@ -29,11 +29,22 @@ class Source(Model):
     analysis: Literal["power", "ghosts", "imaging"] = "power"
 
 
+class GhostSpec(Model):
+    line: int = Field(default=0, ge=0)
+    waist_mm: Positive = 2.0
+    power_w: Positive = 1.0
+    order: Literal[2, 4] = 2
+
+
 class Empty(Model):
     pass
 
 
 TOOLS = {
+    "ghosts": (
+        GhostSpec,
+        "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
+    ),
     "analyze": (
         Analysis,
         "追迹当前镜头，按视场和波长返回几何 RMS 半径。指定频率时计算 T/S 两方向的单色 FFT MTF，频率单位 lp/mm。",
@@ -66,10 +77,12 @@ TOOLS = {
 }
 
 
-def execute(name: str, args: dict, lens: Lens, detail=False):
+def execute(name: str, args: dict, lens: Lens | None, detail=False):
     params = TOOLS[name][0].model_validate(args)
     if name == "analyze":
         return {"lines": trace(lens, detail=detail, **params.model_dump())}
+    if name == "ghosts":
+        return ghosts(lens, detail=detail, **params.model_dump())
     if name == "compare":
         return {"checks": compare(lens)}
     if name == "optimize":

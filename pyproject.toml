@@ -17,8 +17,10 @@ dependencies = [
 test = ["pytest>=8", "ruff"]
 zemax = ["zospy==2.2.0; sys_platform=='win32'"]
 deeplens = ["deeplens-core==2.5.6"]
+mcp = ["mcp>=1.25,<2"]
 [project.scripts]
 opticcopilot = "opticcopilot.api:main"
+opticcopilot-mcp = "opticcopilot.mcp_server:main"
 
 [tool.setuptools]
 packages = ["opticcopilot"]

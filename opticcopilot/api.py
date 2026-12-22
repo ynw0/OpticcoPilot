@@ -35,6 +35,11 @@ def start():
     }
 
 
+@app.post("/api/validate")
+def validate(lens: Lens):
+    return lens
+
+
 @app.get("/api/tools")
 def schemas():
     return {

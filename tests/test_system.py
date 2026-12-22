@@ -179,3 +179,18 @@ def test_api():
         ).status_code
         == 422
     )
+
+
+def test_current_ghosts():
+    response = client.post(
+        "/api/tool/ghosts", json={"lens": singlet.model_dump(), "args": {"waist_mm": 1}}
+    )
+    data = response.json()
+    assert data["complete"] and data["image_path_count"] == 1
+    assert len(data["paths"][0]["components"]) == 2
+    assert data["paths"][0]["relative_to_primary"] == pytest.approx(0.04**2, rel=0.01)
+    assert data["native"]["power"]["lines"][0]["conserved"]
+
+
+def test_unknown_source():
+    assert client.get("/api/source/lens-unknown").status_code == 422

@@ -1,0 +1,17 @@
+{
+ "name":"双高斯 · 50 mm F/2",
+ "epd":25, "fields":[0,10,15],"wavelengths":[546.074],
+ "surfaces":[
+ {"radius":29.97,"gap":4.785,"n":1.79227,"clear":18},
+ {"radius":83.655,"gap":0.19,"n":1,"clear":18},
+ {"radius":20.15,"gap":7.175,"n":1.67133,"clear":14.9},
+ {"radius":null,"gap":1.435,"n":1.73430,"clear":14.9},
+ {"radius":12.835,"gap":5.405,"n":1,"clear":10},
+ {"radius":null,"gap":6.695,"n":1,"clear":10,"stop":true},
+ {"radius":-13.845,"gap":0.955,"n":1.63003,"clear":10},
+ {"radius":null,"gap":3.825,"n":1.72055,"clear":11.6},
+ {"radius":-20.15,"gap":0.19,"n":1,"clear":11.6},
+ {"radius":null,"gap":4.305,"n":1.72055,"clear":14.9},
+ {"radius":-29.97,"gap":29.456836,"n":1,"clear":14.9}
+ ]
+}

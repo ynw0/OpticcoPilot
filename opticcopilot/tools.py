@@ -1,0 +1,95 @@
+"""交互界面、API 与语言模型调用相同的数值函数。"""
+
+from typing import Literal
+
+from pydantic import Field
+
+from .design import Optimization, Tolerance, optimize, tolerance
+from .engines import compare, load_source, native_analysis, search_lenses
+from .illumination import Illumination, illuminate
+from .imaging import trace
+from .model import Lens, Model, Positive
+
+
+class Analysis(Model):
+    frequency: Positive | None = None
+    rings: int = Field(default=8, ge=2, le=64)
+    grid: Literal[64, 128, 256, 512] = 128
+
+
+class Search(Model):
+    efl_mm: Positive
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class Source(Model):
+    key: str
+    configuration_id: str | None = None
+    monitor: str | None = None
+    analysis: Literal["power", "ghosts", "imaging"] = "power"
+
+
+class Empty(Model):
+    pass
+
+
+TOOLS = {
+    "analyze": (
+        Analysis,
+        "追迹当前镜头，按视场和波长返回几何 RMS 半径。指定频率时计算 T/S 两方向的单色 FFT MTF，频率单位 lp/mm。",
+    ),
+    "compare": (
+        Empty,
+        "用近轴矩阵、OS Optics 和 Optiland 复核当前镜头的有效焦距与后焦距。",
+    ),
+    "optimize": (
+        Optimization,
+        "在给定边界内优化，面号从 1 开始，gap 为到下一面的轴向距离。生成候选并加密复算。",
+    ),
+    "tolerance": (
+        Tolerance,
+        "按照独立正态分布抽样，逐个样本检查全部指定要求。sigma 为标准差。",
+    ),
+    "illuminate": (
+        Illumination,
+        "计算朗伯点光源照在同轴圆形探测器上的功率。可在中间位置加入圆形遮挡。",
+    ),
+    "search": (Search, "按有效焦距查找离线光学处方。相近焦距不代表符合全部要求。"),
+    "reference": (
+        Source,
+        "计算独立的 OS Optics 案例或处方库记录。先查 power 得到观测面，再指定 monitor 做 ghosts 或 imaging。",
+    ),
+    "propose": (
+        Lens,
+        "提交完整镜头候选并计算。长度 mm，波长 nm，视场 °。n 为面后折射率，clear 为通光半径。",
+    ),
+}
+
+
+def execute(name: str, args: dict, lens: Lens, detail=False):
+    params = TOOLS[name][0].model_validate(args)
+    if name == "analyze":
+        return {"lines": trace(lens, detail=detail, **params.model_dump())}
+    if name == "compare":
+        return {"checks": compare(lens)}
+    if name == "optimize":
+        return optimize(lens, params)
+    if name == "tolerance":
+        return tolerance(lens, params)
+    if name == "search":
+        return search_lenses(**params.model_dump())
+    if name == "propose":
+        return {"candidate": params.model_dump(), "lines": trace(params)}
+    if name == "illuminate":
+        result = illuminate(params)
+        if not detail:
+            result.pop("irradiance_w_m2")
+        return result
+    if name == "reference":
+        data = native_analysis(
+            load_source(params.key), **params.model_dump(exclude={"key"})
+        )
+        if not detail and "analysis" in data:
+            data["analysis"].pop("arrays", None)
+        return data
+    raise ValueError("没有该工具。")

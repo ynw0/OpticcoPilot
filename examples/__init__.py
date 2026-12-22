@@ -1,1 +1,0 @@
-"""OpticCopilot examples package."""

@@ -1,106 +1,221 @@
-# OpticcoPilot 光学设计工作台
+# OpticcoPilot · AI 光学设计工作台
 
-在浏览器里编辑光学处方，查看子午光路、点列图和单色 FFT MTF，比较不同设计的实际计算结果。可以独立使用数值工具，也可以让接入的语言模型调用同一套工具产生候选方案。采用前保留原处方。
+在浏览器里编辑镜头处方、追迹光线、比较像质、优化参数并估算公差合格率。接入支持工具调用的 Qwen 或 DeepSeek 后，可以用中文提出设计要求，让模型安排计算、比较方案并解释取舍。没有模型服务也能直接使用数值工具。
 
-## 运行
+[安装与启动](#安装与启动) · [双高斯算例](#双高斯算例) · [接入本地模型](#接入本地模型) · [处方格式](#处方格式) · [HTTP 与 MCP](#http-与-mcp) · [开发规范](agent.md)
 
-建议使用 64 位 Python 3.12。下面的命令适用于 Windows PowerShell，在仓库根目录运行。
+![双高斯镜头的处方、光路、点列图、MTF 和多起点优化结果](docs/workbench.png)
 
-~~~powershell
+**当前适用范围**　物在无穷远、沿正 Z 方向传播的轴对称透射系统，支持平面、球面和圆锥曲面。可在多个视场和波长下计算。FFT MTF 按单色分别输出。照明使用独立场景，Zemax 文件复算需另装商业软件。
+
+## 安装与启动
+
+使用 64 位 Python 3.12。在已取得仓库访问权限的电脑上，拉取新分支。已有该分支的本地副本时，直接进入项目根目录。
+
+```bash
+git clone --branch optical-design --single-branch https://github.com/ynw0/OpticcoPilot.git
+cd OpticcoPilot
+```
+
+**Windows PowerShell**
+
+```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install ".[mcp,test]"
+.\.venv\Scripts\python.exe -m pip install ".[mcp]"
 .\.venv\Scripts\opticcopilot.exe
-~~~
+```
 
-Linux 下使用下面的命令。
+**Linux**
 
-~~~bash
+```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install '.[mcp,test]'
+.venv/bin/python -m pip install '.[mcp]'
 .venv/bin/opticcopilot
-~~~
+```
 
-打开 [工作台](http://127.0.0.1:8765/) 或 [接口文档](http://127.0.0.1:8765/docs)。工作台静态资源随包安装。第一次加载数值库会花一些时间。默认只监听本机，服务没有账户认证。照明模块使用 Mitsuba 的 LLVM CPU 后端，需要可用的 LLVM 运行库。
+打开 [工作台](http://127.0.0.1:8765/) 或 [交互式接口文档](http://127.0.0.1:8765/docs)。首次打开需等待计算库加载。默认只监听本机，服务没有账户认证。使用照明工具还需要可用的 LLVM 运行库。
 
-用于离线部署时，在操作系统、架构和 Python 版本都相同的联网电脑上执行 python -m pip wheel ".[mcp,test]" -w wheelhouse。把整个 wheelhouse 目录复制到离线电脑，在新虚拟环境中执行 python -m pip install --no-index --find-links wheelhouse "opticcopilot[mcp,test]"。不会打包模型权重或商业软件。
+<details>
+<summary>离线安装</summary>
 
-## 处方和计算约定
+在操作系统、处理器架构和 Python 版本都与目标机一致的联网电脑上，进入项目根目录，激活虚拟环境后运行以下命令。
 
-默认算例由[美国专利 US4123144A 实施例 9](https://patents.google.com/patent/US4123144A/en)的曲率半径、间距和 e 线折射率构建，长度缩放至一半。入瞳直径取 25 mm，采用 0°、10°、15° 三个视场。通光半径为本项目补设的算例参数。处方没有覆盖专利的全部视场，也没有指定实际玻璃牌号。另附[双凸透镜算例](examples/singlet.json)。
+```bash
+python -m pip wheel ".[mcp]" -w wheelhouse
+```
 
-| 字段 | 约定 |
-|---|---|
-| epd、fields、wavelengths | 入瞳直径 mm、从 0 开始递增的物方半视场角 °、真空波长 nm |
-| radius、conic | 有符号曲率半径 mm，平面填 null。圆锥系数默认为 0 |
-| gap | 至下一面的顶点间距 mm，最后一个面填至像面的距离 |
-| n | 面后折射率。单值表示所有谱线共用，数组按波长顺序逐项指定。外部介质为 1 |
-| clear、stop | 通光半径 mm，布尔值指定唯一的光阑面 |
+把整个 `wheelhouse` 目录复制到离线电脑。在离线电脑上新建并激活虚拟环境，然后从该目录的上一级执行安装。
 
-表中面号从 1 开始。模型适用于轴对称、物在无穷远、沿正 Z 方向传播的透射系统。以 32 个径向位置检查相邻面重叠，不能替代机械装配校核。角度、材料、采样或评价条件不同的结果不应直接比较。
+```bash
+python -m pip install --no-index --find-links wheelhouse "opticcopilot[mcp]"
+opticcopilot
+```
 
-- **追迹与分析**使用 Optiland 的近轴光瞳瞄准和六角形瞳面采样。默认每个视场每条谱线追迹 217 条几何光线。点列图按通过像面的光线等权计算质心和 RMS 半径。光线通过比例不等于能量透过率。
-- **FFT MTF**按波长、视场、子午 T 和弧矢 S 方向独立保存。取各自频率轴线性插值，范围外显示空值。当前不合成多色 MTF。
-- **核对近轴结果**在同一谱线上对照独立矩阵、OS Optics 与 Optiland 的有效焦距和后焦距。不会据此宣称高阶像差或 MTF 一致。
-- **联合调焦**仅改变最后一面至像面的间距。优化使用六环采样，优化前后都用十二环复核，表格中的常规分析默认用八环。比较改善程度时请使用同一档采样。
-- **鬼像**将处方逐谱线转换为 OS Optics 模型。采用裸表面、无体吸收、非偏振轴上高斯束，束腰位于首面前 25 mm，接收面没有额外探测器边界。界面按反射面顺序汇总偏振分量，原始数据可导出。可选二阶、四阶反射。尚未覆盖镜筒、挡光环和任意散射路径。
-- **照明与遮挡**是单独的三维场景，用 Mitsuba 求交。朗伯点光源照射圆盘，可在中间放吸光圆片。每个网格按整个像素面积计算平均辐照度，单位 W/m²。提供解析值、抽样标准误差和功率收支。
-- **离线检索与案例**使用 OS Optics Lens 和 Kit。下载的是 OS Optics 原生项目，可用记录编号和配置名运行 reference 工具。工作台的“打开处方”读取本项目的顺序处方，不能将任意原生三维场景无损转换成顺序表。部分外部原生项目还需另行提供材料目录或图样。
+工作台静态资源和默认双高斯处方随包安装。另行准备系统运行库、模型服务及所需的商业软件。如果需要其他仓库算例，也请复制 `examples` 目录。
 
-## 参数优化与公差
+</details>
 
-在“多变量优化”中输入以下参数，可同时优化双高斯的第 1 面和像面位置。所有设置均可编辑。
+## 双高斯算例
 
-~~~json
+1. 启动后自动加载 [50 mm F/2 双高斯处方](opticcopilot/double_gauss.json)。入瞳直径为 25 mm，波长为 546.074 nm，物方半视场角为 0°、10° 和 15°。
+2. 点击 **核对近轴结果**。独立矩阵、OS Optics 和 Optiland 三种计算应得到约 **50.014874 mm** 的有效焦距和 **29.456836 mm** 的后焦距。这里仅核对两个近轴量。
+3. 只调像面时，点击 **联合调焦**。要同时优化第 1 面曲率半径和第 11 面至像面的距离，选择 **多变量优化**，将下方参数粘贴到输入框，点击 **执行任务**。
+
+```json
 {
   "variables": [
     {"surface": 1, "parameter": "radius", "lower": 28, "upper": 32},
     {"surface": 11, "parameter": "gap", "lower": 28, "upper": 31}
   ],
   "limits": {"efl_mm": 50, "efl_tolerance_mm": 0.1, "min_ray_fraction": 1},
+  "starts": 3,
+  "seed": 42,
   "max_evaluations": 40
 }
-~~~
+```
 
-用 SciPy 的有界信赖域最小二乘优化各视场和各波长的几何 RMS，附加焦距残差与约束超限惩罚。可按需加入 max_rms_um，或同时设置 min_mtf 与 frequency_lp_mm。求解器收敛和满足指定要求分开报告。末点不合格时复核搜索中的可行方案，必要时沿参数变化方向回退。没有合格的改善方案时保留原处方。max_evaluations 对应求解器的 max_nfev，实际评估数还包含数值求导。不会自动覆盖原处方。
+### 怎样判断候选是否值得采用
 
-公差工具按指定随机种子和各变量独立正态误差进行抽样。偏差单位与原变量一致。几何无效计为不合格，计算结果缺失则单列未确定。若有未确定样本，报告可能范围。样本完全判定后报告联合合格率和 Wilson 95% 置信区间。尚未实现装调补偿器和相关误差分布。
+本例要求有效焦距为 50 ± 0.1 mm，所有采样光线都要到达像面。下表来自一次 12 环复核，每个视场发射 469 条光线。不同数值库版本下的搜索结果可能略有差异。
 
-## 本地模型和外部工具
+| 指标 | 原处方 | 候选处方 |
+| --- | ---: | ---: |
+| 有效焦距（mm） | 50.0149 | 49.9007 |
+| 0° RMS 半径（μm） | 16.62 | 28.09 |
+| 10° RMS 半径（μm） | 41.50 | 38.57 |
+| 15° RMS 半径（μm） | 75.28 | 65.25 |
+| 综合 RMS 半径（μm） | 50.55 | 46.67 |
 
-启动前给进程设置环境变量，模型名与地址应当对应实际部署的 OpenAI 兼容服务。
+**离轴光斑变小，轴上光斑变大。** 如果应用更看重中心清晰度，应先核对轴上指标。综合 RMS 是各波长、各视场 RMS 半径的均方根，无法代表每个视场的表现。本次也没有约束 MTF。
 
-~~~powershell
+先点 **导出结果** 保存输入、参数和计算记录。点 **采用此候选处方** 后工作台会重新追迹，也可以 **撤销**。**保存处方** 下载的是可再次打开的镜头 JSON。刷新页面前请保存需要保留的设计。
+
+算例的半径、间距和 e 线折射率取自 [US4123144A 实施例 9](https://patents.google.com/patent/US4123144A/en)，长度缩放为一半。各面通光半径由本项目补设，未覆盖专利全部视场，也未指定实际玻璃牌号。
+
+## 接入本地模型
+
+模型服务需要提供兼容 OpenAI 的 `/chat/completions` 接口并支持工具调用。先停止工作台，在启动进程的终端里设置地址和实际部署的模型名。以下示例假设本机 vLLM 将模型命名为 `qwen-local`。
+
+```powershell
 $env:OPTIC_LLM_URL = "http://127.0.0.1:8000/v1"
-$env:OPTIC_MODEL = "部署时指定的模型名"
+$env:OPTIC_MODEL = "qwen-local"
 .\.venv\Scripts\opticcopilot.exe
-~~~
+```
 
-需要密钥时设置 OPTIC_API_KEY。模型须支持工具调用。任务内容、当前处方和工具反馈会发往该端点。每轮任务独立，模型在工作副本上计算，结果由工程师决定是否采用。推荐用“比较各视场的像质，尝试联合调焦并说明变化”核查本机模型的工具调用能力。无模型服务时仍可使用全部独立数值工具。
+```bash
+export OPTIC_LLM_URL=http://127.0.0.1:8000/v1
+export OPTIC_MODEL=qwen-local
+.venv/bin/opticcopilot
+```
 
-外部客户端使用 stdio 启动 opticcopilot-mcp 或 python -m opticcopilot.mcp_server。通过工具清单查看参数。analyze、compare、optimize、tolerance、ghosts 接收 lens 和 args。propose、illuminate、search、reference 只需 args。REST 接口可查询 /api/tools。AI 设计策略借鉴 [LensDesigner](https://insait-institute.github.io/LensDesigner/) 的起点检索和物理反馈思路，未引入其训练数据或模型。
+服务启用了鉴权时，另设 `OPTIC_API_KEY`。任务、处方和工具反馈会发送到所配置的模型地址。使用内部处方时，确认地址指向批准使用的服务。
 
-## 专用软件复算
+选择 **AI 设计助手**，可以从下面的任务开始。
 
-以下命令在另装对应软件或可选依赖的环境中运行。给每次计算指定新的输出路径。
+> 先核对这支镜头的焦距，再把第 11 面到像面的距离限制在 28 至 31 mm 之间做联合调焦。比较三个视场调焦前后的 RMS 半径，指出哪个视场变差。最后计算候选在 50 lp/mm 下的子午和弧矢 MTF。
 
-~~~bash
+每次任务从当前处方开始。模型在工作副本上调用工具，工程师决定是否采用候选。展开 **查看计算数据** 可以检查工具参数和结果。如果模型没有调用工具，请先核对服务的工具调用配置。仓库的模型协议测试使用模拟响应并执行真实计算，具体模型的调用能力要在部署环境验证。
+
+## 处方格式
+
+用 **打开处方** 载入 [双凸透镜](examples/singlet.json) 即可查看简单的两面系统。JSON 顶层包括 `name`、`epd`、`fields`、`wavelengths` 和按传播顺序排列的 `surfaces`。
+
+| 字段 | 含义和输入方式 |
+| --- | --- |
+| `epd` | 入瞳直径，mm |
+| `fields` | 物方半视场角，单位为度，从 0 开始递增 |
+| `wavelengths` | 真空波长数组，nm |
+| `radius`、`conic` | 有符号的曲率半径，mm。曲率中心位于顶点右侧时取正。平面用 `null`，界面留空。圆锥系数默认为 0 |
+| `gap` | 到下一面顶点的轴向距离，mm。最后一面填到像面的距离 |
+| `n` | 面后折射率。单值对所有波长生效，数组与波长逐项对应。物方和像方折射率为 1 |
+| `clear`、`stop` | 通光半径，mm。全系统恰好一个面标记为 `"stop": true` |
+
+面号从 1 开始。程序在 32 个径向位置检查相邻面是否相交，实际加工前还需校核边厚和装配空间。
+
+## 计算方法与限制
+
+### 追迹和像质
+
+Optiland 使用六角形瞳面采样。常规分析默认 8 环，每个视场、每条谱线发射 217 条光线。点列图以到达像面的光线质心为原点，等权计算 RMS 半径。通过光线的数量占比不能代表能量透过率。
+
+FFT MTF 分别在子午 T 和弧矢 S 的频率轴上插值，超出范围时返回 `null`，界面显示“—”。当前没有合成多色 MTF。比较设计前后结果时，请保持视场、谱线、采样和评价频率一致。
+
+### 优化和公差
+
+- **变量**　可选曲率半径 `radius`、间距 `gap` 和圆锥系数 `conic`。初值须落在给定区间内，曲率半径区间不能包含零。
+- **搜索**　SciPy 有界最小二乘法使用 6 环采样，考虑几何 RMS、焦距残差和超限惩罚。`starts` 默认 1，最多 32。第一个起点使用当前处方，其他起点按 `seed` 在各变量范围内均匀抽取。增加起点会增加耗时，不能保证找到全局最优解。`max_evaluations` 对应每个起点的 `max_nfev`，数值求导还会调用目标函数。
+- **复核**　原处方与候选统一使用 12 环。对每个起点复核求解器末点和搜索中表现较好的可行点，必要时向原处方回退。优先满足约束，再比较综合 RMS。`converged` 表示选中起点的求解器状态（未选中候选时取第一个起点），`feasible` 表示符合要求，`improved` 表示找到可采用的改善方案。`runs` 记录每个起点，`selected_start` 从 1 计数。没有改善时保留原处方，`selected_start` 为空。
+- **约束**　`limits` 可指定 `max_rms_um` 和 `min_ray_fraction`，后者默认为 1。焦距目标 `efl_mm` 与允许偏差 `efl_tolerance_mm` 配对使用。`min_mtf` 和 `frequency_lp_mm` 配对使用，所有谱线、视场和两个方向均须满足下限。
+
+在 **蒙特卡洛公差** 中输入以下参数，可估计像面位置标准差为 0.02 mm 时，各视场 RMS 半径均不超过 90 μm 且所有采样光线到达像面的比例。
+
+```json
+{
+  "deviations": [{"surface": 11, "parameter": "gap", "sigma": 0.02}],
+  "limits": {"max_rms_um": 90},
+  "trials": 50,
+  "seed": 42
+}
+```
+
+用原始双高斯处方运行上面的参数，50 次抽样全部合格。Wilson 95% 置信区间约为 92.9% 至 100%，仅凭这 50 次抽样无法断定量产合格率为 100%。
+
+误差按独立正态分布抽样，`sigma` 与原变量同单位。每次按 8 环追迹。几何无效计为不合格，计算数据缺失单列为未确定。有未确定样本时给出合格率可能范围，全部可判定时报告合格率和 Wilson 95% 置信区间。尚未考虑相关误差和装调补偿。
+
+## HTTP 与 MCP
+
+启动工作台后，在同一虚拟环境的另一个终端运行下面的 Python 代码，可直接取得三种近轴计算的结果。
+
+```python
+import httpx
+
+with httpx.Client(base_url="http://127.0.0.1:8765/api/", timeout=120, trust_env=False) as api:
+    lens = api.get("start").raise_for_status().json()["lens"]
+    response = api.post("tool/compare", json={"lens": lens, "args": {}})
+    for check in response.raise_for_status().json()["checks"]:
+        print(check["metric"], check["values"], check["spread_mm"])
+```
+
+`GET /api/tools` 给出工具说明和参数结构。`POST /api/tool/{name}` 统一接收 `lens` 和 `args`。`POST /api/agent` 接收 `lens` 和 `task`。两个 POST 接口都使用 JSON。
+
+MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilot-mcp`，也可以用该环境的 Python 执行 `-m opticcopilot.mcp_server`，无需启动网页服务。
+
+| 工具 | MCP 参数 | 功能 |
+| --- | --- | --- |
+| `analyze`、`compare` | `lens`、`args` | 追迹、单色 MTF、核对近轴结果。`compare` 的 `args` 填 `{}` |
+| `optimize`、`tolerance` | `lens`、`args` | 优化候选和公差分析 |
+| `ghosts` | `lens`、`args` | 按谱线计算当前镜头的二阶或四阶鬼像，`line` 从 0 开始 |
+| `propose` | `args` | 以完整处方为输入，计算并返回候选 |
+| `search`、`reference` | `args` | 按有效焦距查找离线处方，或计算指定的原生项目 |
+| `illuminate` | `args` | 计算独立照明场景的辐照度和功率收支 |
+
+**鬼像与照明的边界**　当前镜头的鬼像计算采用裸表面、无体吸收和非偏振轴上高斯光束，束腰位于首面前 25 mm。没有额外的探测器边界，也未建模镜筒散射。照明工具用 Mitsuba 求朗伯点光源、可选圆形遮挡和同轴圆盘探测器之间的光线交点，返回解析值、抽样误差和功率收支。网页接口还返回辐照度网格，单位 W/m²。
+
+**离线处方库**　检索结果可下载为 OS Optics 原生项目。将记录编号填入 `reference` 的 `key`，按需填写 `configuration_id`。先选 `power` 查看观测面名称，再指定 `monitor` 做 `ghosts` 或 `imaging`。部分项目需要额外材料目录或图样。工作台的 **打开处方** 仅接受上文的顺序处方格式。
+
+## 外部文件复算
+
+以下命令示意如何对已有的受支持文件分别运行各引擎。输入文件需自行提供，输出路径必须尚未存在。
+
+```bash
 python -m opticcopilot.exchange lens.zmx --engine os --out os.json
 python -m opticcopilot.exchange lens.zmx --engine zemax --out zemax.json
 python -m opticcopilot.exchange lens.zmx --engine deeplens --out deep.json
-~~~
+```
 
-OS Optics 读取时拒绝自动替代未知玻璃。Zemax 需安装 .[zemax] 和带 ZOS-API 授权的 Windows OpticStudio，使用独立实例读取系统报告与 FFT MTF。DeepLens 需在 Python 3.12 环境安装 .[deeplens]，读取其支持的文件并返回焦距、光圈数和面数。两个可选接口尚未完成实机验证，当前没有覆盖全部 ZOS-API。核对同一文件时仍需逐项确认材料、波长、面型、口径、坐标和焦面。
+OS Optics 输出项目和导入报告，遇到未知玻璃时拒绝自动替代。Zemax 需要 Windows、带 ZOS-API 授权的 OpticStudio 和 `.[zemax]` 扩展，读取系统报告和 FFT MTF。DeepLens 需要 `.[deeplens]` 扩展，读取焦距、光圈数和面数。后两项尚未完成实机验证。对照结果前要核实文件转换后的材料、面型、光阑、波长、坐标和焦面。
 
-## 复现与依赖
+## 开发和依赖
 
-用 python -m pytest -q 运行数值及接口测试，安装 mcp 扩展后同时测试 MCP 子进程。模型协议测试模拟模型的 HTTP 响应，工具内部调用真实计算程序。
+开发环境、模块分工和验证要求见 [agent.md](agent.md)。安装 `.[mcp,test]` 后运行 `python -m pytest -q`。测试覆盖近轴量、光线追迹、MTF、优化、公差、鬼像、照明、处方检索、HTTP、模型工具调用协议和 MCP 子进程。
 
-| 组件 | 使用范围 |
-|---|---|
-| [OS Optics](https://github.com/JunLin615/os-optics) 0.18.0 | 处方模型、近轴矩阵、原生分析、鬼像路径 |
-| [OS Optics Kit](https://github.com/JunLin615/os-optics-kit) 0.9.0 和 [Lens](https://github.com/JunLin615/os-optics-lens) 0.3.0 | 可复算案例、离线处方库 |
-| [Optiland](https://github.com/optiland/optiland) 0.7.0 | 顺序追迹、光瞳与像质计算 |
-| [Mitsuba](https://github.com/mitsuba-renderer/mitsuba3) 3.9.1 | 探测器与遮挡物求交 |
-| [ZOSPy](https://github.com/MREYE-LUMC/ZOSPy) 2.2.0、[DeepLens](https://github.com/vccimaging/DeepLens) 2.5.6 | 可选文件复算接口 |
+| 开源项目 | 在本项目中的用途 |
+| --- | --- |
+| [OS Optics](https://github.com/JunLin615/os-optics) | 近轴核对、原生项目分析、鬼像 |
+| [OS Optics Kit](https://github.com/JunLin615/os-optics-kit) 和 [Lens](https://github.com/JunLin615/os-optics-lens) | 可复算案例和离线处方库 |
+| [Optiland](https://github.com/optiland/optiland) | 顺序追迹、光瞳和像质计算 |
+| [SciPy](https://github.com/scipy/scipy) | 有界非线性最小二乘求解 |
+| [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | 照明场景求交 |
+| [ZOSPy](https://github.com/MREYE-LUMC/ZOSPy) 和 [DeepLens](https://github.com/vccimaging/DeepLens) | 可选文件复算接口 |
 
-依赖通过包管理器安装，案例和处方由对应的发行包提供。重新分发前须核对各项目的许可、数据来源和第三方声明。
+依赖版本见 [pyproject.toml](pyproject.toml)。设计助手参考了 [LensDesigner](https://insait-institute.github.io/LensDesigner/) 的初始结构检索和物理计算反馈思路，未引入其模型或训练数据。第三方案例和处方由对应发行包提供，重新分发前请核对各自的许可和数据来源。

@@ -209,3 +209,40 @@ def test_constrained_selection():
     actual = first_order(Lens.model_validate(result["candidate"]), 0)
     assert abs(actual["efl_mm"] - 50) <= 0.1
     assert result["after"]["rms_um"] < result["before"]["rms_um"]
+
+
+def test_multistart():
+    plan = Optimization(
+        variables=[{"surface": 2, "parameter": "gap", "lower": 47, "upper": 51}],
+        starts=3,
+        seed=7,
+        max_evaluations=4,
+    )
+    result = optimize(singlet, plan)
+    runs = result["runs"]
+    assert runs == optimize(singlet, plan)["runs"]
+    assert len(runs) == 3 and runs[0]["initial"] == [49]
+    assert 47 <= runs[1]["initial"][0] <= 51
+    assert runs[1]["initial"] != runs[2]["initial"]
+    assert result["evaluations"] == sum(run["evaluations"] for run in runs)
+    assert result["feasible"] and result["improved"]
+    winner = runs[result["selected_start"] - 1]
+    assert result["after"]["rms_um"] == winner["candidate_rms_um"]
+    assert winner["candidate_rms_um"] == min(
+        run["candidate_rms_um"] for run in runs if run["improved"]
+    )
+
+
+def test_multistart_impossible_constraint():
+    # 像面移动无法改变有效焦距。额外起点也不能绕过焦距要求。
+    plan = Optimization(
+        variables=[{"surface": 2, "parameter": "gap", "lower": 47, "upper": 51}],
+        starts=2,
+        max_evaluations=3,
+        limits={"efl_mm": 60, "efl_tolerance_mm": 0.1},
+    )
+    result = optimize(singlet, plan)
+    assert not result["feasible"] and not result["improved"]
+    assert result["selected_start"] is None
+    assert result["candidate"] == singlet.model_dump()
+    assert all(run["candidate_rms_um"] is None for run in result["runs"])

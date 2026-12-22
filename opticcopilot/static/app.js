@@ -320,8 +320,10 @@ function updateMode() {
       "比较各视场的像质，尝试联合调焦并说明变化。",
     ],
     optimize: [
-      "面号从 1 开始。radius 为曲率半径，gap 为轴向间隔，conic 为圆锥系数。",
+      "面号从 1 开始。radius 为曲率半径，gap 为轴向间隔，conic 为圆锥系数。starts 是起点总数，包含当前处方。seed 用于复现其他起点。",
       {
+        starts: 1,
+        seed: 42,
         variables: [
           {
             surface: last,
@@ -395,22 +397,50 @@ function result(name, r) {
           " mm",
       )
       .join("\n\n");
-  if (name === "optimize")
-    s =
-      "综合 RMS 半径（μm）\n" +
-      fmt(r.before.rms_um) +
-      " → " +
-      fmt(r.after.rms_um) +
-      "\n" +
-      (r.improved ? "候选方案有所改善" : "未确认改善") +
-      " · " +
-      (r.converged ? "求解器收敛" : "求解器未收敛") +
-      "\n" +
-      r.after.violations.join("\n") +
-      (r.solver_violations.length
-        ? "\n求解器末点未通过复核，已保留复核后的处方。\n" +
-          r.solver_violations.join("\n")
-        : "");
+  if (name === "optimize") {
+    const report = [
+      "综合 RMS 半径（12 环复核）",
+      fmt(r.before.rms_um) + " → " + fmt(r.after.rms_um) + " μm",
+      r.improved ? "候选处方符合已设要求" : "未找到更好的合格方案，保留原处方",
+      ...r.after.violations,
+    ];
+    if (r.runs.length > 1) {
+      const count = r.runs.filter((run) => run.converged).length;
+      report.push(
+        `共 ${r.runs.length} 个起点，${count} 个收敛` +
+          (r.selected_start ? `，候选来自第 ${r.selected_start} 个起点` : ""),
+      );
+    } else {
+      report.push(r.converged ? "求解器收敛" : "求解器未收敛");
+    }
+    if (r.improved) {
+      if (r.solver_violations.length)
+        report.push(
+          "求解器的最终值未通过复核，候选取自搜索过程中通过复核的参数。",
+        );
+      r.after.lines.forEach((line, i) => {
+        const before = r.before.lines[i];
+        report.push(
+          "",
+          line.wavelength_nm +
+            " nm · 候选有效焦距 " +
+            fmt(line.efl_mm, 4) +
+            " mm",
+        );
+        line.fields.forEach((field, j) =>
+          report.push(
+            field.field_deg +
+              "°　RMS " +
+              fmt(before.fields[j].rms_um, 2) +
+              " → " +
+              fmt(field.rms_um, 2) +
+              " μm",
+          ),
+        );
+      });
+    }
+    s = report.join("\n");
+  }
   if (name === "agent")
     s =
       r.answer +

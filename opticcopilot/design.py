@@ -53,6 +53,8 @@ class Limits(Model):
 class Optimization(Model):
     variables: list[Variable] = Field(min_length=1, max_length=30)
     limits: Limits = Field(default_factory=Limits)
+    starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前处方")
+    seed: int = Field(default=42, ge=0, description="生成额外起点的随机种子")
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10
 
@@ -123,9 +125,43 @@ def optimize(lens: Lens, plan: Optimization):
             raise ValueError("初值须在有效的上下界内。")
         if p.parameter == "radius" and p.lower <= 0 <= p.upper:
             raise ValueError("曲率半径的区间不能跨越零。")
+    before = summary(lens, plan.limits)
+    bounds = ([p.lower for p in params], [p.upper for p in params])
+    rng = np.random.default_rng(plan.seed)
+    runs = []
+    best_rms = math.inf
+    selected = None
+    for i in range(plan.starts):
+        start = x if i == 0 else rng.uniform(*bounds)
+        result = _solve(lens, plan, x, start, bounds, before)
+        runs.append(
+            {
+                "initial": start.tolist(),
+                "evaluations": result["evaluations"],
+                "invalid": result["invalid"],
+                "verification_evaluations": result["verification_evaluations"],
+                "converged": result["converged"],
+                "improved": result["improved"],
+                "candidate_rms_um": result["after"]["rms_um"]
+                if result["improved"]
+                else None,
+            }
+        )
+        if i == 0:
+            best = result
+        if result["improved"] and result["after"]["rms_um"] < best_rms:
+            best = result
+            best_rms = result["after"]["rms_um"]
+            selected = i + 1
+    for key in ("evaluations", "invalid", "verification_evaluations"):
+        best[key] = sum(run[key] for run in runs)
+    return {**best, "seed": plan.seed, "runs": runs, "selected_start": selected}
+
+
+def _solve(lens, plan, x, start, bounds, before):
+    params = plan.variables
     limits = plan.limits
     counts = {"evaluations": 0, "invalid": 0}
-    before = summary(lens, limits)
 
     def residual(values):
         result = []
@@ -172,12 +208,12 @@ def optimize(lens: Lens, plan: Optimization):
 
     solution = least_squares(
         objective,
-        x,
-        bounds=([p.lower for p in params], [p.upper for p in params]),
+        start,
+        bounds=bounds,
         x_scale=[p.upper - p.lower for p in params],
         max_nfev=plan.max_evaluations,
     )
-    # 求解器最后一次迭代可能越界。先复核末点和粗采样下表现最好的可行点。
+    # 参数在边界内也可能违反光学要求。复核末点和粗采样下表现最好的可行点。
     candidate, after = lens, before
     checked = set()
 

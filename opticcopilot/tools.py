@@ -55,7 +55,7 @@ TOOLS = {
     ),
     "optimize": (
         Optimization,
-        "在给定边界内优化，面号从 1 开始，gap 为到下一面的轴向距离。生成候选并加密复算。",
+        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原处方，max_evaluations 按每个起点计算。",
     ),
     "tolerance": (
         Tolerance,

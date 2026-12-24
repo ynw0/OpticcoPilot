@@ -84,6 +84,7 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
 function drawDiagnostic(view, data) {
   const panel = $("diagnostic");
   panel.replaceChildren();
+  if (view === "spot_matrix") return drawSpotMatrix(data.lines, panel);
   if (engineeringViews.has(view)) return drawEngineering(data);
   surveyPlots(view, data);
   if (view === "energy") {
@@ -231,7 +232,7 @@ async function showAnalysis() {
   if (engineeringViews.has(view)) {
     name = "engineering";
     Object.assign(args, engineeringParams(view));
-  } else if (view === "energy") {
+  } else if (view === "energy" || view === "spot_matrix") {
     name = "analyze";
     delete args.line;
     args.rings = $("rings").valueAsNumber;
@@ -281,8 +282,7 @@ function finishAnalysis(current, name, args, view, result) {
   $("download").disabled = false;
   status(
     "Optiland · " +
-      data.wavelength_nm +
-      " nm · " +
+      (view === "spot_matrix" ? "全波长 · " : data.wavelength_nm + " nm · ") +
       $("view").selectedOptions[0].text,
   );
 }

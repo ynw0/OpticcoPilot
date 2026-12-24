@@ -125,6 +125,18 @@ def test_power(block):
 
 def test_library():
     hit = search_lenses(50, 1)["candidates"][0]
+    response = client.post(
+        "/api/tool/inspect_lens",
+        json={
+            "args": {
+                "record_id": hit["record_id"],
+                "configuration_id": hit["configuration_id"],
+                "prescription": "full",
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["prescription"]["optical_models"]
     assert load_source(hit["record_id"])["schema"] == "opensci.project"
     assert any(c["name"] == "achromatic-imaging" for c in cases())
     project = load_source("achromatic-imaging")
@@ -162,6 +174,59 @@ def test_agent(monkeypatch):
     result = run_agent(gauss, "复核", transport=httpx.MockTransport(respond))
     assert result["actions"][0]["name"] == "compare"
     assert not result["candidate"]
+
+
+def test_design_without_starting_lens(monkeypatch):
+    monkeypatch.setenv("OPTIC_LLM_URL", "http://test/v1")
+    monkeypatch.setenv("OPTIC_MODEL", "test-model")
+    # 模型只提供工具参数，候选、调焦和复核均走实际数值计算。
+    calls = [
+        ("propose", singlet.model_dump()),
+        (
+            "optimize",
+            {
+                "variables": [
+                    {"surface": 2, "parameter": "gap", "lower": 47, "upper": 51}
+                ]
+            },
+        ),
+        ("analyze", {}),
+    ]
+
+    def respond(request):
+        body = json.loads(request.content)
+        tools = {tool["function"]["name"] for tool in body["tools"]}
+        i = len([m for m in body["messages"] if m["role"] == "tool"])
+        if not i:
+            assert {"search", "inspect_lens", "propose", "illuminate"} <= tools
+            assert "optimize" not in tools and "analyze" not in tools
+            assert "surfaces" not in body["messages"][-1]["content"]
+        else:
+            assert {"analyze", "optimize"} <= tools
+        message = {"role": "assistant", "content": "已复核"}
+        if i < len(calls):
+            name, args = calls[i]
+            message["tool_calls"] = [
+                {
+                    "id": str(i),
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+            ]
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    monkeypatch.setattr(
+        "opticcopilot.api.run_agent",
+        lambda lens, task: run_agent(
+            lens, task, transport=httpx.MockTransport(respond)
+        ),
+    )
+    result = client.post("/api/agent", json={"task": "新建双凸透镜并调焦"}).json()
+    proposal, focus, analysis = [action["result"] for action in result["actions"]]
+    assert proposal["adopted"] and focus["improved"]
+    assert result["candidate"] == focus["candidate"]
+    assert analysis["lines"] == trace(Lens.model_validate(result["candidate"]))
+    assert client.post("/api/tool/analyze", json={}).status_code == 422
 
 
 def test_api():
@@ -246,3 +311,53 @@ def test_multistart_impossible_constraint():
     assert result["selected_start"] is None
     assert result["candidate"] == singlet.model_dump()
     assert all(run["candidate_rms_um"] is None for run in result["runs"])
+
+
+def test_field_rms_limits():
+    limits = Limits(
+        max_rms_um=50,
+        field_rms=[
+            {"field_deg": 0, "max_rms_um": 20},
+            {"field_deg": 3.5, "max_rms_um": 60},
+        ],
+    )
+    assert limits.rms_limit(3.5) == limits.rms_limit(7) == 50
+    # 第一条谱线刚好达标，第二条谱线的轴上超限必须单列。
+    rows = [
+        {
+            "wavelength_nm": wave,
+            "fields": [{"field_deg": 0, "rms_um": rms, "arrived": 1, "launched": 1}],
+        }
+        for wave, rms in [(486, 20), (656, 21)]
+    ]
+    failures = assess(rows, limits)
+    assert len(failures) == 1 and "656 nm / 0°" in failures[0]
+    with pytest.raises(ValueError, match="重复"):
+        Limits(field_rms=[limits.field_rms[0]] * 2)
+    with pytest.raises(ValueError, match="3.5°"):
+        tolerance(
+            singlet,
+            Tolerance(
+                deviations=[{"surface": 2, "parameter": "gap", "sigma": 0.02}],
+                limits=limits,
+                trials=1,
+                seed=42,
+            ),
+        )
+
+
+def test_field_constrained_optimization():
+    plan = Optimization(
+        variables=[
+            {"surface": 1, "parameter": "radius", "lower": 28, "upper": 32},
+            {"surface": 11, "parameter": "gap", "lower": 28, "upper": 31},
+        ],
+        limits={
+            "efl_mm": 50,
+            "efl_tolerance_mm": 0.1,
+            "field_rms": [{"field_deg": 0, "max_rms_um": 20}],
+        },
+    )
+    result = optimize(gauss, plan)
+    assert result["improved"] and result["feasible"]
+    assert result["after"]["lines"][0]["fields"][0]["rms_um"] <= 20

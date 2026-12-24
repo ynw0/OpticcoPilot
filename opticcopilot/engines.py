@@ -114,6 +114,38 @@ def search_lenses(efl_mm: float, limit=5):
     }
 
 
+def inspect_lens(record_id: str, configuration_id: str | None, prescription: str):
+    """读取原生处方及来源，保留材料和配置的原始表示。"""
+    from os_optics_lens.errors import LensError
+    from os_optics_lens.query import inspect
+    from os_optics_lens.store import Index
+
+    try:
+        with Index.open() as index:
+            data = inspect(
+                index,
+                record_id,
+                configuration=configuration_id,
+                prescription=prescription,
+                provenance=True,
+                max_output_bytes=262144,
+            )["result"]
+    except LensError as exc:
+        raise ValueError(str(exc)) from exc
+    return {
+        key: data[key]
+        for key in (
+            "record_id",
+            "revision",
+            "title",
+            "design",
+            "configuration",
+            "prescription",
+            "provenance",
+        )
+    }
+
+
 def cases():
     root = files("os_optics_kit") / "_data"
     return [

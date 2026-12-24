@@ -315,12 +315,16 @@ function updateMode() {
   const last = lens.surfaces.length,
     gap = lens.surfaces.at(-1).gap;
   const cfg = {
+    design: [
+      "仅发送设计需求。请说明系统用途、工作波段、目标指标和尺寸限制。",
+      "",
+    ],
     agent: [
-      "输入设计要求。模型可调用计算工具，候选处方需手动采用。",
-      "比较各视场的像质，尝试联合调焦并说明变化。",
+      "随任务发送当前处方。可指定允许调整的参数、范围和各视场的像质要求。",
+      "",
     ],
     optimize: [
-      "面号从 1 开始。radius 为曲率半径，gap 为轴向间隔，conic 为圆锥系数。starts 是起点总数，包含当前处方。seed 用于复现其他起点。",
+      "面号从 1 开始。radius 为曲率半径，gap 为轴向间隔，conic 为圆锥系数。starts 是起点总数，seed 为随机种子。",
       {
         starts: 1,
         seed: 42,
@@ -369,7 +373,12 @@ function updateMode() {
   const mode = $("mode").value,
     [desc, data] = cfg[mode];
   $("desc").textContent = desc;
+  if (mode === "optimize" || mode === "tolerance")
+    $("desc").textContent +=
+      ' 可在 limits 中添加 "field_rms": [{"field_deg": 0, "max_rms_um": 20}]，限制指定视场的 RMS 半径。';
   $("sourceBlock").hidden = mode !== "reference";
+  $("args").placeholder =
+    mode === "design" ? "描述要设计的光学系统…" : "输入分析或优化要求…";
   $("args").value =
     typeof data === "string" ? data : JSON.stringify(data, null, 2);
 }
@@ -441,9 +450,12 @@ function result(name, r) {
     }
     s = report.join("\n");
   }
-  if (name === "agent")
+  if (name === "agent" || name === "design")
     s =
       r.answer +
+      (candidate
+        ? `\n\n候选处方 · ${candidate.name}（${candidate.surfaces.length} 个面）`
+        : "") +
       "\n\n" +
       (r.actions.length
         ? "调用工具 " + r.actions.map((x) => x.name).join(" → ")
@@ -557,14 +569,18 @@ async function guard(fn) {
   }
 }
 async function run(name = "analyze", args = {}) {
-  lens = read();
+  const isAgent = name === "agent" || name === "design";
+  if (isAgent && !args.trim()) throw Error("请先输入设计或分析要求。");
+  // 新建任务只提交需求，编辑中的处方留到用户采用候选时再保存。
+  if (name !== "design") lens = read();
   $("candidate").hidden = true;
   status("正在计算…");
   $("log").replaceChildren();
   $("download").disabled = true;
   if (name === "analyze") args = { frequency: +$("frequency").value };
-  const body = name === "agent" ? { lens, task: args } : { lens, args };
-  const r = await request(name === "agent" ? "agent" : "tool/" + name, body);
+  const body = isAgent ? { task: args } : { args };
+  if (name !== "design") body.lens = lens;
+  const r = await request(isAgent ? "agent" : "tool/" + name, body);
   if (name === "analyze") {
     lines = r.lines;
     $("line").replaceChildren(
@@ -598,14 +614,14 @@ $("focus").onclick = () =>
     });
   });
 $("launch").onclick = () =>
-  guard(() =>
-    run(
-      $("mode").value,
-      $("mode").value === "agent"
-        ? $("args").value
-        : JSON.parse($("args").value),
-    ),
-  );
+  guard(() => {
+    const mode = $("mode").value,
+      input = $("args").value;
+    return run(
+      mode,
+      mode === "agent" || mode === "design" ? input : JSON.parse(input),
+    );
+  });
 $("save").onclick = () =>
   guard(async () => {
     const l = await request("validate", read());
@@ -614,6 +630,7 @@ $("save").onclick = () =>
 $("download").onclick = () => download(record, record.name);
 $("apply").onclick = () =>
   guard(async () => {
+    lens = read();
     remember();
     lens = candidate;
     selected = 0;

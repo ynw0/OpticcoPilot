@@ -6,16 +6,16 @@ import os
 import httpx
 
 from .model import Lens
-from .tools import TOOLS, execute
+from .tools import INDEPENDENT_TOOLS, TOOLS, execute
 
 
-def run_agent(lens: Lens, task: str, *, transport=None):
+def run_agent(lens: Lens | None, task: str, *, transport=None):
     url = os.getenv("OPTIC_LLM_URL", "").rstrip("/")
     model = os.getenv("OPTIC_MODEL")
     if not url or not model:
         raise ValueError("请先设置 OPTIC_LLM_URL 和 OPTIC_MODEL。")
-    functions = [
-        {
+    functions = {
+        key: {
             "type": "function",
             "function": {
                 "name": key,
@@ -24,7 +24,12 @@ def run_agent(lens: Lens, task: str, *, transport=None):
             },
         }
         for key, (schema, description) in TOOLS.items()
-    ]
+    }
+    context = (
+        "当前镜头\n" + lens.model_dump_json()
+        if lens is not None
+        else "从需求新建设计。当前没有处方。"
+    )
     messages = [
         {
             "role": "system",
@@ -33,10 +38,14 @@ def run_agent(lens: Lens, task: str, *, transport=None):
                 "把每个波长、视场和方向分别与要求比较，缺失值不能视为合格。不要修改用户给定的要求。"
                 "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原处方保持不变。"
                 "单条处方的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic。"
-                "可用参考案例 achromatic-imaging。参考案例和照明工具独立于当前镜头。"
+                "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
+                "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，"
+                "核实材料和适用条件后用 propose 提交完整处方。"
+                "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
+                "参考项目与照明计算独立于工作处方。说明工具无法建模的部分，勿用其他系统的结果代替。"
             ),
         },
-        {"role": "user", "content": task + "\n当前镜头\n" + lens.model_dump_json()},
+        {"role": "user", "content": task + "\n" + context},
     ]
     actions = []
     current = lens
@@ -52,7 +61,11 @@ def run_agent(lens: Lens, task: str, *, transport=None):
                 json={
                     "model": model,
                     "messages": messages,
-                    "tools": functions,
+                    "tools": [
+                        tool
+                        for name, tool in functions.items()
+                        if current is not None or name in INDEPENDENT_TOOLS
+                    ],
                     "tool_choice": "auto",
                 },
             )

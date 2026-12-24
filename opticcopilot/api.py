@@ -8,20 +8,20 @@ from pydantic import Field
 from .agent import run_agent
 from .engines import cases, load_source
 from .model import Lens, Model
-from .tools import TOOLS, execute
+from .tools import INDEPENDENT_TOOLS, TOOLS, execute
 
 root = Path(__file__).parent
 app = FastAPI(title="OpticcoPilot")
 
 
 class Request(Model):
-    lens: Lens
+    lens: Lens | None = None
     args: dict = Field(default_factory=dict)
 
 
 class Task(Model):
-    lens: Lens
-    task: str = Field(min_length=1)
+    lens: Lens | None = None
+    task: str = Field(pattern=r"\S")
 
 
 @app.get("/api/start")
@@ -43,7 +43,11 @@ def validate(lens: Lens):
 @app.get("/api/tools")
 def schemas():
     return {
-        k: {"description": v[1], "parameters": v[0].model_json_schema()}
+        k: {
+            "description": v[1],
+            "parameters": v[0].model_json_schema(),
+            "requires_lens": k not in INDEPENDENT_TOOLS,
+        }
         for k, v in TOOLS.items()
     }
 

@@ -5,13 +5,13 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from .model import Lens
-from .tools import TOOLS, execute
+from .tools import INDEPENDENT_TOOLS, TOOLS, execute
 
 server = FastMCP("OpticcoPilot")
 
 
 def _register(name, schema, description):
-    if name in {"illuminate", "reference", "search", "propose"}:
+    if name in INDEPENDENT_TOOLS:
 
         def run(args: schema) -> dict[str, Any]:
             return execute(name, args.model_dump(), None)

@@ -33,8 +33,17 @@ class Deviation(Parameter):
     sigma: Positive
 
 
+class FieldRmsLimit(Model):
+    field_deg: float = Field(ge=0, lt=90, description="处方中的物方半视场角，单位 °")
+    max_rms_um: Positive
+
+
 class Limits(Model):
     max_rms_um: Positive | None = None
+    field_rms: list[FieldRmsLimit] = Field(
+        default_factory=list,
+        description="逐视场 RMS 半径上限，适用于每条谱线。与全局上限同时设置时取较严值。",
+    )
     min_ray_fraction: float = Field(gt=0, le=1, default=1.0)
     efl_mm: float | None = None
     efl_tolerance_mm: Positive | None = None
@@ -42,12 +51,30 @@ class Limits(Model):
     frequency_lp_mm: Positive | None = None
 
     @model_validator(mode="after")
-    def pairs(self):
+    def validate_limits(self):
+        if len({item.field_deg for item in self.field_rms}) != len(self.field_rms):
+            raise ValueError("同一视场不能重复指定 RMS 上限。")
         if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
             raise ValueError("请同时指定焦距及允许偏差。")
         if (self.min_mtf is None) != (self.frequency_lp_mm is None):
             raise ValueError("请同时指定 MTF 下限和空间频率。")
         return self
+
+    def check_fields(self, lens: Lens):
+        for item in self.field_rms:
+            if item.field_deg not in lens.fields:
+                raise ValueError(
+                    f"处方中没有 {item.field_deg:g}° 视场，无法应用 RMS 上限。"
+                )
+
+    def rms_limit(self, field_deg: float) -> float | None:
+        # 局部要求只能收紧已有的全局要求。
+        for item in self.field_rms:
+            if item.field_deg == field_deg:
+                if self.max_rms_um is None:
+                    return item.max_rms_um
+                return min(self.max_rms_um, item.max_rms_um)
+        return self.max_rms_um
 
 
 class Optimization(Model):
@@ -79,8 +106,11 @@ def assess(results, limits):
             label = f"{wave} nm / {f['field_deg']}°"
             if f["arrived"] / f["launched"] < limits.min_ray_fraction:
                 failures.append(label + " 通光比例不足")
-            if limits.max_rms_um is not None and f["rms_um"] > limits.max_rms_um:
-                failures.append(label + " 光斑超限")
+            limit = limits.rms_limit(f["field_deg"])
+            if limit is not None and f["rms_um"] > limit:
+                failures.append(
+                    f"{label} RMS 半径 {f['rms_um']:.6g} μm 超过上限 {limit:g} μm"
+                )
             if limits.min_mtf is not None:
                 for direction in ("T", "S"):
                     item = f["mtf"][direction]
@@ -118,6 +148,7 @@ def summary(lens, limits):
 
 
 def optimize(lens: Lens, plan: Optimization):
+    plan.limits.check_fields(lens)
     params = plan.variables
     x = initial(lens, params)
     for p, x0 in zip(params, x):
@@ -178,8 +209,9 @@ def _solve(lens, plan, x, start, bounds, before):
                         ),
                     ]
                 )
-                if limits.max_rms_um:
-                    result.append(100 * max(0.0, f["rms_um"] / limits.max_rms_um - 1))
+                limit = limits.rms_limit(f["field_deg"])
+                if limit is not None:
+                    result.append(100 * max(0.0, f["rms_um"] / limit - 1))
                 if limits.min_mtf is not None:
                     for item in f["mtf"].values():
                         if item["value"] is None:
@@ -263,6 +295,7 @@ def _solve(lens, plan, x, start, bounds, before):
 
 
 def tolerance(lens: Lens, plan: Tolerance):
+    plan.limits.check_fields(lens)
     rng = np.random.default_rng(plan.seed)
     x = initial(lens, plan.deviations)
     sigma = np.array([d.sigma for d in plan.deviations])

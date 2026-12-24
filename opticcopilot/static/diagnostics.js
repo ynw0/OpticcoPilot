@@ -41,7 +41,7 @@ function chart(title, x, series, target = $("diagnostic")) {
   }
   const legend = document.createElement("div");
   legend.className = "legend";
-  series.forEach(({ y, name }, i) => {
+  series.forEach(({ y, name, x: samples = x }, i) => {
     const label = document.createElement("span");
     label.style.color = palette(i);
     const missing = y.filter((v) => v == null).length;
@@ -53,11 +53,11 @@ function chart(title, x, series, target = $("diagnostic")) {
     ctx.beginPath();
     y.forEach((v, j) => {
       if (v == null) return;
-      if (j && y[j - 1] != null) ctx.lineTo(X(x[j]), Y(v));
+      if (j && y[j - 1] != null) ctx.lineTo(X(samples[j]), Y(v));
       else {
-        ctx.moveTo(X(x[j]), Y(v));
+        ctx.moveTo(X(samples[j]), Y(v));
         ctx.fillStyle = palette(i);
-        ctx.fillRect(X(x[j]) - 2, Y(v) - 2, 4, 4);
+        ctx.fillRect(X(samples[j]) - 2, Y(v) - 2, 4, 4);
       }
     });
     ctx.stroke();
@@ -161,7 +161,8 @@ function drawDiagnostic(view, data) {
     }
     panel.append(
       canvas,
-      "光程差 · 蓝至红 ±" +
+      "主光线参考球 · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
+        " · 光程差蓝至红 ±" +
         fmt(amplitude, 5) +
         " λ · RMS " +
         fmt(data.rms_waves, 5) +
@@ -172,6 +173,29 @@ function drawDiagnostic(view, data) {
         "/" +
         data.launched,
     );
+    const sections = [
+      ["子午 Py（Px=0）", data.sections.tangential],
+      ["弧矢 Px（Py=0）", data.sections.sagittal],
+    ];
+    chart("光瞳 OPD 截面 · λ / 归一化瞳坐标", [-1, 1],
+      sections.map(([label, part]) => ({
+        name: label + " · 到达/发射 " + part.arrived + "/" + part.launched,
+        x: part.pupil, y: part.opd_waves,
+      })));
+    const note = document.createElement("p");
+    note.textContent = "截面仅取 " + data.rings +
+      " 环六角采样中实际位于瞳轴的光线；遮挡处断线，不插值补点。两方向使用同一坐标范围。";
+    panel.append(note);
+    const detail = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "截面采样数据";
+    detail.append(summary);
+    analysisTable(["方向", "归一化瞳坐标", "OPD λ", "状态"],
+      sections.flatMap(([label, part]) => part.pupil.map((p, i) => [
+        label, fmt(p, 6), fmt(part.opd_waves[i], 6),
+        part.opd_waves[i] == null ? "未通光" : "通过",
+      ])), detail);
+    panel.append(detail);
   } else if (view === "psf") {
     const canvas = document.createElement("canvas");
     [canvas.height, canvas.width] = data.shape;

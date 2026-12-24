@@ -2,12 +2,12 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
 from . import jobs, zmx
-from .agent import Exchange, run_agent
+from .agent import AssistantSettings, Exchange, run_agent
 from .design import Optimization, Tolerance
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
@@ -28,6 +28,7 @@ class Task(Model):
     task: str = Field(pattern=r"\S")
     history: list[Exchange] = Field(default_factory=list)
     plan: Optimization | None = None
+    settings: AssistantSettings | None = None
 
 
 class Project(Model):
@@ -39,10 +40,13 @@ class Project(Model):
     tolerance: Tolerance | None
     analysis: Analysis
     lock_plan: bool = False
+    line: int = Field(default=0, ge=0)
 
 
 @app.post("/api/project")
 def validate_project(project: Project):
+    if project.line >= len(project.lens.wavelengths):
+        raise HTTPException(422, "工作谱线超出工程波长范围。")
     return project
 
 
@@ -74,12 +78,18 @@ def exchange(
 @app.get("/api/start")
 def start():
     return {
-        "lens": Lens.model_validate_json(
-            (root / "double_gauss.json").read_text("utf8")
-        ),
+        "lens": Lens(name="未命名设计", fields=[0], wavelengths=[587.56], epd=10, surfaces=[
+            dict(radius=None, gap=5, clear=5, n=1, stop=True),
+            dict(radius=None, gap=10, clear=5, n=1),
+        ]),
         "cases": [c["name"] for c in cases()],
         "model": os.getenv("OPTIC_MODEL") if os.getenv("OPTIC_LLM_URL") else None,
     }
+
+
+@app.get("/api/examples/double-gauss")
+def double_gauss():
+    return Lens.model_validate_json((root / "double_gauss.json").read_text("utf8"))
 
 
 @app.post("/api/validate")
@@ -118,11 +128,12 @@ def tool(name: str, body: Request):
 
 
 @app.post("/api/agent")
-def agent(body: Task):
+def agent(body: Task, x_model_key: str | None = Header(None)):
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, history=body.history, plan=body.plan)
+        return run_agent(body.lens, body.task, history=body.history, plan=body.plan,
+                settings=body.settings, api_key=x_model_key)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
@@ -131,15 +142,17 @@ def agent(body: Task):
 
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit",
-                            "through_focus", "substitute", "engineering", "agent"], body: Request | Task):
+                            "through_focus", "substitute", "engineering", "agent"], body: Request | Task,
+              x_model_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
-                body.lens, body.task, history=body.history, plan=body.plan
+                body.lens, body.task, history=body.history, plan=body.plan,
+                settings=body.settings, api_key=x_model_key
             ))
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
             return jobs.submit(lambda: execute(name, body.args, body.lens, detail=True))
-        raise ValueError("任务类型与请求不符或缺少处方。")
+        raise ValueError("任务类型与请求不符或缺少镜头数据。")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

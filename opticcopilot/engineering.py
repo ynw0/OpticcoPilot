@@ -1,4 +1,4 @@
-"""处方级工程分析。以当前表面、视场、谱线和孔径重新构造光学系统。"""
+"""镜头数据级工程分析。以当前表面、视场、谱线和孔径重新构造光学系统。"""
 
 from base64 import b64encode
 from io import BytesIO
@@ -50,7 +50,7 @@ def surface_data(s):
         second += k*(k-1)*a*abs(h)**(k-2)
     curvature = second / (1+slope**2)**1.5
     return {
-        "note": "按处方面型解析求导，曲率为有符号子午曲率。",
+        "note": "按镜头数据面型解析求导，曲率为有符号子午曲率。",
         "curves": [curve("矢高 mm / 高度 mm", h, z=z),
                    curve("斜率 / 高度 mm", h, slope=slope),
                    curve("曲率 1/mm / 高度 mm", h, curvature=curvature)],
@@ -94,9 +94,9 @@ def coating_data(lens, spec):
                             s=phase(a), p=phase(b), **{"p−s": phase(b*a.conj())}))
     bare = lens.surfaces[spec.surface-1].coating == "ideal"
     return {"curves": curves, "note": (
-        ("处方使用理想透射，此处单独分析相同介质的裸界面。 " if bare else "")
+        ("镜头数据使用理想透射，此处单独分析相同介质的裸界面。 " if bare else "")
         + "相干传输矩阵，s/p 分量，基底半无限。相位为主值，零振幅处留空。"
-        + (f" 入射角 {spec.incidence_deg:g}°，仅采样处方谱线。" if spectral else "")
+        + (f" 入射角 {spec.incidence_deg:g}°，仅采样镜头数据谱线。" if spectral else "")
     )}
 
 
@@ -325,9 +325,9 @@ def diagrams(o, spec, detail):
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
-        raise ValueError("谱线或视场不在处方中。")
+        raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):
-        raise ValueError("面号超出处方。")
+        raise ValueError("面号超出镜头数据。")
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
         raise ValueError("离焦范围不得超过像距。")
     progress("工程分析 · " + spec.kind, 0, 1)
@@ -374,7 +374,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         lines = sorted(trace(lens, spec.rings, frequency=spec.frequency, grid=spec.grid),
                        key=lambda line: line["wavelength_nm"])
         axis = [v["wavelength_nm"] for v in lines]
-        result = {"curves": [], "note": "按处方谱线逐色复算，MTF 频率为 %g lp/mm。" % spec.frequency}
+        result = {"curves": [], "note": "按镜头数据谱线逐色复算，MTF 频率为 %g lp/mm。" % spec.frequency}
         for key in ("rms_um", "T", "S", "mean_intensity"):
             series = {}
             for j, angle in enumerate(lens.fields):

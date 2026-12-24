@@ -78,6 +78,7 @@ class Environment(Model):
 
 
 class Surface(Model):
+    comment: str = Field(default="", max_length=160)
     radius: float | None
     gap: Positive
     n: Index | list[Index] | Glass

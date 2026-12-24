@@ -1,7 +1,7 @@
 "use strict";
 
 // 表格与高级参数框编辑同一个任务，光学判定仍由数值工具完成。
-function openPlan(mode, action = mode, proposal = null) {
+function openPlan(mode, action = mode, proposal = null, manual = false) {
   const globalSearch = action === "global";
   const current = read();
   if ($("mode").value !== mode) {
@@ -16,13 +16,13 @@ function openPlan(mode, action = mode, proposal = null) {
   const fields = current.fields;
   for (const item of limits.field_rms ?? []) {
     if (!fields.includes(item.field_deg))
-      throw Error("处方视场已变更，请先核对参数框中的视场约束。");
+      throw Error("镜头数据视场已变更，请先核对参数框中的视场约束。");
   }
   const controls = $("solver");
   controls.replaceChildren();
   $("planError").textContent = "";
   $("planTitle").textContent = optimizing
-    ? (proposal ? "Agent 方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
+    ? (proposal && !manual ? "澄光方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
   $("variableTitle").textContent = optimizing ? "可调变量" : "独立正态误差";
   const number = (

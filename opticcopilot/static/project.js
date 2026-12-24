@@ -7,6 +7,7 @@ function savePlanDraft() {
   const mode = $("mode").value;
   if (["optimize", "tolerance"].includes(mode))
     savedPlans.set(mode, $("args").value);
+  variableLabels();
 }
 
 function clearPlans() {
@@ -26,53 +27,51 @@ function currentAnalysis() {
   };
 }
 
+function captureProject() {
+  return request("project", {
+    format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null,
+    history:conversation, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
+    analysis:currentAnalysis(),
+    optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
+    tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
+    line:+$("line").value
+  });
+}
+
+function restoreProject(data) {
+  clearChat(); clearPlans();
+  previous = []; future = []; selected = 0;
+  lens = data.lens;
+  resetResults();
+  switchSheet("surfaces");
+  $("frequency").value = data.analysis.frequency;
+  $("grid").value = data.analysis.grid;
+  $("rings").value = data.analysis.rings;
+  for (const key of ["optimize","tolerance"]) {
+    if (data[key]) savedPlans.set(key, JSON.stringify(data[key],null,2));
+  }
+  editor();
+  $("line").value = data.line;
+  $("lockPlan").checked = data.lock_plan && !!data.optimize;
+  for (const {task,answer} of data.history) logTurn(task,{answer,actions:[]});
+  setCandidate(data.candidate);
+  $("mode").value = data.candidate ? "continue" : "agent";
+  updateMode();
+  status("已载入工程 · "+lens.name);
+}
+
 function projectFiles() {
-  $("saveProject").onclick = () =>
-    guard(async () => {
-      const data = await request("project", {
-        format: "opticcopilot.project/1",
-        lens: read(),
-        candidate: candidate ?? null,
-        history: conversation,
-        lock_plan: $("lockPlan").checked && savedPlans.has("optimize"),
-        analysis: currentAnalysis(),
-        optimize: savedPlans.has("optimize")
-          ? JSON.parse(savedPlans.get("optimize"))
-          : null,
-        tolerance: savedPlans.has("tolerance")
-          ? JSON.parse(savedPlans.get("tolerance"))
-          : null,
-      });
-      download(data, data.lens.name + ".optic");
-    });
+  $("saveProject").onclick = () => guard(async () => {
+    const data = await captureProject();
+    download(data,data.lens.name+".optic");
+  });
   $("loadProject").onclick = () => $("projectFile").click();
-  $("projectFile").onchange = () =>
-    guard(async () => {
-      const file = $("projectFile").files[0];
-      if (!file) return;
-      $("projectFile").value = "";
-      const data = await request("project", JSON.parse(await file.text()));
-      clearChat();
-      clearPlans();
-      previous = [];
-      future = [];
-      selected = 0;
-      lens = data.lens;
-      resetResults();
-      editor();
-      $("frequency").value = data.analysis.frequency;
-      $("grid").value = data.analysis.grid;
-      $("rings").value = data.analysis.rings;
-      for (const key of ["optimize", "tolerance"]) {
-        if (data[key]) savedPlans.set(key, JSON.stringify(data[key], null, 2));
-      }
-      $("lockPlan").checked = data.lock_plan && !!data.optimize;
-      for (const { task, answer } of data.history)
-        logTurn(task, { answer, actions: [] });
-      setCandidate(data.candidate);
-      selectMode(data.candidate ? "continue" : "agent");
-      await run();
-    });
+  $("projectFile").onchange = () => guard(async () => {
+    const file = $("projectFile").files[0];
+    if (!file) return;
+    $("projectFile").value = "";
+    restoreProject(await request("project", JSON.parse(await file.text())));
+  });
   $("exportCsv").onclick = () =>
     guard(() => {
       if (!lines.length) throw Error("请先运行追迹与分析。");
@@ -270,7 +269,7 @@ function installedAnalyses(file, suffix, ids) {
       text.textContent = data.text;
       panel.append(text);
     }
-    maximize("");
+    openWindow("analysis","OpticStudio · 原生结果");
     $("analysis").scrollIntoView({block:"nearest"});
     status("已提取原生结果，完整坐标与采样可导出。");
   });

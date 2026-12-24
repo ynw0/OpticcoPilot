@@ -135,7 +135,7 @@ def _native_spot(system, settings):
 def _native_optimization(system, path, settings):
     import zospy as zp
 
-    # 使用工程中的变量、求解和评价函数，不重建处方或覆盖源文件。
+    # 使用工程中的变量、求解和评价函数，不重建镜头数据或覆盖源文件。
     if system.MFE.NumberOfOperands < 1:
         raise ValueError("原生工程未设置评价函数。")
     before = float(system.MFE.CalculateMeritFunction())
@@ -303,7 +303,7 @@ def _native_analysis(system, path, settings):
 def evaluate_upload(content: bytes, extension: str, engine: str, settings=None):
     allowed = {"os": {".zmx", ".seq", ".len"}, "zemax": {".zmx", ".zos"}}
     if extension not in allowed[engine] or not content:
-        raise ValueError("请选择所用引擎支持的非空处方文件。")
+        raise ValueError("请选择所用引擎支持的非空镜头数据文件。")
     # 仅处理上传的副本，浏览器不能传入本机工程路径。
     with TemporaryDirectory() as folder:
         path = Path(folder) / ("design" + extension)

@@ -1,4 +1,4 @@
-"""OS Optics 项目、光学处方检索和独立近轴校核。"""
+"""OS Optics 项目、镜头数据检索和独立近轴校核。"""
 
 import json
 from importlib.resources import files
@@ -10,13 +10,13 @@ from .model import Lens, first_order
 
 
 def os_project(lens: Lens, line: int = 0):
-    """每条谱线生成独立的单色处方。折射率用该波长下的绝对值。"""
+    """每条谱线生成独立的单色镜头数据。折射率用该波长下的绝对值。"""
     from os_optics.prescription import import_prescription, merge_into_project
 
     if lens.agf_absorption:
         raise ValueError("当前 OS Optics 转换不支持 AGF 体吸收。")
     if lens.polarization != "ignore":
-        raise ValueError("当前 OS Optics 处方转换不支持偏振与镀膜。")
+        raise ValueError("当前 OS Optics 镜头数据转换不支持偏振与镀膜。")
     if lens.object_distance_mm is not None:
         raise ValueError("当前 OS Optics 转换尚未支持有限物距。")
     for i, surface in enumerate(lens.surfaces, 1):
@@ -124,7 +124,7 @@ def search_lenses(efl_mm: float, limit=5):
 
 
 def inspect_lens(record_id: str, configuration_id: str | None, prescription: str):
-    """读取原生处方及来源，保留材料和配置的原始表示。"""
+    """读取原生镜头数据及来源，保留材料和配置的原始表示。"""
     from os_optics_lens.errors import LensError
     from os_optics_lens.query import inspect
     from os_optics_lens.store import Index
@@ -216,7 +216,7 @@ def ghosts(
 ):
     """轴上高斯光束，束腰位于第一面前 25 mm，未镀膜、无体吸收。"""
     if line >= len(lens.wavelengths):
-        raise ValueError("谱线序号超出当前处方。")
+        raise ValueError("谱线序号超出当前设计。")
     p = os_project(lens, line)
     p["components"].append(
         {

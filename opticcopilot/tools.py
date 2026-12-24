@@ -112,15 +112,15 @@ class Empty(Model):
     pass
 
 
-# 新建任务可先检索、计算独立场景或提交设计，再对候选处方继续分析。
+# 新建任务可先检索、计算独立场景或提交设计，再对候选设计继续分析。
 INDEPENDENT_TOOLS = {"zemax_library", "zemax_sample", "glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
 
 
 TOOLS = {
-    "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 处方，返回登记键。"),
-    "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序处方快照，追迹并生成候选，需核对 notes 中的转换范围。"),
+    "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
+    "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
-    "merit": (Limits, "按 12 环复算当前处方的评价函数。返回操作数实测值、贡献和硬约束违规项。"),
+    "merit": (Limits, "按 12 环复算当前设计的评价函数。返回操作数实测值、贡献和硬约束违规项。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，保持几何不变。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
@@ -139,7 +139,7 @@ TOOLS = {
     ),
     "diffraction": (
         Diffraction,
-        "在指定谱线和处方视场计算单色 FFT PSF 与 Strehl 比。line 从 0 开始。",
+        "在指定谱线和镜头数据视场计算单色 FFT PSF 与 Strehl 比。line 从 0 开始。",
     ),
     "single_ray": (
         SingleRay,
@@ -159,7 +159,7 @@ TOOLS = {
     ),
     "optimize": (
         Optimization,
-        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原处方，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
+        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
     ),
     "tolerance": (
         Tolerance,
@@ -169,25 +169,25 @@ TOOLS = {
         Illumination,
         "计算朗伯点光源照在同轴圆形探测器上的功率。可在中间位置加入圆形遮挡。",
     ),
-    "search": (Search, "按有效焦距查找离线光学处方。相近焦距不代表符合全部要求。"),
+    "search": (Search, "按有效焦距查找离线镜头数据。相近焦距不代表符合全部要求。"),
     "inspect_lens": (
         LensRecord,
-        "用检索结果的记录和配置编号查看结构与来源。summary 查看概要，full 读取整份原生模型及材料。多配置模型须另行核对配置，不能直接当作当前处方。",
+        "用检索结果的记录和配置编号查看结构与来源。summary 查看概要，full 读取整份原生模型及材料。多配置模型须另行核对配置，不能直接当作当前设计。",
     ),
     "reference": (
         Source,
-        "计算独立的 OS Optics 案例或处方库记录。先查 power 得到观测面，再指定 monitor 做 ghosts 或 imaging。",
+        "计算独立的 OS Optics 案例或镜头库记录。先查 power 得到观测面，再指定 monitor 做 ghosts 或 imaging。",
     ),
     "propose": (
         Lens,
-        "提交轴对称透射系统的完整处方并追迹。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
+        "提交轴对称透射系统的完整镜头数据并追迹。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
     ),
 }
 
 
 def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
-        raise ValueError(f"{name} 需要镜头处方，请先用 propose 提交候选。")
+        raise ValueError(f"{name} 需要镜头数据，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
     if name == "zemax_library":
         return library(params)

@@ -46,7 +46,7 @@ function reviewZmx(report, name) {
     archive(record);
     $("download").disabled = false;
     $("log").textContent = report.notes.join("\n");
-    status("已创建候选。采用后会重新追迹，也可交由 Agent 继续分析。");
+    status("已创建候选。采用后会重新追迹，也可交由澄光继续分析。");
   };
   const save = document.createElement("button");
   save.textContent = "下载转换记录";
@@ -59,7 +59,7 @@ function showZemaxLibrary() {
   const search = document.createElement("form");
   search.className = "bar";
   const input = document.createElement("input");
-  input.placeholder = "按文件夹或处方名检索";
+  input.placeholder = "按文件夹或镜头数据名检索";
   const submit = document.createElement("button");
   submit.textContent = "搜索";
   search.append(input,submit);
@@ -129,7 +129,7 @@ function setupZemaxLibrary() {
 }
 
 function drawNativeTrace(filename, options, {spot, detector}) {
-  maximize("");
+  openWindow("analysis","OpticStudio · 原生结果");
   showSide(false);
   activeAnalysis = null;
   $("view").value = "study";

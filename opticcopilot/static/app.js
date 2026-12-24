@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id),
-  colors = ["#64c9ff", "#52e1b6", "#ffb467", "#c7a0ff", "#ff81ac", "#f8de65", "#93b0ff"];
+  colors = ["#116cb5", "#00866f", "#d26b1d", "#7451ac", "#bc376b", "#957016", "#4459aa"];
 const palette = (i) => colors[i % colors.length],
   fmt = (n, d = 3) => (n == null ? "—" : n.toFixed(d));
 let lens,
@@ -11,13 +11,19 @@ let lens,
   previous = [],
   future = [],
   busy = false;
+buildRibbon();
 const list = (s) => s.split(/[,，]/).map((x) => (x.trim() ? Number(x) : NaN));
 function status(s, error = false) {
   $("activity").textContent = s;
   $("activity").title = s;
+  if (error && !$("analysis").hidden && !activeAnalysis && $("view").value !== "study") {
+    $("standard").hidden = true;
+    $("diagnostic").hidden = false;
+    $("diagnostic").textContent = s;
+  }
   $("activity").classList.toggle("error", error);
   $("status").textContent = s;
-  if (error) showSide(true);
+  document.body.classList.toggle("failed",error);
   $("status").className = error ? "error" : "";
 }
 function download(obj, name) {
@@ -41,6 +47,7 @@ async function request(path, body) {
       ? {
           method: "POST",
           headers: {
+            ...(path === "jobs/agent" && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
             "Content-Type": upload
               ? "application/octet-stream"
               : "application/json",
@@ -66,6 +73,7 @@ async function request(path, body) {
 }
 function resetResults() {
   lines = [];
+  if ($("analysis").tab) { closeWindow($("analysis")); closeWindow($("optics")); }
   activeAnalysis = null;
   hiddenFields.clear();
   resetViewport();
@@ -83,13 +91,22 @@ function resetResults() {
     "legend",
     "quality",
     "mtftitle",
-    "line",
     "log",
   ])
     $(id).replaceChildren();
   for (const id of ["spots", "mtf"])
     $(id).getContext("2d").clearRect(0, 0, 560, 300);
-  status("处方或频率已更改，请重新计算。");
+  refreshSystem();
+  status("数据已更改");
+}
+function refreshSystem() {
+  edgeRows();
+  $("apertureUnit").textContent = $("apertureType").selectedOptions[0].text;
+  const last = $("line").value;
+  $("line").replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
+  if (last && +last < $("line").length) $("line").value = last;
+  if (!$("sheetBody").hidden && !$("sheetBody").contains(document.activeElement))
+    switchSheet($("sheetTabs").querySelector(".active").dataset.sheet);
 }
 const keys = ["radius", "gap", "n", "clear", "conic"];
 const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
@@ -119,9 +136,24 @@ function editor() {
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
     tr.insertCell().textContent = i + 1;
+    const kind = document.createElement("button");
+    kind.className = "kind";
+    kind.textContent = asphericKeys.some(k=>s[k]) ? "非球面" : "标准";
+    kind.onclick = () => {selected=i; $("properties").click();};
+    tr.insertCell().append(kind);
+    const note = document.createElement("input");
+    note.maxLength = 160;
+    note.size = 1;
+    note.setAttribute("aria-label","第"+(i+1)+"面备注");
+    note.value = s.comment || "";
+    note.className = "comment";
+    tr.insertCell().append(note);
     tr.film = {coating:s.coating ?? "ideal", layers:s.layers ?? []};
     for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
+      el.dataset.param = key;
+      el.size = 1;
+      if (key === "radius") el.placeholder = "∞";
       el.setAttribute(
         "aria-label",
         "第" +
@@ -142,12 +174,24 @@ function editor() {
         el.checked = s.stop;
       } else el.value = s[key] ?? "";
       tr.insertCell().append(el);
+      if (key === "stop") {
+        const coat = document.createElement("button");
+        coat.textContent = {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
+        coat.onclick = kind.onclick;
+        tr.insertCell().append(coat);
+        const variable = document.createElement("button");
+        variable.className = "variable";
+        variable.onclick = () => variableDialog(i);
+        tr.insertCell().append(variable);
+      }
     }
     tr.onfocusin = tr.onclick = () => {
       selected = i;
       highlight();
     };
   });
+  refreshSystem();
+  variableLabels();
   highlight();
   $("undo").disabled = !previous.length;
   $("redo").disabled = !future.length;
@@ -155,7 +199,7 @@ function editor() {
 function highlight() {
   const row = $("rows").rows[selected];
   if (row) {
-    const [r, gap, medium] = row.querySelectorAll("input");
+    const [r, gap, medium] = row.querySelectorAll("[data-param]");
     $("selection").textContent = "S" + (selected+1) + "　R " + (r.value || "∞") +
       "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
   }
@@ -167,11 +211,12 @@ function highlight() {
 }
 function read() {
   const surfaces = Array.from($("rows").rows, (tr) => {
-    let vals = Array.from(tr.querySelectorAll("input"));
+    let vals = Array.from(tr.querySelectorAll("[data-param]"));
     const material = vals[2].value.trim();
     const n = list(material);
     return {
       ...tr.film,
+      comment:tr.querySelector(".comment").value,
       radius: vals[0].value.trim() === "" ? null : Number(vals[0].value),
       gap: Number(vals[1].value),
       n: material.includes(":") ? material : n.length === 1 ? n[0] : n,
@@ -200,7 +245,7 @@ function read() {
   };
   JSON.stringify(result, (k, v) => {
     if (typeof v === "number" && !Number.isFinite(v))
-      throw Error("请检查处方中的数值。");
+      throw Error("请检查镜头数据中的数值。");
     return v;
   });
   return result;
@@ -216,10 +261,10 @@ function updateMode() {
   const last = lens.surfaces.length,
     gap = lens.surfaces.at(-1).gap;
   const cfg = {
-    continue: ["继续讨论或优化尚未采用的候选处方。", ""],
+    continue: ["继续讨论或优化尚未采用的候选设计。", ""],
     design: ["从设计需求开始。请说明用途、工作波段、目标指标和尺寸限制。", ""],
     agent: [
-      "随任务发送当前处方。可指定允许调整的参数、范围和各视场的像质要求。",
+      "随任务发送当前设计。可指定允许调整的参数、范围和各视场的像质要求。",
       "",
     ],
     optimize: [
@@ -261,11 +306,11 @@ function updateMode() {
       { line: +$("line").value || 0, waist_mm: 2, power_w: 1, order: 2 },
     ],
     search: [
-      "从本地处方库检索初始结构。选择结果可下载 OS Optics 原生项目。",
+      "从本地镜头库检索初始结构。选择结果可下载 OS Optics 原生项目。",
       { efl_mm: 50, limit: 5 },
     ],
     reference: [
-      "对独立案例或处方库记录计算功率、鬼像或成像。首先计算 power 获取观测面名称。",
+      "对独立案例或镜头库记录计算功率、鬼像或成像。首先计算 power 获取观测面名称。",
       { key: $("source").value, analysis: "power" },
     ],
   };
@@ -274,6 +319,7 @@ function updateMode() {
   $("desc").textContent = desc;
   const isChat = chatModes.includes(mode);
   $("chatBlock").hidden = !isChat;
+  if (!$("assistant").hidden) showSide(true);
   $("lockLabel").hidden = mode === "design" || !savedPlans.has("optimize");
   $("editPlan").hidden = !["optimize", "tolerance"].includes(mode);
   $("launch").textContent = isChat ? "发送" : "执行任务";
@@ -290,7 +336,6 @@ function updateMode() {
 async function guard(fn) {
   if (busy) return;
   busy = true;
-  $("rail").inert = true;
   document.querySelector("main").inert = true;
   document.querySelector("header").inert = true;
   $("commands").inert = true;
@@ -304,7 +349,6 @@ async function guard(fn) {
     status(e.message, true);
   } finally {
     busy = false;
-    $("rail").inert = false;
     document.querySelector("main").inert = false;
     document.querySelector("header").inert = false;
     $("commands").inert = false;
@@ -317,6 +361,7 @@ async function run(name = "analyze", args = {}) {
   $("download").disabled = true;
   if (name === "analyze") {
     activeAnalysis = null;
+    if ($("view").value !== "quality" && $("analysis").tab.isConnected) closeWindow($("analysis"));
     $("view").value = "quality";
     analysisOptions();
     args = currentAnalysis();
@@ -329,6 +374,9 @@ async function run(name = "analyze", args = {}) {
 function finishRun(name, body, r) {
   if (name === "analyze") {
     lines = r.lines;
+    if (!$("analysis").hidden && $("analysis").dataset.plot !== "mtf" && $("analysis").dataset.plot !== "spots")
+      openWindow("analysis","点列图与 FFT MTF");
+    if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
     updateSelectors(lens);
     render();
   }
@@ -336,7 +384,7 @@ function finishRun(name, body, r) {
   $("download").disabled = false;
   status("计算完成");
   if (name !== "analyze") showSide(true);
-  if (name === "analyze" && document.body.dataset.max === "editor") maximize("");
+
   result(name, r);
   if (name === "analyze") activeAnalysis = record;
 }
@@ -349,9 +397,10 @@ $("args").oninput = () => {
 $("line").onchange = () =>
   guard(async () => {
     render();
-    if ($("view").value !== "quality") await showAnalysis();
+    if (!$("analysis").hidden && $("view").value !== "quality") await showAnalysis();
   });
-for (const id of ["view", "angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
+$("view").onchange = () => openAnalysis($("view").value);
+for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
   $(id).onchange = () => guard(showAnalysis);
 $("recalculate").onclick = () => guard(showAnalysis);
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
@@ -359,28 +408,10 @@ $("clearChat").onclick = clearChat;
 $("discard").onclick = () => setCandidate(null);
 $("reviewCandidate").onclick = () => guard(reviewCandidate);
 $("discuss").onclick = () => selectMode("continue");
-$("commands").onclick = (event) => {
-  const button = event.target.closest("button");
-  if (!button) return;
-  const { show, mode, view, plan, action } = button.dataset;
-  if (show || view) maximize("");
-  if (show) $(show).scrollIntoView({ block: "nearest" });
-  if (action) $(action).click();
-  if (mode) selectMode(mode);
-  if (plan)
-    guard(() => openPlan(["tolerance", "sensitivity"].includes(plan) ? "tolerance" : "optimize", plan));
-  if (view) {
-    $("view").value = view;
-    guard(showAnalysis);
-    $("analysis").scrollIntoView({ block: "nearest" });
-  }
-};
-document.addEventListener("click", (event) => {
-  for (const menu of document.querySelectorAll("nav details[open]"))
-    if (!menu.querySelector("summary").contains(event.target))
-      menu.open = false;
+$("run").onclick = () => guard(async () => {
+  await run();
+  openWindow("optics",$("layoutType").selectedOptions[0].text);
 });
-$("run").onclick = () => guard(() => run());
 $("compare").onclick = () => guard(() => run("compare"));
 $("focus").onclick = () =>
   guard(() => {
@@ -424,6 +455,7 @@ $("apply").onclick = () =>
     editor();
     updateMode();
     await run();
+    openWindow("optics",$("layoutType").selectedOptions[0].text);
     if (primary) {
       $("line").value = primary;
       render();
@@ -446,7 +478,6 @@ for (const id of ["undo", "redo"])
       resetResults();
       editor();
       updateMode();
-      await run();
     });
 $("new").onclick = () =>
   guard(() => {
@@ -454,22 +485,16 @@ $("new").onclick = () =>
     remember();
     clearChat();
     clearPlans();
-    lens = {
-      name: "新建光学系统",
-      fields: [0],
-      wavelengths: [587.56],
-      epd: 10,
-      surfaces: [
-        { radius: null, gap: 5, n: 1, clear: 5, conic: 0, stop: true },
-        { radius: null, gap: 10, n: 1, clear: 5, conic: 0, stop: false },
-      ],
-    };
+    lens = structuredClone(blankDesign);
+    $("advanced").checked = false; $("advanced").onchange();
+    $("closeAll").click();
+    switchSheet("surfaces");
     selected = 0;
     resetResults();
     editor();
-    selectMode("agent");
-    status("已新建空白处方。");
-    $("rows").querySelector("input").focus();
+    $("mode").value="agent"; updateMode();
+    status("已新建空白设计");
+    $("rows").querySelector("[data-param]").focus();
   });
 $("open").onclick = () => $("file").click();
 $("file").onchange = () =>
@@ -487,13 +512,13 @@ $("file").onchange = () =>
     resetResults();
     editor();
     updateMode();
-    await run();
+    status("已打开镜头数据");
   });
 for (const id of ["add", "remove"])
   $(id).onclick = () =>
     guard(() => {
       lens = read();
-      if (id === "remove" && lens.surfaces.length <= 2) return;
+      if (id === "remove" && lens.surfaces.length <= 2) throw Error("至少保留两个光学面。");
       remember();
       clearPlans();
       if (id === "add")
@@ -506,7 +531,8 @@ for (const id of ["add", "remove"])
           stop: false,
         });
       else if (lens.surfaces.length > 2) {
-        lens.surfaces.splice(selected, 1);
+        const [removed] = lens.surfaces.splice(selected, 1);
+        if (removed.stop) lens.surfaces[Math.max(0,selected-1)].stop=true;
         selected = Math.max(0, selected - 1);
       }
       resetResults();
@@ -530,6 +556,8 @@ for (const el of [
     future = [];
     $("redo").disabled = true;
     resetResults();
+    for (const row of $("rows").rows)
+      row.querySelector(".kind").textContent = asphericKeys.some(key=>Number(row.querySelector('[data-param="'+key+'"]').value)) ? "非球面" : "标准";
     highlight();
   });
 $("transferLimits").onclick = () => guard(() => {
@@ -544,6 +572,7 @@ $("transferLimits").onclick = () => guard(() => {
 $("apertureType").onchange = () => {
   $("epd").disabled = $("apertureType").value === "float_by_stop_size";
   $("epd").value = "";
+  refreshSystem();
   if (!$("epd").disabled) $("epd").focus();
 };
 $("properties").onclick = () => guard(surfaceProperties);
@@ -553,12 +582,16 @@ setupWorkspace();
 setupEngineering();
 setupManual();
 setupZemaxLibrary();
+setupDesktop();
+setupRibbon();
+let blankDesign;
 guard(async () => {
   const data = await request("start");
-  lens = data.lens;
-  $("model").textContent = data.model || "未配置模型";
+  blankDesign = data.lens;
+  lens = structuredClone(blankDesign);
+  applyPreferences(data.model);
   $("source").replaceChildren(...data.cases.map((key) => new Option(key, key)));
   editor();
   updateMode();
-  await run();
+  status("就绪");
 });

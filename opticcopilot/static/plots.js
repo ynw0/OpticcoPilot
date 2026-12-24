@@ -41,7 +41,7 @@ function render() {
       const x = X(contours[j][40][0]);
       for (const sign of [-1, 1])
         svg +=
-          '<path stroke="#f5c471" stroke-width="4" d="M' +
+          '<path stroke="#925d17" stroke-width="4" d="M' +
           x +
           " " +
           Y(sign * s.clear) +
@@ -63,7 +63,7 @@ function render() {
   });
   $("layout").innerHTML =
     svg +
-    '<path stroke="#d2dce9" stroke-width="3" d="M' +
+    '<path stroke="#486175" stroke-width="3" d="M' +
     X(total) +
     ' 30 V310"/>';
   highlight();
@@ -106,8 +106,8 @@ function plots(fs) {
   for (const c of [a, b]) {
     c.clearRect(0, 0, 560, 300);
     c.font = "21px sans-serif";
-    c.fillStyle = "#b5c4d0";
-    c.strokeStyle = "#374958";
+    c.fillStyle = "#4c687d";
+    c.strokeStyle = "#d6e0e9";
   }
   let r = 1;
   for (const f of fs)

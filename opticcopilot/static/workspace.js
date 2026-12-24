@@ -5,16 +5,8 @@ const hiddenFields = new Set();
 const records = [];
 
 function showSide(open) {
-  document.body.classList.toggle("side-open", open);
-  $("toggleAgent").setAttribute("aria-expanded", String(open));
-}
-
-function maximize(area) {
-  const body = document.body;
-  body.dataset.max = body.dataset.max === area ? "" : area;
-  for (const [id, mode, title] of [["expandTable","editor","展开"], ["expandView","optics","放大"],
-    ["expandAnalysis","analysis","放大"]])
-    $(id).textContent = body.dataset.max === mode ? "还原" : title;
+  if (open) openWindow("assistant",chatModes.includes($("mode").value) ? "澄光 · 设计助手" : "计算工具");
+  else closeWindow($("assistant"));
 }
 
 function resetViewport() {
@@ -67,8 +59,9 @@ function setupViewport() {
 
 function info(title) {
   $("infoTitle").textContent = title;
+  $("infoContent").className="panel";
   $("infoContent").replaceChildren();
-  $("workspaceInfo").showModal();
+  if (!$("workspaceInfo").open) $("workspaceInfo").showModal();
   return $("infoContent");
 }
 
@@ -97,7 +90,7 @@ function showRecords() {
     }
     if (item.lens) {
       const load = document.createElement("button");
-      load.textContent = "复核输入处方";
+      load.textContent = "复核输入镜头数据";
       load.onclick = () => {
         $("workspaceInfo").close();
         guard(() => {
@@ -117,41 +110,11 @@ function setupWorkspace() {
   setupViewport();
   $("chooseGlass").onclick = () => guard(chooseGlass);
   $("quickSave").onclick = () => $("saveProject").click();
-  $("topRun").onclick = () => $("run").click();
-  $("closeSide").onclick = () => showSide(false);
-  $("expandTable").onclick = () => maximize("editor");
-  $("expandView").onclick = () => maximize("optics");
-  $("expandAnalysis").onclick = () => maximize("analysis");
   $("closeInfo").onclick = () => $("workspaceInfo").close();
-  $("rail").onclick = e => {
-    const button = e.target.closest("button");
-    if (!button) return;
-    const area = button.dataset.area;
-    if (area === "agent") {
-      if (document.body.classList.contains("side-open")) showSide(false);
-      else selectMode(candidate ? "continue" : "agent");
-      return;
-    }
-    for (const el of $("rail").querySelectorAll("button"))
-      el.classList.toggle("active", el === button);
-    if (area === "design") maximize("");
-    if (area === "analysis" && document.body.dataset.max !== "analysis") maximize("analysis");
-    if (["optimize","tolerance"].includes(area)) guard(() => openPlan(area));
-    if (["illuminate","search"].includes(area)) selectMode(area);
-    if (area === "records") showRecords();
-    if (area === "settings") {
-      const panel = info("计算与显示设置");
-      panel.append("当前模型 · " + $("model").textContent,
-        "\n在服务进程设置 OPTIC_LLM_URL 和 OPTIC_MODEL，按需设置 OPTIC_API_KEY。模型调用会发送任务、对话及所选处方。",
-        "\n\n瞳面环数、光线瞄准、空间频率和 FFT 采样在镜头处方下设置。",
-        "\n剖面图支持滚轮缩放、拖动平移、双击复位。点击曲面选中处方行。图例控制光路中的视场显示。",
-        "\n处方与光路之间的分隔线可以拖动。Esc 还原窗口。");
-    }
-  };
   const splitter = $("split");
   const setWidth = width => {
-    const max = Math.max(335, document.querySelector("main").clientWidth - 440);
-    const px = Math.max(335, Math.min(width, max));
+    const max = Math.max(210, Math.min(520, $("editor").clientWidth - 350));
+    const px = Math.max(210, Math.min(width, max));
     document.body.style.setProperty("--editor-width", px + "px");
     splitter.setAttribute("aria-valuenow", Math.round(px));
   };
@@ -163,12 +126,9 @@ function setupWorkspace() {
   splitter.onkeydown = e => {
     if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
     e.preventDefault();
-    setWidth($("editor").offsetWidth + (e.key === "ArrowRight" ? 24 : -24));
+    setWidth($("system").offsetWidth + (e.key === "ArrowRight" ? 24 : -24));
   };
-  document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && !document.querySelector("dialog[open]")) maximize("");
-  });
-  // 在单元格第一次变更前记下整份处方，避免把每个按键都作为撤销步骤。
+  // 在单元格第一次变更前记下整份镜头数据，避免把每个按键都作为撤销步骤。
   let origin;
   const capture = e => {
     if (!e.target.matches("input,select")) return;
@@ -178,7 +138,7 @@ function setupWorkspace() {
     container.addEventListener("focusin", capture);
     container.addEventListener("pointerdown", capture);
     container.addEventListener("input", e => {
-      if (!origin || ["advanced","frequency","grid","rings"].includes(e.target.id)) return;
+      if (!origin || ["advanced","frequency","grid","rings","line"].includes(e.target.id)) return;
       remember(origin);
       origin = null;
     }, true);
@@ -186,7 +146,7 @@ function setupWorkspace() {
 }
 
 function chooseGlass() {
-  const input = $("rows").rows[selected].cells[3].querySelector("input");
+  const input = $("rows").rows[selected].querySelector('[data-param="n"]');
   const panel = info("第 " + (selected+1) + " 面 · 面后玻璃");
   const form = document.createElement("form");
   form.className = "bar";
@@ -245,8 +205,8 @@ function archive(item) {
 }
 
 function jobContext() {
-  const state = Array.from($("editor").querySelectorAll("input,select"), el => [el.value,el.checked]);
-  return JSON.stringify([state, $("name").value, Array.from($("rows").rows,tr=>tr.film), candidate, conversation.length, [...savedPlans],
+  const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input"),el=>[el.value,el.checked]);
+  return JSON.stringify([state,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate, conversation.length, [...savedPlans],
     $("lockPlan").checked, $("args").value, $("view").value,
     ...["frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
@@ -255,7 +215,8 @@ async function queueCalculation(name, body, apply) {
   if (activeJob) throw Error("已有后台任务，请先等待完成或取消。");
   const context = jobContext();
   const prior = record;
-  const job = await request("jobs/" + name, body);
+  const job = await request("jobs/" + name, name === "agent" ? {...body, settings:assistantOptions()} : body);
+  if (name === "agent") agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
   $("jobName").textContent = {optimize:"优化", tolerance:"公差", agent:"设计对话",
@@ -306,6 +267,7 @@ async function queueCalculation(name, body, apply) {
     } catch (err) {
       status(err.message + " · 后台任务 " + job.id, true);
     }
+    if (name === "agent") agentBusy(false);
     activeJob = null;
     $("jobBar").hidden = true;
   }
@@ -328,7 +290,7 @@ function surfaceProperties() {
   <table><thead><tr><th>n 或膜材</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
   <button type="button" id="addLayer">添加膜层</button></div>
   <p class="hint">切换面型并应用将清除隐藏的系数。改为裸面或理想透射会清除膜层。启用膜系时如偏振为忽略，将切换至无偏振。</p>
-  <p role="alert" class="error"></p><button class="primary">应用到处方</button>`;
+  <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>`;
   panel.append(form);
   const f = form.elements;
   f.kind.value = asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :

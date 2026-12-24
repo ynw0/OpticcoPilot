@@ -69,7 +69,7 @@ function operandEditor(current, operands, number, select) {
 
 function studyResult(name, data) {
   activeAnalysis = record;
-  if (["editor", "optics"].includes(document.body.dataset.max)) maximize("");
+  openWindow("analysis","评价与公差结果");
   const panel = $("diagnostic");
   $("analysis").scrollIntoView({block: "nearest"});
   $("view").value = "study";

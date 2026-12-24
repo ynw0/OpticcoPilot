@@ -1,4 +1,4 @@
-"""用 Optiland 追迹同一处方的每条谱线，保留原始方向、频率轴和通光比例。"""
+"""用 Optiland 追迹同一镜头数据的每条谱线，保留原始方向、频率轴和通光比例。"""
 
 import numpy as np
 
@@ -171,7 +171,7 @@ def trace(
         fields = []
         profiles = []
         if detail:
-            # 截面与三维线框共用处方面型，所有长度保持 mm。
+            # 截面与三维线框共用镜头数据面型，所有长度保持 mm。
             vertex = 0.0
             for surface in lens.surfaces:
                 profiles.append([

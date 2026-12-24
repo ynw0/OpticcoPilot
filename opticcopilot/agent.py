@@ -2,13 +2,23 @@
 
 import json
 import os
+from urllib.parse import urlsplit
 
 import httpx
+from pydantic import Field
 
 from .design import Optimization
 from .jobs import progress
 from .model import Lens, Model
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
+
+
+class AssistantSettings(Model):
+    endpoint: str = ""
+    model: str = ""
+    instructions: str = Field(default="", max_length=2000)
+    memory: list[str] = Field(default_factory=list, max_length=40)
+    disabled_tools: set[str] = Field(default_factory=set)
 
 
 class Exchange(Model):
@@ -45,11 +55,25 @@ def _brief(data):
     return report
 
 
-def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None, transport=None):
-    url = os.getenv("OPTIC_LLM_URL", "").rstrip("/")
-    model = os.getenv("OPTIC_MODEL")
+def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
+              settings: AssistantSettings | None = None, api_key=None, transport=None):
+    options = settings or AssistantSettings()
+    if options.endpoint:
+        url = options.endpoint.strip().rstrip("/")
+        address = urlsplit(url)
+        if (address.scheme not in ("https", "http") or not address.hostname or address.username
+                or address.password or address.query or address.fragment):
+            raise ValueError("请输入模型服务的基础地址，不含密钥、查询参数或片段。")
+        model = options.model.strip()
+    else:
+        # 自定义服务绝不复用环境中的密钥。
+        url = os.getenv("OPTIC_LLM_URL", "").rstrip("/")
+        model = options.model.strip() or os.getenv("OPTIC_MODEL")
+        api_key = os.getenv("OPTIC_API_KEY")
     if not url or not model:
-        raise ValueError("请先设置 OPTIC_LLM_URL 和 OPTIC_MODEL。")
+        raise ValueError("请在系统设置中配置澄光的模型和服务地址。")
+    if sum(map(len, options.memory)) > 12000:
+        raise ValueError("本次启用的记忆超过 12000 字，请减少条目。")
     functions = {
         key: {
             "type": "function",
@@ -64,12 +88,12 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
     context = (
         "当前镜头\n" + lens.model_dump_json()
         if lens is not None
-        else "从需求新建设计。当前没有处方。"
+        else "从需求新建设计。当前没有镜头数据。"
     )
     if plan is not None:
         if lens is None:
-            raise ValueError("锁定优化方案时需要指定处方。")
-        # 锁定后模型只能发起已定义的优化，禁止另提处方绕过变量边界。
+            raise ValueError("锁定优化方案时需要指定镜头数据。")
+        # 锁定后模型只能发起已定义的优化，禁止另提镜头数据绕过变量边界。
         del functions["propose"]
         del functions["substitute"]
         del functions["zemax_sample"]
@@ -78,31 +102,37 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
             parameters=Empty.model_json_schema(),
         )
         functions["merit"]["function"].update(
-            description="按锁定的评价函数复核当前工作处方，无需参数。",
+            description="按锁定的评价函数复核当前工作设计，无需参数。",
             parameters=Empty.model_json_schema(),
         )
         context += "\n锁定的优化方案\n" + plan.model_dump_json()
+    for name in options.disabled_tools:
+        functions.pop(name, None)
+    if options.instructions:
+        context += "\n我的偏好\n" + options.instructions
+    if options.memory:
+        context += "\n参考记忆，以本轮要求和实际设计数据为准\n" + "\n".join(options.memory)
     messages = [
         {
             "role": "system",
             "content": (
-                "你是光学工程师。调用工具取得数值，使用简体中文说明条件、改动、最差视场和未验证项。"
+                "你是光学设计助手澄光。调用工具取得数值，使用简体中文说明条件、改动、最差视场和未验证项。"
                 "把每个波长、视场和方向分别与要求比较，缺失值不能视为合格。不要修改用户给定的要求。"
-                "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原处方保持不变。"
-                "单条处方的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
+                "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原设计保持不变。"
+                "单条镜头数据的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
                 "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
                 "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
-                "核实材料和适用条件后用 propose 提交完整处方。"
+                "核实材料和适用条件后用 propose 提交完整镜头数据。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
                 "EFL/BFL/TTL/GAP/EDGE/CHIEF 为 mm，FNO 无量纲。hard=true 的不等式必须满足。"
                 "有操作数时，目标为每个样本加权归一残差的平方和。"
                 "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
-                "参考项目与照明计算独立于工作处方。说明工具无法建模的部分，勿用其他系统的结果代替。"
+                "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
             ),
         },
     ]
-    # 历史对话保留设计意图，计算始终以本轮明确传入的处方为准。
+    # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
     for turn in history:
         messages.append({"role": "user", "content": turn.task})
         messages.append({"role": "assistant", "content": turn.answer})
@@ -111,24 +141,21 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
     current = lens
     revision = 0
     headers = {}
-    if key := os.getenv("OPTIC_API_KEY"):
-        headers["Authorization"] = "Bearer " + key
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
     with httpx.Client(
         headers=headers, timeout=300, transport=transport, trust_env=False
     ) as client:
         for turn_number in range(16):
-            progress("Agent 请求", turn_number + 1, 16)
+            progress("澄光请求", turn_number + 1, 16)
+            available = {name: tool for name, tool in functions.items()
+                         if current is not None or name in INDEPENDENT_TOOLS}
             response = client.post(
                 url + "/chat/completions",
                 json={
                     "model": model,
                     "messages": messages,
-                    "tools": [
-                        tool
-                        for name, tool in functions.items()
-                        if current is not None or name in INDEPENDENT_TOOLS
-                    ],
-                    "tool_choice": "auto",
+                    **({"tools": list(available.values()), "tool_choice": "auto"} if available else {}),
                 },
             )
             response.raise_for_status()
@@ -146,11 +173,11 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
             for call in calls:
                 name = call["function"]["name"]
                 raw = call["function"]["arguments"]
-                progress("Agent 工具 · " + name, len(actions) + 1)
+                progress("澄光工具 · " + name, len(actions) + 1)
                 source_revision = revision
                 try:
                     args = json.loads(raw) if isinstance(raw, str) else raw
-                    if name not in functions:
+                    if name not in available:
                         raise ValueError(f"本轮无法使用工具 {name}。")
                     if name in ("optimize", "merit") and plan is not None:
                         Empty.model_validate(args)

@@ -41,22 +41,23 @@ function drawSpace() {
     for (let j = 0; j < 8; j++) {
       const a = Math.PI * j / 8;
       path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]),
-        "#76bad571", 1);
+        "#3b87b68f", 1);
     }
-    path(ring(...profile.at(-1)), stop ? "#efb166" : "#87b6ca", stop ? 5 : 2);
+    path(ring(...profile.at(-1)), stop ? "#efb166" : "#267c9f", stop ? 5 : 2);
   });
   for (const [i, field] of line.fields.entries()) {
     if (hiddenFields.has(i)) continue;
     for (const ray of field.rays_xyz_mm) path(ray, palette(i) + "85", 1.7);
   }
   ctx.font = "22px Segoe UI, sans-serif";
-  ctx.fillStyle = "#adc4d1";
+  ctx.fillStyle = "#597389";
   ctx.fillText("拖动旋转 · 滚轮缩放 · 双击复位", 24, 650);
 }
 
 function setupSpace() {
   const canvas = $("space");
   $("layoutType").onchange = () => {
+    if (!$("optics").hidden) openWindow("optics",$("layoutType").selectedOptions[0].text);
     const spatial = $("layoutType").value === "space";
     $("layout").style.display = spatial ? "none" : "block";
     canvas.hidden = !spatial;

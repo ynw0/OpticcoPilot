@@ -1,4 +1,4 @@
-"""把单配置顺序 ZMX 的当前几何值转换为本地处方，无写入或宏执行。"""
+"""把单配置顺序 ZMX 的当前几何值转换为本地镜头数据，无写入或宏执行。"""
 
 import math
 from pathlib import PurePosixPath
@@ -220,7 +220,7 @@ def _prescription(header, rows, slots, fallback):
 
 def convert(raw, fallback="ZMX"):
     if len(raw) > 16*1024*1024:
-        raise ValueError("只接受不超过 16 MiB 的 ZMX 处方。")
+        raise ValueError("只接受不超过 16 MiB 的 ZMX 镜头数据。")
     try:
         header, rows, slots, omitted = _parse(decode(raw))
         lens, primary = _prescription(header, rows, slots, fallback)

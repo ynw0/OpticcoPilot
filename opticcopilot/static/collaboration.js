@@ -14,12 +14,16 @@ function logTurn(task, response) {
   conversation.push({ task, answer: response.answer });
   for (const [who, message] of [
     ["我", task],
-    ["Agent", response.answer],
+    ["澄光", response.answer],
   ]) {
     const entry = document.createElement("article");
     const author = document.createElement("strong");
     author.textContent = who;
     entry.append(author, document.createTextNode(message));
+    const pin = document.createElement("button");
+    pin.textContent = "存入记忆";
+    pin.onclick = () => settingsDialog("memory",message);
+    entry.append(pin);
     $("chat").append(entry);
   }
   if (response.actions.length) {
@@ -39,7 +43,7 @@ function logTurn(task, response) {
           ? JSON.parse(action.arguments) : action.arguments;
         const current = read();
         if (current.surfaces.length !== action.result.candidate.surfaces.length)
-          throw Error("面数不同，请先核对并采用对应处方。");
+          throw Error("面数不同，请先核对并采用对应镜头数据。");
         if ($("lockPlan").checked)
           throw Error("手工方案已锁定。需要替换时请先解除锁定。");
         openPlan("optimize", "optimize", args);
@@ -69,7 +73,7 @@ function setCandidate(next) {
   summary.textContent = next.name + " · " + next.surfaces.length + " 个面";
   const details = document.createElement("details");
   const title = document.createElement("summary");
-  title.textContent = "对比当前处方";
+  title.textContent = "对比当前设计";
   details.append(title);
   function change(label, a, b) {
     if (JSON.stringify(a) === JSON.stringify(b)) return;
@@ -88,7 +92,7 @@ function setCandidate(next) {
   ])
     change(label, lens[key], next[key]);
   const names = {
-    radius: "半径",
+    comment: "备注", radius: "半径",
     gap: "轴向间距",
     n: "折射率",
     clear: "通光半径",
@@ -121,10 +125,10 @@ async function reviewCandidate() {
       k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
     baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )
-    throw Error("两份处方的物距、瞄准方式、孔径、视场、偏振、环境、权重或波长不同，无法按相同条件比较。");
+    throw Error("两份镜头数据的物距、瞄准方式、孔径、视场、偏振、环境、权重或波长不同，无法按相同条件比较。");
   const panel = $("comparison");
   panel.replaceChildren();
-  status("正在按相同采样复算两份处方…");
+  status("正在按相同采样复算两份镜头数据…");
   // 保持同一引擎、像质采样和频率，逐个视场列出原值与候选值。
   const before = await request("tool/analyze", { lens: baseline, args });
   const after = await request("tool/analyze", { lens: candidate, args });
@@ -199,7 +203,7 @@ async function chat(mode, input) {
   if (mode === "continue") body.lens = candidate;
   if (body.lens && $("lockPlan").checked)
     body.plan = JSON.parse(savedPlans.get("optimize"));
-  status("Agent 正在处理…");
+  status("澄光正在处理…");
   return queueCalculation("agent", body, response => finishChat(mode, body, response));
 }
 function finishChat(mode, body, response) {
@@ -218,11 +222,11 @@ function finishChat(mode, body, response) {
 }
 
 function selectMode(mode) {
-  showSide(true);
   const wasChat = chatModes.includes($("mode").value);
   const nextChat = chatModes.includes(mode);
   if (wasChat && !nextChat) $("chat").dataset.draft = $("args").value;
   $("mode").value = mode;
   updateMode();
+  showSide(true);
   $("assistant").scrollIntoView({ block: "nearest" });
 }

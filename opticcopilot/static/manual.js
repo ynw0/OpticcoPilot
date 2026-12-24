@@ -9,7 +9,7 @@ function tuneSurface() {
   const surface = original.surfaces[selected];
   const limits = handLimits();
   const panel = info("手动调整 · 第 " + (selected+1) + " 面");
-  panel.innerHTML = `<p>松开滑块或输入数值后按当前评价函数复算。应用前保持原处方。</p>
+  panel.innerHTML = `<p>松开滑块或输入数值后按当前评价函数复算。应用前保持原设计。</p>
     <div class="bar"><select id="tuneKey"></select>
     <label>最小 <input type="number" id="tuneMin" step="any"></label>
     <label>最大 <input type="number" id="tuneMax" step="any"></label></div>
@@ -52,6 +52,7 @@ function tuneSurface() {
           resetResults();
           editor();
           await run();
+          openWindow("optics",$("layoutType").selectedOptions[0].text);
         });
       };
     } catch (err) {
@@ -130,13 +131,13 @@ function pinReport() {
     (view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
   const detail = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "采样、参数和处方";
+  summary.textContent = "采样、参数和镜头数据";
   const pre = document.createElement("pre");
   pre.textContent = JSON.stringify({args:activeAnalysis.args,lens:activeAnalysis.lens},null,2);
   detail.append(summary,pre);
   block.append(title,copy,detail);
   reportPages.push(block);
-  status("已固定第 " + reportPages.length + " 项 · 工程菜单可导出多图报告");
+  status("已固定第 " + reportPages.length + " 项 · 文件菜单可导出多图报告");
 }
 
 function reportLayout() {
@@ -167,7 +168,7 @@ function reportLayout() {
     for (let i = 0; i < reportPages.length; i+=count)
       pages.push("<section>" + reportPages.slice(i,i+count).map(block => block.outerHTML).join("") + "</section>");
     const html = `<!doctype html><meta charset="utf-8"><title>OpticcoPilot · 光学分析报告</title>
-    <style>body{background:#10171f;color:#dae8f1;font:14px system-ui;margin:2%}
+    <style>body{background:white;color:#20384c;font:14px system-ui;margin:2%}
     section{display:grid;gap:15px;grid-template-columns:repeat(${count===9?3:2},minmax(0,1fr));margin-bottom:15px}
     article{border:1px solid #456;padding:12px;overflow:auto}img,table{max-width:100%}figure{margin:8px 0}
     table{font-size:12px;border-collapse:collapse}td,th{padding:5px;border:1px solid #456}
@@ -176,7 +177,7 @@ function reportLayout() {
     </style><h1>OpticcoPilot · 光学分析报告</h1>` + pages.join("");
     saveBlob(new Blob([html],{type:"text/html;charset=utf-8"}),"OpticcoPilot-report.html");
   };
-  panel.append("在分析区选择「加入报告」固定结果。导出文件包含处方与参数，打开后可从浏览器打印。",list,size,downloadReport);
+  panel.append("在分析区选择「加入报告」固定结果。导出文件包含镜头数据与参数，打开后可从浏览器打印。",list,size,downloadReport);
 }
 function setupManual() {
   $("tune").onclick = () => guard(tuneSurface);

@@ -1,4 +1,4 @@
-"""按处方表的面号（从 1 开始）优化和抽样，始终保留原始设计。"""
+"""按镜头数据表的面号（从 1 开始）优化和抽样，始终保留原始设计。"""
 
 import math
 from typing import Literal
@@ -18,7 +18,7 @@ class Parameter(Model):
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
-            raise ValueError("面号超出当前处方。")
+            raise ValueError("面号超出当前设计。")
         v = getattr(lens.surfaces[self.surface - 1], self.parameter)
         if v is None:
             raise ValueError("平面没有有限曲率半径。")
@@ -35,7 +35,7 @@ class Deviation(Parameter):
 
 
 class FieldRmsLimit(Model):
-    field_deg: float = Field(ge=0, lt=90, description="处方中的物方半视场角，单位 °")
+    field_deg: float = Field(ge=0, lt=90, description="镜头数据中的物方半视场角，单位 °")
     max_rms_um: Positive
 
 
@@ -59,7 +59,7 @@ class Operand(Model):
         if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
-            raise ValueError("多色 MTF 使用处方的全部谱线。")
+            raise ValueError("多色 MTF 使用镜头数据的全部谱线。")
         if (self.metric in ("EDGE", "GAP")) != (self.surface is not None):
             raise ValueError("仅边厚及轴向间隔操作数需要指定面号。")
         if self.metric in ("TTL", "EDGE", "GAP") and self.wavelength_nm is not None:
@@ -195,17 +195,17 @@ class Limits(Model):
             raise ValueError("畸变约束至少需要一个离轴视场。")
         for i, op in enumerate(self.operands, 1):
             if op.surface and op.surface > len(lens.surfaces):
-                raise ValueError(f"第 {i} 行面号超出当前处方。")
+                raise ValueError(f"第 {i} 行面号超出当前设计。")
             if op.field_deg is not None and op.field_deg not in lens.fields:
-                raise ValueError(f"第 {i} 行视场不在当前处方中。")
+                raise ValueError(f"第 {i} 行视场不在当前设计中。")
             if op.wavelength_nm is not None and op.wavelength_nm not in lens.wavelengths:
-                raise ValueError(f"第 {i} 行波长不在当前处方中。")
+                raise ValueError(f"第 {i} 行波长不在当前设计中。")
             if op.metric == "DIST" and (len(lens.fields) == 1 or op.field_deg == 0):
                 raise ValueError(f"第 {i} 行畸变需要离轴视场。")
         for item in self.field_rms:
             if item.field_deg not in lens.fields:
                 raise ValueError(
-                    f"处方中没有 {item.field_deg:g}° 视场，无法应用 RMS 上限。"
+                    f"镜头数据中没有 {item.field_deg:g}° 视场，无法应用 RMS 上限。"
                 )
 
     def rms_limit(self, field_deg: float) -> float | None:
@@ -222,7 +222,7 @@ class Optimization(Model):
     method: Literal["least_squares", "differential_evolution"] = "least_squares"
     variables: list[Variable] = Field(min_length=1, max_length=30)
     limits: Limits = Field(default_factory=Limits)
-    starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前处方")
+    starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前设计")
     seed: int = Field(default=42, ge=0, description="生成额外起点的随机种子")
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10

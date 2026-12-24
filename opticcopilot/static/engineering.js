@@ -26,23 +26,10 @@ const engineeringInputs = {
   seed:["scatter","随机种子",42],
 };
 function setupEngineering() {
-  const anchor = document.querySelector('[data-plan="optimize"]').closest("details");
   for (const [title, views] of Object.entries(engineeringGroups)) {
-    const menu = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = title;
-    const box = document.createElement("div");
     const options = document.createElement("optgroup");
     options.label = title;
-    for (const [key, name] of Object.entries(views)) {
-      const button = document.createElement("button");
-      button.dataset.view = key;
-      button.textContent = name;
-      box.append(button);
-      options.append(new Option(name, key));
-    }
-    menu.append(summary, box);
-    anchor.before(menu);
+    for (const [key, name] of Object.entries(views)) options.append(new Option(name,key));
     $("view").append(options);
   }
   for (const [id, [,name,value]] of Object.entries(engineeringInputs)) {

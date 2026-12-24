@@ -42,13 +42,13 @@ def _values(samples):
 
 def _system(lens, line):
     if line >= len(lens.wavelengths):
-        raise ValueError("谱线编号超出当前处方。")
+        raise ValueError("谱线编号超出当前设计。")
     return optic(lens, line)
 
 
 def _field(system, lens, angle):
     if angle not in lens.fields:
-        raise ValueError(f"处方中没有 {angle:g}° 视场。")
+        raise ValueError(f"镜头数据中没有 {angle:g}° 视场。")
     return system.fields.get_field_coords()[lens.fields.index(angle)]
 
 
@@ -203,7 +203,7 @@ def field_survey(lens: Lens, spec: FieldSurvey):
     from optiland.analysis.relative_illumination import RelativeIllumination
 
     if spec.line >= len(lens.wavelengths):
-        raise ValueError("参考谱线超出当前处方。")
+        raise ValueError("参考谱线超出当前设计。")
     angles = field_axis(lens, spec.points)
     lines = []
     for i, wave in enumerate(lens.wavelengths):
@@ -240,7 +240,7 @@ class Footprint(Model):
 
 def footprint(lens: Lens, spec: Footprint, detail: bool):
     if spec.surface > len(lens.surfaces):
-        raise ValueError("足迹图面号超出当前处方。")
+        raise ValueError("足迹图面号超出当前设计。")
     system = _system(lens, spec.line)
     radius = lens.surfaces[spec.surface - 1].clear
     fields = []
@@ -271,7 +271,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
     from .imaging import trace
 
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
-        raise ValueError("所选谱线或视场不在当前处方中。")
+        raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
     data = lens.model_dump()
     data["wavelengths"] = [lens.wavelengths[spec.line]]

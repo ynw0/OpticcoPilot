@@ -1,0 +1,292 @@
+"use strict";
+
+let topLayer = 1, snapshotNumber = 0;
+function front(win) {
+  win.style.zIndex = ++topLayer;
+  for (const w of $("desktop").children) {
+    w.classList.toggle("front",w === win);
+    w.tab?.classList.toggle("active",w === win);
+  }
+}
+function fitWindow(win) {
+  if (win.classList.contains("full")) return;
+  const box = $("desktop");
+  win.style.left = Math.max(0,Math.min(win.offsetLeft,box.clientWidth-win.offsetWidth))+"px";
+  win.style.top = Math.max(0,Math.min(win.offsetTop,box.clientHeight-win.offsetHeight))+"px";
+}
+function closeWindow(win, keep = false) {
+  win.hidden = true;
+  if (!keep) {
+    win.tab.remove();
+    if (win.classList.contains("snapshot")) win.remove();
+  }
+  win.tab.classList.remove("active");
+  if (win.id === "assistant") $("toggleAgent").setAttribute("aria-expanded","false");
+}
+function openWindow(id, title) {
+  const win = $(id);
+  win.querySelector(".windowTitle strong").textContent = win.tab.textContent = title;
+  win.hidden = false;
+  if (!win.tab.isConnected) $("tray").append(win.tab);
+  if (id === "assistant") $("toggleAgent").setAttribute("aria-expanded","true");
+  front(win);
+  fitWindow(win);
+}
+function initWindow(win) {
+  win.hidden = true;
+  win.classList.add("floating");
+  const head = document.createElement("div");
+  head.className = "windowTitle";
+  head.innerHTML = '<strong></strong><button title="最小化">−</button><button title="最大化或还原">□</button><button title="关闭">×</button>';
+  const [min,full,close] = head.querySelectorAll("button");
+  min.onclick = () => closeWindow(win,true);
+  close.onclick = () => closeWindow(win);
+  full.onclick = () => {win.classList.toggle("full"); fitWindow(win);};
+  const body = document.createElement("div");
+  body.className = "windowBody";
+  body.append(...win.childNodes);
+  win.append(head,body);
+  win.tab = document.createElement("button");
+  win.tab.onclick = () => openWindow(win.id,win.tab.textContent);
+  win.onpointerdown = () => front(win);
+  head.ondblclick = e => { if (!e.target.closest("button")) full.click(); };
+  let x,y;
+  head.onpointerdown = e => {
+    if (e.target.closest("button") || win.classList.contains("full")) return;
+    x = e.clientX-win.offsetLeft; y = e.clientY-win.offsetTop;
+    head.setPointerCapture(e.pointerId);
+  };
+  head.onpointermove = e => {
+    if (!head.hasPointerCapture(e.pointerId)) return;
+    win.style.left = e.clientX-x+"px";
+    win.style.top = e.clientY-y+"px";
+    fitWindow(win);
+  };
+}
+function arrangeWindows(tile) {
+  const wins = Array.from($("desktop").children).filter(w => w.tab.isConnected);
+  const columns = Math.ceil(Math.sqrt(wins.length));
+  const rows = Math.ceil(wins.length/columns);
+  wins.forEach((win,i) => {
+    win.classList.remove("full");
+    Object.assign(win.style, tile ? {
+      left: (i%columns)*100/columns+"%", top: Math.floor(i/columns)*100/rows+"%",
+      width:100/columns+"%", height:100/rows+"%"
+    } : {left:(i%7)*30+"px",top:(i%7)*25+"px",width:"",height:""});
+    openWindow(win.id,win.tab.textContent);
+  });
+}
+function keepAnalysis() {
+  if (!activeAnalysis) throw Error("请先计算当前分析。");
+  const source = $($("view").value === "quality" ? "standard":"diagnostic");
+  const copy = source.cloneNode(true);
+  const original = source.querySelectorAll("canvas");
+  copy.querySelectorAll("canvas").forEach((c,i) => {
+    const image = document.createElement("img");
+    image.src = original[i].toDataURL();
+    c.replaceWith(image);
+  });
+  copy.removeAttribute("id");
+  copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+  const win = document.createElement("section");
+  win.id = "snapshot"+(++snapshotNumber);
+  win.className = "snapshot";
+  win.dataset.plot = $("analysis").dataset.plot;
+  const src = activeAnalysis;
+  const save = document.createElement("button");
+  save.textContent = "导出计算数据";
+  save.onclick = () => download(src,src.name);
+  win.append(save,"　"+src.lens.name+"　"+($("line").selectedOptions[0]?.text ?? ""),copy);
+  $("desktop").append(win);
+  initWindow(win);
+  openWindow(win.id,"快照 "+snapshotNumber+" · "+$("analysis").tab.textContent);
+}
+function openLayout(space) {
+  $("layoutType").value = space ? "space" : "section";
+  $("layoutType").onchange();
+  openWindow("optics",space ? "三维布局" : "二维布局");
+  if (lines.length) render();
+  else guard(() => run());
+}
+function openAnalysis(view, plot="both") {
+  if (busy) return;
+  $("analysis").dataset.plot = plot;
+  $("view").value = view;
+  const title = plot === "spots" ? "标准点列图" : plot === "mtf" ? "FFT MTF" : $("view").selectedOptions[0].text;
+  openWindow("analysis",title);
+  guard(showAnalysis);
+}
+function setupDesktop() {
+  for (const w of $("desktop").children) initWindow(w);
+  $("freeze").onclick = () => guard(keepAnalysis);
+  $("refreshLayout").onclick = () => $("run").click();
+  $("arrange").onclick = () => arrangeWindows(true);
+  $("cascade").onclick = () => arrangeWindows(false);
+  $("hideAll").onclick = () => { for (const w of $("desktop").children) closeWindow(w,true); };
+  $("closeAll").onclick = () => { for (const w of [...$("desktop").children]) closeWindow(w); };
+  window.addEventListener("resize",() => {
+    for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);
+  });
+  document.addEventListener("keydown",e => {
+    if (document.querySelector("dialog[open]")) return;
+    if (e.key === "Escape") {
+      const win = [...$("desktop").children].filter(w => !w.hidden).sort((a,b) => b.style.zIndex-a.style.zIndex)[0];
+      if (win) closeWindow(win,true);
+    }
+    if ((e.ctrlKey || e.metaKey) && ["s","Enter"].includes(e.key)) {
+      e.preventDefault();
+      $(e.key === "s" ? "saveProject" : e.target === $("args") ? "launch":"run").click();
+    }
+  });
+  $("rows").onpaste = pasteSurfaces;
+  $("rows").onkeydown = e => {
+    if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
+    const cell = e.target.closest("td");
+    const row = $("rows").rows[cell.parentElement.sectionRowIndex+(e.shiftKey?-1:1)];
+    row?.cells[cell.cellIndex]?.querySelector("input")?.focus();
+  };
+  $("sheetTabs").onclick = e => {
+    if (e.target.dataset.sheet) switchSheet(e.target.dataset.sheet);
+  };
+  $("setVariable").onclick = () => variableDialog(selected);
+  $("append").onclick = () => {selected = $("rows").rows.length-1; $("add").click();};
+}
+function variableDialog(index) {
+  guard(() => {
+    const l = read();
+    const plan = JSON.parse(savedPlans.get("optimize") || '{"variables":[]}');
+    const s = l.surfaces[index], key = s.radius == null ? "gap" : "radius";
+    if (!plan.variables.some(v => v.surface === index+1 && v.parameter === key)) {
+      const value = s[key], span = Math.abs(value)*0.2;
+      plan.variables.push({surface:index+1,parameter:key,lower:value-span,upper:value+span});
+    }
+    openPlan("optimize","optimize",plan,true);
+  });
+}
+function variableLabels() {
+  const raw = savedPlans.get("optimize");
+  let vars;
+  try { vars = raw ? JSON.parse(raw).variables ?? [] : []; } catch { vars = []; }
+  if (!Array.isArray(vars)) return;
+  for (const row of $("rows").rows) {
+    const names = vars.filter(v => typeof v?.parameter === "string" && v.surface === row.sectionRowIndex+1).map(v =>
+      ({radius:"R",gap:"T",conic:"K",clear:"D"}[v.parameter] ?? v.parameter.toUpperCase()));
+    row.querySelector(".variable").textContent = names.join(" ") || "＋";
+  }
+}
+function edgeRows() {
+  for (const [id,title,dist] of [["objectRow","物面",$("objectDistance").value || "∞"],["imageRow","像面","—"]]) {
+    const block = $(id);
+    block.replaceChildren();
+    const tr = block.insertRow();
+    for (const val of [id === "objectRow" ? 0 : $("rows").rows.length+1,title,"","∞",dist,"空气","—","—","—","—","—",...asphericKeys.map(()=>"")])
+      tr.insertCell().textContent = val;
+  }
+}
+function switchSheet(tab) {
+  if (tab === "merit") return guard(() => openPlan("optimize","merit"));
+  for (const el of $("sheetTabs").querySelectorAll("button")) el.classList.toggle("active",el.dataset.sheet === tab);
+  $("surfaceGrid").hidden = tab !== "surfaces";
+  const panel = $("sheetBody");
+  panel.hidden = tab === "surfaces";
+  panel.replaceChildren();
+  if (panel.hidden) return;
+  if (tab === "summary") {
+    const table = document.createElement("table");
+    panel.append(table);
+    const add = values => {
+      const row = table.insertRow();
+      for (const v of values) row.insertCell().textContent = v;
+    };
+    add(["工程",$("name").value,"面数",$("rows").rows.length]);
+    add(["孔径",$("apertureType").selectedOptions[0].text,"设定值",$("epd").value || "浮动"]);
+    add(["视场 °",$("fields").value,"波长 nm",$("waves").value]);
+    add(["瞄准",$("aiming").selectedOptions[0].text,"物距 mm",$("objectDistance").value || "∞"]);
+    if (!lines.length) panel.append("点击追迹计算有效焦距、后焦距与实际入瞳。");
+    else {
+      add(["波长 nm","有效焦距 mm","后焦距 mm","入瞳直径 mm"]);
+      for (const row of lines) add([row.wavelength_nm,fmt(row.efl_mm,6),fmt(row.bfl_mm,6),fmt(row.epd_mm,6)]);
+    }
+    return;
+  }
+  const field = tab === "fields", axis = $(tab), weights = $(field ? "fieldWeights":"waveWeights");
+  const table = document.createElement("table");
+  table.innerHTML = "<thead><tr><th>#</th><th>"+(field?"半视场 °":"波长 nm")+"</th><th>权重</th><th></th></tr></thead>";
+  const body = table.createTBody();
+  const split = el => el.value.split(/[,，]/).map(v=>v.trim());
+  const add = document.createElement("button");
+  function sync() {
+    future=[]; $("redo").disabled=true;
+    const data = Array.from(body.rows,row => [...row.querySelectorAll("input")].map(i => i.value));
+    axis.value = data.map(v => v[0]).join(",");
+    weights.value = data.map(v => v[1]).join(",");
+    resetResults();
+  }
+  function append(v,w) {
+    const row = body.insertRow();
+    row.insertCell().textContent = body.rows.length;
+    for (const [label,value] of [[field?"视场":"波长",v],["权重",w]]) {
+      const input = document.createElement("input");
+      input.type="number"; input.step="any"; input.value=value;
+      input.setAttribute("aria-label",label+body.rows.length);
+      input.oninput=sync;
+      row.insertCell().append(input);
+    }
+    const del = document.createElement("button");
+    del.textContent="删除";
+    del.onclick=() => {
+      if (body.rows.length === 1) return;
+      try {remember(read());} catch { /* 可删除未填完的行 */ }
+      row.remove(); sync(); switchSheet(tab);
+    };
+    row.insertCell().append(del);
+  }
+  const ws=split(weights);
+  split(axis).forEach((v,i)=>append(v,ws[i] || "1"));
+  add.textContent = field?"＋ 添加视场":"＋ 添加波长";
+  add.onclick = () => {
+    if (body.rows.length >= (field ? 20:12)) return;
+    try {remember(read());} catch(e) {status(e.message,true); return;}
+    append("",1); sync();
+    body.lastElementChild.querySelector("input").focus();
+  };
+  panel.append(table,add);
+}
+
+// 同一次表格粘贴形成一个撤销步骤。光阑和膜层由各自的控件管理。
+function pasteSurfaces(event) {
+  const key=event.target.dataset.param;
+  if (!key || key==="stop") return;
+  const input=event.clipboardData.getData("text/plain").replace(/\r/g,"").replace(/\n+$/,"");
+  if (!/[\t\n]/.test(input)) return;
+  event.preventDefault();
+  const group=keys.includes(key) ? keys : asphericKeys;
+  const columns=group.slice(group.indexOf(key));
+  const cells=input.split("\n").map(line=>line.split("\t"));
+  const start=event.target.closest("tr").sectionRowIndex;
+  guard(async()=>{
+    if (cells.some(row=>row.length>columns.length)) throw Error("请分别粘贴半径到圆锥系数列，或 A3 到 A10 列。");
+    const original=read(), data=structuredClone(original);
+    cells.forEach((row,i)=>{
+      if (!data.surfaces[start+i]) data.surfaces.push({radius:null,gap:1,n:1,clear:5});
+      const surface=data.surfaces[start+i];
+      row.forEach((raw,j)=>{
+        const field=columns[j], value=raw.trim();
+        if (field==="radius" && ["","∞","inf","infinity"].includes(value.toLowerCase())) surface.radius=null;
+        else if (field==="n" && value.includes(":")) surface.n=value;
+        else if (field==="n" && /[,，]/.test(value)) surface.n=list(value);
+        else {
+          if (!value || !Number.isFinite(Number(value))) throw Error("第 "+(start+i+1)+" 面的 "+field+" 需要数值。");
+          surface[field]=Number(value);
+        }
+      });
+    });
+    const parsed=await request("validate",data);
+    remember(original);
+    if (parsed.surfaces.length!==original.surfaces.length) clearPlans();
+    lens=parsed;
+    selected=start;
+    resetResults(); editor(); updateMode();
+    status("已粘贴 "+cells.length+" 个面的数据");
+  });
+}

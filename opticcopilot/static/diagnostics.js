@@ -1,7 +1,7 @@
 "use strict";
 
 // 横坐标取自引擎的采样点。缺光线的位置断开曲线。
-function chart(title, x, series) {
+function chart(title, x, series, target = $("diagnostic")) {
   const box = document.createElement("figure");
   const heading = document.createElement("figcaption");
   heading.textContent = title;
@@ -9,7 +9,7 @@ function chart(title, x, series) {
   canvas.width = 900;
   canvas.height = 365;
   box.append(heading, canvas);
-  $("diagnostic").append(box);
+  target.append(box);
   const ctx = canvas.getContext("2d");
   const values = series.flatMap((s) => s.y).filter(Number.isFinite);
   if (!values.length) {
@@ -26,14 +26,14 @@ function chart(title, x, series) {
   for (let i = 0; i <= 4; i++) {
     const value = lo + ((hi - lo) * i) / 4;
     const sample = left + ((right - left) * i) / 4;
-    ctx.strokeStyle = "#344957";
+    ctx.strokeStyle = "#d3e1eb";
     ctx.beginPath();
     ctx.moveTo(132, Y(value));
     ctx.lineTo(857, Y(value));
     ctx.moveTo(X(sample), 30);
     ctx.lineTo(X(sample), 305);
     ctx.stroke();
-    ctx.fillStyle = "#b3c3cf";
+    ctx.fillStyle = "#466275";
     ctx.textAlign = "right";
     ctx.fillText(Number(value.toPrecision(4)), 120, Y(value) + 7);
     ctx.textAlign = "center";

@@ -2,8 +2,20 @@
 function result(name, r) {
   const log = $("log");
   log.replaceChildren();
+  if (name === "substitute") {
+    setCandidate(r.improved ? r.candidate : null);
+    studyResult(name,r);
+    log.textContent = r.improved ? "已找到满足约束且改善的玻璃替换方案，尚未采用。" : "没有找到满足约束且改善的替换方案。";
+    return;
+  }
   if (name === "optimize") setCandidate(r.improved ? r.candidate : null);
   let s = "";
+  if (["merit", "sensitivity", "scan", "tolerance"].includes(name) || (name === "optimize" && r.after.operands.length))
+    studyResult(name, r);
+  if (name === "merit")
+    s = "评价函数 " + fmt(r.merit, 6) + " · " + (r.violations.join("；") || "满足已设硬约束");
+  if (name === "sensitivity") s = "名义评价函数 " + fmt(r.nominal.merit, 6);
+  if (name === "scan") s = r.best ? "合格采样点中最优参数值 " + r.best.value : "无合格采样点";
   if (name === "compare")
     s = r.checks
       .map(
@@ -24,6 +36,7 @@ function result(name, r) {
       .join("\n\n");
   if (name === "optimize") {
     const report = [
+      "评价函数 " + fmt(r.before.merit, 6) + " → " + fmt(r.after.merit, 6),
       "综合 RMS 半径（12 环复核）",
       fmt(r.before.rms_um) + " → " + fmt(r.after.rms_um) + " μm",
       r.improved ? "候选处方符合已设要求" : "未找到更好的合格方案，保留原处方",

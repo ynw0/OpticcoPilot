@@ -7,6 +7,13 @@ from pydantic import Field
 from .aberrations import (
     Aberrations,
     Diffraction,
+    FieldSurvey,
+    FocusSeries,
+    Footprint,
+    field_survey,
+    footprint,
+    through_focus,
+    zernike,
     SingleRay,
     Wavefront,
     aberrations,
@@ -14,7 +21,11 @@ from .aberrations import (
     single_ray,
     wavefront,
 )
-from .design import Optimization, Tolerance, optimize, tolerance
+from .design import (
+    Substitution, substitute,
+    Limits, Optimization, Scan, Sensitivity, Tolerance,
+    optimize, scan, sensitivity, summary, tolerance,
+)
 from .engines import (
     compare,
     ghosts,
@@ -25,7 +36,8 @@ from .engines import (
 )
 from .illumination import Illumination, illuminate
 from .imaging import trace
-from .model import Lens, Model, Positive
+from .engineering import Engineering, engineering
+from .model import Environment, Lens, Model, Positive, glass_indices
 
 
 class Analysis(Model):
@@ -33,6 +45,39 @@ class Analysis(Model):
     frequency: Positive | None = None
     rings: int = Field(default=8, ge=2, le=64)
     grid: Literal[64, 128, 256, 512] = 128
+
+
+class GlassQuery(Model):
+    environment: Environment | None = None
+    query: str = Field(min_length=1, max_length=80)
+    wavelengths: list[Positive] = Field(min_length=1, max_length=12)
+    limit: int = Field(default=15, ge=1, le=50)
+
+
+def glasses(spec: GlassQuery):
+    from optiland.materials import MaterialRegistry
+
+    registry = MaterialRegistry.instance()
+    query = spec.query.strip().casefold()
+    if not query:
+        raise ValueError("请输入玻璃牌号或厂家。")
+    codes = [
+        f"{catalog}:{name}"
+        for catalog in registry.list_catalogs("glass")
+        for name in registry.list_materials(catalog)
+        if query in f"{catalog}:{name}".casefold()
+    ]
+    codes.sort(key=lambda code: (code.casefold().split(":")[-1] != query, code))
+    items = []
+    for code in codes[:spec.limit]:
+        try:
+            e = spec.environment
+            values = glass_indices(code, tuple(spec.wavelengths), e.temperature_c if e else None,
+                                   e.pressure_atm if e else 1.0)
+            items.append({"code": code, "indices": list(values)})
+        except ValueError as exc:
+            items.append({"code": code, "error": str(exc)})
+    return {"wavelengths_nm": spec.wavelengths, "matches": len(codes), "items": items}
 
 
 class Search(Model):
@@ -65,10 +110,20 @@ class Empty(Model):
 
 
 # 新建任务可先检索、计算独立场景或提交设计，再对候选处方继续分析。
-INDEPENDENT_TOOLS = {"illuminate", "reference", "search", "inspect_lens", "propose"}
+INDEPENDENT_TOOLS = {"glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
 
 
 TOOLS = {
+    "glasses": (GlassQuery, "检索 Optiland 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
+    "merit": (Limits, "按 12 环复算当前处方的评价函数。返回操作数实测值、贡献和硬约束违规项。"),
+    "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
+    "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
+    "substitute": (Substitution, "逐项替换指定面后的目录材料，保持几何不变。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
+    "engineering": (Engineering, "系统工程分析。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
+    "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
+    "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
+    "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
+    "zernike": (Wavefront, "根据实光线波前拟合 OSA/ANSI 六阶 Zernike 系数，单位 λ。"),
     "wavefront": (
         Wavefront,
         "实光线光程差分析，返回指定视场的 RMS 和峰谷值，单位为波长。可去除倾斜与活塞。",
@@ -99,7 +154,7 @@ TOOLS = {
     ),
     "optimize": (
         Optimization,
-        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原处方，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。",
+        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原处方，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
     ),
     "tolerance": (
         Tolerance,
@@ -120,7 +175,7 @@ TOOLS = {
     ),
     "propose": (
         Lens,
-        "提交轴对称透射系统的完整处方并追迹。物在无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
+        "提交轴对称透射系统的完整处方并追迹。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
     ),
 }
 
@@ -129,6 +184,26 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头处方，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "glasses":
+        return glasses(params)
+    if name == "merit":
+        return summary(lens, params)
+    if name == "scan":
+        return scan(lens, params)
+    if name == "sensitivity":
+        return sensitivity(lens, params)
+    if name == "substitute":
+        return substitute(lens, params)
+    if name == "engineering":
+        return engineering(lens, params, detail)
+    if name == "field_survey":
+        return field_survey(lens, params)
+    if name == "footprint":
+        return footprint(lens, params, detail)
+    if name == "through_focus":
+        return through_focus(lens, params)
+    if name == "zernike":
+        return zernike(lens, params)
     if name == "aberrations":
         return aberrations(lens, params)
     if name == "wavefront":

@@ -26,14 +26,14 @@ function chart(title, x, series) {
   for (let i = 0; i <= 4; i++) {
     const value = lo + ((hi - lo) * i) / 4;
     const sample = left + ((right - left) * i) / 4;
-    ctx.strokeStyle = "#dbe5ec";
+    ctx.strokeStyle = "#344957";
     ctx.beginPath();
     ctx.moveTo(132, Y(value));
     ctx.lineTo(857, Y(value));
     ctx.moveTo(X(sample), 30);
     ctx.lineTo(X(sample), 305);
     ctx.stroke();
-    ctx.fillStyle = "#526579";
+    ctx.fillStyle = "#b3c3cf";
     ctx.textAlign = "right";
     ctx.fillText(Number(value.toPrecision(4)), 120, Y(value) + 7);
     ctx.textAlign = "center";
@@ -84,7 +84,17 @@ function analysisTable(columns, rows) {
 function drawDiagnostic(view, data) {
   const panel = $("diagnostic");
   panel.replaceChildren();
-  if (view === "fans") {
+  if (engineeringViews.has(view)) return drawEngineering(data);
+  surveyPlots(view, data);
+  if (view === "energy") {
+    const field = data.fields.find(f => f.field_deg === +$("angle").value);
+    chart("几何包围能量比例 / 质心半径 μm", field.energy.radius_um,
+      [{name:field.field_deg + "°", y:field.energy.fraction}]);
+    panel.append("R80 " + fmt(field.ee80_um) + " μm · 最大半径 " + fmt(field.geo_um) +
+      " μm · 通光 " + field.arrived + " / " + field.launched);
+    analysisTable(["面", "面后介质", "折射率"],
+      data.indices.map((n,i) => [i+1, lens.surfaces[i].n, fmt(n, 7)]));
+  } else if (view === "fans") {
     for (const [axis, title] of [
       ["tangential_um", "子午 ΔY / Py"],
       ["sagittal_um", "弧矢 ΔX / Px"],
@@ -126,12 +136,12 @@ function drawDiagnostic(view, data) {
     } else panel.append("畸变百分比需要离轴视场。");
   } else if (view === "ray") {
     analysisTable(
-      ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "状态"],
+      ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "相对强度", "状态"],
       data.path.map((v) => [
         v.surface === "image" ? "像面" : v.surface,
         ...v.xyz_mm.map((n) => fmt(n, 5)),
         ...v.lmn.map((n) => fmt(n, 6)),
-        v.passed ? "通过" : "中止",
+        fmt(v.intensity,7), v.passed ? "通过" : "中止",
       ]),
     );
   } else if (view === "opd") {
@@ -195,16 +205,22 @@ function analysisOptions() {
   const view = $("view").value;
   $("standard").hidden = view !== "quality";
   $("diagnostic").hidden = view === "quality";
-  $("angle").hidden = !["ray", "psf", "opd"].includes(view);
-  $("tiltLabel").hidden = view !== "opd";
+  $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
+  $("tiltLabel").hidden = !["opd","zernike"].includes(view);
+  $("footLabel").hidden = view !== "footprint";
+  $("stepLabel").hidden = $("spanLabel").hidden = view !== "through_focus";
+  $("recalculate").hidden = view === "study";
   $("projection").hidden = view !== "field";
   $("rayX").hidden = $("rayY").hidden = view !== "ray";
+  engineeringOptions(view);
 }
 
 async function showAnalysis() {
   analysisOptions();
   const view = $("view").value;
   if (view === "quality") return run();
+  if (view === "study") return;
+  activeAnalysis = null;
   $("diagnostic").replaceChildren();
   const current = read();
   if (!lines.length) updateSelectors(current);
@@ -212,7 +228,24 @@ async function showAnalysis() {
   const angle = Number($("angle").value);
   const args = { line };
   let name = "aberrations";
-  if (view === "ray") {
+  if (engineeringViews.has(view)) {
+    name = "engineering";
+    Object.assign(args, engineeringParams(view));
+  } else if (view === "energy") {
+    name = "analyze";
+    delete args.line;
+    args.rings = $("rings").valueAsNumber;
+  } else if (view === "through_focus") {
+    name = view;
+    Object.assign(args, {field_deg: angle, frequency: $("frequency").valueAsNumber,
+      grid: +$("grid").value, rings: $("rings").valueAsNumber,
+      steps: $("steps").valueAsNumber, half_span_mm: $("span").valueAsNumber});
+  } else if (view === "field_survey") {
+    name = view;
+  } else if (view === "footprint") {
+    name = view;
+    Object.assign(args, {surface: +$("footSurface").value, rings: $("rings").valueAsNumber});
+  } else if (view === "ray") {
     name = "single_ray";
     Object.assign(args, {
       field_deg: angle,
@@ -222,8 +255,8 @@ async function showAnalysis() {
   } else if (view === "psf") {
     name = "diffraction";
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });
-  } else if (view === "opd") {
-    name = "wavefront";
+  } else if (view === "opd" || view === "zernike") {
+    name = view === "opd" ? "wavefront" : view;
     Object.assign(args, {
       field_deg: angle,
       rings: $("rings").valueAsNumber,
@@ -233,10 +266,18 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
-  const data = await request("tool/" + name, { lens: current, args });
+  if (view === "through_focus" || name === "engineering")
+    return queueCalculation(name, {lens:current, args}, result =>
+      finishAnalysis(current, name, args, view, result));
+  finishAnalysis(current, name, args, view, await request("tool/" + name, { lens: current, args }));
+}
+function finishAnalysis(current, name, args, view, result) {
+  const line = Number($("line").value);
+  const data = view === "energy" ? result.lines[line] : result;
   lens = current;
   drawDiagnostic(view, data);
-  record = { name, lens, args, result: data };
+  record = { name, lens, args, result };
+  activeAnalysis = record;
   $("download").disabled = false;
   status(
     "Optiland · " +
@@ -250,6 +291,7 @@ function updateSelectors(current) {
   for (const [id, values, unit] of [
     ["line", current.wavelengths, " nm"],
     ["angle", current.fields, "°"],
+    ["footSurface", current.surfaces.map((_, i) => i + 1), ""],
   ]) {
     const previous = $(id).value;
     $(id).replaceChildren(
@@ -257,5 +299,62 @@ function updateSelectors(current) {
     );
     if ([...$(id).options].some((o) => o.value === previous))
       $(id).value = previous;
+  }
+}
+
+function surveyPlots(view, data) {
+  const panel = $("diagnostic");
+  if (view === "field_survey") {
+    for (const [key, label] of [
+      ["illumination_pct", "相对照度 % · 各谱线以全场峰值归一"],
+      ["cra_deg", "像面主光线角 °"],
+      ["lateral_um", "横向色差 μm · 参考 " + data.wavelength_nm + " nm"],
+    ])
+      chart(label + " / 半视场 °", data.field_deg,
+        data.lines.map(line => ({name:line.wavelength_nm + " nm", y:line[key]})));
+    if (data.lines.some(line => line.illumination_pct.includes(null)))
+      panel.append("存在方向映射折叠或无有效照度的谱线，其归一化照度不可用。");
+  }
+  if (view === "through_focus") {
+    const axis = data.samples.map(v => v.dz_mm);
+    chart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
+      ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));
+    chart("RMS μm / 离焦 mm", axis,
+      [{name:data.field_deg + "°", y:data.samples.map(v => v.rms_um ?? null)}]);
+    analysisTable(["离焦 mm", "通过 / 发射", "RMS μm", "MTF T", "MTF S"],
+      data.samples.map(v => [fmt(v.dz_mm, 5), v.error || v.arrived + " / " + v.launched,
+        fmt(v.rms_um), fmt(v.T, 5), fmt(v.S, 5)]));
+  }
+  if (view === "footprint") {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 720;
+    canvas.className = "psf";
+    const ctx = canvas.getContext("2d");
+    ctx.translate(360, 360);
+    ctx.strokeStyle = "#acbfce";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 320, 0, 2 * Math.PI);
+    ctx.moveTo(-330, 0); ctx.lineTo(330, 0);
+    ctx.moveTo(0, -330); ctx.lineTo(0, 330);
+    ctx.stroke();
+    const scale = 320 / data.clear_mm;
+    data.fields.forEach((f, i) => {
+      ctx.fillStyle = palette(i) + "ab";
+      for (const [x,y] of f.xy_mm)
+        ctx.fillRect(scale*x - 2, -scale*y - 2, 4, 4);
+    });
+    panel.append(canvas, "第 " + data.surface + " 面 · 通光半径 " + data.clear_mm + " mm · 只显示通过该面的光线");
+    analysisTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
+      data.fields.map(f => [f.field_deg, f.passed + " / " + f.launched, fmt(f.radius_mm, 5), fmt(f.margin_mm, 5)]));
+    panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));
+  }
+  if (view === "zernike") {
+    panel.append("OSA/ANSI · 六阶拟合残差 " + fmt(data.residual_waves, 6) +
+      " λ RMS · 条件数 " + fmt(data.condition, 2));
+    chart("Zernike 系数 λ / 序号", data.coefficients.map(t => t.j),
+      [{name:data.field_deg + "°", y:data.coefficients.map(t => t.waves)}]);
+    analysisTable(["j", "径向阶 n", "方位阶 m", "系数 λ"],
+      data.coefficients.map(t => [t.j, t.n, t.m, fmt(t.waves, 7)]));
   }
 }

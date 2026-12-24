@@ -13,6 +13,13 @@ def os_project(lens: Lens, line: int = 0):
     """每条谱线生成独立的单色处方。折射率用该波长下的绝对值。"""
     from os_optics.prescription import import_prescription, merge_into_project
 
+    if lens.polarization != "ignore":
+        raise ValueError("当前 OS Optics 处方转换不支持偏振与镀膜。")
+    if lens.object_distance_mm is not None:
+        raise ValueError("当前 OS Optics 转换尚未支持有限物距。")
+    for i, surface in enumerate(lens.surfaces, 1):
+        if any(surface.asphere):
+            raise ValueError(f"第 {i} 面有高阶非球面项，当前 OS Optics 转换不支持。")
     wave = lens.wavelengths[line]
     low, high = wave - 0.5, wave + 0.5
     rows = [

@@ -1,14 +1,15 @@
 "use strict";
 
 // 表格与高级参数框编辑同一个任务，光学判定仍由数值工具完成。
-function openPlan(mode, globalSearch = false) {
+function openPlan(mode, action = mode, proposal = null) {
+  const globalSearch = action === "global";
   const current = read();
   if ($("mode").value !== mode) {
     lens = current;
     $("mode").value = mode;
     updateMode();
   }
-  const plan = JSON.parse($("args").value);
+  const plan = proposal ?? JSON.parse($("args").value);
   const optimizing = mode === "optimize";
   const key = optimizing ? "variables" : "deviations";
   const limits = plan.limits ?? {};
@@ -21,7 +22,7 @@ function openPlan(mode, globalSearch = false) {
   controls.replaceChildren();
   $("planError").textContent = "";
   $("planTitle").textContent = optimizing
-    ? "变量与评价函数"
+    ? (proposal ? "Agent 方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
   $("variableTitle").textContent = optimizing ? "可调变量" : "独立正态误差";
   const number = (
@@ -99,6 +100,8 @@ function openPlan(mode, globalSearch = false) {
         ["radius", "半径 mm"],
         ["gap", "厚度 mm"],
         ["conic", "圆锥系数"],
+        ["clear", "通光半径 mm"],
+        ...asphericKeys.map(k => [k, k.toUpperCase()]),
       ],
       item.parameter,
       "参数",
@@ -129,6 +132,19 @@ function openPlan(mode, globalSearch = false) {
     });
   }
   plan[key].forEach(addRow);
+  $("clearVariables").onclick = () => $("variables").replaceChildren();
+  for (const [id, parameter] of [["allRadii","radius"], ["allGaps","gap"]]) {
+    $(id).onclick = () => {
+      const existing = Array.from($("variables").rows, row => row.parameters());
+      current.surfaces.forEach((s,i) => {
+        const v = s[parameter];
+        if (v == null || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
+        const delta = Math.abs(v)*0.1;
+        addRow({surface:i+1, parameter, lower:v-delta, upper:v+delta});
+      });
+    };
+    $(id).title = optimizing ? "按当前数值 ±10% 添加缺少的变量，执行前可改边界" : "批量添加误差项，需填写标准差";
+  }
   $("addVariable").onclick = () =>
     addRow({ surface: selected + 1, parameter: "gap" });
   $("limits").replaceChildren();
@@ -158,6 +174,17 @@ function openPlan(mode, globalSearch = false) {
       limits.field_rms?.find((item) => item.field_deg === angle)?.max_rms_um,
     ),
   );
+  const getOperands = operandEditor(current, limits.operands ?? [], number, select);
+  const box = $("scanSettings");
+  box.replaceChildren();
+  box.hidden = !optimizing;
+  const variable = number(box, "扫描变量行号", 1, false, true);
+  const points = number(box, "扫描点数", 21, false, true);
+  $("study").textContent = optimizing ? "扫描变量" : "计算 ±σ 灵敏度";
+  $("planForm").querySelectorAll("button[value]").forEach(b => {
+    const study = action === "scan" || action === "sensitivity";
+    b.classList.toggle("primary", b.value === (study ? "study" : action === "merit" ? "merit" : "run"));
+  });
   $("cancelPlan").onclick = () => $("planDialog").close();
   $("planForm").onsubmit = (event) => {
     event.preventDefault();
@@ -174,6 +201,7 @@ function openPlan(mode, globalSearch = false) {
       seed: seed(),
       limits: {
         ...limits,
+        operands: getOperands(),
         ...Object.fromEntries(getLimits.map(([k, get]) => [k, get()])),
         field_rms: fields.flatMap((field_deg, i) => {
           const max_rms_um = fieldInputs[i]();
@@ -189,10 +217,21 @@ function openPlan(mode, globalSearch = false) {
         rms_scale_um: scale(),
       });
     else next.trials = trials();
+    const submit = event.submitter?.value;
+    if (submit === "study" && optimizing && !parameters[variable()-1]) {
+      $("planError").textContent = "请选择变量表中的行号。";
+      return;
+    }
     $("args").value = JSON.stringify(next, null, 2);
     savePlanDraft();
     $("planDialog").close();
-    if (event.submitter?.value === "run") guard(() => run(mode, next));
+    if (submit === "run") guard(() => run(mode, next));
+    if (submit === "merit") guard(() => run("merit", next.limits));
+    if (submit === "study") {
+      if (optimizing)
+        guard(() => run("scan", {variable: parameters[variable()-1], points: points(), limits: next.limits}));
+      else guard(() => run("sensitivity", {deviations: parameters, limits: next.limits}));
+    }
   };
   $("planDialog").showModal();
 }

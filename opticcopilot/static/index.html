@@ -6,6 +6,7 @@
     <title>OpticcoPilot · 光学设计</title>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/workbench.css" />
+    <link rel="stylesheet" href="/workspace.css" />
   </head>
   <body>
     <header>
@@ -25,6 +26,9 @@
       <b>OpticcoPilot</b><span class="rule"></span
       ><input id="name" aria-label="项目名" />
       <div class="grow"></div>
+      <span id="activity" role="status"></span>
+      <button id="topRun" class="primary">▶ 追迹</button>
+      <button id="quickSave">保存工程</button>
       <button id="new">新建</button><button id="open">打开处方</button
       ><input hidden type="file" id="file" accept=".json" /><button id="save">
         保存处方</button
@@ -35,11 +39,12 @@
       <details>
         <summary>工程</summary>
         <div>
+          <button id="reportLayout">多图报告与打印</button>
           <button id="loadProject">打开工程</button>
           <button id="saveProject">保存工程</button>
           <button id="exportCsv">导出像质 CSV</button>
           <button id="importOs">导入外部处方至 OS Optics</button>
-          <button id="verifyZemax">OpticStudio 文件复算</button>
+          <button data-action="nativeSettings">OpticStudio 文件复算</button>
         </div>
       </details>
       <input hidden id="projectFile" type="file" accept=".json" />
@@ -50,6 +55,11 @@
         <summary>像质与像差</summary>
         <div>
           <button data-view="quality">点列图与 FFT MTF</button>
+          <button data-view="energy">几何包围能量</button>
+          <button data-view="through_focus">离焦 MTF 与 RMS</button>
+          <button data-view="field_survey">相对照度、主光线角与横向色差</button>
+          <button data-view="footprint">镜面足迹</button>
+          <button data-view="zernike">Zernike 系数</button>
           <button data-view="fans">光线像差扇形图</button>
           <button data-view="field">场曲与畸变</button>
           <button data-view="longitudinal">纵向像差</button>
@@ -62,12 +72,23 @@
       <details>
         <summary>优化</summary>
         <div>
+          <button id="tune">滑块调整选中面</button>
+          <button id="replaceGlass">玻璃替换优化</button>
           <button data-action="focus">联合调焦</button>
           <button data-plan="optimize">变量与评价函数</button>
+          <button data-plan="merit">计算评价函数</button>
+          <button data-plan="scan">变量扫描</button>
           <button data-plan="global">全局搜索</button>
         </div>
       </details>
-      <button data-plan="tolerance">公差分析</button>
+      <details>
+        <summary>公差</summary>
+        <div>
+          <button data-plan="tolerance">蒙特卡洛分析</button>
+          <button data-plan="sensitivity">单项灵敏度</button>
+          <button data-action="transferLimits">将优化约束复制到公差表</button>
+        </div>
+      </details>
       <details>
         <summary>照明与杂散光</summary>
         <div>
@@ -78,21 +99,64 @@
       <details>
         <summary>设计库</summary>
         <div>
+          <button data-action="chooseGlass">查询玻璃目录</button>
           <button data-mode="search">搜索初始结构</button>
           <button data-mode="reference">OS Optics 原生项目</button>
         </div>
       </details>
+      <button id="nativeSettings">OpticStudio</button>
       <button data-mode="agent">设计对话</button>
       <a href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
     </nav>
+    <div id="jobBar" hidden>
+      <strong id="jobName"></strong><progress id="jobProgress"></progress>
+      <span id="jobStatus" role="status"></span>
+      <button id="cancelJob">取消计算</button>
+    </div>
+    <aside id="rail" aria-label="工作区">
+      <button data-area="design" class="active"><span>◫</span>设计</button>
+      <button data-area="analysis"><span>⌁</span>分析</button>
+      <button data-area="optimize"><span>◎</span>优化</button>
+      <button data-area="tolerance"><span>±</span>公差</button>
+      <button data-area="illuminate"><span>☼</span>照明</button>
+      <button data-area="search"><span>▤</span>方案库</button>
+      <button data-area="records"><span>≡</span>记录</button>
+      <button data-area="settings"><span>⚙</span>设置</button>
+      <button data-area="agent" id="toggleAgent" aria-expanded="false"><span>◇</span>助手</button>
+    </aside>
     <main>
       <section class="card editor" id="editor">
-        <h2>镜头处方 <small>长度单位 mm</small></h2>
+        <h2>镜头处方 <small>长度单位 mm</small><button id="expandTable">展开</button></h2>
         <div class="params">
-          <label>入瞳直径<input id="epd" type="number" step="any" /></label
+          <label><select id="apertureType" aria-label="系统孔径">
+            <option value="EPD">入瞳直径 mm</option>
+            <option value="imageFNO">像方空间 F/#</option>
+            <option value="objectNA">物方空间 NA</option>
+            <option value="float_by_stop_size">随光阑浮动</option>
+            <option value="workingFNO">近轴工作 F/#</option>
+            <option value="objectCone">物方半锥角 °</option>
+          </select><input id="epd" type="number" step="any" /></label
           ><label>波长 nm<input id="waves" /></label
           ><label>视场 °<input id="fields" /></label>
         </div>
+        <div class="bar">
+          <label>物距 mm <input id="objectDistance" type="number" min="0" step="any" placeholder="∞"></label>
+          <label>光线瞄准 <select id="aiming"><option value="paraxial">近轴入瞳</option><option value="iterative">迭代</option><option value="robust">稳健</option></select></label>
+          <label><input type="checkbox" id="advanced"> 非球面系数</label>
+        </div>
+        <details id="systemOptions">
+          <summary>视场与谱线权重 · 环境 · 偏振</summary>
+          <div class="bar">
+            <label>视场权重 <input id="fieldWeights" placeholder="等权"></label>
+            <label>谱线权重 <input id="waveWeights" placeholder="等权"></label>
+            <label>温度 °C <input id="temperature" type="number" placeholder="关闭修正" step="any"></label>
+            <label>压力 atm <input id="pressure" type="number" min="0" step="any" value="1"></label>
+            <label>偏振 <select id="polarization"><option value="ignore">忽略</option>
+            <option value="unpolarized">无偏振</option><option>H</option><option>V</option>
+            <option>L+45</option><option>L-45</option><option>RCP</option><option>LCP</option></select></label>
+          </div>
+          <p class="hint">权重以逗号分隔，用于默认 RMS 目标。温压仅修正具备热色散数据的目录材料。启用膜层时请选择无偏振或入射偏振态。</p>
+        </details>
         <div class="scroll">
           <table>
             <thead>
@@ -100,10 +164,11 @@
                 <th>面</th>
                 <th>半径</th>
                 <th>厚度</th>
-                <th>折射率</th>
+                <th>折射率 / 玻璃</th>
                 <th>通光半径</th>
                 <th>圆锥系数</th>
                 <th>光阑</th>
+                <th>A3</th><th>A4</th><th>A5</th><th>A6</th><th>A7</th><th>A8</th><th>A9</th><th>A10</th>
               </tr>
             </thead>
             <tbody id="rows"></tbody>
@@ -111,10 +176,11 @@
         </div>
         <div class="bar">
           <button id="add">插入面</button><button id="remove">删除面</button
-          ><span class="grow"></span><span id="count"></span>
+          ><button id="properties">面属性</button><button id="chooseGlass">选玻璃</button><span class="grow"></span><span id="count"></span>
         </div>
+        <div id="selection" class="bar"></div>
         <p class="hint">
-          半径留空表示平面。最后一面的厚度为像面距离。多条谱线的折射率按波长顺序用逗号分隔。
+          半径留空表示平面。最后一面的厚度为像面距离。面后介质可填折射率、按波长排列的逗号分隔值或 schott:N-BK7。非球面项为 Aₖrᵏ，r 用 mm。
         </p>
         <div class="bar">
           <label
@@ -142,14 +208,18 @@
           ><button id="focus">联合调焦</button>
         </div>
       </section>
+      <div id="split" tabindex="0" role="separator" aria-label="调节处方宽度" aria-orientation="vertical"></div>
       <div class="work">
-        <section class="card">
+        <section class="card" id="optics">
           <h2>
             <select id="layoutType" aria-label="光路视图">
               <option value="section">光路剖面</option>
               <option value="space">三维光路</option>
             </select>
             <select id="line" aria-label="选择谱线"></select>
+            <output id="position">Z / Y · mm</output>
+            <button id="fit">复位</button>
+            <button id="expandView">放大</button>
           </h2>
           <div id="stats" class="metrics"></div>
           <div class="drawing">
@@ -160,8 +230,16 @@
         </section>
         <section class="card" id="analysis">
           <div class="bar analysis-options">
+            <button id="pinReport">加入报告</button>
+            <button id="expandAnalysis">放大</button>
             <select id="view" aria-label="分析类型">
+              <option value="study" hidden>评价与公差结果</option>
               <option value="quality">点列图与 FFT MTF</option>
+              <option value="energy">几何包围能量</option>
+              <option value="through_focus">离焦 MTF 与 RMS</option>
+              <option value="field_survey">相对照度、主光线角与横向色差</option>
+              <option value="footprint">镜面足迹</option>
+              <option value="zernike">Zernike 系数</option>
               <option value="fans">光线像差扇形图</option>
               <option value="field">场曲与畸变</option>
               <option value="longitudinal">纵向像差</option>
@@ -170,6 +248,9 @@
               <option value="ray">逐面光线数据</option>
             </select>
             <select id="angle" aria-label="分析视场" hidden></select>
+            <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
+            <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
+            <label hidden id="stepLabel">单侧步数 <input id="steps" type="number" min="1" max="50" value="10"></label>
             <label id="tiltLabel" hidden
               ><input id="removeTilt" type="checkbox" /> 去除倾斜与活塞</label
             >
@@ -216,7 +297,7 @@
               <thead>
                 <tr>
                   <th>视场</th>
-                  <th>通过光线</th>
+                  <th>通过光线</th><th>相对通量</th>
                   <th>RMS 半径 μm</th>
                   <th>R80 μm</th>
                   <th>畸变 %</th>
@@ -230,7 +311,7 @@
         </section>
       </div>
       <section class="card side" id="assistant">
-        <h2>设计工具 <small id="model"></small></h2>
+        <h2>设计工具 <small id="model"></small><button id="closeSide" aria-label="收起助手">×</button></h2>
         <div class="panel">
           <select id="mode" aria-label="设计工具">
             <option value="agent">AI · 分析与优化当前处方</option>
@@ -279,6 +360,46 @@
         </div>
       </section>
     </main>
+    <dialog id="workspaceInfo">
+      <h2><span id="infoTitle"></span><button id="closeInfo">关闭</button></h2>
+      <div id="infoContent" class="panel"></div>
+    </dialog>
+    <dialog id="nativeDialog" aria-labelledby="nativeTitle">
+      <form id="nativeForm">
+        <h2 id="nativeTitle">OpticStudio · 原生工程副本</h2>
+        <div class="panel">
+          <label>原生工具
+            <select id="nativeOp">
+              <option value="catalog">浏览本机 ZOS-API 分析目录</option>
+              <option value="report">系统报告与全谱线 FFT MTF</option>
+              <option value="fft_mtf">FFT MTF</option>
+              <option value="huygens_mtf">Huygens MTF</option>
+              <option value="focus_mtf">离焦 FFT MTF</option>
+              <option value="fft_psf">FFT PSF</option>
+              <option value="huygens_psf">Huygens PSF</option>
+              <option value="ray_fan">光线像差扇形图</option>
+              <option value="wavefront">波前图</option>
+              <option value="zernike">Zernike 标准系数</option>
+              <option value="pupil_map">偏振瞳面图</option>
+              <option value="transmission">非偏振透射率</option>
+              <option value="pop">物理光学传播 · 默认高斯束</option>
+              <option value="surface">表面报告</option>
+              <option value="optimize">原生局部优化 · 阻尼最小二乘</option>
+            </select>
+          </label>
+          <div class="controls">
+            <label>视场编号<input name="field" type="number" required min="1" value="1"></label>
+            <label>波长编号<input name="wavelength" type="number" required min="1" value="1"></label>
+            <label>面号<input name="surface" type="number" required min="1" value="1"></label>
+            <label>采样边长<select name="grid"><option>32</option><option>64</option><option selected>128</option><option>256</option><option>512</option></select></label>
+            <label>频率（工程单位）<input name="frequency" type="number" required min="0.000001" step="any" value="50"></label>
+          </div>
+          <p>需要 Windows 本机授权。仅传入所选 .zos / .zmx 文件，编号从 1 开始。优化使用文件中的变量和评价函数，改善后可下载副本，编辑器处方保持不变。</p>
+          <div class="bar"><button type="button" id="nativeCancel">取消</button>
+          <button class="primary" id="verifyZemax">选择文件并执行</button></div>
+        </div>
+      </form>
+    </dialog>
     <dialog id="planDialog" aria-labelledby="planTitle">
       <form id="planForm">
         <h2 id="planTitle"></h2>
@@ -287,6 +408,9 @@
           <div class="bar">
             <strong id="variableTitle"></strong
             ><button type="button" id="addVariable">添加参数</button>
+            <button type="button" id="allRadii">全部半径</button>
+            <button type="button" id="allGaps">全部厚度</button>
+            <button type="button" id="clearVariables">清空变量</button>
           </div>
           <table>
             <thead id="variableHeader"></thead>
@@ -296,10 +420,22 @@
           <div class="controls" id="limits"></div>
           <h3>各视场 RMS 半径上限（μm）</h3>
           <div class="controls" id="fieldLimits"></div>
+          <div class="bar">
+            <strong>评价函数操作数</strong><button type="button" id="addOperand">添加操作数</button>
+          </div>
+          <p class="hint">未添加时优化综合 RMS。添加后按加权归一残差平方和优化，空白视场或谱线逐项展开。仅硬约束和上方设计约束参与合格判定。</p>
+          <table id="operandTable"><thead><tr>
+            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>lp/mm</th>
+            <th>关系</th><th>目标</th><th>尺度</th><th>权重</th><th>硬约束</th><th></th>
+          </tr></thead><tbody id="operands"></tbody></table>
+          <div id="scanSettings" class="controls" hidden></div>
           <p id="planError" role="alert"></p>
         </div>
         <div class="bar">
           <button id="cancelPlan" type="button">取消</button>
+          <button type="button" id="transferLimits" hidden>复制约束</button>
+          <button value="merit">评价当前处方</button>
+          <button id="study" value="study">扫描</button>
           <button value="save">保留参数</button
           ><button class="primary" value="run">执行计算</button>
         </div>
@@ -309,9 +445,13 @@
     <script src="/plots.js"></script>
     <script src="/reports.js"></script>
     <script src="/diagnostics.js"></script>
+    <script src="/studies.js"></script>
     <script src="/plans.js"></script>
     <script src="/collaboration.js"></script>
     <script src="/project.js"></script>
+    <script src="/workspace.js"></script>
+    <script src="/engineering.js"></script>
+    <script src="/manual.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

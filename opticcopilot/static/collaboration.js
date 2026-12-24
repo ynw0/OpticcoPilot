@@ -30,6 +30,22 @@ function logTurn(task, response) {
     data.textContent = JSON.stringify(response.actions, null, 2);
     details.append(summary, data);
     $("chat").append(details);
+    for (const action of response.actions) {
+      if (action.name !== "optimize" || action.result.error) continue;
+      const edit = document.createElement("button");
+      edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
+      edit.onclick = () => guard(() => {
+        const args = typeof action.arguments === "string"
+          ? JSON.parse(action.arguments) : action.arguments;
+        const current = read();
+        if (current.surfaces.length !== action.result.candidate.surfaces.length)
+          throw Error("面数不同，请先核对并采用对应处方。");
+        if ($("lockPlan").checked)
+          throw Error("手工方案已锁定。需要替换时请先解除锁定。");
+        openPlan("optimize", "optimize", args);
+      });
+      $("chat").append(edit);
+    }
   }
   $("chat").scrollTop = $("chat").scrollHeight;
   delete $("chat").dataset.draft;
@@ -58,11 +74,15 @@ function setCandidate(next) {
   function change(label, a, b) {
     if (JSON.stringify(a) === JSON.stringify(b)) return;
     const p = document.createElement("div");
-    p.textContent = label + "　" + (a ?? "—") + " → " + (b ?? "—");
+    p.textContent = label + "　" + JSON.stringify(a ?? null) + " → " + JSON.stringify(b ?? null);
     details.append(p);
   }
   for (const [key, label] of [
-    ["epd", "入瞳 mm"],
+    ["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],
+    ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
+    ["wavelength_weights","谱线权重"],
+    ["aiming", "瞄准方式"],
+    ["object_distance_mm", "物距 mm"],
     ["wavelengths", "波长 nm"],
     ["fields", "视场 °"],
   ])
@@ -74,6 +94,7 @@ function setCandidate(next) {
     clear: "通光半径",
     conic: "圆锥系数",
     stop: "光阑",
+    coating:"界面", layers:"膜层", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])) ,
   };
   for (
     let i = 0;
@@ -95,9 +116,12 @@ async function reviewCandidate() {
     JSON.stringify(baseline.fields) !== JSON.stringify(candidate.fields) ||
     JSON.stringify(baseline.wavelengths) !==
       JSON.stringify(candidate.wavelengths) ||
-    baseline.epd !== candidate.epd
+    baseline.object_distance_mm !== candidate.object_distance_mm ||
+    ["polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
+      k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
+    baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )
-    throw Error("两份处方的入瞳、视场或波长不同，无法按相同条件比较。");
+    throw Error("两份处方的物距、瞄准方式、孔径、视场、偏振、环境、权重或波长不同，无法按相同条件比较。");
   const panel = $("comparison");
   panel.replaceChildren();
   status("正在按相同采样复算两份处方…");
@@ -112,7 +136,7 @@ async function reviewCandidate() {
         " nm · EFL " +
         fmt(line.efl_mm) +
         " → " +
-        fmt(other.efl_mm) +
+        fmt(other.efl_mm) + " mm · 实际入瞳 " + fmt(line.epd_mm) + " → " + fmt(other.epd_mm) +
         " mm",
     );
     line.fields.forEach((field, j) => {
@@ -176,7 +200,10 @@ async function chat(mode, input) {
   if (body.lens && $("lockPlan").checked)
     body.plan = JSON.parse(savedPlans.get("optimize"));
   status("Agent 正在处理…");
-  const response = await request("agent", body);
+  return queueCalculation("agent", body, response => finishChat(mode, body, response));
+}
+function finishChat(mode, body, response) {
+  const task = body.task;
   record = { name: mode, ...body, result: response };
   $("download").disabled = false;
   logTurn(task, response);
@@ -191,6 +218,7 @@ async function chat(mode, input) {
 }
 
 function selectMode(mode) {
+  showSide(true);
   const wasChat = chatModes.includes($("mode").value);
   const nextChat = chatModes.includes(mode);
   if (wasChat && !nextChat) $("chat").dataset.draft = $("args").value;

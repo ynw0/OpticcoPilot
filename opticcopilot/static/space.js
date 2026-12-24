@@ -12,11 +12,14 @@ function drawSpace() {
   const length = lens.surfaces.reduce((sum, s) => sum + s.gap, 0);
   const radius = Math.max(...lens.surfaces.map(s => s.clear),
     ...line.fields.map(f => Math.abs(f.image_height_mm)));
-  const scale = Math.min(1170 / length, 280 / radius) * camera.scale;
+  const launches = line.fields.flatMap(f => f.rays_xyz_mm.map(r => r[0]));
+  const first = Math.min(0, ...launches.map(p => p[2]));
+  const height = Math.max(radius, ...launches.map(p => Math.hypot(p[0],p[1])));
+  const scale = Math.min(1170 / (length-first), 280 / height) * camera.scale;
   const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
   const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
   function project([x, y, z]) {
-    z -= length / 2;
+    z -= (length + first) / 2;
     const u = cy * z - sy * x;
     const v = cp * y + sp * (sy * z + cy * x);
     return [720 + scale * u, 340 - scale * v];
@@ -38,15 +41,16 @@ function drawSpace() {
     for (let j = 0; j < 8; j++) {
       const a = Math.PI * j / 8;
       path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]),
-        "#4477954d", 1);
+        "#76bad571", 1);
     }
-    path(ring(...profile.at(-1)), stop ? "#163449" : "#427995", stop ? 5 : 2);
+    path(ring(...profile.at(-1)), stop ? "#efb166" : "#87b6ca", stop ? 5 : 2);
   });
   for (const [i, field] of line.fields.entries()) {
+    if (hiddenFields.has(i)) continue;
     for (const ray of field.rays_xyz_mm) path(ray, palette(i) + "85", 1.7);
   }
   ctx.font = "22px Segoe UI, sans-serif";
-  ctx.fillStyle = "#415f76";
+  ctx.fillStyle = "#adc4d1";
   ctx.fillText("拖动旋转 · 滚轮缩放 · 双击复位", 24, 650);
 }
 
@@ -56,6 +60,7 @@ function setupSpace() {
     const spatial = $("layoutType").value === "space";
     $("layout").style.display = spatial ? "none" : "block";
     canvas.hidden = !spatial;
+    $("position").hidden = spatial;
     if (spatial) drawSpace();
   };
   canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);

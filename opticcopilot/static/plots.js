@@ -8,7 +8,8 @@ function render() {
   $("stats").innerHTML = [
     ["有效焦距", fmt(L.efl_mm)],
     ["后焦距", fmt(L.bfl_mm)],
-    ["光圈数", fmt(L.efl_mm / lens.epd, 2)],
+    ["名义 F/#", fmt(Math.abs(L.efl_mm) / L.epd_mm, 2)],
+    ["入瞳 mm", fmt(L.epd_mm)],
     ["总长", fmt(total, 2)],
   ]
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")
@@ -20,35 +21,27 @@ function render() {
     ...fs.flatMap((f) => f.paths.flat()),
     [total, 0],
   ];
-  const min = Math.min(...all.map((p) => p[0])) - total * 0.12,
-    h = Math.max(
-      ...all.map((p) => Math.abs(p[1])),
-      ...fs.flatMap((f) =>
-        f.paths.map((path) =>
-          Math.abs(
-            path[0][1] -
-              (path[0][0] - min) * Math.tan((f.field_deg * Math.PI) / 180),
-          ),
-        ),
-      ),
-    ),
+  const min = Math.min(...all.map((p) => p[0])),
+    h = Math.max(...all.map((p) => Math.abs(p[1]))),
     max = Math.max(...all.map((p) => p[0]));
   const sc = Math.min(650 / (max - min), 294 / h / 2),
     X = (v) => 360 + (v - (max + min) / 2) * sc,
     Y = (v) => 170 - v * sc;
+  Object.assign(viewport, {sc, originZ:X(0), originY:Y(0)});
   const poly = (ps) => ps.map(([x, y]) => X(x) + "," + Y(y)).join(" ");
   let svg = '<path d="M10 170H710" stroke="#a1b4bf" stroke-dasharray="5 4"/>';
   lens.surfaces.forEach((s, j) => {
-    if ((Array.isArray(s.n) ? s.n[i] : s.n) > 1 && contours[j + 1])
+    if (L.indices[j] > 1 && contours[j + 1])
       svg +=
-        '<polygon fill="#b5daf3" fill-opacity=".55" stroke="#477891" points="' +
+        '<polygon fill="#267f9c" fill-opacity=".27" stroke="#649cb4" points="' +
         poly([...contours[j], ...contours[j + 1].slice().reverse()]) +
         '"/>';
+    svg += '<polyline data-surface="' + j + '" fill="none" points="' + poly(contours[j]) + '"><title>面 ' + (j+1) + '</title></polyline>';
     if (s.stop) {
       const x = X(contours[j][40][0]);
       for (const sign of [-1, 1])
         svg +=
-          '<path stroke="#163449" stroke-width="4" d="M' +
+          '<path stroke="#f5c471" stroke-width="4" d="M' +
           x +
           " " +
           Y(sign * s.clear) +
@@ -58,30 +51,36 @@ function render() {
     }
   });
   fs.forEach((f, j) => {
+    if (hiddenFields.has(j)) return;
     for (const p of f.paths) {
-      const [a, b] = p[0];
       svg +=
         '<polyline points="' +
-        poly([
-          [min, b - (a - min) * Math.tan((f.field_deg * Math.PI) / 180)],
-          ...p,
-        ]) +
-        '" fill="none" stroke="' +
+        poly(p) +
+        '" pointer-events="none" fill="none" stroke="' +
         palette(j) +
         '" stroke-width="1.2" opacity=".8"/>';
     }
   });
   $("layout").innerHTML =
     svg +
-    '<path stroke="#17374f" stroke-width="3" d="M' +
+    '<path stroke="#d2dce9" stroke-width="3" d="M' +
     X(total) +
     ' 30 V310"/>';
-  $("legend").innerHTML = fs
-    .map(
-      (f, j) =>
-        '<span style="color:' + palette(j) + '">● ' + f.field_deg + "°</span>",
-    )
-    .join("");
+  highlight();
+  $("legend").replaceChildren(...fs.map((f, j) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = !hiddenFields.has(j);
+    input.onchange = () => {
+      if (input.checked) hiddenFields.delete(j);
+      else hiddenFields.add(j);
+      render();
+    };
+    label.style.color = palette(j);
+    label.append(input, " F" + (j+1) + " · " + f.field_deg + "°");
+    return label;
+  }));
   $("quality").replaceChildren();
   $("mtftitle").textContent = fs[0].mtf.T.at_lp_mm + " lp/mm";
   fs.forEach((f, j) => {
@@ -89,6 +88,7 @@ function render() {
     for (const v of [
       f.field_deg + "°",
       f.arrived + " / " + f.launched,
+      fmt(f.mean_intensity * 100, 2) + "%",
       fmt(f.rms_um, 2),
       fmt(f.ee80_um, 2),
       fmt(f.distortion_pct, 4),
@@ -106,8 +106,8 @@ function plots(fs) {
   for (const c of [a, b]) {
     c.clearRect(0, 0, 560, 300);
     c.font = "21px sans-serif";
-    c.fillStyle = "#51687b";
-    c.strokeStyle = "#dae5ed";
+    c.fillStyle = "#b5c4d0";
+    c.strokeStyle = "#374958";
   }
   let r = 1;
   for (const f of fs)

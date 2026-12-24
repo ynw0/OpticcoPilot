@@ -1,0 +1,387 @@
+"""处方级工程分析。以当前表面、视场、谱线和孔径重新构造光学系统。"""
+
+from base64 import b64encode
+from io import BytesIO
+from typing import Literal
+
+import numpy as np
+from pydantic import Field
+
+from .aberrations import Diffraction, _values, diffraction
+from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, trace
+from .jobs import progress
+from .model import Lens, Positive
+
+
+class Engineering(Diffraction):
+    kind: Literal[
+        "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
+        "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
+        "pupil", "angle_height", "jones", "seidel", "yybar", "focus_spots",
+        "mtf_field", "rms_field", "wave_field",
+    ]
+    surface: int = Field(default=1, ge=1)
+    rings: int = Field(default=12, ge=2, le=64)
+    frequency: Positive = 50
+    incidence_deg: float = Field(default=0, ge=0, lt=90)
+    waist_mm: Positive = 1
+    waist_position_mm: float = 0
+    mode_radius_um: Positive = 5
+    scatter_fraction: float = Field(default=0.05, ge=0, le=1)
+    sigma_deg: float = Field(default=1, gt=0, le=15)
+    seed: int = Field(default=42, ge=0)
+    half_span_mm: Positive = 0.25
+
+
+def curve(title, x, **series):
+    return {"title": title, "x": _values(x),
+            "series": [{"name": k, "y": _values(v)} for k, v in series.items()]}
+
+
+def surface_data(s):
+    h = np.linspace(-s.clear, s.clear, 161)
+    z = [s.sag(v) for v in h]
+    c = 1 / s.radius if s.radius else 0
+    q = np.sqrt(1 - (1 + s.conic) * (h*c)**2)
+    slope = c*h/q
+    second = c/q**3
+    for k, a in enumerate(s.asphere, 3):
+        slope += k*a*h*abs(h)**(k-2)
+        second += k*(k-1)*a*abs(h)**(k-2)
+    curvature = second / (1+slope**2)**1.5
+    return {
+        "note": "按处方面型解析求导，曲率为有符号子午曲率。",
+        "curves": [curve("矢高 mm / 高度 mm", h, z=z),
+                   curve("斜率 / 高度 mm", h, slope=slope),
+                   curve("曲率 1/mm / 高度 mm", h, curvature=curvature)],
+        "columns": ["高度 mm", "矢高 mm", "斜率", "曲率 1/mm"],
+        "rows": np.column_stack((h, z, slope, curvature))[::4].tolist(),
+    }
+
+
+def coating_data(lens, spec):
+    spectral = spec.kind == "coating_spectrum"
+    angles = [spec.incidence_deg] if spectral else np.linspace(0, 85, 171)
+    lines = np.argsort(lens.wavelengths) if spectral else [spec.line]
+    axis = [lens.wavelengths[i] for i in lines] if spectral else angles
+    unit = "波长 nm" if spectral else "入射角 °"
+    values = {"s": [], "p": []}
+    for i in lines:
+        stack = coating_for(lens, i, spec.surface - 1).stack
+        for pol in values:
+            values[pol].append(stack.compute_rtRTA(
+                lens.wavelengths[i] / 1000, np.radians(angles), pol
+            ))
+
+    def component(pol, key):
+        return np.concatenate([np.asarray(v[key]).ravel() for v in values[pol]])
+
+    curves = []
+    for key, label in [("R", "反射率"), ("T", "透射率"), ("A", "吸收率")]:
+        curves.append(curve(label + " / " + unit, axis,
+                            s=component("s", key), p=component("p", key)))
+    ts, tp = component("s", "T"), component("p", "T")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        curves.append(curve("透射二向衰减 (Ts−Tp)/(Ts+Tp) / " + unit, axis,
+                            D=(ts-tp)/(ts+tp)))
+    for key, label in [("t", "透射"), ("r", "反射")]:
+        a, b = component("s", key), component("p", key)
+
+        def phase(v):
+            return np.where(abs(v) > 1e-13, np.angle(v, deg=True), np.nan)
+
+        curves.append(curve(label + "相位与相对延迟 ° / " + unit, axis,
+                            s=phase(a), p=phase(b), **{"p−s": phase(b*a.conj())}))
+    bare = lens.surfaces[spec.surface-1].coating == "ideal"
+    return {"curves": curves, "note": (
+        ("处方使用理想透射，此处单独分析相同介质的裸界面。 " if bare else "")
+        + "相干传输矩阵，s/p 分量，基底半无限。相位为主值，零振幅处留空。"
+        + (f" 入射角 {spec.incidence_deg:g}°，仅采样处方谱线。" if spectral else "")
+    )}
+
+
+def gaussian(o, spec):
+    from optiland.analysis.gaussian_beam import GaussianBeamAnalysis
+    from optiland.physical_optics.gaussian_beam import GaussianBeam
+
+    beam = GaussianBeam.from_waist(spec.waist_mm, spec.waist_position_mm,
+                                   wavelength=o.primary_wavelength)
+    target = GaussianBeam.from_waist(spec.mode_radius_um/1000, wavelength=o.primary_wavelength)
+    analysis = GaussianBeamAnalysis(o, beam)
+    rows = []
+    for i in range(1, o.surfaces.num_surfaces):
+        b = analysis.beam_at(i)
+        rows.append([i, float(analysis.data["z"][i-1]), float(b.beam_radius),
+                     float(b.waist_position), float(b.waist_radius)])
+    efficiency = float(analysis.beam_at(-1).overlap(target))
+    return {
+        "note": f"同轴 TEM₀₀ 理想模式重叠效率 {efficiency:.6%}。近轴 ABCD 传播，未计截光、像差及界面损耗。末行是像面。",
+        "overlap": efficiency, "columns": ["面", "Z mm", "光束半径 mm", "相对束腰位置 mm", "束腰半径 mm"],
+        "rows": rows, "curves": [curve("光束半径 mm / 轴向距离 mm",
+                                       [r[1] for r in rows], w=[r[2] for r in rows])],
+    }
+
+
+class ForwardScatter:
+    """在出射方向的局部切平面上按独立高斯斜率采样，能量随光线传递。"""
+
+    def __init__(self, spec):
+        self.rng = np.random.default_rng(spec.seed)
+        self.fraction = spec.scatter_fraction
+        self.scale = np.tan(np.deg2rad(spec.sigma_deg))
+        self.count = 0
+
+    def scatter(self, rays, nx, ny, nz):
+        selected = (rays.i > 0) & (self.rng.random(rays.i.shape) < self.fraction)
+        d = np.column_stack([v[selected] for v in (rays.L, rays.M, rays.N)])
+        self.count += len(d)
+        if not len(d):
+            return rays
+        reference = np.eye(3)[np.argmin(abs(d), axis=1)]
+        u = np.cross(d, reference)
+        u /= np.linalg.norm(u, axis=1)[:, None]
+        v = np.cross(d, u)
+        x, y = self.rng.normal(0, self.scale, (2, len(d), 1))
+        out = d + x*u + y*v
+        out /= np.linalg.norm(out, axis=1)[:, None]
+        rays.L[selected], rays.M[selected], rays.N[selected] = out.T
+        rays.i[rays.N <= 0] = 0
+        return rays
+
+
+def ray_distribution(lens, spec, detail):
+    scatter = spec.kind == "scatter"
+    if scatter and (lens.polarization != "ignore" or lens.aiming != "paraxial"):
+        raise ValueError("前向散射只支持近轴入瞳瞄准、忽略偏振的理想透射系统。")
+    kernel = ForwardScatter(spec) if scatter else None
+    o = optic(lens, spec.line, scatter=(spec.surface, kernel) if scatter else None)
+    o.trace(0, normalized_field(o, spec.field_deg), o.primary_wavelength, spec.rings, "hexapolar")
+    group = o.surfaces
+    x, y, w = [np.asarray(v[-1]).ravel() for v in (group.x, group.y, group.intensity)]
+    ok = (w > 0) & np.isfinite(x+y+w)
+    if not ok.any():
+        raise ValueError("没有有效光线到达像面。")
+    weights = w[ok] / w[ok].sum()
+    xy = np.column_stack((x[ok], y[ok]))
+    center = weights @ xy
+    xy -= center
+    radius = np.linalg.norm(xy, axis=1)*1000
+    result = dict(launched=len(w), arrived=int(ok.sum()), center_mm=center.tolist(),
+                  rms_um=float(np.sqrt(weights @ (radius**2))), flux=float(w[ok].sum()/len(w)))
+    if scatter:
+        order = radius.argsort()
+        result.update(seed=spec.seed, scattered=kernel.count,
+                      note=f"第 {spec.surface} 面前向高斯斜率散射，抽中 {kernel.count} 条。后向光线舍弃。种子 {spec.seed}。",
+                      curves=[curve("累积能量 / 质心半径 μm", radius[order],
+                                    EE=np.cumsum(weights[order]))])
+        if detail:
+            result["spots_um"] = (1000*xy).tolist()
+    else:
+        frequency = np.linspace(0, spec.frequency, 101)
+        response = {}
+        for k, label in enumerate(("S", "T")):
+            response[label] = [abs(weights @ np.exp(-2j*np.pi*f*xy[:, k])) for f in frequency]
+        result.update(curves=[curve("几何 MTF / lp/mm", frequency, **response)],
+                      note="按像面落点的剩余光强求归一化傅里叶模，不含衍射。高频端受光线数量限制。")
+    return result
+
+
+def psf_metrics(lens, spec, detail):
+    if spec.kind == "huygens":
+        from optiland.psf.huygens_fresnel import HuygensPSF
+
+        o = optic(lens, spec.line)
+        if chief_ray(o, spec.field_deg) is None:
+            raise ValueError("主光线未到达像面。")
+        field = (0, normalized_field(o, spec.field_deg))
+        psf = HuygensPSF(o, field, "primary", num_rays=48, image_size=96, oversample=2)
+        image = np.asarray(psf.psf)
+        pitch = [float(psf.pixel_pitch)*1000]*2
+        note = "惠更斯积分 · 瞳面 48，像面 96 × 96"
+    else:
+        data = diffraction(lens, spec, True)
+        image = np.asarray(data["intensity"])
+        pitch = data["pixel_um"]
+        note = f"FFT 衍射 · 引擎采样参数 {spec.grid}"
+    if not np.isfinite(image).all() or image.max() <= 0 or min(pitch) <= 0:
+        raise ValueError("PSF 或像面采样间距无效。")
+    image = image / image.sum()
+    ny, nx = image.shape
+    iy, ix = np.unravel_index(image.argmax(), image.shape)
+    curves = []
+    for axis, label, pos, step, section in [
+        (0, "X 弧矢", ix, pitch[0], image[iy, :]),
+        (1, "Y 子午", iy, pitch[1], image[:, ix]),
+    ]:
+        line = image.sum(axis=axis)
+        coords = (np.arange(len(line))-pos)*step
+        curves.append(curve(label + " · 峰值截面与线/边缘扩散 / μm", coords,
+                            PSF=section/section.max(), LSF=line/line.max(), ESF=line.cumsum()))
+        freq = np.fft.rfftfreq(len(line), d=step/1000)
+        curves.append(curve(label + " · 衍射 MTF / lp/mm", freq,
+                            MTF=abs(np.fft.rfft(line))))
+    r = np.hypot((np.arange(nx)-ix)*pitch[0], (np.arange(ny)[:, None]-iy)*pitch[1])
+    counts, edges = np.histogram(r, bins=128, range=(0, float(r.max())), weights=image)
+    curves.append(curve("衍射包围能量 / 距峰值半径 μm", edges[1:], EE=counts.cumsum()))
+    result = dict(note=note+" · 按有限像面窗口内能量归一。MTF 由同一 PSF 积分并变换。",
+                  curves=curves, pixel_um=pitch)
+    if detail:
+        result["image"] = (image/image.max()).tolist()
+        result["frequency_pitch"] = [1000/(nx*pitch[0]), 1000/(ny*pitch[1])]
+        result["mtf2d"] = np.fft.fftshift(abs(np.fft.fft2(image))).tolist()
+    return result
+
+
+def diagrams(o, spec, detail):
+    from optiland.analysis.angle_vs_height import PupilIncidentAngleVsHeight
+    from optiland.analysis.grid_distortion import GridDistortion
+    from optiland.analysis.jones_pupil import JonesPupil
+    from optiland.analysis.pupil_aberration import PupilAberration
+    from optiland.analysis.rms_vs_field import RmsWavefrontErrorVsField
+    from optiland.analysis.seidel_diagram import SeidelDiagram
+    from optiland.analysis.through_focus_spot_diagram import ThroughFocusSpotDiagram
+    from optiland.analysis.y_ybar import YYbar
+
+    field = (0, normalized_field(o, spec.field_deg))
+    if spec.kind in {"grid_distortion", "mtf_field", "rms_field", "wave_field"} and not o.fields.max_field:
+        raise ValueError("请先设置非零视场。")
+    instance = {
+        "seidel": lambda: SeidelDiagram(o),
+        "yybar": lambda: YYbar(o),
+        "angle_height": lambda: PupilIncidentAngleVsHeight(o, surface_idx=spec.surface, field=field),
+        "grid_distortion": lambda: GridDistortion(o, num_points=15),
+        "pupil": lambda: PupilAberration(o),
+        "jones": lambda: JonesPupil(o, field=field),
+        "focus_spots": lambda: ThroughFocusSpotDiagram(
+            o, delta_focus=spec.half_span_mm/2, num_steps=5, num_rings=spec.rings),
+        "wave_field": lambda: RmsWavefrontErrorVsField(o, num_rays=spec.rings),
+    }[spec.kind]()
+    result = {"note": {"seidel":"三级像差系数", "yybar":"近轴边缘光线与主光线高度",
+                       "jones":"出瞳 Jones 矩阵，独立探测两正交输入态"}.get(spec.kind, "")}
+    if spec.kind == "wave_field":
+        result["rms_waves"] = _values(np.ravel(instance._series))
+    if spec.kind == "focus_spots":
+        result["focus"] = []
+        for position, fields in zip(instance.positions, instance.results, strict=True):
+            sizes = []
+            for spots in fields:
+                spot = spots[0]
+                passed = (spot.intensity > 0) & np.isfinite(spot.x) & np.isfinite(spot.y)
+                if not passed.any():
+                    sizes.append(None)
+                else:
+                    sizes.append(float(np.sqrt(spot.x[passed].var()+spot.y[passed].var())*1000))
+            result["focus"].append({
+                "dz_mm": float(np.asarray(position-instance.nominal_focus).item()), "rms_um": sizes,
+            })
+    else:
+        result["samples"] = {}
+
+        def collect(name, values):
+            if isinstance(values, dict):
+                for key, item in values.items():
+                    collect(f"{name}/{key}", item)
+                return
+            if isinstance(values, (tuple, list)) and values and isinstance(values[0], dict):
+                for j, item in enumerate(values):
+                    collect(f"{name}/{j}", item)
+                return
+            try:
+                array = np.asarray(values)
+            except (ValueError, TypeError):
+                return
+            if array.dtype.kind == "c":
+                collect(name + "/real", array.real)
+                collect(name + "/imag", array.imag)
+                return
+            if array.dtype.kind not in "fiu" or not array.size:
+                return
+            a = array[np.isfinite(array)]
+            if a.size:
+                result["samples"][name] = {
+                    "range": [float(a.min()), float(a.max())], "count": int(a.size)}
+                if array.size < 250 or detail and array.size <= 20000:
+                    result["samples"][name]["values"] = np.where(
+                        np.isfinite(array), array, None).tolist()
+
+        collect(spec.kind, getattr(instance, "data", None))
+        if spec.kind == "yybar" and not result["samples"]:
+            raise ValueError("近轴追迹未生成可用的 Y–Ybar 数据。")
+    if detail:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+
+        figure = Figure(figsize=(12, 7), dpi=110)
+        FigureCanvasAgg(figure)
+        instance.view(fig_to_plot_on=figure, show=False)
+        stream = BytesIO()
+        figure.savefig(stream, format="png", bbox_inches="tight")
+        result["png"] = b64encode(stream.getvalue()).decode("ascii")
+        figure.clear()
+    elif not result.get("samples") and "rms_waves" not in result and "focus" not in result:
+        raise ValueError("该分析由 Optiland 输出图形，请在工作台查看，不提供数值摘要。")
+    return result
+
+
+def engineering(lens: Lens, spec: Engineering, detail=False):
+    if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
+        raise ValueError("谱线或视场不在处方中。")
+    if spec.surface > len(lens.surfaces):
+        raise ValueError("面号超出处方。")
+    if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
+        raise ValueError("离焦范围不得超过像距。")
+    progress("工程分析 · " + spec.kind, 0, 1)
+    if spec.kind == "surface":
+        result = surface_data(lens.surfaces[spec.surface-1])
+    elif spec.kind.startswith("coating_"):
+        result = coating_data(lens, spec)
+    elif spec.kind == "gaussian":
+        result = gaussian(optic(lens, spec.line), spec)
+    elif spec.kind in ("scatter", "geometric_mtf"):
+        result = ray_distribution(lens, spec, detail)
+    elif spec.kind in ("fft_sections", "huygens"):
+        result = psf_metrics(lens, spec, detail)
+    elif spec.kind == "poly_mtf":
+        axis = np.linspace(0, spec.frequency, 101)
+        data = polychromatic(lens, spec.field_deg, axis, spec.rings, spec.grid)
+        result = {"note": "多色非相干成像 · 各谱线按设定权重与透过通量的乘积加权。以首条谱线的主光线为参考。超过任一谱线采样上限的位置留空。",
+                  "columns": ["波长 nm", "主光线偏移 μm", "通量", "合成权重"],
+                  "rows": [[s["wavelength_nm"], s["dy_um"], s["flux"], s["weight"]]
+                           for s in data["sources"]],
+                  "curves": [{"title": "多色 MTF / lp/mm", "x": axis.tolist(),
+                              "series": [{"name": k, "y": v} for k,v in data["mtf"].items()]}]}
+    elif spec.kind in ("rms_field", "mtf_field"):
+        if not lens.fields[-1]:
+            raise ValueError("请增加非零视场。")
+        axis = field_axis(lens, 17)
+        values = lens.model_dump()
+        values.update(fields=axis.tolist(), field_weights=None,
+                      wavelengths=[lens.wavelengths[spec.line]], wavelength_weights=None)
+        for surface, original in zip(values["surfaces"], lens.surfaces, strict=True):
+            surface["n"] = original.index(spec.line)
+        freq = spec.frequency if spec.kind == "mtf_field" else None
+        rows = trace(Lens.model_validate(values), spec.rings, frequency=freq, grid=spec.grid)[0]["fields"]
+        if freq is None:
+            chart = curve("RMS μm / 半视场 °", axis, RMS=[r["rms_um"] for r in rows])
+        else:
+            chart = {"title": f"FFT MTF · {freq:g} lp/mm / 半视场 °", "x": axis.tolist(),
+                     "series": [{"name": k, "y": [r["mtf"][k]["value"] for r in rows]} for k in "TS"]}
+        result = {"curves": [chart]}
+    elif spec.kind == "spectrum":
+        lines = sorted(trace(lens, spec.rings, frequency=spec.frequency, grid=spec.grid),
+                       key=lambda line: line["wavelength_nm"])
+        axis = [v["wavelength_nm"] for v in lines]
+        result = {"curves": [], "note": "按处方谱线逐色复算，MTF 频率为 %g lp/mm。" % spec.frequency}
+        for key in ("rms_um", "T", "S", "mean_intensity"):
+            series = {}
+            for j, angle in enumerate(lens.fields):
+                rows = [line["fields"][j] for line in lines]
+                series[f"{angle:g}°"] = [
+                    (v["mtf"][key]["value"] if v["mtf"][key]["value"] is not None else np.nan)
+                    if key in ("T", "S") else v[key] for v in rows]
+            result["curves"].append(curve(key+" / 波长 nm", axis, **series))
+    else:
+        result = diagrams(optic(lens, spec.line), spec, detail)
+    progress("完成", 1, 1)
+    return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
+                field_deg=spec.field_deg, surface=spec.surface)

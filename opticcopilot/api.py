@@ -6,10 +6,11 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
+from . import jobs
 from .agent import Exchange, run_agent
 from .design import Optimization, Tolerance
 from .engines import cases, load_source
-from .exchange import evaluate_upload
+from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 
@@ -37,6 +38,7 @@ class Project(Model):
     optimize: Optimization | None
     tolerance: Tolerance | None
     analysis: Analysis
+    lock_plan: bool = False
 
 
 @app.post("/api/project")
@@ -48,9 +50,13 @@ def validate_project(project: Project):
 def exchange(
     engine: Literal["os", "zemax"], extension: str,
     content: bytes = Body(media_type="application/octet-stream"),
+    options: str | None = None,
 ):
     try:
-        return evaluate_upload(content, extension, engine)
+        settings = NativeSettings.model_validate_json(options) if options else None
+        if settings and engine != "zemax":
+            raise ValueError("原生分析选项仅适用于 OpticStudio。")
+        return evaluate_upload(content, extension, engine, settings)
     except ImportError as exc:
         raise HTTPException(503, f"缺少引擎依赖：{exc}") from exc
     except (ValueError, OSError, RuntimeError) as exc:
@@ -113,6 +119,37 @@ def agent(body: Task):
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/jobs/{name}")
+def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit",
+                            "through_focus", "substitute", "engineering", "agent"], body: Request | Task):
+    try:
+        if name == "agent" and isinstance(body, Task):
+            return jobs.submit(lambda: run_agent(
+                body.lens, body.task, history=body.history, plan=body.plan
+            ))
+        if name != "agent" and isinstance(body, Request) and body.lens is not None:
+            return jobs.submit(lambda: execute(name, body.args, body.lens, detail=True))
+        raise ValueError("任务类型与请求不符或缺少处方。")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/jobs/{key}")
+def job_status(key: str):
+    try:
+        return jobs.inspect(key)
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期或服务已重启。") from exc
+
+
+@app.delete("/api/jobs/{key}")
+def cancel_job(key: str):
+    try:
+        return jobs.inspect(key, cancel=True)
+    except KeyError as exc:
+        raise HTTPException(404, "任务不存在。") from exc
 
 
 app.mount("/", StaticFiles(directory=root / "static", html=True))

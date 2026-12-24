@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id),
-  colors = ["#056eae", "#00846e", "#dc671d", "#875dbb", "#ae335a"];
+  colors = ["#64c9ff", "#52e1b6", "#ffb467", "#c7a0ff", "#ff81ac", "#f8de65", "#93b0ff"];
 const palette = (i) => colors[i % colors.length],
   fmt = (n, d = 3) => (n == null ? "—" : n.toFixed(d));
 let lens,
@@ -13,7 +13,11 @@ let lens,
   busy = false;
 const list = (s) => s.split(/[,，]/).map((x) => (x.trim() ? Number(x) : NaN));
 function status(s, error = false) {
+  $("activity").textContent = s;
+  $("activity").title = s;
+  $("activity").classList.toggle("error", error);
   $("status").textContent = s;
+  if (error) showSide(true);
   $("status").className = error ? "error" : "";
 }
 function download(obj, name) {
@@ -62,10 +66,14 @@ async function request(path, body) {
 }
 function resetResults() {
   lines = [];
+  activeAnalysis = null;
+  hiddenFields.clear();
+  resetViewport();
   setCandidate(null);
   $("diagnostic").replaceChildren();
   $("space").getContext("2d").clearRect(0, 0, 1440, 680);
   $("angle").replaceChildren();
+  $("footSurface").replaceChildren();
   record = null;
   $("candidate").hidden = true;
   $("download").disabled = true;
@@ -84,9 +92,25 @@ function resetResults() {
   status("处方或频率已更改，请重新计算。");
 }
 const keys = ["radius", "gap", "n", "clear", "conic"];
+const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
+$("advanced").onchange = () =>
+  $("editor").classList.toggle("aspheric", $("advanced").checked);
 function editor() {
   $("name").value = lens.name;
-  $("epd").value = lens.epd;
+  $("apertureType").value = lens.aperture_type ?? "EPD";
+  $("epd").disabled = $("apertureType").value === "float_by_stop_size";
+  $("epd").value = ($("apertureType").value === "EPD" ? lens.epd : lens.aperture_value) ?? "";
+  $("polarization").value = lens.polarization ?? "ignore";
+  $("temperature").value = lens.environment?.temperature_c ?? "";
+  $("pressure").value = lens.environment?.pressure_atm ?? 1;
+  $("fieldWeights").value = lens.field_weights ?? "";
+  $("waveWeights").value = lens.wavelength_weights ?? "";
+  $("objectDistance").value = lens.object_distance_mm ?? "";
+  $("aiming").value = lens.aiming ?? "paraxial";
+  if (lens.surfaces.some(s => asphericKeys.some(k => s[k]))) {
+    $("advanced").checked = true;
+    $("advanced").onchange();
+  }
   $("waves").value = lens.wavelengths;
   $("fields").value = lens.fields;
   $("count").textContent = lens.surfaces.length + " 个面";
@@ -94,21 +118,22 @@ function editor() {
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
     tr.insertCell().textContent = i + 1;
-    for (const key of [...keys, "stop"]) {
+    tr.film = {coating:s.coating ?? "ideal", layers:s.layers ?? []};
+    for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
       el.setAttribute(
         "aria-label",
         "第" +
           (i + 1) +
           "面 " +
-          {
+          ({
             radius: "半径",
             gap: "厚度",
             n: "折射率",
             clear: "通光半径",
             conic: "圆锥系数",
             stop: "光阑",
-          }[key],
+          }[key] ?? key.toUpperCase()),
       );
       if (key === "stop") {
         el.type = "radio";
@@ -127,6 +152,14 @@ function editor() {
   $("redo").disabled = !future.length;
 }
 function highlight() {
+  const row = $("rows").rows[selected];
+  if (row) {
+    const [r, gap, medium] = row.querySelectorAll("input");
+    $("selection").textContent = "S" + (selected+1) + "　R " + (r.value || "∞") +
+      "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
+  }
+  $("layout").querySelectorAll("[data-surface]").forEach(el =>
+    el.classList.toggle("picked", +el.dataset.surface === selected));
   Array.from($("rows").rows).forEach((tr, i) =>
     tr.classList.toggle("selected", i === selected),
   );
@@ -134,11 +167,14 @@ function highlight() {
 function read() {
   const surfaces = Array.from($("rows").rows, (tr) => {
     let vals = Array.from(tr.querySelectorAll("input"));
-    const n = list(vals[2].value);
+    const material = vals[2].value.trim();
+    const n = list(material);
     return {
+      ...tr.film,
       radius: vals[0].value.trim() === "" ? null : Number(vals[0].value),
       gap: Number(vals[1].value),
-      n: n.length === 1 ? n[0] : n,
+      n: material.includes(":") ? material : n.length === 1 ? n[0] : n,
+      ...Object.fromEntries(asphericKeys.map((key, i) => [key, Number(vals[6+i].value)])),
       clear: Number(vals[3].value),
       conic: Number(vals[4].value),
       stop: vals[5].checked,
@@ -146,7 +182,16 @@ function read() {
   });
   const result = {
     name: $("name").value,
-    epd: Number($("epd").value),
+    aperture_type: $("apertureType").value,
+    aperture_value: ["EPD","float_by_stop_size"].includes($("apertureType").value) ? null : $("epd").valueAsNumber,
+    epd: $("apertureType").value === "EPD" ? $("epd").valueAsNumber : null,
+    environment: $("temperature").value === "" ? null : {
+      temperature_c:$("temperature").valueAsNumber, pressure_atm:$("pressure").valueAsNumber},
+    polarization: $("polarization").value,
+    field_weights: $("fieldWeights").value.trim() ? list($("fieldWeights").value) : null,
+    wavelength_weights: $("waveWeights").value.trim() ? list($("waveWeights").value) : null,
+    aiming: $("aiming").value,
+    object_distance_mm: $("objectDistance").value === "" ? null : $("objectDistance").valueAsNumber,
     wavelengths: list($("waves").value),
     fields: list($("fields").value),
     surfaces,
@@ -158,10 +203,10 @@ function read() {
   });
   return result;
 }
-function remember() {
+function remember(snapshot = lens) {
   future = [];
   $("redo").disabled = true;
-  previous.push(structuredClone(lens));
+  previous.push(structuredClone(snapshot));
   if (previous.length > 50) previous.shift();
   $("undo").disabled = false;
 }
@@ -243,15 +288,21 @@ function updateMode() {
 async function guard(fn) {
   if (busy) return;
   busy = true;
+  $("rail").inert = true;
   document.querySelector("main").inert = true;
   document.querySelector("header").inert = true;
   $("commands").inert = true;
+  const prior = record;
   try {
     await fn();
+    if (record && record !== prior) {
+      archive(record);
+    }
   } catch (e) {
     status(e.message, true);
   } finally {
     busy = false;
+    $("rail").inert = false;
     document.querySelector("main").inert = false;
     document.querySelector("header").inert = false;
     $("commands").inert = false;
@@ -263,12 +314,17 @@ async function run(name = "analyze", args = {}) {
   $("log").replaceChildren();
   $("download").disabled = true;
   if (name === "analyze") {
+    activeAnalysis = null;
     $("view").value = "quality";
     analysisOptions();
     args = currentAnalysis();
   }
   const body = { lens, args };
-  const r = await request("tool/" + name, body);
+  if (["merit","optimize","scan","sensitivity","tolerance","substitute"].includes(name))
+    return queueCalculation(name, body, r => finishRun(name, body, r));
+  finishRun(name, body, await request("tool/" + name, body));
+}
+function finishRun(name, body, r) {
   if (name === "analyze") {
     lines = r.lines;
     updateSelectors(lens);
@@ -277,7 +333,10 @@ async function run(name = "analyze", args = {}) {
   record = { name, ...body, result: r };
   $("download").disabled = false;
   status("计算完成");
+  if (name !== "analyze") showSide(true);
+  if (name === "analyze" && document.body.dataset.max === "editor") maximize("");
   result(name, r);
+  if (name === "analyze") activeAnalysis = record;
 }
 $("mode").onchange = $("source").onchange = updateMode;
 $("args").oninput = () => {
@@ -290,7 +349,7 @@ $("line").onchange = () =>
     render();
     if ($("view").value !== "quality") await showAnalysis();
   });
-for (const id of ["view", "angle", "projection", "removeTilt", "px", "py"])
+for (const id of ["view", "angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
   $(id).onchange = () => guard(showAnalysis);
 $("recalculate").onclick = () => guard(showAnalysis);
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
@@ -302,13 +361,12 @@ $("commands").onclick = (event) => {
   const button = event.target.closest("button");
   if (!button) return;
   const { show, mode, view, plan, action } = button.dataset;
+  if (show || view) maximize("");
   if (show) $(show).scrollIntoView({ block: "nearest" });
   if (action) $(action).click();
   if (mode) selectMode(mode);
   if (plan)
-    guard(() =>
-      openPlan(plan === "global" ? "optimize" : plan, plan === "global"),
-    );
+    guard(() => openPlan(["tolerance", "sensitivity"].includes(plan) ? "tolerance" : "optimize", plan));
   if (view) {
     $("view").value = view;
     guard(showAnalysis);
@@ -368,8 +426,12 @@ for (const id of ["undo", "redo"])
     guard(async () => {
       const [from, to] =
         id === "undo" ? [previous, future] : [future, previous];
-      to.push(read());
-      if (to.at(-1).surfaces.length !== from.at(-1).surfaces.length)
+      try {
+        to.push(read());
+      } catch {
+        status("当前输入未完成，撤销后无法重做该次输入。");
+      }
+      if ($("rows").rows.length !== from.at(-1).surfaces.length)
         clearPlans();
       lens = from.pop();
       selected = 0;
@@ -445,7 +507,11 @@ for (const id of ["add", "remove"])
     });
 for (const el of [
   $("rows"),
-  $("epd"),
+  $("name"),
+  $("epd"), $("apertureType"), $("temperature"), $("pressure"),
+  $("polarization"), $("fieldWeights"), $("waveWeights"),
+  $("aiming"),
+  $("objectDistance"),
   $("waves"),
   $("fields"),
   $("frequency"),
@@ -456,9 +522,28 @@ for (const el of [
     future = [];
     $("redo").disabled = true;
     resetResults();
+    highlight();
   });
+$("transferLimits").onclick = () => guard(() => {
+  if (!savedPlans.has("optimize")) throw Error("请先在优化表中保留参数。");
+  const limits = JSON.parse(savedPlans.get("optimize")).limits ?? {};
+  selectMode("tolerance");
+  const plan = JSON.parse($("args").value);
+  $("args").value = JSON.stringify({...plan, limits}, null, 2);
+  savePlanDraft();
+  openPlan("tolerance");
+});
+$("apertureType").onchange = () => {
+  $("epd").disabled = $("apertureType").value === "float_by_stop_size";
+  $("epd").value = "";
+  if (!$("epd").disabled) $("epd").focus();
+};
+$("properties").onclick = () => guard(surfaceProperties);
 projectFiles();
 setupSpace();
+setupWorkspace();
+setupEngineering();
+setupManual();
 guard(async () => {
   const data = await request("start");
   lens = data.lens;

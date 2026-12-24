@@ -127,6 +127,22 @@ def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     return result
 
 
+def _opd_sections(px, py, values, passed):
+    """Extract actual pupil-axis samples; blocked rays remain gaps."""
+    sections = {}
+    for label, along, across in (("sagittal", px, py), ("tangential", py, px)):
+        # Hexapolar samples on an axis may have floating-point roundoff.
+        indices = np.flatnonzero(np.isclose(across, 0, atol=1e-10, rtol=0))
+        indices = indices[np.argsort(along[indices])]
+        sections[label] = {
+            "pupil": along[indices].tolist(),
+            "opd_waves": _values(np.where(passed[indices], values[indices], np.nan)),
+            "arrived": int(passed[indices].sum()),
+            "launched": int(indices.size),
+        }
+    return sections
+
+
 def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     from optiland.wavefront.opd import OPD
 
@@ -139,7 +155,10 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     if spec.remove_tilt:
         data.opd = opd.fit_and_remove_tilt(data, remove_piston=True)
     passed = np.asarray(data.intensity) > 0
-    values = np.asarray(data.opd)[passed]
+    all_values = np.asarray(data.opd)
+    px = np.asarray(opd.distribution.x)
+    py = np.asarray(opd.distribution.y)
+    values = all_values[passed]
     if not values.size or not np.isfinite(values).all():
         raise ValueError("当前视场无法获得有效波前。")
     result = {
@@ -149,14 +168,14 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         "pv_waves": float(np.ptp(values)),
         "arrived": int(values.size),
         "launched": int(passed.size),
+        "reference": "chief_ray_sphere",
+        "remove_tilt": spec.remove_tilt,
+        "rings": spec.rings,
+        "sections": _opd_sections(px, py, all_values, passed),
     }
     if detail:
         # 直接返回通光的瞳面采样点，保留遮挡区域。
-        result["samples"] = np.column_stack((
-            np.asarray(opd.distribution.x)[passed],
-            np.asarray(opd.distribution.y)[passed],
-            values,
-        )).tolist()
+        result["samples"] = np.column_stack((px[passed], py[passed], values)).tolist()
     return result
 
 

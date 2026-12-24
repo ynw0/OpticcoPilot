@@ -89,3 +89,9 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .histogram{display:flex;align-items:flex-end;height:180px;gap:3px;padding:8px 0;border-bottom:1px solid var(--line)}
 .histogram div{background:var(--blue);flex:1}
 @media(max-width:780px){main{margin:5px}#editor{grid-template-columns: min(37vw,220px) 5px minmax(0,1fr)}#system label{display:block}#system label:not(.check) input,#system select{width:100%}#sheet h2{font-size:14px}#sheetTabs{padding:0 3px}#sheetTabs button{padding:7px}#sheet h2 button{padding:3px 6px}#count{display:none}.floating,#analysis{width:95%}.plots{grid-template-columns:1fr}}
+
+/* 矩阵单元格固定绘图尺寸，窗口较小时横向滚动，不拉伸坐标轴。 */
+.spot-matrix{width:max-content;table-layout:auto;text-align:center}
+.spot-matrix th,.spot-matrix td{white-space:nowrap;text-align:center;vertical-align:middle}
+#diagnostic .spot-matrix canvas,.snapshot .spot-matrix img{width:160px;height:160px;margin:auto}
+.spot-matrix td{min-width:172px}

@@ -2,7 +2,7 @@
 
 在浏览器里编辑镜头处方、追迹光线、比较像质、优化参数并估算公差合格率。接入支持工具调用的 Qwen 或 DeepSeek 后，可以用中文提出设计要求，让模型安排计算、比较方案并解释取舍。没有模型服务也能直接使用数值工具。
 
-[安装与启动](#安装与启动) · [双高斯算例](#双高斯算例) · [接入本地模型](#接入本地模型) · [处方格式](#处方格式) · [HTTP 与 MCP](#http-与-mcp) · [开发规范](agent.md)
+[安装与启动](#安装与启动) · [Zemax 数据与处方](#zemax-数据与处方) · [双高斯算例](#双高斯算例) · [接入本地模型](#接入本地模型) · [处方格式](#处方格式) · [HTTP 与 MCP](#http-与-mcp) · [开发规范](agent.md)
 
 [旧版工作台截图](docs/workbench.png)
 
@@ -63,7 +63,7 @@ opticcopilot
 
 拖动处方与光路之间的分隔条可调节工作区。点击光路中的表面会选中对应的处方行。剖面支持滚轮缩放、平移、双击复位，三维视图支持旋转。两种视图使用逐面交点，显示时抽取部分到达像面的光线。关闭某个视场的光路显示不会改变计算条件。
 
-在 **面属性** 中输入顶点曲率、圆锥系数和非球面项，可按入射侧至基底的顺序编辑膜层。**选玻璃** 通过 Optiland 的材料目录查询当前各波长折射率。选择 **优化 → 玻璃替换优化** 可在选定的面后介质逐一试用厂商牌号，保持几何不变，用相同的 12 环评价函数复算原处方和每个替换方案。
+在 **面属性** 中输入顶点曲率、圆锥系数和非球面项，可按入射侧至基底的顺序编辑膜层。**选玻璃** 在 Optiland 和本机 AGF 目录中查询当前各波长折射率。选择 **优化 → 玻璃替换优化** 可在选定的面后介质逐一试用厂商牌号，保持几何不变，用相同的 12 环评价函数复算原处方和每个替换方案。
 
 在 **像质与像差** 里切换分析，在光路剖面右上方选择谱线。结果表可导出 CSV。当前顺序分析采用 Optiland，按各条谱线的折射率分别建模。
 
@@ -161,7 +161,7 @@ export OPTIC_MODEL=qwen-local
 | 字段 | 含义和输入方式 |
 | --- | --- |
 | `aperture_type` | 默认 `EPD`，此时在 `epd` 填入瞳直径 mm。选 `float_by_stop_size` 时由光阑直径与前组求入瞳，无需数值 |
-| `aperture_value` | `imageFNO` 为绝对焦距除以入瞳直径。 `workingFNO` 由单位入瞳下的近轴像方边缘光线斜率换算。 `objectNA` 和 `objectCone` 仅用于有限物距，后者为空气中的物方半锥角，单位 ° |
+| `aperture_value` | `imageFNO` 为绝对焦距除以入瞳直径。 `workingFNO` 由单位入瞳下的近轴像方边缘光线斜率换算。 `objectNA` 和 `objectCone` 仅用于有限物距，后者为空气中的物方半锥角，单位 °。本地引擎用半锥角的正弦设置 NA，沿用瞳面采样，未实现 OpticStudio 的等角度采样 |
 | `object_distance_mm`、`aiming` | 物面到首面顶点的正距离，省略时物在无穷远。有限物距物高为距离乘半视场正切。瞄准方式为 `paraxial`、`iterative` 或 `robust` |
 | `field_weights`、`wavelength_weights` | 正权重列表，长度与对应轴相同，默认等权。用于默认加权 RMS 目标。多色 MTF 也使用谱线权重 |
 | `environment` | 可选 `temperature_c` 和 `pressure_atm`，只修正有热色散数据的目录材料。数值折射率保持不变，无结构热膨胀模型 |
@@ -170,9 +170,10 @@ export OPTIC_MODEL=qwen-local
 | `wavelengths` | 真空波长数组，nm |
 | `radius`、`conic` | 有符号的曲率半径，mm。曲率中心位于顶点右侧时取正。平面用 `null`，界面留空。圆锥系数默认为 0 |
 | `a3` 到 `a10` | 叠加在圆锥基面上的 Aₖrᵏ，系数单位 mm⁽¹⁻ᵏ⁾。奇次项为零时按偶次面建模 |
-| `coating`、`layers` | 可选 `ideal`、`fresnel` 或 `film`，后两者要启用偏振计算。薄膜须列出各层常数 `n`、`k` 和 `thickness_nm` |
+| `coating`、`layers` | 可选 `ideal`、`fresnel` 或 `film`，后两者要启用偏振计算。各膜层填物理厚度 `thickness_nm`，并指定常数 `n`、`k` 或 COATING.DAT 膜材 `material` |
 | `gap` | 到下一面顶点的轴向距离，mm。最后一面填到像面的距离 |
-| `n` | 面后折射率。单值对所有波长生效，数组与波长逐项对应。目录材料使用 `schott:N-BK7` 形式，严格匹配并逐色求值。物方和像方折射率为 1 |
+| `n` | 面后折射率。单值对所有波长生效，数组与波长逐项对应。Optiland 材料使用 `schott:N-BK7`，本机 AGF 使用 `agf:SCHOTT:N-BK7`，严格匹配并逐色求值。物方和像方折射率为 1 |
+| `agf_absorption` | 系统开关，默认关闭。启用后根据 AGF 的 IT 记录计算玻璃体吸收，只作用于明确指定的 AGF 材料 |
 | `clear`、`stop` | 通光半径，mm。全系统恰好一个面标记为 `"stop": true` |
 
 面号从 1 开始。程序在 32 个径向位置检查相邻面是否相交，实际加工前还需校核边厚和装配空间。
@@ -266,6 +267,8 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `diffraction`、`wavefront` | `lens`、`args` | 指定 `line`、`field_deg` 获取 PSF 和 Strehl 比或波前统计量。HTTP 结果另含图像或瞳面样点 |
 | `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、OSA/ANSI 至六阶拟合 |
 | `engineering` | `lens`、`args` | 按 `kind` 调用[工程计算](opticcopilot/engineering.py)，如 `poly_mtf`、`huygens`、`scatter`、`coating_angle`。图形输出在工作台与 HTTP 接口提供 |
+| `zemax_library` | `args` | 按 `query` 搜索本机 ZMX 路径，使用 `offset`、`limit` 分页，返回登记键和可用 AGF 目录 |
+| `zemax_sample` | `args` | 用搜索返回的完整 `key` 转换并追迹处方，返回候选、各色各场结果及未映射记录 |
 | `glasses` | `args` | 按 `query` 和 `wavelengths` 查玻璃，可传入 `environment` |
 | `merit`、`scan`、`sensitivity`、`substitute` | `lens`、`args` | 评价函数、单变量扫描、逐项 ±σ 灵敏度、定几何玻璃替换 |
 | `optimize`、`tolerance` | `lens`、`args` | 优化候选和公差分析 |
@@ -279,6 +282,28 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 
 **离线处方库**　检索结果可下载为 OS Optics 原生项目。将记录编号填入 `reference` 的 `key`，按需填写 `configuration_id`。先选 `power` 查看观测面名称，再指定 `monitor` 做 `ghosts` 或 `imaging`。部分项目需要额外材料目录或图样。工作台的 **打开处方** 仅接受上文的顺序处方格式。
 
+## Zemax 数据与处方
+
+在项目根目录启动服务时，默认读取同级目录中的 `../zemax-assets/Zemax OpticStudio.zip`。已有获授权的数据时，也可以在启动前设置 `OPTICCOPILOT_ZEMAX_DATA`，指向 ZIP、解压后的 `ZemaxData` 或它的父目录。数据分支采用 Git LFS，取得访问权限后可从主项目根目录单独拉取。
+
+```bash
+git lfs install
+git clone --branch zemax-assets --single-branch --depth 1 https://github.com/ynw0/OpticcoPilot.git ../zemax-assets
+git -C ../zemax-assets lfs pull --include="Zemax OpticStudio.zip"
+```
+
+本地服务只读取 `ZemaxData/Samples` 下的 ZMX、`Glasscat` 下的 AGF 和 `Coatings/COATING.DAT`。源码包不含这些数据。若只需玻璃目录，可单独设置 `OPTILAND_AGF_PATH`，多个目录在 Windows 用分号分隔，在 Linux 用冒号分隔。请避免不同来源含同名 AGF 文件。
+
+1. 打开 **设计库 → Zemax 样例库**，按名称搜索，例如 `Cooke 40 degree field`。索引包含包内全部 ZMX，转换能力限于下述子集。也可在 **工程 → 导入可编辑 ZMX** 上传单个文件。对应接口为 `POST /api/zmx`，请求体是 `application/octet-stream` 文件内容。
+2. 查看表面、玻璃、膜系、主波长及未映射的记录。核对表使用 Optiland 六角 8 环实光线，逐谱线、逐视场列出到达数、RMS 半径和透过强度。可下载转换记录或保留为候选，采用后进入处方编辑器。远程模型在调用样例工具后能看到样例路径、处方与结果，请确认数据允许发送到所选服务。
+3. 打开 **表面与偏振 → AGF 玻璃色散** 或 **AGF 内部透射率**，选择面后为 AGF 材料的面，查看处方波长范围内的曲线和数值。单色处方只输出该波长。锁定手工优化方案时，Agent 无法通过样例工具更换工作处方。
+
+**转换范围**　支持 mm 单配置、同轴顺序透射处方。物面、像面须为空气中的平面，场点为从零递增的 Y 向无穷远角度或有限物距物高。转换标准面、圆锥面及可表示为 A₃ 至 A₁₀ 的 EVENASPH、ODDASPHE 项，读取光阑、正间隔、系统孔径、谱线与权重。玻璃须在工程 GCAT 指定的目录中唯一匹配。导入限于 20 ℃、1 atm 且关闭环境修正的工程。转换保留当前几何值和固定半口径，按本地模型重建瞄准，使用无偏振入射和裸界面 Fresnel 损耗。求解、变量、评价函数、公差、宏和多重结构不迁移。`.zos` 及超出上述范围的工程请使用原生复算。
+
+**材料与膜系**　AGF 折射率按 NM、CD、LD 使用 Optiland 0.7 的 1–13 号色散公式。温压修正需要 TD 系数，未计镜架和玻璃的热膨胀。内部透射率将 IT 试片数据折算到 1 mm，按波长线性插值，超出表格取最近端点。曲线按当前面后厚度的法向路径计算，排除界面损耗。勾选 **按 AGF 计算体吸收** 后，追迹将每毫米强度透射率换算为消光系数，沿光线的实际传播距离衰减。缺少有效 IT 时会报告错误。
+
+膜层按入射侧至基底排列。读取常规 MATE 表和 COAT 层，按波长线性插值 n、k，表外保持端点值。绝对层厚由 μm 换成 nm，相对光学厚度按导入时主波长和膜材折射率换成固定物理厚度。特殊膜系、用户 DLL、渐变层与循环层暂不转换。工程中保留目录和膜材引用，换机复算时需提供相同版本的数据。
+
 ## 外部文件复算
 
 工作台 **工程** 菜单可选择单个 `.zmx`、`.seq` 或 `.len` 文件导入 OS Optics，查看转换报告和下载原生项目。使用 **OpticStudio 文件复算** 时选择 `.zmx` 或 `.zos`，在 Windows 本机使用安装了 `.[zemax]` 的环境和有效的 ZOS-API 授权。复算使用临时副本，只传入所选文件。包含外部依赖的工程请在原目录使用下方命令。
@@ -291,7 +316,16 @@ python -m opticcopilot.exchange lens.zmx --engine zemax --out zemax.json
 python -m opticcopilot.exchange lens.zmx --engine deeplens --out deep.json
 ```
 
-OS Optics 输出项目和导入报告，遇到未知玻璃时拒绝自动替代。Zemax 需要 Windows、带 ZOS-API 授权的 OpticStudio 和 `.[zemax]` 扩展，可读取系统和表面报告，调用 FFT / 惠更斯 MTF 与 PSF、离焦 MTF、波前、Zernike、光扇、偏振光瞳、透射率和物理光学传播。原生局部优化使用文件里的变量和评价函数，阻尼最小二乘优化后只在评价函数降低时提供 .zos 副本下载。原生评价值的变化不代表本地约束都已通过。DeepLens 需要 `.[deeplens]` 扩展，读取焦距、光圈数和面数。后两项尚未完成实机验证。对照结果前要核实文件转换后的材料、面型、光阑、波长、坐标和焦面。
+OS Optics 输出项目和导入报告，遇到未知玻璃时拒绝自动替代。Zemax 需要 Windows、带 ZOS-API 授权的 OpticStudio 和 `.[zemax]` 扩展，可读取系统和表面报告，调用 FFT / 惠更斯 MTF 与 PSF、离焦 MTF、波前、Zernike、光扇、偏振光瞳、透射率和物理光学传播。DeepLens 需要 `.[deeplens]` 扩展，读取焦距、光圈数和面数。后两项尚未完成实机验证。对照结果前要核实文件转换后的材料、面型、光阑、波长、坐标和焦面。
+
+| 原生入口 | 输入与结果 |
+| --- | --- |
+| 批量实光线点列图 | 顺序工程，指定归一化 Hx、Hy、从 1 开始的波长编号和瞳环数。用 `CreateNormUnpol` 追到像面，输出每条光线的归一化瞳坐标、错误码、渐晕面号和有效交点。质心与 RMS 只采用成功且无渐晕的光线，以工程长度为单位 |
+| 非序列追迹 | 纯非序列工程，指定矩形探测器对象号，使用工程中的光源和分析光线数。清空副本中的探测器后追迹，可设置散射、偏振和分裂。按 `GetAllDetectorDataSafe(number, 0)` 读取非相干逐像素通量，保存原始网格、峰值和总通量。对数色阶只用于显示 |
+| 局部优化、Hammer 限时优化 | 使用原生文件变量和评价函数，算法为阻尼最小二乘。Hammer 搜索时间为 1–3600 秒。结束后重新计算评价函数，只在数值降低时提供优化后的 `.zos` 副本。原生评价值的改善不能说明本地约束均已通过 |
+| 全局优化 | 搜索 1–3600 秒，设置保留 10 个候选。逐一加载临时工程目录中实际生成的 GLOPT 文件，重新计算评价函数并排名。最佳方案优于输入时可下载其 `.zos` 副本。若本机版本未在该目录生成文件，界面会报告无法复算 |
+
+接口参考 OpticStudio 19.4 中文手册的孔径、环境、材料和膜层定义，以及数据包内 PythonStandalone 06、08、15、22、24 的 ZOS-API 调用示例。未在该版本或其他 Windows 版本做实机验证。
 
 **浏览本机 ZOS-API 分析目录** 读取本机版本的 `AnalysisIDM` 枚举。选择后通过 `New_Analysis_SettingsFirst` 创建原生分析，使用原生默认设置，提取数据序列、数据网格或文本。枚举名称不保证许可证、系统模式或数据导出能力。网页只发送所选工程文件，所依赖的玻璃库、膜系、用户文件等需在运行主机上可用。仅加载可信工程。此入口不会把本地 JSON 自动转成原生工程。
 

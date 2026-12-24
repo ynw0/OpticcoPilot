@@ -13,6 +13,8 @@ def os_project(lens: Lens, line: int = 0):
     """每条谱线生成独立的单色处方。折射率用该波长下的绝对值。"""
     from os_optics.prescription import import_prescription, merge_into_project
 
+    if lens.agf_absorption:
+        raise ValueError("当前 OS Optics 转换不支持 AGF 体吸收。")
     if lens.polarization != "ignore":
         raise ValueError("当前 OS Optics 处方转换不支持偏振与镀膜。")
     if lens.object_distance_mm is not None:

@@ -277,7 +277,8 @@ def through_focus(lens: Lens, spec: FocusSeries):
     data["wavelengths"] = [lens.wavelengths[spec.line]]
     data["wavelength_weights"] = None
     for s, surface in zip(data["surfaces"], lens.surfaces, strict=True):
-        s["n"] = surface.index(spec.line)
+        if isinstance(surface.n, list):
+            s["n"] = surface.index(spec.line)
     gap = lens.surfaces[-1].gap
     samples = []
     for dz in np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1):

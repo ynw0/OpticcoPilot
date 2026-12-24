@@ -120,18 +120,29 @@ function projectFiles() {
   $("nativeCancel").onclick = () => $("nativeDialog").close();
   $("nativeOp").onchange = () => {
     const op = $("nativeOp").value;
+    const detector = op === "detector";
+    const timed = op === "hammer" || op === "global";
+    const analysis = !detector && !timed && op !== "optimize";
     for (const el of form.querySelectorAll("[name]")) {
       const enabled = {
         surface: op === "surface",
-        field: !["optimize","report","surface","transmission"].includes(op),
-        wavelength: !["optimize","report","surface","transmission"].includes(op),
+        hx: op === "spot", hy: op === "spot", rings: op === "spot", seconds: timed,
+        detector, scatter:detector, polarization:detector, split:detector,
+        field: analysis && !["spot","report","surface","transmission"].includes(op),
+        wavelength: analysis && !["report","surface","transmission"].includes(op),
         frequency: op === "focus_mtf",
-        grid: !["optimize","ray_fan","pupil_map","surface"].includes(op),
+        grid: analysis && !["spot","ray_fan","pupil_map","surface"].includes(op),
       };
       el.disabled = el.parentElement.hidden = op === "catalog" || !enabled[el.name];
     }
   };
   $("nativeOp").onchange();
+  form.elements.split.onchange = () => {
+    if (form.elements.split.value === "1") form.elements.polarization.value = "1";
+  };
+  form.elements.polarization.onchange = () => {
+    if (form.elements.polarization.value === "0") form.elements.split.value = "0";
+  };
   form.onsubmit = event => {
     event.preventDefault();
     fileInput.accept = ".zmx,.zos";
@@ -186,6 +197,10 @@ function projectFiles() {
         save.textContent = "保存 OS Optics 项目";
         save.onclick = () => download(result.project, file.name + ".project");
         $("log").append(save);
+      }
+      if (result.spot || result.detector) {
+        drawNativeTrace(file.name, record.options, result);
+        return;
       }
       if (result.analysis_ids) {
         installedAnalyses(file, suffix, result.analysis_ids);

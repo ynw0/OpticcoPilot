@@ -13,7 +13,7 @@ def coating_for(lens, line, i):
     before = lens.surfaces[i-1].index(line) if i else 1
     return ThinFilmCoating(
         IdealMaterial(before), IdealMaterial(surface.index(line)),
-        [(IdealMaterial(layer.n, layer.k), layer.thickness_nm, None) for layer in surface.layers],
+        [(IdealMaterial(*layer.index(lens.wavelengths[line])), layer.thickness_nm, None) for layer in surface.layers],
     )
 
 
@@ -46,6 +46,11 @@ def optic(lens: Lens, line: int, *, scatter=None):
     o = Optic()
     o.surfaces.add(index=0, thickness=lens.object_distance_mm or np.inf)
     for i, s in enumerate(lens.surfaces, 1):
+        k = 0
+        if lens.agf_absorption and isinstance(s.n, str) and s.n.startswith("agf:"):
+            from .catalogs import extinction
+
+            k = extinction(s.n, lens.wavelengths[line])
         o.surfaces.add(
             index=i,
             **s.geometry(),
@@ -55,7 +60,7 @@ def optic(lens: Lens, line: int, *, scatter=None):
             radius=s.radius or np.inf,
             thickness=s.gap,
             conic=s.conic,
-            material=IdealMaterial(s.index(line)),
+            material=IdealMaterial(s.index(line), k),
             is_stop=s.stop,
             aperture=RadialAperture(s.clear),
         )

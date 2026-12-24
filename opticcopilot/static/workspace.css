@@ -180,3 +180,4 @@ body[data-max=analysis] #diagnostic figure { max-width: 1100px; margin: auto; }
 #analysis .analysis-options input[type=number] { width:78px; }
 #editor .params { grid-template-columns:minmax(112px,1fr) 1fr 1fr; }
 #editor .params label { min-width:0; }
+#systemOptions input[type=checkbox] {width:auto;}

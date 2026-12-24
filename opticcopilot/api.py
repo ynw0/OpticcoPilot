@@ -6,7 +6,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
-from . import jobs
+from . import jobs, zmx
 from .agent import Exchange, run_agent
 from .design import Optimization, Tolerance
 from .engines import cases, load_source
@@ -44,6 +44,14 @@ class Project(Model):
 @app.post("/api/project")
 def validate_project(project: Project):
     return project
+
+
+@app.post("/api/zmx")
+def import_zmx(content: bytes = Body(media_type="application/octet-stream")):
+    try:
+        return zmx.convert(content)
+    except (ValueError, OSError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/exchange/{engine}")

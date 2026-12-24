@@ -15,7 +15,7 @@ from .model import Lens, Positive
 
 class Engineering(Diffraction):
     kind: Literal[
-        "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
+        "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "angle_height", "jones", "seidel", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field",
@@ -331,7 +331,9 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
         raise ValueError("离焦范围不得超过像距。")
     progress("工程分析 · " + spec.kind, 0, 1)
-    if spec.kind == "surface":
+    if spec.kind in ("glass_dispersion", "internal_transmission"):
+        result = glass_report(lens, spec)
+    elif spec.kind == "surface":
         result = surface_data(lens.surfaces[spec.surface-1])
     elif spec.kind.startswith("coating_"):
         result = coating_data(lens, spec)
@@ -358,7 +360,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         values.update(fields=axis.tolist(), field_weights=None,
                       wavelengths=[lens.wavelengths[spec.line]], wavelength_weights=None)
         for surface, original in zip(values["surfaces"], lens.surfaces, strict=True):
-            surface["n"] = original.index(spec.line)
+            if isinstance(original.n, list):
+                surface["n"] = original.index(spec.line)
         freq = spec.frequency if spec.kind == "mtf_field" else None
         rows = trace(Lens.model_validate(values), spec.rings, frequency=freq, grid=spec.grid)[0]["fields"]
         if freq is None:
@@ -385,3 +388,25 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     progress("完成", 1, 1)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)
+
+
+def glass_report(lens, spec):
+    from optiland.materials.agf import FORMULA_NAMES
+    from .catalogs import entry, indices, transmittance
+
+    s = lens.surfaces[spec.surface-1]
+    if not isinstance(s.n, str) or not s.n.startswith("agf:"):
+        raise ValueError("请先选择使用 agf: 目录玻璃的镜面。")
+    glass = entry(s.n)
+    lo, hi = min(lens.wavelengths), max(lens.wavelengths)
+    waves = np.unique(np.r_[np.linspace(lo, hi, 101), lens.wavelengths])
+    if spec.kind == "internal_transmission":
+        values = transmittance(s.n, waves, s.gap)
+        return dict(note=f"{s.n} · 厚度 {s.gap:g} mm，按法向路径计算，不含界面损耗。IT 表外取最近端点。",
+                    curves=[curve("内部透射率 / 波长 nm", waves, T=values)],
+                    columns=["波长 nm", "内透射率"], rows=np.column_stack([waves,values]).tolist())
+    e = lens.environment
+    values = indices(s.n, waves, e.temperature_c if e else None, e.pressure_atm if e else 1)
+    return dict(note=f"{s.n} · {FORMULA_NAMES[glass.formula]} · 目录 nd {glass.nd} · Vd {glass.vd}",
+                curves=[curve("相对折射率 / 波长 nm", waves, n=values)],
+                columns=["波长 nm", "相对折射率"], rows=np.column_stack([waves,values]).tolist())

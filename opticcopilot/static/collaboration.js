@@ -79,7 +79,7 @@ function setCandidate(next) {
   }
   for (const [key, label] of [
     ["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],
-    ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
+    ["agf_absorption","AGF 体吸收"], ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
     ["wavelength_weights","谱线权重"],
     ["aiming", "瞄准方式"],
     ["object_distance_mm", "物距 mm"],
@@ -117,7 +117,7 @@ async function reviewCandidate() {
     JSON.stringify(baseline.wavelengths) !==
       JSON.stringify(candidate.wavelengths) ||
     baseline.object_distance_mm !== candidate.object_distance_mm ||
-    ["polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
+    ["agf_absorption","polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
       k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
     baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )

@@ -15,11 +15,19 @@ Positive = Annotated[float, Field(gt=0)]
 Index = Annotated[float, Field(ge=1)]
 
 
-Glass = Annotated[str, Field(pattern=r"^[\w.-]+:[\w+.-]+$", max_length=96)]
+Glass = Annotated[str, Field(pattern=r"^(?:[\w.-]+:[\w+.-]+|agf:[^:/\\,，\r\n]+:[^:/\\,，\s]+)$", max_length=192)]
+
+
+def glass_indices(code: str, wavelengths: tuple[float, ...], temperature=None, pressure=1.0):
+    if code.startswith("agf:"):
+        from .catalogs import indices
+
+        return indices(code, wavelengths, temperature, pressure)
+    return _catalog_indices(code, wavelengths, temperature, pressure)
 
 
 @lru_cache(maxsize=1024)
-def glass_indices(code: str, wavelengths: tuple[float, ...], temperature=None, pressure=1.0):
+def _catalog_indices(code, wavelengths, temperature, pressure):
     import numpy as np
     from optiland.materials import Material, MatchPolicy
 
@@ -45,9 +53,23 @@ def glass_indices(code: str, wavelengths: tuple[float, ...], temperature=None, p
 
 
 class Layer(Model):
-    n: Positive
+    material: str | None = Field(default=None, min_length=1, max_length=100)
+    n: Positive | None = None
     thickness_nm: Positive
     k: float = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def check_source(self):
+        if (self.material is None) == (self.n is None) or (self.material and self.k):
+            raise ValueError("请指定膜材名称或数值 n、k，两种来源不可混用。")
+        return self
+
+    def index(self, wave):
+        if self.material:
+            from .zemax_data import film_index
+
+            return film_index(self.material, wave)
+        return self.n, self.k
 
 
 class Environment(Model):
@@ -108,6 +130,7 @@ class Lens(Model):
     aperture_type: Literal["EPD", "imageFNO", "objectNA", "float_by_stop_size",
                            "workingFNO", "objectCone"] = "EPD"
     aperture_value: Positive | None = None
+    agf_absorption: bool = False
     environment: Environment | None = None
     polarization: Literal["ignore", "unpolarized", "H", "V", "L+45", "L-45", "RCP", "LCP"] = "ignore"
     field_weights: list[Positive] | None = None

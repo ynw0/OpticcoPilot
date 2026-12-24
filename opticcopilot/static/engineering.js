@@ -10,6 +10,7 @@ const engineeringGroups = {
     poly_mtf:"多色衍射 MTF", geometric_mtf:"几何 MTF", mtf_field:"MTF 随视场", gaussian:"近轴高斯束与单模耦合",
   },
   "表面与偏振": {
+    glass_dispersion:"AGF 玻璃色散", internal_transmission:"AGF 内部透射率",
     surface:"矢高、斜率、曲率与矢高表", coating_angle:"膜系随入射角", coating_spectrum:"膜系随波长",
     jones:"Jones 偏振光瞳", scatter:"前向散射与光斑",
   },
@@ -63,7 +64,7 @@ function engineeringOptions(view) {
     $(id).parentElement.hidden = kind !== view;
   if (!engineeringViews.has(view)) return;
   $("angle").hidden = !["poly_mtf","fft_sections","huygens","geometric_mtf","jones","angle_height","scatter"].includes(view);
-  $("footLabel").hidden = !["coating_angle","coating_spectrum","surface","angle_height","scatter"].includes(view);
+  $("footLabel").hidden = !["glass_dispersion","internal_transmission","coating_angle","coating_spectrum","surface","angle_height","scatter"].includes(view);
   $("spanLabel").hidden = view !== "focus_spots";
 }
 function engineeringParams(view) {
@@ -77,7 +78,7 @@ function engineeringParams(view) {
   return args;
 }
 
-function densityMap(title, values, logarithmic) {
+function densityMap(title, values, logarithmic, peak = 1) {
   const figure = document.createElement("figure");
   const caption = document.createElement("figcaption");
   caption.textContent = title;
@@ -88,7 +89,7 @@ function densityMap(title, values, logarithmic) {
   const ctx = canvas.getContext("2d");
   const image = ctx.createImageData(canvas.width,canvas.height);
   values.forEach((row,y) => row.forEach((v,x) => {
-    const k = logarithmic ? Math.log1p(9999*v)/Math.log(10000) : v;
+    const k = logarithmic ? Math.log1p(9999*v/peak)/Math.log(10000) : v/peak;
     const j = 4*((canvas.height-1-y)*canvas.width+x);
     image.data.set([255*k, 230*Math.sqrt(k), 55+185*Math.sin(Math.PI*k), 255], j);
   }));
@@ -98,7 +99,7 @@ function densityMap(title, values, logarithmic) {
     const r = canvas.getBoundingClientRect();
     const x = Math.floor((e.clientX-r.left)*canvas.width/r.width);
     const y = canvas.height-1-Math.floor((e.clientY-r.top)*canvas.height/r.height);
-    readout.textContent = " X " + x + "　Y " + y + "　" + fmt(values[y]?.[x],6);
+    readout.textContent = " X " + x + "　Y " + y + "　" + (values[y]?.[x]?.toPrecision(7) ?? "");
   };
   figure.append(caption,canvas,readout);
   $("diagnostic").append(figure);

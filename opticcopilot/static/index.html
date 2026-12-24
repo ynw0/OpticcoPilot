@@ -43,11 +43,13 @@
           <button id="loadProject">打开工程</button>
           <button id="saveProject">保存工程</button>
           <button id="exportCsv">导出像质 CSV</button>
+          <button id="readZmx">导入可编辑 ZMX</button>
           <button id="importOs">导入外部处方至 OS Optics</button>
           <button data-action="nativeSettings">OpticStudio 文件复算</button>
         </div>
       </details>
       <input hidden id="projectFile" type="file" accept=".json" />
+      <input hidden type="file" id="zmxFile" accept=".zmx">
       <input hidden id="externalFile" type="file" />
       <button data-show="editor">系统设置</button>
       <button data-action="run">追迹与分析</button>
@@ -99,6 +101,7 @@
       <details>
         <summary>设计库</summary>
         <div>
+          <button id="zemaxLibrary">Zemax 样例库</button>
           <button data-action="chooseGlass">查询玻璃目录</button>
           <button data-mode="search">搜索初始结构</button>
           <button data-mode="reference">OS Optics 原生项目</button>
@@ -151,6 +154,7 @@
             <label>谱线权重 <input id="waveWeights" placeholder="等权"></label>
             <label>温度 °C <input id="temperature" type="number" placeholder="关闭修正" step="any"></label>
             <label>压力 atm <input id="pressure" type="number" min="0" step="any" value="1"></label>
+            <label><input id="agfAbsorption" type="checkbox"> 按 AGF 计算体吸收</label>
             <label>偏振 <select id="polarization"><option value="ignore">忽略</option>
             <option value="unpolarized">无偏振</option><option>H</option><option>V</option>
             <option>L+45</option><option>L-45</option><option>RCP</option><option>LCP</option></select></label>
@@ -180,7 +184,7 @@
         </div>
         <div id="selection" class="bar"></div>
         <p class="hint">
-          半径留空表示平面。最后一面的厚度为像面距离。面后介质可填折射率、按波长排列的逗号分隔值或 schott:N-BK7。非球面项为 Aₖrᵏ，r 用 mm。
+          半径留空表示平面。最后一面的厚度为像面距离。面后介质可填折射率、按波长排列的逗号分隔值、schott:N-BK7 或 agf:SCHOTT:N-BK7。非球面项为 Aₖrᵏ，r 用 mm。
         </p>
         <div class="bar">
           <label
@@ -372,6 +376,8 @@
             <select id="nativeOp">
               <option value="catalog">浏览本机 ZOS-API 分析目录</option>
               <option value="report">系统报告与全谱线 FFT MTF</option>
+              <option value="spot">批量实光线点列图</option>
+              <option value="detector">非序列追迹 · 矩形探测器通量</option>
               <option value="fft_mtf">FFT MTF</option>
               <option value="huygens_mtf">Huygens MTF</option>
               <option value="focus_mtf">离焦 FFT MTF</option>
@@ -384,10 +390,20 @@
               <option value="transmission">非偏振透射率</option>
               <option value="pop">物理光学传播 · 默认高斯束</option>
               <option value="surface">表面报告</option>
+              <option value="hammer">原生 Hammer 限时优化</option>
+              <option value="global">原生全局优化 · 候选复算与排名</option>
               <option value="optimize">原生局部优化 · 阻尼最小二乘</option>
             </select>
           </label>
           <div class="controls">
+            <label>归一化 Hx<input name="hx" type="number" min="-1" max="1" step="any" value="0" required></label>
+            <label>归一化 Hy<input name="hy" type="number" min="-1" max="1" step="any" value="0" required></label>
+            <label>瞳面环数<input name="rings" type="number" min="1" max="64" value="12" required></label>
+            <label>搜索秒数<input name="seconds" type="number" min="1" max="3600" value="60" required></label>
+            <label>探测器对象号<input name="detector" type="number" min="1" value="1" required></label>
+            <label>散射<select name="scatter"><option value="1">开</option><option value="0">关</option></select></label>
+            <label>偏振<select name="polarization"><option value="0">关</option><option value="1">开</option></select></label>
+            <label>光线分裂<select name="split"><option value="0">关</option><option value="1">开</option></select></label>
             <label>视场编号<input name="field" type="number" required min="1" value="1"></label>
             <label>波长编号<input name="wavelength" type="number" required min="1" value="1"></label>
             <label>面号<input name="surface" type="number" required min="1" value="1"></label>
@@ -452,6 +468,7 @@
     <script src="/workspace.js"></script>
     <script src="/engineering.js"></script>
     <script src="/manual.js"></script>
+    <script src="/zemax.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

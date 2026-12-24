@@ -192,7 +192,7 @@ function chooseGlass() {
   form.className = "bar";
   const search = document.createElement("input");
   search.required = true;
-  search.placeholder = "牌号或厂商，如 N-BK7";
+  search.placeholder = "牌号或厂商，如 agf:SCHOTT 或 N-BK7";
   search.value = input.value.includes(":") ? input.value : "";
   const submit = document.createElement("button");
   submit.textContent = "查询";
@@ -324,8 +324,8 @@ function surfaceProperties() {
   </div><div class="bar" id="coefficients"></div>
   <div class="bar"><label>界面模型 <select name="coating"><option value="ideal">理想透射</option>
     <option value="fresnel">裸面 Fresnel</option><option value="film">多层薄膜</option></select></label></div>
-  <div id="layersPanel">按入射侧到基底的顺序输入。各层使用常数 n 与消光系数 k。
-  <table><thead><tr><th>n</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
+  <div id="layersPanel">按入射侧到基底的顺序输入。输入常数 n、k 或 COATING.DAT 膜材名。膜材名按波长查表，k 留为 0。
+  <table><thead><tr><th>n 或膜材</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
   <button type="button" id="addLayer">添加膜层</button></div>
   <p class="hint">切换面型并应用将清除隐藏的系数。改为裸面或理想透射会清除膜层。启用膜系时如偏振为忽略，将切换至无偏振。</p>
   <p role="alert" class="error"></p><button class="primary">应用到处方</button>`;
@@ -346,7 +346,8 @@ function surfaceProperties() {
     const row = form.querySelector("tbody").insertRow();
     for (const key of ["n","thickness_nm","k"]) {
       const input = document.createElement("input");
-      Object.assign(input, {type:"number", step:"any", min:"0", required:true, value:layer[key] ?? (key==="k"?0:"")});
+      Object.assign(input, {type:key === "n" ? "text" : "number", step:"any", min:"0",
+        required:true, value:key === "n" ? layer.material ?? layer.n ?? "" : layer[key] ?? 0});
       row.insertCell().append(input);
     }
     const remove = document.createElement("button");
@@ -371,10 +372,12 @@ function surfaceProperties() {
   form.onsubmit = e => {
     e.preventDefault();
     const layers = f.coating.value === "film" ? Array.from(form.querySelectorAll("tbody tr"), tr => {
-      const [n, thickness_nm, k] = Array.from(tr.querySelectorAll("input"), el => el.valueAsNumber);
-      return {n, thickness_nm, k};
+      const [index, thickness, loss] = tr.querySelectorAll("input");
+      const text = index.value.trim();
+      const source = Number.isFinite(+text) ? {n:+text} : {material:text};
+      return {...source, thickness_nm:thickness.valueAsNumber, k:loss.valueAsNumber};
     }) : [];
-    if (f.coating.value === "film" && (!layers.length || layers.some(l => !l.n || !l.thickness_nm))) {
+    if (f.coating.value === "film" && (!layers.length || layers.some(l => !(l.n > 0 || (l.material && !l.k)) || !l.thickness_nm))) {
       form.querySelector("[role=alert]").textContent = "请输入至少一层正折射率、正厚度的膜层。";
       return;
     }

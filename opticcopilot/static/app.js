@@ -100,6 +100,7 @@ function editor() {
   $("apertureType").value = lens.aperture_type ?? "EPD";
   $("epd").disabled = $("apertureType").value === "float_by_stop_size";
   $("epd").value = ($("apertureType").value === "EPD" ? lens.epd : lens.aperture_value) ?? "";
+  $("agfAbsorption").checked = !!lens.agf_absorption;
   $("polarization").value = lens.polarization ?? "ignore";
   $("temperature").value = lens.environment?.temperature_c ?? "";
   $("pressure").value = lens.environment?.pressure_atm ?? 1;
@@ -187,6 +188,7 @@ function read() {
     epd: $("apertureType").value === "EPD" ? $("epd").valueAsNumber : null,
     environment: $("temperature").value === "" ? null : {
       temperature_c:$("temperature").valueAsNumber, pressure_atm:$("pressure").valueAsNumber},
+    agf_absorption: $("agfAbsorption").checked,
     polarization: $("polarization").value,
     field_weights: $("fieldWeights").value.trim() ? list($("fieldWeights").value) : null,
     wavelength_weights: $("waveWeights").value.trim() ? list($("waveWeights").value) : null,
@@ -413,13 +415,19 @@ $("apply").onclick = () =>
   guard(async () => {
     lens = read();
     remember();
-    if (lens.surfaces.length !== candidate.surfaces.length) clearPlans();
+    const importing = record?.name === "zemax_import" && record.result.candidate === candidate;
+    const primary = importing ? record.result.primary_line : 0;
+    if (importing || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
     lens = candidate;
     selected = 0;
     resetResults();
     editor();
     updateMode();
     await run();
+    if (primary) {
+      $("line").value = primary;
+      render();
+    }
   });
 for (const id of ["undo", "redo"])
   $(id).onclick = () =>
@@ -509,7 +517,7 @@ for (const el of [
   $("rows"),
   $("name"),
   $("epd"), $("apertureType"), $("temperature"), $("pressure"),
-  $("polarization"), $("fieldWeights"), $("waveWeights"),
+  $("polarization"), $("agfAbsorption"), $("fieldWeights"), $("waveWeights"),
   $("aiming"),
   $("objectDistance"),
   $("waves"),
@@ -544,6 +552,7 @@ setupSpace();
 setupWorkspace();
 setupEngineering();
 setupManual();
+setupZemaxLibrary();
 guard(async () => {
   const data = await request("start");
   lens = data.lens;

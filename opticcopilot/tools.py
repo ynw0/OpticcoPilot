@@ -36,6 +36,7 @@ from .engines import (
 )
 from .illumination import Illumination, illuminate
 from .imaging import trace
+from .zmx import LibraryQuery, Sample, library, sample
 from .engineering import Engineering, engineering
 from .model import Environment, Lens, Model, Positive, glass_indices
 
@@ -56,6 +57,7 @@ class GlassQuery(Model):
 
 def glasses(spec: GlassQuery):
     from optiland.materials import MaterialRegistry
+    from .catalogs import search_agf
 
     registry = MaterialRegistry.instance()
     query = spec.query.strip().casefold()
@@ -67,6 +69,7 @@ def glasses(spec: GlassQuery):
         for name in registry.list_materials(catalog)
         if query in f"{catalog}:{name}".casefold()
     ]
+    codes.extend(search_agf(query))
     codes.sort(key=lambda code: (code.casefold().split(":")[-1] != query, code))
     items = []
     for code in codes[:spec.limit]:
@@ -110,11 +113,13 @@ class Empty(Model):
 
 
 # 新建任务可先检索、计算独立场景或提交设计，再对候选处方继续分析。
-INDEPENDENT_TOOLS = {"glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
+INDEPENDENT_TOOLS = {"zemax_library", "zemax_sample", "glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
 
 
 TOOLS = {
-    "glasses": (GlassQuery, "检索 Optiland 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
+    "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 处方，返回登记键。"),
+    "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序处方快照，追迹并生成候选，需核对 notes 中的转换范围。"),
+    "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "merit": (Limits, "按 12 环复算当前处方的评价函数。返回操作数实测值、贡献和硬约束违规项。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
@@ -184,6 +189,10 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头处方，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "zemax_library":
+        return library(params)
+    if name == "zemax_sample":
+        return sample(params)
     if name == "glasses":
         return glasses(params)
     if name == "merit":

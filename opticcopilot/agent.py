@@ -35,6 +35,9 @@ def _brief(data):
         }
     if data.get("adopted"):
         report["working_lens"] = data["candidate"]
+        if "omitted_records" in data:
+            report.update(notes=data["notes"], omitted_records=data["omitted_records"],
+                          primary_line=data["primary_line"])
     if "samples" in data:
         report["sample_count"] = len(data["samples"])
         report["best"] = {k: v for k, v in (data.get("best") or {}).items()
@@ -69,6 +72,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         # 锁定后模型只能发起已定义的优化，禁止另提处方绕过变量边界。
         del functions["propose"]
         del functions["substitute"]
+        del functions["zemax_sample"]
         functions["optimize"]["function"].update(
             description="执行工程师锁定的优化方案，无需参数。",
             parameters=Empty.model_json_schema(),
@@ -87,7 +91,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原处方保持不变。"
                 "单条处方的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
                 "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
-                "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，"
+                "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
                 "核实材料和适用条件后用 propose 提交完整处方。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"

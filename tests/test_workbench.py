@@ -85,3 +85,42 @@ def test_agent_uses_selected_prescription(monkeypatch):
         history=[Exchange(task="只允许调焦", answer="已记录")],
         transport=httpx.MockTransport(reply),
     )
+
+
+@pytest.mark.parametrize("wavelengths", [[546.074], [486.1, 656.3]])
+def test_spot_matrix_analyze_api(wavelengths):
+    from fastapi.testclient import TestClient
+
+    from opticcopilot.api import app, double_gauss
+
+    prescription = double_gauss().model_dump()
+    prescription["wavelengths"] = wavelengths
+    if len(wavelengths) == 2:
+        # 测试用折射率数组，刻意使两条谱线的几何落点不同。
+        prescription["surfaces"][0]["n"] = [1.795, 1.788]
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/tool/analyze",
+            json={"lens": prescription, "args": {"rings": 4}},
+        )
+    assert response.status_code == 200, response.text
+    lines = response.json()["lines"]
+    assert [line["wavelength_nm"] for line in lines] == wavelengths
+    for line in lines:
+        assert [field["field_deg"] for field in line["fields"]] == prescription[
+            "fields"
+        ]
+        for field in line["fields"]:
+            spots = np.asarray(field["spots_um"])
+            assert spots.shape == (field["arrived"], 2)
+            assert 0 < field["arrived"] <= field["launched"]
+            assert np.isfinite(spots).all()
+            np.testing.assert_allclose(spots.mean(axis=0), [0, 0], atol=1e-8)
+            assert field["rms_um"] == pytest.approx(
+                np.sqrt(np.mean(np.sum(spots**2, axis=1))), abs=1e-8
+            )
+            assert "mtf" not in field
+    if len(wavelengths) == 2:
+        assert lines[0]["fields"][0]["rms_um"] != pytest.approx(
+            lines[1]["fields"][0]["rms_um"]
+        )

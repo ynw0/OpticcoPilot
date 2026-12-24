@@ -409,7 +409,7 @@ $("args").oninput = () => {
 $("line").onchange = () =>
   guard(async () => {
     render();
-    if (!$("analysis").hidden && $("view").value !== "quality") await showAnalysis();
+    if (!$("analysis").hidden && !["quality", "spot_matrix"].includes($("view").value)) await showAnalysis();
   });
 $("view").onchange = () => openAnalysis($("view").value);
 for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])

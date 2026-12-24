@@ -124,3 +124,48 @@ def test_spot_matrix_analyze_api(wavelengths):
         assert lines[0]["fields"][0]["rms_um"] != pytest.approx(
             lines[1]["fields"][0]["rms_um"]
         )
+
+
+@pytest.mark.parametrize("remove_tilt", [False, True])
+def test_opd_axis_sections(remove_tilt):
+    from fastapi.testclient import TestClient
+
+    from opticcopilot.api import app
+
+    # Deliberately clip peripheral rays at the second surface.
+    data = lens.model_dump()
+    data["surfaces"][1]["clear"] = 3
+    clipped = Lens.model_validate(data)
+    args = {"line": 0, "field_deg": 0, "rings": 8, "remove_tilt": remove_tilt}
+    with TestClient(app) as client:
+        response = client.post("/api/tool/wavefront", json={"lens": data, "args": args})
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["reference"] == "chief_ray_sphere"
+    assert report["remove_tilt"] == remove_tilt
+    assert report["arrived"] < report["launched"]
+    samples = np.asarray(report["samples"])
+    for direction, along, across in (("sagittal", 0, 1), ("tangential", 1, 0)):
+        section = report["sections"][direction]
+        positions = section["pupil"]
+        values = section["opd_waves"]
+        assert len(positions) == len(values) == section["launched"]
+        assert positions == sorted(positions)
+        assert positions[0] == pytest.approx(-1)
+        assert positions[-1] == pytest.approx(1)
+        assert values[0] is None and values[-1] is None
+        valid = [
+            (x, v) for x, v in zip(positions, values, strict=True) if v is not None
+        ]
+        assert len(valid) == section["arrived"]
+        expected = samples[np.isclose(samples[:, across], 0, atol=1e-10, rtol=0)]
+        expected = expected[np.argsort(expected[:, along])]
+        np.testing.assert_allclose(valid, expected[:, [along, 2]], atol=1e-10)
+        # Axial rotational symmetry; the opposite sides of each cut agree.
+        np.testing.assert_allclose(
+            np.asarray(valid)[:, 1], np.asarray(valid)[::-1, 1], atol=1e-8
+        )
+    # The same numerical output is available to model and MCP callers.
+    summary = execute("wavefront", args, clipped)
+    assert "samples" not in summary
+    assert summary["sections"] == report["sections"]

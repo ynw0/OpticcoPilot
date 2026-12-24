@@ -40,4 +40,4 @@
 - 不要把纯静态概念图称为已实现的功能，不要把纯美术占位图伪装成真实光线追迹。
 
 ## 实施方向
-优先复用现有 /api/start、/api/validate、/api/tool/{name}、/api/agent、/api/tools 及现有的数据输出，不因 UI 重设计修改算法。对照 README 和 agent.md 的数值约束验证。允许使用文生图辅助探索高精度暗色仪器界面、透镜玻璃材质和工具栏视觉，但最终视图应由 HTML/CSS/SVG/Canvas 实现，并受真实计算结果驱动。
+优先复用现有 /api/start、/api/validate、/api/tool/{name}、/api/agent、/api/tools 及现有的数据输出，不因 UI 重设计修改算法。对照 README 和 AGENTS.md 的数值约束验证。允许使用文生图辅助探索高精度暗色仪器界面、透镜玻璃材质和工具栏视觉，但最终视图应由 HTML/CSS/SVG/Canvas 实现，并受真实计算结果驱动。

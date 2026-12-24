@@ -5,7 +5,7 @@ from typing import Literal
 
 import numpy as np
 from pydantic import Field, model_validator
-from scipy.optimize import least_squares
+from scipy.optimize import differential_evolution, least_squares
 
 from .imaging import trace
 from .model import Lens, Model, Positive
@@ -40,6 +40,9 @@ class FieldRmsLimit(Model):
 
 class Limits(Model):
     max_rms_um: Positive | None = None
+    max_distortion_pct: Positive | None = Field(
+        default=None, description="各离轴视场 f-tan 畸变绝对值上限，单位 %"
+    )
     field_rms: list[FieldRmsLimit] = Field(
         default_factory=list,
         description="逐视场 RMS 半径上限，适用于每条谱线。与全局上限同时设置时取较严值。",
@@ -61,6 +64,8 @@ class Limits(Model):
         return self
 
     def check_fields(self, lens: Lens):
+        if self.max_distortion_pct is not None and len(lens.fields) == 1:
+            raise ValueError("畸变约束至少需要一个离轴视场。")
         for item in self.field_rms:
             if item.field_deg not in lens.fields:
                 raise ValueError(
@@ -78,6 +83,7 @@ class Limits(Model):
 
 
 class Optimization(Model):
+    method: Literal["least_squares", "differential_evolution"] = "least_squares"
     variables: list[Variable] = Field(min_length=1, max_length=30)
     limits: Limits = Field(default_factory=Limits)
     starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前处方")
@@ -85,12 +91,38 @@ class Optimization(Model):
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10
 
+    @model_validator(mode="after")
+    def check_population(self):
+        # 差分进化必须有初始种群和至少一代试验向量。
+        if self.method == "differential_evolution" and self.max_evaluations < 10 * len(
+            self.variables
+        ):
+            raise ValueError("差分进化每个起点的计算预算至少为变量数的 10 倍。")
+        return self
+
 
 class Tolerance(Model):
     deviations: list[Deviation] = Field(min_length=1, max_length=40)
     limits: Limits
     trials: int = Field(gt=0, le=100000)
     seed: int = Field(ge=0)
+
+
+def _evaluate(lens, limits, rings):
+    return trace(
+        lens,
+        rings=rings,
+        frequency=limits.frequency_lp_mm,
+        with_distortion=limits.max_distortion_pct is not None,
+    )
+
+
+def _distortion_ratio(field, limits):
+    if not field["field_deg"] or limits.max_distortion_pct is None:
+        return None
+    if field["distortion_pct"] is None:
+        raise ValueError(f"{field['field_deg']}° 主光线或参考像高无效，无法判定畸变。")
+    return abs(field["distortion_pct"]) / limits.max_distortion_pct
 
 
 def assess(results, limits):
@@ -104,6 +136,9 @@ def assess(results, limits):
             failures.append(f"{wave} nm 焦距超差")
         for f in line["fields"]:
             label = f"{wave} nm / {f['field_deg']}°"
+            ratio = _distortion_ratio(f, limits)
+            if ratio is not None and ratio > 1:
+                failures.append(f"{label} 畸变 {f['distortion_pct']:.6g}% 超限")
             if f["arrived"] / f["launched"] < limits.min_ray_fraction:
                 failures.append(label + " 通光比例不足")
             limit = limits.rms_limit(f["field_deg"])
@@ -138,7 +173,7 @@ def modified(lens, params, values):
 
 
 def summary(lens, limits):
-    values = trace(lens, rings=12, frequency=limits.frequency_lp_mm)
+    values = _evaluate(lens, limits, 12)
     rms = [f["rms_um"] for v in values for f in v["fields"]]
     return {
         "lines": values,
@@ -164,7 +199,7 @@ def optimize(lens: Lens, plan: Optimization):
     selected = None
     for i in range(plan.starts):
         start = x if i == 0 else rng.uniform(*bounds)
-        result = _solve(lens, plan, x, start, bounds, before)
+        result = _solve(lens, plan, x, start, bounds, before, rng)
         runs.append(
             {
                 "initial": start.tolist(),
@@ -186,10 +221,16 @@ def optimize(lens: Lens, plan: Optimization):
             selected = i + 1
     for key in ("evaluations", "invalid", "verification_evaluations"):
         best[key] = sum(run[key] for run in runs)
-    return {**best, "seed": plan.seed, "runs": runs, "selected_start": selected}
+    return {
+        **best,
+        "method": plan.method,
+        "seed": plan.seed,
+        "runs": runs,
+        "selected_start": selected,
+    }
 
 
-def _solve(lens, plan, x, start, bounds, before):
+def _solve(lens, plan, x, start, bounds, before, rng):
     params = plan.variables
     limits = plan.limits
     counts = {"evaluations": 0, "invalid": 0}
@@ -212,6 +253,9 @@ def _solve(lens, plan, x, start, bounds, before):
                 limit = limits.rms_limit(f["field_deg"])
                 if limit is not None:
                     result.append(100 * max(0.0, f["rms_um"] / limit - 1))
+                ratio = _distortion_ratio(f, limits)
+                if ratio is not None:
+                    result.append(100 * max(0.0, ratio - 1))
                 if limits.min_mtf is not None:
                     for item in f["mtf"].values():
                         if item["value"] is None:
@@ -227,7 +271,7 @@ def _solve(lens, plan, x, start, bounds, before):
         counts["evaluations"] += 1
         try:
             candidate = modified(lens, params, y)
-            rows = trace(candidate, rings=6, frequency=limits.frequency_lp_mm)
+            rows = _evaluate(candidate, limits, 6)
             values = residual(rows)
             if not assess(rows, limits):
                 feasible_points[tuple(y)] = sum(
@@ -238,13 +282,29 @@ def _solve(lens, plan, x, start, bounds, before):
             counts["invalid"] += 1
             return np.full(size, 1e8)
 
-    solution = least_squares(
-        objective,
-        start,
-        bounds=bounds,
-        x_scale=[p.upper - p.lower for p in params],
-        max_nfev=plan.max_evaluations,
-    )
+    if plan.method == "differential_evolution":
+
+        def merit(y):
+            errors = objective(y)
+            return float(errors @ errors)
+
+        solution = differential_evolution(
+            merit,
+            list(zip(*bounds, strict=True)),
+            x0=start,
+            rng=rng,
+            popsize=5,
+            maxiter=plan.max_evaluations // (5 * len(params)) - 1,
+            polish=False,
+        )
+    else:
+        solution = least_squares(
+            objective,
+            start,
+            bounds=bounds,
+            x_scale=[p.upper - p.lower for p in params],
+            max_nfev=plan.max_evaluations,
+        )
     # 参数在边界内也可能违反光学要求。复核末点和粗采样下表现最好的可行点。
     candidate, after = lens, before
     checked = set()
@@ -285,7 +345,9 @@ def _solve(lens, plan, x, start, bounds, before):
         **counts,
         "converged": bool(solution.success)
         and counts["invalid"] < counts["evaluations"],
-        "solver_status": solution.status,
+        "solver_status": solution.status
+        if plan.method == "least_squares"
+        else solution.message,
         "solver_violations": final["violations"] if final else ["求解器末点无法复核"],
         "verification_evaluations": len(checked),
         "feasible": not after["violations"],
@@ -309,7 +371,7 @@ def tolerance(lens: Lens, plan: Tolerance):
             failed += 1
             continue
         try:
-            rows = trace(candidate, rings=8, frequency=plan.limits.frequency_lp_mm)
+            rows = _evaluate(candidate, plan.limits, 8)
             if assess(rows, plan.limits):
                 failed += 1
             else:

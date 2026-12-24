@@ -4,6 +4,16 @@ from typing import Literal
 
 from pydantic import Field
 
+from .aberrations import (
+    Aberrations,
+    Diffraction,
+    SingleRay,
+    Wavefront,
+    aberrations,
+    diffraction,
+    single_ray,
+    wavefront,
+)
 from .design import Optimization, Tolerance, optimize, tolerance
 from .engines import (
     compare,
@@ -19,6 +29,7 @@ from .model import Lens, Model, Positive
 
 
 class Analysis(Model):
+    with_distortion: bool = False
     frequency: Positive | None = None
     rings: int = Field(default=8, ge=2, le=64)
     grid: Literal[64, 128, 256, 512] = 128
@@ -58,6 +69,22 @@ INDEPENDENT_TOOLS = {"illuminate", "reference", "search", "inspect_lens", "propo
 
 
 TOOLS = {
+    "wavefront": (
+        Wavefront,
+        "实光线光程差分析，返回指定视场的 RMS 和峰谷值，单位为波长。可去除倾斜与活塞。",
+    ),
+    "aberrations": (
+        Aberrations,
+        "按谱线计算子午与弧矢光扇、纵向像差、场曲和主光线畸变。line 从 0 开始。光扇单位 μm，场曲和纵向像差单位 mm，畸变单位 %。",
+    ),
+    "diffraction": (
+        Diffraction,
+        "在指定谱线和处方视场计算单色 FFT PSF 与 Strehl 比。line 从 0 开始。",
+    ),
+    "single_ray": (
+        SingleRay,
+        "从归一化瞳坐标 px、py 发射真实光线，逐面返回坐标、方向余弦和通光状态。",
+    ),
     "ghosts": (
         GhostSpec,
         "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
@@ -102,6 +129,14 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头处方，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "aberrations":
+        return aberrations(lens, params)
+    if name == "wavefront":
+        return wavefront(lens, params, detail)
+    if name == "single_ray":
+        return single_ray(lens, params)
+    if name == "diffraction":
+        return diffraction(lens, params, detail)
     if name == "analyze":
         return {"lines": trace(lens, detail=detail, **params.model_dump())}
     if name == "ghosts":

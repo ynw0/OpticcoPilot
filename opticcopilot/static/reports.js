@@ -1,0 +1,161 @@
+"use strict";
+function result(name, r) {
+  const log = $("log");
+  log.replaceChildren();
+  if (name === "optimize") setCandidate(r.improved ? r.candidate : null);
+  let s = "";
+  if (name === "compare")
+    s = r.checks
+      .map(
+        (c) =>
+          c.wavelength_nm +
+          " nm · " +
+          (c.metric === "efl_mm" ? "有效焦距" : "后焦距") +
+          "\n矩阵计算　" +
+          fmt(c.values.matrix, 7) +
+          "\nOS Optics　" +
+          fmt(c.values.os_optics, 7) +
+          "\nOptiland　 " +
+          fmt(c.values.optiland, 7) +
+          "\n最大差异　" +
+          c.spread_mm.toExponential(2) +
+          " mm",
+      )
+      .join("\n\n");
+  if (name === "optimize") {
+    const report = [
+      "综合 RMS 半径（12 环复核）",
+      fmt(r.before.rms_um) + " → " + fmt(r.after.rms_um) + " μm",
+      r.improved ? "候选处方符合已设要求" : "未找到更好的合格方案，保留原处方",
+      ...r.after.violations,
+    ];
+    if (r.runs.length > 1) {
+      const count = r.runs.filter((run) => run.converged).length;
+      report.push(
+        `共 ${r.runs.length} 个起点，${count} 个收敛` +
+          (r.selected_start ? `，候选来自第 ${r.selected_start} 个起点` : ""),
+      );
+    } else {
+      report.push(r.converged ? "求解器收敛" : "求解器未收敛");
+    }
+    if (r.improved) {
+      if (r.solver_violations.length)
+        report.push(
+          "求解器的最终值未通过复核，候选取自搜索过程中通过复核的参数。",
+        );
+      r.after.lines.forEach((line, i) => {
+        const before = r.before.lines[i];
+        report.push(
+          "",
+          line.wavelength_nm +
+            " nm · 候选有效焦距 " +
+            fmt(line.efl_mm, 4) +
+            " mm",
+        );
+        line.fields.forEach((field, j) =>
+          report.push(
+            field.field_deg +
+              "°　RMS " +
+              fmt(before.fields[j].rms_um, 2) +
+              " → " +
+              fmt(field.rms_um, 2) +
+              " μm",
+          ),
+        );
+      });
+    }
+    s = report.join("\n");
+  }
+  if (name === "tolerance")
+    s =
+      "合格 " +
+      r.passed +
+      " / " +
+      r.trials +
+      "　未确定 " +
+      r.unknown +
+      "\n合格率 " +
+      (r.yield_fraction == null
+        ? "无法确定"
+        : fmt(r.yield_fraction * 100, 2) + "%") +
+      "\n95% 置信区间 " +
+      (r.wilson95?.map((x) => fmt(x * 100, 1) + "%").join(" – ") || "—");
+  if (name === "illuminate")
+    s =
+      "接收功率 " +
+      fmt(r.received_w, 6) +
+      " W\n解析值 " +
+      fmt(r.analytic_w, 6) +
+      " W\n抽样标准误差 " +
+      fmt(r.standard_error_w, 6) +
+      " W";
+  if (name === "ghosts")
+    s =
+      r.wavelength_nm +
+      " nm · " +
+      (r.complete ? "已完成指定阶数的追迹" : "仅完成部分追迹") +
+      "\n最多显示 12 条到达像面的路径，相对功率以主光束为基准。\n" +
+      (r.paths
+        .slice(0, 12)
+        .map(
+          (p) =>
+            p.surfaces
+              .map((id) => id.replace("prescription/", ""))
+              .join(" → ") +
+            "   " +
+            (p.relative_to_primary == null
+              ? "未确定"
+              : fmt(p.relative_to_primary * 100, 5) + "%"),
+        )
+        .join("\n") || "没有可列出的路径");
+  if (name === "reference")
+    s =
+      "OS Optics · " +
+      r.status +
+      "\n观测面 " +
+      r.monitors.join("，") +
+      "\n" +
+      (r.analysis?.execution.outcome || "") +
+      "\n" +
+      (r.requirements?.declared ? "已评估项目要求" : "未声明验收要求");
+  if (name === "analyze")
+    s =
+      "已按 " +
+      lines.length +
+      " 条谱线分别计算。R80 为几何包围能量 80% 半径。畸变以 f-tan 为参考。— 表示指标无定义或不可用。";
+  log.textContent = s;
+  if (name === "illuminate") {
+    const c = document.createElement("canvas");
+    c.width = c.height = r.irradiance_w_m2.length;
+    const ctx = c.getContext("2d");
+    let max = Math.max(1, ...r.irradiance_w_m2.flat());
+    r.irradiance_w_m2.forEach((row, i) =>
+      row.forEach((v, j) => {
+        ctx.fillStyle =
+          "hsl(" +
+          (210 - (180 * v) / max) +
+          " 80% " +
+          (12 + (50 * v) / max) +
+          "%)";
+        ctx.fillRect(j, i, 1, 1);
+      }),
+    );
+    log.append(c, "辐照度范围 0 – " + fmt(max, 1) + " W/m²");
+  }
+  for (const hit of r.candidates || []) {
+    const button = document.createElement("button");
+    button.textContent = hit.title + " · " + hit.record_id;
+    button.onclick = () =>
+      guard(async () =>
+        download(await request("source/" + hit.record_id), hit.record_id),
+      );
+    log.append(button);
+  }
+  const details = document.createElement("details"),
+    summary = document.createElement("summary"),
+    pre = document.createElement("pre");
+  summary.textContent = "查看计算数据";
+  pre.textContent = JSON.stringify(r, null, 2);
+  details.append(summary, pre);
+  log.append(details);
+}

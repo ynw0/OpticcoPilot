@@ -31,6 +31,36 @@ def optic(lens: Lens, line: int):
     return o
 
 
+def distortion(system, angles, projection="f-tan"):
+    from optiland.analysis.distortion_strategies import RotationalDistortionModel
+
+    # 轴上理想像高为零，百分比没有定义。
+    field = np.asarray(angles, dtype=float)
+    if not field.size:
+        return []
+    model = RotationalDistortionModel(distortion_type=projection)
+    result = model.compute(
+        system,
+        np.zeros_like(field),
+        field / system.fields.max_field,
+        system.primary_wavelength,
+    )
+    transmitted = np.asarray(system.surfaces.intensity[-1]) > 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        percent = model.percent(result, signed=True)
+    return [
+        {
+            "field_deg": float(angle),
+            "chief_mm": float(actual) if valid and np.isfinite(actual) else None,
+            "ideal_mm": float(ideal) if np.isfinite(ideal) else None,
+            "percent": float(error) if valid and np.isfinite(error) else None,
+        }
+        for angle, actual, ideal, error, valid in zip(
+            field, result.y_real, result.y_ideal, percent, transmitted, strict=True
+        )
+    ]
+
+
 def sample_curve(x, y, frequency):
     x, y = np.asarray(x), np.asarray(y)
     if (
@@ -45,11 +75,29 @@ def sample_curve(x, y, frequency):
     return float(np.interp(frequency, x, y))
 
 
-def trace(lens: Lens, rings=8, *, frequency=None, grid=128, detail=False):
+def trace(
+    lens: Lens,
+    rings=8,
+    *,
+    frequency=None,
+    grid=128,
+    detail=False,
+    with_distortion=False,
+):
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
         fields = []
+        profiles = []
+        if detail:
+            # 截面与三维线框共用处方面型，所有长度保持 mm。
+            vertex = 0.0
+            for surface in lens.surfaces:
+                profiles.append([
+                    [float(vertex + surface.sag(h)), float(h)]
+                    for h in np.linspace(-surface.clear, surface.clear, 81)
+                ])
+                vertex += surface.gap
         for angle in lens.fields:
             o.trace(
                 0.0, angle / (lens.fields[-1] or 1.0), wave / 1000, rings, "hexapolar"
@@ -68,7 +116,20 @@ def trace(lens: Lens, rings=8, *, frequency=None, grid=128, detail=False):
                 "launched": len(x),
             }
             if detail:
+                # 只统计抵达像面的光线，按光线剩余强度计算几何包围能量。
+                radii = np.hypot(dx, dy) * 1000
+                order = radii.argsort()
+                cumulative = np.cumsum(np.asarray(group.intensity[-1])[ok][order])
+                row["ee80_um"] = float(
+                    radii[order[np.searchsorted(cumulative, 0.8 * cumulative[-1])]]
+                )
                 row["spots_um"] = (np.column_stack((dx, dy)) * 1000).tolist()
+                # 按瞳面采样顺序均匀抽取，逐面保留真实三维交点。
+                valid = np.flatnonzero(ok)
+                indices = valid[np.linspace(0, len(valid) - 1, min(31, len(valid)), dtype=int)]
+                row["rays_xyz_mm"] = np.stack(
+                    [axis[1:, indices].T for axis in (group.x, group.y, group.z)], axis=-1
+                ).tolist()
                 near_axis = np.flatnonzero(ok & (np.abs(group.x[1]) < 1e-7))
                 chosen = near_axis[:: max(1, len(near_axis) // 7)]
                 row["paths"] = [
@@ -76,11 +137,21 @@ def trace(lens: Lens, rings=8, *, frequency=None, grid=128, detail=False):
                     for i in chosen
                 ]
             fields.append(row)
+        if with_distortion:
+            fields[0]["distortion_pct"] = None
+            for field, sample in zip(
+                fields[1:], distortion(o, lens.fields[1:]), strict=True
+            ):
+                field["distortion_pct"] = sample["percent"]
         if frequency is not None:
             from optiland.mtf import FFTMTF
 
             m = FFTMTF(o, num_rays=grid)
             for i, row in enumerate(fields):
+                if not np.isfinite(m.psf[i]).all() or np.max(m.psf[i]) <= 0:
+                    raise ValueError(
+                        f"{row['field_deg']}°、{wave} nm 瞳面没有有效的衍射能量。"
+                    )
                 row["mtf"] = {}
                 for j, (label, axis) in enumerate(
                     [("T", m.freq_tang), ("S", m.freq_sag)]
@@ -94,7 +165,8 @@ def trace(lens: Lens, rings=8, *, frequency=None, grid=128, detail=False):
                     if detail:
                         item.update(frequency=x.tolist(), modulation=y.tolist())
                     row["mtf"][label] = item
-        result.append(
-            dict(wavelength_nm=wave, **first_order(lens, line), fields=fields)
-        )
+        output = dict(wavelength_nm=wave, **first_order(lens, line), fields=fields)
+        if detail:
+            output["profiles_mm"] = profiles
+        result.append(output)
     return result

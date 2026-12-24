@@ -217,8 +217,8 @@ def test_design_without_starting_lens(monkeypatch):
 
     monkeypatch.setattr(
         "opticcopilot.api.run_agent",
-        lambda lens, task: run_agent(
-            lens, task, transport=httpx.MockTransport(respond)
+        lambda lens, task, history, plan: run_agent(
+            lens, task, history=history, plan=plan, transport=httpx.MockTransport(respond)
         ),
     )
     result = client.post("/api/agent", json={"task": "新建双凸透镜并调焦"}).json()

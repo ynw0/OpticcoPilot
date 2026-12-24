@@ -4,6 +4,24 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+
+_zemax_lock = Lock()
+
+
+def evaluate_upload(content: bytes, extension: str, engine: str):
+    allowed = {"os": {".zmx", ".seq", ".len"}, "zemax": {".zmx", ".zos"}}
+    if extension not in allowed[engine] or not content:
+        raise ValueError("请选择所用引擎支持的非空处方文件。")
+    # 仅处理上传的副本，浏览器不能传入本机工程路径。
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / ("design" + extension)
+        path.write_bytes(content)
+        if engine == "zemax":
+            with _zemax_lock:
+                return evaluate_file(path, engine)
+        return evaluate_file(path, engine)
 
 
 def evaluate_file(path: Path, engine: str):
@@ -16,9 +34,11 @@ def evaluate_file(path: Path, engine: str):
         from zospy.analyses.reports.system_data import SystemData
 
         zos = zp.ZOS()
-        system = zos.connect("standalone")
         try:
+            system = zos.connect("standalone")
             system.load(path, saveifneeded=False)
+            if Path(system.SystemFile) != path:
+                raise ValueError("OpticStudio 未载入指定的工程文件。")
             data = SystemData().run(system)
             mtf = FFTMTF(sampling="128x128").run(system)
             if data.data is None or mtf.data is None:

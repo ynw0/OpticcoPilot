@@ -1,14 +1,17 @@
 import os
 from pathlib import Path
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
-from .agent import run_agent
+from .agent import Exchange, run_agent
+from .design import Optimization, Tolerance
 from .engines import cases, load_source
+from .exchange import evaluate_upload
 from .model import Lens, Model
-from .tools import INDEPENDENT_TOOLS, TOOLS, execute
+from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 
 root = Path(__file__).parent
 app = FastAPI(title="OpticcoPilot")
@@ -22,6 +25,36 @@ class Request(Model):
 class Task(Model):
     lens: Lens | None = None
     task: str = Field(pattern=r"\S")
+    history: list[Exchange] = Field(default_factory=list)
+    plan: Optimization | None = None
+
+
+class Project(Model):
+    format: Literal["opticcopilot.project/1"]
+    lens: Lens
+    candidate: Lens | None
+    history: list[Exchange]
+    optimize: Optimization | None
+    tolerance: Tolerance | None
+    analysis: Analysis
+
+
+@app.post("/api/project")
+def validate_project(project: Project):
+    return project
+
+
+@app.post("/api/exchange/{engine}")
+def exchange(
+    engine: Literal["os", "zemax"], extension: str,
+    content: bytes = Body(media_type="application/octet-stream"),
+):
+    try:
+        return evaluate_upload(content, extension, engine)
+    except ImportError as exc:
+        raise HTTPException(503, f"缺少引擎依赖：{exc}") from exc
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/api/start")
@@ -75,7 +108,7 @@ def agent(body: Task):
     import httpx
 
     try:
-        return run_agent(body.lens, body.task)
+        return run_agent(body.lens, body.task, history=body.history, plan=body.plan)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:

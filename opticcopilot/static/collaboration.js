@@ -1,0 +1,200 @@
+"use strict";
+
+const conversation = [];
+const chatModes = ["agent", "design", "continue"];
+
+function clearChat() {
+  conversation.length = 0;
+  delete $("chat").dataset.draft;
+  $("chat").replaceChildren();
+  if (chatModes.includes($("mode").value)) $("args").value = "";
+}
+
+function logTurn(task, response) {
+  conversation.push({ task, answer: response.answer });
+  for (const [who, message] of [
+    ["我", task],
+    ["Agent", response.answer],
+  ]) {
+    const entry = document.createElement("article");
+    const author = document.createElement("strong");
+    author.textContent = who;
+    entry.append(author, document.createTextNode(message));
+    $("chat").append(entry);
+  }
+  if (response.actions.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = response.actions.map((a) => a.name).join(" → ");
+    const data = document.createElement("pre");
+    data.textContent = JSON.stringify(response.actions, null, 2);
+    details.append(summary, data);
+    $("chat").append(details);
+  }
+  $("chat").scrollTop = $("chat").scrollHeight;
+  delete $("chat").dataset.draft;
+  $("args").value = "";
+}
+
+function setCandidate(next) {
+  candidate = next;
+  $("comparison").replaceChildren();
+  $("candidate").hidden = !next;
+  $("mode").querySelector('[value="continue"]').hidden = !next;
+  $("changes").replaceChildren();
+  if (!next) {
+    if ($("mode").value === "continue") {
+      $("mode").value = "agent";
+      updateMode();
+    }
+    return;
+  }
+  const summary = document.createElement("strong");
+  summary.textContent = next.name + " · " + next.surfaces.length + " 个面";
+  const details = document.createElement("details");
+  const title = document.createElement("summary");
+  title.textContent = "对比当前处方";
+  details.append(title);
+  function change(label, a, b) {
+    if (JSON.stringify(a) === JSON.stringify(b)) return;
+    const p = document.createElement("div");
+    p.textContent = label + "　" + (a ?? "—") + " → " + (b ?? "—");
+    details.append(p);
+  }
+  for (const [key, label] of [
+    ["epd", "入瞳 mm"],
+    ["wavelengths", "波长 nm"],
+    ["fields", "视场 °"],
+  ])
+    change(label, lens[key], next[key]);
+  const names = {
+    radius: "半径",
+    gap: "轴向间距",
+    n: "折射率",
+    clear: "通光半径",
+    conic: "圆锥系数",
+    stop: "光阑",
+  };
+  for (
+    let i = 0;
+    i < Math.max(lens.surfaces.length, next.surfaces.length);
+    i++
+  ) {
+    const a = lens.surfaces[i],
+      b = next.surfaces[i];
+    for (const [key, label] of Object.entries(names))
+      change("面 " + (i + 1) + " · " + label, a?.[key], b?.[key]);
+  }
+  $("changes").append(summary, details);
+}
+
+async function reviewCandidate() {
+  const args = currentAnalysis();
+  const baseline = read();
+  if (
+    JSON.stringify(baseline.fields) !== JSON.stringify(candidate.fields) ||
+    JSON.stringify(baseline.wavelengths) !==
+      JSON.stringify(candidate.wavelengths) ||
+    baseline.epd !== candidate.epd
+  )
+    throw Error("两份处方的入瞳、视场或波长不同，无法按相同条件比较。");
+  const panel = $("comparison");
+  panel.replaceChildren();
+  status("正在按相同采样复算两份处方…");
+  // 保持同一引擎、像质采样和频率，逐个视场列出原值与候选值。
+  const before = await request("tool/analyze", { lens: baseline, args });
+  const after = await request("tool/analyze", { lens: candidate, args });
+  const rows = [];
+  before.lines.forEach((line, i) => {
+    const other = after.lines[i];
+    rows.push(
+      line.wavelength_nm +
+        " nm · EFL " +
+        fmt(line.efl_mm) +
+        " → " +
+        fmt(other.efl_mm) +
+        " mm",
+    );
+    line.fields.forEach((field, j) => {
+      const next = other.fields[j];
+      rows.push(
+        field.field_deg +
+          "°　RMS " +
+          fmt(field.rms_um, 2) +
+          " → " +
+          fmt(next.rms_um, 2) +
+          " μm",
+      );
+      rows.push(
+        "通过 " +
+          field.arrived +
+          "/" +
+          field.launched +
+          " → " +
+          next.arrived +
+          "/" +
+          next.launched,
+      );
+      for (const dir of ["T", "S"])
+        rows.push(
+          "MTF " +
+            dir +
+            "　" +
+            fmt(field.mtf[dir].value) +
+            " → " +
+            fmt(next.mtf[dir].value),
+        );
+      if (field.field_deg !== 0)
+        rows.push(
+          "畸变 " +
+            fmt(field.distortion_pct) +
+            " → " +
+            fmt(next.distortion_pct) +
+            " %",
+        );
+    });
+  });
+  panel.textContent = rows.join("\n");
+  record = {
+    name: "comparison",
+    lens: baseline,
+    candidate,
+    args,
+    before,
+    after,
+  };
+  $("download").disabled = false;
+  status("当前 → 候选 · " + args.rings + " 环 · " + args.frequency + " lp/mm");
+}
+
+async function chat(mode, input) {
+  const task = input.trim();
+  if (!task) throw Error("请先输入设计或分析要求。");
+  const body = { task, history: conversation.slice() };
+  if (mode === "agent") body.lens = read();
+  if (mode === "continue") body.lens = candidate;
+  if (body.lens && $("lockPlan").checked)
+    body.plan = JSON.parse(savedPlans.get("optimize"));
+  status("Agent 正在处理…");
+  const response = await request("agent", body);
+  record = { name: mode, ...body, result: response };
+  $("download").disabled = false;
+  logTurn(task, response);
+  if (response.candidate) {
+    if (mode === "agent") lens = body.lens;
+    setCandidate(response.candidate);
+    $("mode").value = "continue";
+    updateMode();
+  }
+  $("log").replaceChildren();
+  status("本轮完成 · " + response.actions.length + " 次工具调用");
+}
+
+function selectMode(mode) {
+  const wasChat = chatModes.includes($("mode").value);
+  const nextChat = chatModes.includes(mode);
+  if (wasChat && !nextChat) $("chat").dataset.draft = $("args").value;
+  $("mode").value = mode;
+  updateMode();
+  $("assistant").scrollIntoView({ block: "nearest" });
+}

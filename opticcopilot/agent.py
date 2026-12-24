@@ -5,11 +5,17 @@ import os
 
 import httpx
 
-from .model import Lens
-from .tools import INDEPENDENT_TOOLS, TOOLS, execute
+from .design import Optimization
+from .model import Lens, Model
+from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 
 
-def run_agent(lens: Lens | None, task: str, *, transport=None):
+class Exchange(Model):
+    task: str
+    answer: str
+
+
+def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None, transport=None):
     url = os.getenv("OPTIC_LLM_URL", "").rstrip("/")
     model = os.getenv("OPTIC_MODEL")
     if not url or not model:
@@ -30,6 +36,16 @@ def run_agent(lens: Lens | None, task: str, *, transport=None):
         if lens is not None
         else "从需求新建设计。当前没有处方。"
     )
+    if plan is not None:
+        if lens is None:
+            raise ValueError("锁定优化方案时需要指定处方。")
+        # 锁定后模型只能发起已定义的优化，禁止另提处方绕过变量边界。
+        del functions["propose"]
+        functions["optimize"]["function"].update(
+            description="执行工程师锁定的优化方案，无需参数。",
+            parameters=Empty.model_json_schema(),
+        )
+        context += "\n锁定的优化方案\n" + plan.model_dump_json()
     messages = [
         {
             "role": "system",
@@ -45,8 +61,12 @@ def run_agent(lens: Lens | None, task: str, *, transport=None):
                 "参考项目与照明计算独立于工作处方。说明工具无法建模的部分，勿用其他系统的结果代替。"
             ),
         },
-        {"role": "user", "content": task + "\n" + context},
     ]
+    # 历史对话保留设计意图，计算始终以本轮明确传入的处方为准。
+    for turn in history:
+        messages.append({"role": "user", "content": turn.task})
+        messages.append({"role": "assistant", "content": turn.answer})
+    messages.append({"role": "user", "content": task + "\n" + context})
     actions = []
     current = lens
     headers = {}
@@ -86,6 +106,12 @@ def run_agent(lens: Lens | None, task: str, *, transport=None):
                 raw = call["function"]["arguments"]
                 try:
                     args = json.loads(raw) if isinstance(raw, str) else raw
+                    if name not in functions:
+                        raise ValueError(f"本轮无法使用工具 {name}。")
+                    if name == "optimize" and plan is not None:
+                        Empty.model_validate(args)
+                        args = plan.model_dump()
+                        raw = json.dumps(args, ensure_ascii=False)
                     data = execute(name, args, current)
                     if "candidate" in data:
                         data["adopted"] = data.get("improved", True)

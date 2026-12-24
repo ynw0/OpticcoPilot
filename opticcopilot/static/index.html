@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>OpticcoPilot · 光学设计</title>
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/workbench.css" />
   </head>
   <body>
     <header>
@@ -24,13 +25,68 @@
       <b>OpticcoPilot</b><span class="rule"></span
       ><input id="name" aria-label="项目名" />
       <div class="grow"></div>
-      <button id="open">打开处方</button
+      <button id="new">新建</button><button id="open">打开处方</button
       ><input hidden type="file" id="file" accept=".json" /><button id="save">
         保存处方</button
-      ><button id="undo" disabled>撤销</button>
+      ><button id="undo" disabled>撤销</button
+      ><button id="redo" disabled>重做</button>
     </header>
+    <nav id="commands" aria-label="工作台">
+      <details>
+        <summary>工程</summary>
+        <div>
+          <button id="loadProject">打开工程</button>
+          <button id="saveProject">保存工程</button>
+          <button id="exportCsv">导出像质 CSV</button>
+          <button id="importOs">导入外部处方至 OS Optics</button>
+          <button id="verifyZemax">OpticStudio 文件复算</button>
+        </div>
+      </details>
+      <input hidden id="projectFile" type="file" accept=".json" />
+      <input hidden id="externalFile" type="file" />
+      <button data-show="editor">系统设置</button>
+      <button data-action="run">追迹与分析</button>
+      <details>
+        <summary>像质与像差</summary>
+        <div>
+          <button data-view="quality">点列图与 FFT MTF</button>
+          <button data-view="fans">光线像差扇形图</button>
+          <button data-view="field">场曲与畸变</button>
+          <button data-view="longitudinal">纵向像差</button>
+          <button data-view="psf">FFT PSF 与 Strehl 比</button>
+          <button data-view="opd">波前光程差</button>
+          <button data-view="ray">逐面光线数据</button>
+          <button data-action="compare">近轴量交叉验证</button>
+        </div>
+      </details>
+      <details>
+        <summary>优化</summary>
+        <div>
+          <button data-action="focus">联合调焦</button>
+          <button data-plan="optimize">变量与评价函数</button>
+          <button data-plan="global">全局搜索</button>
+        </div>
+      </details>
+      <button data-plan="tolerance">公差分析</button>
+      <details>
+        <summary>照明与杂散光</summary>
+        <div>
+          <button data-mode="illuminate">光源与探测器</button>
+          <button data-mode="ghosts">鬼像路径</button>
+        </div>
+      </details>
+      <details>
+        <summary>设计库</summary>
+        <div>
+          <button data-mode="search">搜索初始结构</button>
+          <button data-mode="reference">OS Optics 原生项目</button>
+        </div>
+      </details>
+      <button data-mode="agent">设计对话</button>
+      <a href="/docs" target="_blank" rel="noopener">接口文档 ↗</a>
+    </nav>
     <main>
-      <section class="card editor">
+      <section class="card editor" id="editor">
         <h2>镜头处方 <small>长度单位 mm</small></h2>
         <div class="params">
           <label>入瞳直径<input id="epd" type="number" step="any" /></label
@@ -65,7 +121,21 @@
             >空间频率
             <input id="frequency" type="number" min="0" value="50" />
             lp/mm</label
-          ><button class="primary" id="run">追迹与分析</button>
+          >
+        </div>
+        <div class="bar sampling">
+          <label
+            >瞳面环数<input id="rings" type="number" min="2" max="64" value="8"
+          /></label>
+          <label
+            >FFT 采样<select id="grid">
+              <option>64</option>
+              <option selected>128</option>
+              <option>256</option>
+              <option>512</option>
+            </select></label
+          >
+          <button class="primary" id="run">追迹与分析</button>
         </div>
         <div class="bar">
           <button id="compare">核对近轴结果</button
@@ -75,47 +145,97 @@
       <div class="work">
         <section class="card">
           <h2>
-            光路剖面
+            <select id="layoutType" aria-label="光路视图">
+              <option value="section">光路剖面</option>
+              <option value="space">三维光路</option>
+            </select>
             <select id="line" aria-label="选择谱线"></select>
           </h2>
           <div id="stats" class="metrics"></div>
           <div class="drawing">
             <svg id="layout" viewBox="0 0 720 340"></svg>
+            <canvas id="space" hidden width="1440" height="680" aria-label="三维光路，拖动旋转，滚轮缩放，双击复位"></canvas>
           </div>
           <div class="legend" id="legend"></div>
         </section>
-        <section class="card">
-          <h2>像质分析 <small id="mtftitle"></small></h2>
-          <div class="plots">
-            <div>
-              <h3>点列图 · 相同标尺</h3>
-              <canvas width="560" height="300" id="spots"></canvas>
-            </div>
-            <div>
-              <h3>FFT MTF · 实线 T / 虚线 S</h3>
-              <canvas width="560" height="300" id="mtf"></canvas>
-            </div>
+        <section class="card" id="analysis">
+          <div class="bar analysis-options">
+            <select id="view" aria-label="分析类型">
+              <option value="quality">点列图与 FFT MTF</option>
+              <option value="fans">光线像差扇形图</option>
+              <option value="field">场曲与畸变</option>
+              <option value="longitudinal">纵向像差</option>
+              <option value="psf">FFT PSF</option>
+              <option value="opd">波前光程差</option>
+              <option value="ray">逐面光线数据</option>
+            </select>
+            <select id="angle" aria-label="分析视场" hidden></select>
+            <label id="tiltLabel" hidden
+              ><input id="removeTilt" type="checkbox" /> 去除倾斜与活塞</label
+            >
+            <select id="projection" aria-label="畸变参考" hidden>
+              <option>f-tan</option>
+              <option>f-theta</option>
+            </select>
+            <label id="rayX" hidden
+              >Px
+              <input
+                id="px"
+                type="number"
+                value="0"
+                min="-1"
+                max="1"
+                step="0.1"
+            /></label>
+            <label id="rayY" hidden
+              >Py
+              <input
+                id="py"
+                type="number"
+                value="0"
+                min="-1"
+                max="1"
+                step="0.1"
+            /></label>
+            <button id="recalculate">更新</button>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>视场</th>
-                <th>通过光线</th>
-                <th>RMS 半径 μm</th>
-                <th>MTF T</th>
-                <th>MTF S</th>
-              </tr>
-            </thead>
-            <tbody id="quality"></tbody>
-          </table>
+          <div id="diagnostic" hidden></div>
+          <div id="standard">
+            <h2>像质分析 <small id="mtftitle"></small></h2>
+            <div class="plots">
+              <div>
+                <h3>点列图 · 相同标尺</h3>
+                <canvas width="560" height="300" id="spots"></canvas>
+              </div>
+              <div>
+                <h3>FFT MTF · 实线 T / 虚线 S</h3>
+                <canvas width="560" height="300" id="mtf"></canvas>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>视场</th>
+                  <th>通过光线</th>
+                  <th>RMS 半径 μm</th>
+                  <th>R80 μm</th>
+                  <th>畸变 %</th>
+                  <th>MTF T</th>
+                  <th>MTF S</th>
+                </tr>
+              </thead>
+              <tbody id="quality"></tbody>
+            </table>
+          </div>
         </section>
       </div>
-      <section class="card side">
+      <section class="card side" id="assistant">
         <h2>设计工具 <small id="model"></small></h2>
         <div class="panel">
           <select id="mode" aria-label="设计工具">
-            <option value="design">AI · 从需求新建设计</option>
             <option value="agent">AI · 分析与优化当前处方</option>
+            <option value="design">AI · 从需求新建设计</option>
+            <option value="continue" hidden>AI · 继续优化候选处方</option>
             <option value="optimize">多变量优化</option>
             <option value="tolerance">蒙特卡洛公差</option>
             <option value="illuminate">照明与遮挡</option>
@@ -127,6 +247,14 @@
             <select id="source" aria-label="离线案例"></select>
           </div>
           <p class="hint" id="desc"></p>
+          <div id="chatBlock">
+            <label id="lockLabel" hidden
+              ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
+            >
+            <div id="chat" role="log" aria-label="设计对话"></div>
+            <button id="clearChat">清空本次对话</button>
+          </div>
+          <button id="editPlan" hidden>编辑变量与约束</button>
           <textarea
             rows="6"
             id="args"
@@ -142,10 +270,48 @@
         <div id="status" role="status"></div>
         <div id="log"></div>
         <div class="panel" id="candidate" hidden>
+          <div id="changes"></div>
+          <button id="reviewCandidate">同条件复算与对比</button>
+          <div id="comparison"></div>
           <button id="apply" class="primary">采用此候选处方</button>
+          <button id="discuss">与 Agent 继续优化候选</button>
+          <button id="discard">放弃候选</button>
         </div>
       </section>
     </main>
+    <dialog id="planDialog" aria-labelledby="planTitle">
+      <form id="planForm">
+        <h2 id="planTitle"></h2>
+        <div class="plan-content">
+          <div class="controls" id="solver"></div>
+          <div class="bar">
+            <strong id="variableTitle"></strong
+            ><button type="button" id="addVariable">添加参数</button>
+          </div>
+          <table>
+            <thead id="variableHeader"></thead>
+            <tbody id="variables"></tbody>
+          </table>
+          <h3>设计约束</h3>
+          <div class="controls" id="limits"></div>
+          <h3>各视场 RMS 半径上限（μm）</h3>
+          <div class="controls" id="fieldLimits"></div>
+          <p id="planError" role="alert"></p>
+        </div>
+        <div class="bar">
+          <button id="cancelPlan" type="button">取消</button>
+          <button value="save">保留参数</button
+          ><button class="primary" value="run">执行计算</button>
+        </div>
+      </form>
+    </dialog>
+    <script src="/space.js"></script>
+    <script src="/plots.js"></script>
+    <script src="/reports.js"></script>
+    <script src="/diagnostics.js"></script>
+    <script src="/plans.js"></script>
+    <script src="/collaboration.js"></script>
+    <script src="/project.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

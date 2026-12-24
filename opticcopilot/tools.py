@@ -132,7 +132,7 @@ TOOLS = {
     "zernike": (Wavefront, "根据实光线波前拟合 OSA/ANSI 六阶 Zernike 系数，单位 λ。"),
     "wavefront": (
         Wavefront,
-        "实光线光程差分析，返回指定视场的 RMS 和峰谷值，单位为波长。可去除倾斜与活塞。",
+        "实光线光程差分析，返回指定视场的 RMS、峰谷值及子午 Py / 弧矢 Px 的实际瞳轴采样截面，单位 λ。被挡光线返回空值。可去除倾斜与活塞。",
     ),
     "aberrations": (
         Aberrations,

@@ -65,7 +65,7 @@ function chart(title, x, series, target = $("diagnostic")) {
   box.append(legend);
 }
 
-function analysisTable(columns, rows) {
+function analysisTable(columns, rows, target=$("diagnostic")) {
   const table = document.createElement("table");
   const header = table.createTHead().insertRow();
   for (const column of columns) {
@@ -78,7 +78,7 @@ function analysisTable(columns, rows) {
     const tr = body.insertRow();
     for (const value of row) tr.insertCell().textContent = value;
   }
-  $("diagnostic").append(table);
+  target.append(table);
 }
 
 function drawDiagnostic(view, data) {

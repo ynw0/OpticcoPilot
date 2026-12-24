@@ -153,6 +153,17 @@ def chief_ray(system, angle):
     return {"height_mm": float(ray.y[0]), "angle_deg": float(np.degrees(np.arctan2(ray.M[0], ray.N[0])))}
 
 
+def fft_axes(system, field, grid):
+    """Optiland MTF 按像面 Y、X 方向依次返回频率轴和调制度。"""
+    from optiland.mtf import FFTMTF
+
+    m = FFTMTF(system, fields=[field], num_rays=grid)
+    if not np.isfinite(m.psf[0]).all() or np.max(m.psf[0]) <= 0:
+        raise ValueError("瞳面没有有效的衍射能量。")
+    return [(np.asarray(axis[0]), np.asarray(m.mtf[0][j]))
+            for j, axis in enumerate((m.freq_tang, m.freq_sag))]
+
+
 def trace(
     lens: Lens,
     rings=8,
@@ -243,8 +254,6 @@ def trace(
             ):
                 field["distortion_pct"] = sample["percent"]
         if frequency is not None:
-            from optiland.mtf import FFTMTF
-
             for row in fields:
                 if row["chief"] is None:
                     row["mtf"] = {
@@ -254,17 +263,12 @@ def trace(
                     }
                     continue
                 hy = normalized_field(o, row["field_deg"])
-                m = FFTMTF(o, fields=[(0.0, hy)], num_rays=grid)
-                i = 0
-                if not np.isfinite(m.psf[i]).all() or np.max(m.psf[i]) <= 0:
-                    raise ValueError(
-                        f"{row['field_deg']}°、{wave} nm 瞳面没有有效的衍射能量。"
-                    )
+                try:
+                    axes = fft_axes(o, (0.0, hy), grid)
+                except ValueError as exc:
+                    raise ValueError(f"{row['field_deg']}°、{wave} nm，{exc}") from exc
                 row["mtf"] = {}
-                for j, (label, axis) in enumerate(
-                    [("T", m.freq_tang), ("S", m.freq_sag)]
-                ):
-                    x, y = np.asarray(axis[i]), np.asarray(m.mtf[i][j])
+                for label, (x, y) in zip(("T", "S"), axes, strict=True):
                     item = {
                         "at_lp_mm": frequency,
                         "value": sample_curve(x, y, frequency),

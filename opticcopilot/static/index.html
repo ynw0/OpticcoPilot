@@ -329,6 +329,13 @@
             <thead id="variableHeader"></thead>
             <tbody id="variables"></tbody>
           </table>
+          <div id="compensation" hidden></div>
+          <details id="configSection">
+            <summary>多重结构与热工况</summary>
+            <p>当前镜头为基准，权重 1。各结构共享设计变量。留空沿用基准值，物距 0 表示无穷远。焦距要求与容差需成对填写。压力或热膨胀需要指定温度。</p>
+            <div id="configs"></div>
+            <button type="button" id="addConfig">＋ 添加结构</button>
+          </details>
           <h3>设计约束</h3>
           <div class="controls" id="limits"></div>
           <h3>各视场 RMS 半径上限（μm）</h3>
@@ -338,7 +345,7 @@
           </div>
           <p class="hint">未添加时优化综合 RMS。添加后按加权归一残差平方和优化，空白视场或谱线逐项展开。仅硬约束和上方设计约束参与合格判定。</p>
           <table id="operandTable"><thead><tr>
-            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>lp/mm</th>
+            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm</th>
             <th>关系</th><th>目标</th><th>尺度</th><th>权重</th><th>硬约束</th><th></th>
           </tr></thead><tbody id="operands"></tbody></table>
           <div id="scanSettings" class="controls" hidden></div>
@@ -359,6 +366,7 @@
     <script src="/reports.js"></script>
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>
+    <script src="/configurations.js"></script>
     <script src="/plans.js"></script>
     <script src="/collaboration.js"></script>
     <script src="/project.js"></script>

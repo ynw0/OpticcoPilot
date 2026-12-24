@@ -29,10 +29,14 @@ class Exchange(Model):
 def _brief(data):
     report = {"notice": "结果已节选，完整数据在计算记录中。未列出的数据不能推断为达标。"}
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
-                "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
+                "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
+                "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
-    for stage in ("before", "after", "nominal", "result"):
+    for key in ("possible_range", "wilson95"):
+        if key in data:
+            report[key] = data[key]
+    for stage in ("before", "after", "nominal", "report", "result"):
         block = data if stage == "result" else data.get(stage, {})
         if not isinstance(block, dict) or "merit" not in block:
             continue
@@ -43,11 +47,25 @@ def _brief(data):
             "violations": failures[:10], "violations_count": len(failures),
             "largest_contributions": sorted(rows, key=lambda r: -r["contribution"])[:8],
         }
+        if block.get("configurations"):
+            report[stage]["configurations"] = [
+                {k: c[k] for k in ("name", "weight", "merit", "weighted_rms_um")} |
+                {"violations": c["violations"][:5]} for c in block["configurations"]
+            ]
     if data.get("adopted"):
         report["working_lens"] = data["candidate"]
         if "omitted_records" in data:
             report.update(notes=data["notes"], omitted_records=data["omitted_records"],
                           primary_line=data["primary_line"])
+    if data.get("kind") == "field_map":
+        points = data["points"]
+        report.update(frequency=data["frequency"], unit=data["unit"], point_count=len(points),
+                      points_with_errors=sum("error" in p for p in points))
+        for metric in ("rms_um", "pass_fraction", "flux", "geo_x", "geo_y", "fft_x", "fft_y"):
+            values = [p for p in points if p.get(metric) is not None]
+            if values:
+                worst = (max if metric == "rms_um" else min)(values, key=lambda p: p[metric])
+                report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
     if "samples" in data:
         report["sample_count"] = len(data["samples"])
         report["best"] = {k: v for k, v in (data.get("best") or {}).items()
@@ -97,6 +115,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         del functions["propose"]
         del functions["substitute"]
         del functions["zemax_sample"]
+        del functions["tolerance_replay"]
         functions["optimize"]["function"].update(
             description="执行工程师锁定的优化方案，无需参数。",
             parameters=Empty.model_json_schema(),
@@ -123,6 +142,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
                 "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
                 "核实材料和适用条件后用 propose 提交完整镜头数据。"
+                "多重结构在 limits.configurations 中指定，各结构使用基准设计加面参数增量 offsets，共用变量。每个结构都必须满足硬约束。"
+                "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，surface 留空指像面。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
                 "EFL/BFL/TTL/GAP/EDGE/CHIEF 为 mm，FNO 无量纲。hard=true 的不等式必须满足。"

@@ -8,7 +8,7 @@ from pydantic import Field
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, run_agent
-from .design import Optimization, Tolerance
+from .design import Optimization, Tolerance, initial
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
@@ -48,6 +48,26 @@ def validate_project(project: Project):
     if project.line >= len(project.lens.wavelengths):
         raise HTTPException(422, "工作谱线超出工程波长范围。")
     return project
+
+
+@app.post("/api/plan/{name}")
+def validate_plan(name: Literal["optimize", "tolerance"], body: Request):
+    if body.lens is None:
+        raise HTTPException(422, "缺少当前设计。")
+    try:
+        plan = TOOLS[name][0].model_validate(body.args)
+        plan.limits.check_fields(body.lens)
+        for cfg in plan.limits.configurations:
+            cfg.build(body.lens)
+        if name == "optimize":
+            plan.bounds(body.lens)
+        else:
+            initial(body.lens, plan.deviations)
+            if plan.compensator:
+                plan.compensator.read(body.lens)
+        return plan
+    except (ValueError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/zmx")
@@ -141,7 +161,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit",
+def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit", "tolerance_replay",
                             "through_focus", "substitute", "engineering", "agent"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:

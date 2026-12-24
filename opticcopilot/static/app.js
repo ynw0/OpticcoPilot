@@ -32,6 +32,16 @@ function download(obj, name) {
     name + ".json",
   );
 }
+function saveTableCsv(name, header, rows) {
+  const quote = value => {
+    const text=String(value??"");
+    const prefix=typeof value==="string" && /^[=+@-]/.test(text) ? "'" : "";
+    return '"'+prefix+text.replaceAll('"','""')+'"';
+  };
+  const lines=[header.map(quote).join(",")];
+  for (const row of rows) lines.push(row.map(quote).join(","));
+  saveBlob(new Blob(["\uFEFF"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"}),name+".csv");
+}
 function saveBlob(blob, filename) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -276,17 +286,17 @@ function updateMode() {
           {
             surface: last,
             parameter: "gap",
-            lower: Math.max(0.001, gap - 1),
+            lower: Math.max(gap * 0.5, gap - 1),
             upper: gap + 1,
           },
         ],
       },
     ],
     tolerance: [
-      "按独立正态分布扰动。请根据设计要求修改标准差和 RMS 上限。",
+      "按误差表进行制造抽样。可设置分布、偏差组和装调补偿。",
       {
         deviations: [{ surface: last, parameter: "gap", sigma: 0.02 }],
-        limits: { max_rms_um: 90 },
+        limits: { min_ray_fraction: 1 },
         trials: 50,
         seed: 42,
       },
@@ -316,6 +326,8 @@ function updateMode() {
   };
   const mode = $("mode").value,
     [desc, data] = cfg[mode];
+  if (mode==="tolerance" && !savedPlans.has(mode) && savedPlans.has("optimize"))
+    data.limits=handLimits();
   $("desc").textContent = desc;
   const isChat = chatModes.includes(mode);
   $("chatBlock").hidden = !isChat;
@@ -383,7 +395,7 @@ function finishRun(name, body, r) {
   record = { name, ...body, result: r };
   $("download").disabled = false;
   status("计算完成");
-  if (name !== "analyze") showSide(true);
+  if (!["analyze","merit","scan","sensitivity","tolerance"].includes(name)) showSide(true);
 
   result(name, r);
   if (name === "analyze") activeAnalysis = record;
@@ -419,6 +431,7 @@ $("focus").onclick = () =>
       n = l.surfaces.length,
       g = l.surfaces.at(-1).gap;
     return run("optimize", {
+      limits: handLimits(),
       variables: [
         {
           surface: n,

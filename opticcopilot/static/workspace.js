@@ -75,6 +75,17 @@ function showRecords() {
     save.textContent = "导出 JSON";
     save.onclick = () => download(item, item.name);
     row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务"), save);
+    if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan"].includes(item.name))
+      row.append(control("查看结果",()=>{
+        $("workspaceInfo").close();
+        studyResult(item.name,item.result,item);
+      }));
+    if (item.name==="engineering" && item.result.kind==="field_map")
+      row.append(control("查看视场图",()=>{
+        const map=info("历史视场图 · "+item.lens.name+" · "+time);
+        map.append(bar(control("返回记录",showRecords),item.result.note));
+        drawFieldMap(map,item.result);
+      }));
     if (item.result?.candidate && item.result.improved !== false) {
       const review = document.createElement("button");
       review.textContent = "查看计算候选";
@@ -219,7 +230,7 @@ async function queueCalculation(name, body, apply) {
   if (name === "agent") agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
-  $("jobName").textContent = {optimize:"优化", tolerance:"公差", agent:"设计对话",
+  $("jobName").textContent = {optimize:"优化", tolerance:"公差", agent:"设计对话", tolerance_replay:"公差复算",
     sensitivity:"灵敏度", scan:"变量扫描", merit:"评价函数", through_focus:"离焦扫描", engineering:"工程分析", substitute:"玻璃替换"}[name];
   $("jobProgress").removeAttribute("value");
   $("jobStatus").textContent = "排队中";

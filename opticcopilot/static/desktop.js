@@ -86,6 +86,9 @@ function keepAnalysis() {
     image.src = original[i].toDataURL();
     c.replaceWith(image);
   });
+  copy.querySelectorAll("button,input").forEach(el=>el.remove());
+  const selects=source.querySelectorAll("select");
+  copy.querySelectorAll("select").forEach((el,i)=>el.replaceWith(selects[i].selectedOptions[0]?.text ?? ""));
   copy.removeAttribute("id");
   copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
   const win = document.createElement("section");
@@ -96,7 +99,7 @@ function keepAnalysis() {
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,"　"+src.lens.name+"　"+($("line").selectedOptions[0]?.text ?? ""),copy);
+  win.append(save,"　"+src.lens.name+"　"+(src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),copy);
   $("desktop").append(win);
   initWindow(win);
   openWindow(win.id,"快照 "+snapshotNumber+" · "+$("analysis").tab.textContent);

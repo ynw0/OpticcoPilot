@@ -1,6 +1,8 @@
 "use strict";
 
 const metrics = {
+  REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
+  REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
@@ -24,7 +26,10 @@ function operandEditor(current, operands, number, select) {
       if (el.selectedIndex === -1) throw Error("操作数指定的视场或波长已变更，请核对参数框。");
       el.required = false;
     }
-    const surface = choice(current.surfaces.map((_, i) => [i+1, i+1]), op.surface ?? 1, "面号");
+    const surface = choice([["image","像面"],...current.surfaces.map((_,i)=>[i+1,i+1])],
+      op.surface ?? (op.metric.startsWith("REA") ? "image" : 1),"面号");
+    const px = number(tr.insertCell(),"",op.px ?? 0,true);
+    const py = number(tr.insertCell(),"",op.py ?? 0,true);
     const cell = tr.insertCell();
     const frequency = number(cell, "", op.frequency_lp_mm ?? $("frequency").value, true);
     const freqInput = cell.querySelector("input");
@@ -44,8 +49,13 @@ function operandEditor(current, operands, number, select) {
     tr.insertCell().append(remove);
     const refresh = () => {
       const key = metric.value;
-      surface.disabled = !["EDGE", "GAP"].includes(key);
-      wave.disabled = !surface.disabled || key === "TTL";
+      const ray = key.startsWith("REA");
+      surface.disabled = !ray && !["EDGE","GAP"].includes(key);
+      surface.options[0].disabled = !ray;
+      if (!ray && surface.value === "image") surface.value = "1";
+      tr.cells[4].querySelector("input").disabled = !ray;
+      tr.cells[5].querySelector("input").disabled = !ray;
+      wave.disabled = ["EDGE","GAP","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EFL", "BFL", "FNO"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
@@ -58,7 +68,8 @@ function operandEditor(current, operands, number, select) {
       scale: scale(), weight: weight(), hard: !hard.disabled && hard.checked,
       field_deg: !angle.disabled && angle.value !== "" ? +angle.value : null,
       wavelength_nm: !wave.disabled && wave.value ? +wave.value : null,
-      surface: surface.disabled ? null : +surface.value,
+      surface: surface.disabled || surface.value === "image" ? null : +surface.value,
+      px:metric.value.startsWith("REA") ? px() : 0, py:metric.value.startsWith("REA") ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
     });
   }
@@ -67,8 +78,8 @@ function operandEditor(current, operands, number, select) {
   return () => Array.from(body.rows, tr => tr.operand());
 }
 
-function studyResult(name, data) {
-  activeAnalysis = record;
+function studyResult(name, data, entry=record) {
+  activeAnalysis = entry;
   openWindow("analysis","评价与公差结果");
   const panel = $("diagnostic");
   $("analysis").scrollIntoView({block: "nearest"});
@@ -76,9 +87,14 @@ function studyResult(name, data) {
   analysisOptions();
   panel.replaceChildren();
   const title = document.createElement("h3");
-  title.textContent = {merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
+  title.textContent = {tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
   if (name === "tolerance") title.textContent = "蒙特卡洛良率与评价函数分布";
+  if(entry!==record) {
+    title.textContent="历史结果 · "+entry.lens.name+" · "+title.textContent;
+    panel.append(bar("按当时的镜头和参数计算",control("导出此记录",()=>download(entry,entry.name))));
+  }
   panel.append(title);
+  if (name === "tolerance_replay") return replayReport(data,entry);
   if (name === "tolerance") {
     panel.append("合格 " + data.passed + " · 不合格 " + data.failed + "（含几何无效 " +
       data.invalid + "）· 未确定 " + data.unknown + " · 良率可能范围 " +
@@ -99,6 +115,7 @@ function studyResult(name, data) {
         [edges[i].toPrecision(6),edges[i+1].toPrecision(6),n]));
     }
     if (data.errors.length) analysisTable(["未确定样本","原因"], data.errors.map(r=>[r.sample,r.error]));
+    toleranceReport(data,entry);
     return;
   }
   if (name === "substitute") {
@@ -119,21 +136,19 @@ function studyResult(name, data) {
     return;
   }
   if (name === "sensitivity") {
-    analysisTable(["面", "参数", "σ", "−σ", "+σ", "斜率", "最大变化"],
+    panel.append("单项扰动 · 名义评价值 "+fmt(data.nominal.merit,6)+" · 名义调节量 "+fmt(data.nominal_shift,6));
+    analysisTable(["面", "参数", "σ", "−σ", "调节量", "+σ", "调节量", "斜率", "最大变化"],
       data.rows.map(r => [r.surface, r.parameter, r.sigma,
-        fmt(r.minus.merit, 5) + " " + sampleState(r.minus),
-        fmt(r.plus.merit, 5) + " " + sampleState(r.plus),
+        fmt(r.minus.merit, 5) + " " + sampleState(r.minus),fmt(r.minus.shift,6),
+        fmt(r.plus.merit, 5) + " " + sampleState(r.plus),fmt(r.plus.shift,6),
         fmt(r.slope, 5), fmt(r.max_abs_change, 5)]));
     return;
   }
   const a = data.before ?? data, b = data.after ?? data;
   panel.append("12 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
-  if (b.operands.length)
-    analysisTable(["行", "指标", "条件", "要求", "原值", "复核值", "平方贡献"],
-      b.operands.map((v, i) => [v.number, metrics[v.metric], v.scope,
-        v.relation + " " + v.target + (v.hard ? " *" : ""), fmt(a.operands[i].value, 6),
-        fmt(v.value, 6) + (v.violated ? " 超限" : ""), fmt(v.contribution, 6)]));
+  if (b.configurations) configurationReport(a,b);
+  else if (b.operands.length) operandReport(a,b);
   else panel.append(" · 默认目标为 RMS 半径均方值（μm²）");
 }
 

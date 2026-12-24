@@ -64,3 +64,15 @@ dialog pre{max-height:52vh;overflow:auto}
 @media(max-width:650px){.settings form>label{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}dialog .panel{padding:10px}}
 #infoContent canvas{width:100%;height:auto}
 #infoContent figure{margin:10px 0}
+#configSection,#compensation{border:1px solid var(--line);background:var(--wash);padding:10px 12px;margin:12px 0}
+.configuration{background:white;border:1px solid var(--line);margin-bottom:9px;padding:0 12px}
+.configuration .controls{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.configuration input{max-width:100%}
+#configSection .bar label,#compensation .bar label{display:flex;align-items:center;gap:6px}
+#operandTable td input[type=number]{max-width:105px}
+#operandTable td input:disabled,#operandTable td select:disabled{opacity:.42}
+#diagnostic .bar input[type=number]{max-width:115px}
+#diagnostic canvas.fieldMap,#infoContent canvas.fieldMap{width:min(100%,760px);height:auto;display:block}
+#diagnostic details{overflow:auto}
+#diagnostic summary{cursor:pointer;color:var(--blue);padding:8px 0}
+#diagnostic figure output{display:block;min-height:22px;font-variant-numeric:tabular-nums}

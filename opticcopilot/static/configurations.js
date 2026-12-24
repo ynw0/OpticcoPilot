@@ -1,0 +1,207 @@
+"use strict";
+
+const surfaceParams = [
+  ["radius","曲率半径 mm"], ["gap","间隔 mm"], ["conic","圆锥系数"], ["clear","通光半径 mm"],
+  ...Array.from({length:8},(_,i)=>["a"+(i+3),"A"+(i+3)])
+];
+
+function parameterPicker(container,current,item,select) {
+  const surface=select(container,current.surfaces.map((_,i)=>[i+1,"面 "+(i+1)]),item.surface,"面号");
+  const key=select(container,surfaceParams,item.parameter,"参数");
+  return ()=>({surface:+surface.value,parameter:key.value});
+}
+
+function editConfigurations(current, configs, number, select, action) {
+  const box=$("configs");
+  box.replaceChildren();
+  $("configSection").open=action==="configurations" || !!configs.length;
+  const aperture=$("apertureType").selectedOptions[0].text;
+  function add(spec) {
+    const section=document.createElement("section");
+    section.className="configuration";
+    const name=document.createElement("input");
+    name.value=spec.name; name.required=true; name.maxLength=60;
+    name.setAttribute("aria-label","结构名");
+    const grid=document.createElement("div"), offsets=document.createElement("div");
+    grid.className="controls";
+    const fields=[
+      ["weight","权重"],["object_distance_mm","物距 mm"],["aperture",aperture],
+      ["efl_mm","目标焦距 mm"],["efl_tolerance_mm","焦距公差 ±mm"],
+      ["temperature_c","温度 °C"],["pressure_atm","压力 atm"],["expansion_ppm_k","整体热膨胀 ppm/K"]
+    ];
+    const inputs=fields.map(([k,label])=>[k,number(grid,label,spec[k],k==="weight")]);
+    for (const input of grid.querySelectorAll("input")) input.placeholder="继承基准";
+    grid.lastChild.querySelector("input").placeholder="不缩放";
+    if (current.aperture_type==="float_by_stop_size") grid.children[2].hidden=true;
+    function addOffset(o) {
+      const row=bar();
+      const parameter=parameterPicker(row,current,o,select);
+      const delta=number(row,"相对基准增量",o.delta,true);
+      row.append(control("移除",()=>row.remove()));
+      row.valueOfOffset=()=>({...parameter(),delta:delta()});
+      offsets.append(row);
+    }
+    for (const offset of spec.offsets ?? []) addOffset(offset);
+    section.values=()=>({
+      ...Object.fromEntries(inputs.map(([k,get])=>[k,get()])),name:name.value.trim(),
+      offsets:Array.from(offsets.children,row=>row.valueOfOffset())
+    });
+    section.append(bar("结构",name,
+      control("＋ 参数增量",()=>addOffset({surface:selected+1,parameter:"gap",delta:0})),
+      control("复制",()=>add({...section.values(),name:name.value+" 副本"})),
+      control("删除",()=>section.remove())),grid,offsets);
+    box.append(section);
+  }
+  configs.forEach(add);
+  $("addConfig").onclick=()=>add({name:"结构 "+(box.children.length+2),weight:1});
+  return ()=>Array.from(box.children,s=>s.values());
+}
+
+function editCompensation(current,plan,number,select,action) {
+  const panel=$("compensation");
+  panel.hidden=false;
+  const enable=document.createElement("input"),save=document.createElement("input");
+  enable.type=save.type="checkbox";
+  enable.checked=!!plan.compensator || action==="compensator";
+  save.checked=plan.keep_samples ?? true;
+  const choice=document.createElement("label"), keep=document.createElement("label");
+  choice.append(enable,"启用装调补偿");
+  keep.append(save,"保留逐件数据与 CSV");
+  const options=bar();
+  const c=plan.compensator ?? {surface:current.surfaces.length,parameter:"gap",steps:4};
+  const parameter=parameterPicker(options,current,c,select);
+  const span=number(options,"调节范围 ±",c.span,true), steps=number(options,"单侧步数",c.steps,true,true);
+  const description=document.createElement("p");
+  description.textContent="同一工件在所有结构中共用一个调节量。组号 0 独立抽样，绝对组号相同共用随机量，负号反向。";
+  panel.replaceChildren(bar(choice,keep),options,description);
+  enable.onchange=()=>{
+    options.hidden=!enable.checked;
+    for (const el of options.querySelectorAll("select,input")) el.disabled=!enable.checked;
+  };
+  enable.onchange();
+  return ()=>({keep_samples:save.checked,
+    compensator:enable.checked ? {...parameter(),span:span(),steps:steps()} : null});
+}
+
+function configurationReport(before,after) {
+  if (!after.configurations) return;
+  const states=after.configurations;
+  const panel=$("diagnostic");
+  panel.append("逐结构复核 · 每一项硬约束分别判断");
+  analysisTable(["结构","权重","原评价值","评价值","加权 RMS μm","判定"],states.map((s,i)=>[
+    s.name,s.weight,fmt(before?.configurations[i].merit,6),fmt(s.merit,6),fmt(s.weighted_rms_um,5),
+    s.violations.join("，") || "通过"
+  ]));
+  const table=panel.lastElementChild;
+  const pick=document.createElement("select");
+  states.forEach((s,i)=>pick.add(new Option(s.name,i)));
+  const detail=document.createElement("div");
+  const save=control("导出此结构",()=>{
+    const s=states[+pick.value];
+    download(s.lens,s.lens.name+"-"+s.name);
+  });
+  const csv=control("导出全结构 CSV",()=>saveTableCsv("逐结构复核",
+    ["结构","权重","评价值","目标焦距 mm","焦距容差 mm",...lineColumns,"超限"],
+    states.flatMap(s=>lineRows(s).map(row=>[s.name,s.weight,s.merit,s.efl_target,s.efl_tolerance,...row,s.violations.join("，")]))));
+  table.after(bar("查看结构",pick,save,csv),detail);
+  pick.onchange=()=>{
+    const s=states[+pick.value],old=before?.configurations[+pick.value];
+    detail.replaceChildren();
+    showLines(s,detail);
+    if(s.operands.length) operandReport(old,s,detail);
+  };
+  pick.onchange();
+}
+const lineColumns=["λ nm","视场 °","EFL mm","入瞳 mm","RMS μm","到达","发射","通量","畸变 %","lp/mm","MTF T","MTF S"];
+function lineRows(s) {
+  return s.lines.flatMap(l=>l.fields.map(f=>[l.wavelength_nm,f.field_deg,l.efl_mm,l.epd_mm,
+    f.rms_um,f.arrived,f.launched,f.mean_intensity,f.distortion_pct,f.mtf?.T.at_lp_mm,
+    f.mtf?.T.value,f.mtf?.S.value]));
+}
+function showLines(s,detail) {
+  analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);
+}
+function operandReport(a,b,container) {
+  analysisTable(["行","指标","条件","要求","原值","复核值","平方贡献"],
+    b.operands.map((v,i)=>[v.number,metrics[v.metric],v.scope,
+      v.relation+" "+v.target+(v.hard?" *":""),fmt(a?.operands[i].value,6),
+      fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.contribution,6)]),container);
+}
+
+function toleranceReport(data,entry) {
+  const panel=$("diagnostic");
+  const limits=entry.args.limits;
+  if (limits.max_rms_um==null && limits.min_mtf==null && limits.max_distortion_pct==null &&
+      limits.efl_mm==null && !limits.field_rms?.length && !limits.operands?.some(o=>o.hard) &&
+      !limits.configurations?.some(c=>c.efl_mm!=null))
+    panel.append(bar("本次仅按几何有效性与通光比例判定，未设置像质硬约束。"));
+  if (data.wilson95) panel.append("　Wilson 95% 区间 "+data.wilson95.map(x=>fmt(x*100,2)+"%").join(" – "));
+  if (entry.args.compensator) {
+    panel.append(bar("未调节时合格 "+data.raw_passed+" 件，未知 "+data.raw_unknown+
+      " 件。补偿后由超差转为合格 "+data.rescued+" 件。存在未确定调节点的样本 "+data.incomplete_searches+" 件。"));
+    if (data.adjustments) analysisTable(["所选调节量","工件数"],
+      data.adjustments.values.map((v,i)=>[v.toPrecision(6),data.adjustments.counts[i]]));
+  }
+  if (data.histogram) chart("累计频率 / 评价函数分组上界",data.histogram.edges.slice(1),
+    [{name:"有数值的样本",y:data.histogram.cdf}]);
+  const index=document.createElement("input");
+  Object.assign(index,{type:"number",min:1,max:data.trials,step:1,value:1});
+  const replay=control("复算此件",()=>guard(()=>{
+    if (!index.checkValidity() || !index.value) throw Error("请输入有效样本号。");
+    const args={plan:entry.args,sample:+index.value};
+    const body={lens:entry.lens,args};
+    return queueCalculation("tolerance_replay",body,data=>{
+      record={name:"tolerance_replay",...body,result:data};
+      $("download").disabled=false;
+      studyResult("tolerance_replay",data);
+      status("已复算样本 "+data.sample);
+    });
+  }));
+  panel.append(bar("样本号",index,replay));
+  if (!data.samples) return;
+  const labels=entry.args.deviations.map(d=>"S"+d.surface+" "+d.parameter+" Δ");
+  const header=["样本","原状态","状态","补偿量","原评价值","评价值","RMS μm","未知调节点",...labels,"首项超限或错误"];
+  const fields=r=>[r.sample,r.raw_state,r.state,r.shift,r.raw_merit,r.merit,r.rms_um,r.missing_positions,...r.errors,r.reason||r.error];
+  const csv=control("导出逐件 CSV",()=>saveTableCsv(entry.lens.name+"-公差",header,data.samples.map(fields)));
+  const filter=document.createElement("select");
+  for (const [key,title] of Object.entries({all:"全部",pass:"合格",fail:"超差",invalid:"几何无效",unknown:"未确定"}))
+    filter.add(new Option(title,key));
+  let page=0;
+  const table=document.createElement("div"),position=document.createElement("span");
+  const prev=control("上一页",()=>{page--;draw();}), next=control("下一页",()=>{page++;draw();});
+  function draw() {
+    const rows=filter.value==="all"?data.samples:data.samples.filter(r=>r.state===filter.value);
+    table.replaceChildren();
+    position.textContent="第 "+(page+1)+" 页 · "+rows.length+" 件";
+    prev.disabled=page===0;
+    next.disabled=(page+1)*40>=rows.length;
+    analysisTable(header,rows.slice(page*40,(page+1)*40).map(r=>fields(r).map(v=>typeof v==="number"?+v.toPrecision(7):v??"—")),table);
+    for (const row of table.querySelectorAll("tbody tr")) row.onclick=()=>{index.value=row.cells[0].textContent;};
+  }
+  filter.onchange=()=>{page=0;draw();};
+  panel.append(bar(filter,prev,position,next,csv),table);
+  draw();
+}
+function replayReport(data,entry) {
+  const panel=$("diagnostic");
+  panel.append("样本 "+data.sample+" · "+data.state+"　"+(data.error || data.reason || ""));
+  analysisTable(["面","参数","制造偏差"],entry.args.plan.deviations.map((d,i)=>[d.surface,d.parameter,data.errors[i]]));
+  const actions=bar(control("导出复算数据",()=>download(data,"样本-"+data.sample)));
+  if(data.unadjusted) actions.append(control("未调节镜头",()=>download(data.unadjusted,"制造样本-"+data.sample)));
+  if(data.adjusted) actions.append(control("调节后镜头",()=>download(data.adjusted,"调节样本-"+data.sample)));
+  panel.append(actions);
+  if (data.positions) {
+    const points=[...data.positions].sort((a,b)=>a.shift-b.shift);
+    if (points.length>1) chart("评价函数 / 补偿量",points.map(p=>p.shift),
+      [{name:"调节曲线",y:points.map(p=>p.merit??null)}]);
+    analysisTable(["调节量","状态","评价值","RMS μm","错误"],points.map(p=>[
+      p.shift+(p.shift===data.shift?" ✓":""),p.state,fmt(p.merit,6),fmt(p.rms_um,6),p.error||p.reason||""
+    ]));
+  }
+  if (data.report?.configurations) configurationReport(data.raw_report,data.report);
+  else if (data.report) {
+    showLines(data.report,panel);
+    if (data.report.operands.length) operandReport(data.raw_report,data.report,panel);
+    panel.append(data.report.violations.join("，"));
+  }
+}

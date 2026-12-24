@@ -24,7 +24,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   $("planTitle").textContent = optimizing
     ? (proposal && !manual ? "澄光方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
-  $("variableTitle").textContent = optimizing ? "可调变量" : "独立正态误差";
+  $("variableTitle").textContent = optimizing ? "可调变量" : "制造误差";
   const number = (
     container,
     title,
@@ -82,9 +82,13 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     trials = number(controls, "抽样次数", plan.trials, true, true);
   }
   const seed = number(controls, "随机种子", plan.seed ?? 42, true, true);
+  const getConfigs = editConfigurations(current,limits.configurations ?? [],number,select,action);
+  $("compensation").hidden = optimizing;
+  $("compensation").replaceChildren();
+  const getCompensation = optimizing ? null : editCompensation(current,plan,number,select,action);
   $("variableHeader").innerHTML = optimizing
     ? "<tr><th>面号</th><th>参数</th><th>当前值</th><th>下限</th><th>上限</th><th></th></tr>"
-    : "<tr><th>面号</th><th>参数</th><th>当前值</th><th>标准差 σ</th><th></th></tr>";
+    : "<tr><th>面号</th><th>参数</th><th>当前值</th><th>标准差 σ</th><th>偏置</th><th>分布</th><th>组号</th><th></th></tr>";
   $("variables").replaceChildren();
   function addRow(item) {
     const row = $("variables").insertRow();
@@ -94,23 +98,16 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       item.surface,
       "面号",
     );
-    const parameter = select(
-      row.insertCell(),
-      [
-        ["radius", "半径 mm"],
-        ["gap", "厚度 mm"],
-        ["conic", "圆锥系数"],
-        ["clear", "通光半径 mm"],
-        ...asphericKeys.map(k => [k, k.toUpperCase()]),
-      ],
-      item.parameter,
-      "参数",
-    );
+    const parameter = select(row.insertCell(),surfaceParams,item.parameter,"参数");
     const value = row.insertCell();
-    const keys = optimizing ? ["lower", "upper"] : ["sigma"];
-    const inputs = keys.map((key) =>
-      number(row.insertCell(), "", item[key], true),
-    );
+    const keys = optimizing ? ["lower","upper"] : ["sigma","bias"];
+    const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),true));
+    let distribution, group;
+    if (!optimizing) {
+      distribution = select(row.insertCell(),[["normal","正态"],["uniform","均匀"],["triangular","三角"]],
+        item.distribution ?? "normal","分布");
+      group = number(row.insertCell(),"",item.group ?? 0,true,true);
+    }
     const refresh = () => {
       const n = current.surfaces[Number(surface.value) - 1]?.[parameter.value];
       value.textContent = n == null ? "平面" : String(n);
@@ -118,7 +115,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     refresh();
     surface.onchange = parameter.onchange = () => {
       refresh();
-      row.querySelectorAll("input").forEach((el) => (el.value = ""));
+      row.querySelectorAll("input").forEach((el,i) => (el.value = !optimizing && i>0 ? "0" : ""));
     };
     const remove = document.createElement("button");
     remove.type = "button";
@@ -128,6 +125,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     row.parameters = () => ({
       surface: Number(surface.value),
       parameter: parameter.value,
+      ...(!optimizing ? {distribution:distribution.value,group:group()} : {}),
       ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
     });
   }
@@ -186,7 +184,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     b.classList.toggle("primary", b.value === (study ? "study" : action === "merit" ? "merit" : "run"));
   });
   $("cancelPlan").onclick = () => $("planDialog").close();
-  $("planForm").onsubmit = (event) => {
+  $("planForm").onsubmit = async (event) => {
     event.preventDefault();
     const parameters = Array.from($("variables").rows, (row) =>
       row.parameters(),
@@ -201,6 +199,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       seed: seed(),
       limits: {
         ...limits,
+        configurations: getConfigs(),
         operands: getOperands(),
         ...Object.fromEntries(getLimits.map(([k, get]) => [k, get()])),
         field_rms: fields.flatMap((field_deg, i) => {
@@ -216,12 +215,24 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
         max_evaluations: budget(),
         rms_scale_um: scale(),
       });
-    else next.trials = trials();
+    else Object.assign(next,{trials:trials()},getCompensation());
     const submit = event.submitter?.value;
     if (submit === "study" && optimizing && !parameters[variable()-1]) {
       $("planError").textContent = "请选择变量表中的行号。";
       return;
     }
+    const form = event.currentTarget;
+    form.inert = true;
+    try {
+      await request("plan/"+mode,{lens:current,args:next});
+    } catch (e) {
+      $("planError").textContent = e.message;
+      $("planError").scrollIntoView({block:"nearest"});
+      return;
+    } finally {
+      form.inert = false;
+    }
+    if (!$("planDialog").open) return;
     $("args").value = JSON.stringify(next, null, 2);
     savePlanDraft();
     $("planDialog").close();
@@ -230,8 +241,10 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     if (submit === "study") {
       if (optimizing)
         guard(() => run("scan", {variable: parameters[variable()-1], points: points(), limits: next.limits}));
-      else guard(() => run("sensitivity", {deviations: parameters, limits: next.limits}));
+      else guard(() => run("sensitivity", {deviations: parameters, limits: next.limits, compensator: next.compensator}));
     }
   };
   $("planDialog").showModal();
+  if (action==="configurations") $("configSection").scrollIntoView({block:"start"});
+  if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
 }

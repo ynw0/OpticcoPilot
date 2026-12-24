@@ -22,7 +22,7 @@ from .aberrations import (
     wavefront,
 )
 from .design import (
-    Substitution, substitute,
+    Substitution, substitute, TrialReplay, replay_trial,
     Limits, Optimization, Scan, Sensitivity, Tolerance,
     optimize, scan, sensitivity, summary, tolerance,
 )
@@ -120,11 +120,12 @@ TOOLS = {
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
-    "merit": (Limits, "按 12 环复算当前设计的评价函数。返回操作数实测值、贡献和硬约束违规项。"),
+    "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"),
+    "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，保持几何不变。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
-    "engineering": (Engineering, "系统工程分析。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
+    "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
@@ -163,7 +164,7 @@ TOOLS = {
     ),
     "tolerance": (
         Tolerance,
-        "按照独立正态分布抽样，逐个样本检查全部指定要求。sigma 为标准差。",
+        "按正态、均匀或三角分布抽样，逐件追迹所有结构。sigma 为标准差，group 控制共用误差，可指定 compensator 实物调节。",
     ),
     "illuminate": (
         Illumination,
@@ -229,6 +230,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return {"checks": compare(lens)}
     if name == "optimize":
         return optimize(lens, params)
+    if name == "tolerance_replay":
+        return replay_trial(lens, params)
     if name == "tolerance":
         return tolerance(lens, params)
     if name == "search":

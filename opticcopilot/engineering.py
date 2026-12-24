@@ -18,7 +18,7 @@ class Engineering(Diffraction):
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "angle_height", "jones", "seidel", "yybar", "focus_spots",
-        "mtf_field", "rms_field", "wave_field",
+        "mtf_field", "rms_field", "wave_field", "field_map",
     ]
     surface: int = Field(default=1, ge=1)
     rings: int = Field(default=12, ge=2, le=64)
@@ -31,6 +31,7 @@ class Engineering(Diffraction):
     sigma_deg: float = Field(default=1, gt=0, le=15)
     seed: int = Field(default=42, ge=0)
     half_span_mm: Positive = 0.25
+    map_size: int = Field(default=9, ge=3, le=33, description="二维视场图每轴点数，奇数")
 
 
 def curve(title, x, **series):
@@ -323,6 +324,61 @@ def diagrams(o, spec, detail):
     return result
 
 
+def field_map(lens, spec):
+    """按当前系统的二维归一化场坐标独立追迹。坐标轴固定在像面。"""
+    from .imaging import fft_axes, sample_curve
+
+    maximum = lens.fields[-1]
+    if not maximum:
+        raise ValueError("二维视场图至少需要一个离轴视场。")
+    if spec.map_size % 2 == 0:
+        raise ValueError("二维视场图的每轴点数须为奇数，确保包含轴上场点。")
+    system = optic(lens, spec.line)
+    half = spec.map_size // 2
+    coordinates = [(i, j) for j in range(-half, half+1) for i in range(-half, half+1)
+                   if i*i + j*j <= half*half]
+    distance = lens.object_distance_mm
+    extent = distance * np.tan(np.radians(maximum)) if distance else maximum
+    points = []
+    for i, j in coordinates:
+        progress("二维视场追迹", len(points), len(coordinates))
+        hx, hy = i/half, j/half
+        point = dict(ix=i+half, iy=j+half, x=float(hx*extent), y=float(hy*extent))
+        points.append(point)
+        try:
+            system.trace(hx, hy, system.primary_wavelength, spec.rings, "hexapolar")
+            g = system.surfaces
+            x, y, power = [np.asarray(a[-1]).ravel() for a in (g.x, g.y, g.intensity)]
+            valid = (power > 0) & np.isfinite(x+y+power)
+            point.update(arrived=int(valid.sum()), launched=len(x))
+            if not valid.any():
+                point["error"] = "无有效光线到达像面"
+                continue
+            point.update(pass_fraction=float(valid.mean()), flux=float(power[valid].sum()/len(x)))
+            xy = np.column_stack((x[valid], y[valid]))
+            center = xy.mean(axis=0)
+            xy -= center
+            point.update(image_x_mm=float(center[0]), image_y_mm=float(center[1]),
+                         rms_um=float(np.sqrt(np.mean(np.sum(xy**2, axis=1)))*1000))
+            weights = power[valid] / power[valid].sum()
+            gx, gy = np.abs(weights @ np.exp(-2j*np.pi*spec.frequency*xy))
+            point.update(geo_x=float(gx), geo_y=float(gy))
+            chief = system.trace_generic(hx, hy, 0., 0., system.primary_wavelength)
+            if not (chief.i[0] > 0 and np.isfinite([chief.x[0], chief.y[0]]).all()):
+                point["error"] = "主光线未通过，无法计算 FFT MTF"
+                continue
+            for axis, (freq, mtf) in zip(("y", "x"), fft_axes(system, (hx, hy), spec.grid), strict=True):
+                point["fft_"+axis] = sample_curve(freq, mtf, spec.frequency)
+                point["limit_"+axis] = float(freq[-1])
+                if point["fft_"+axis] is None:
+                    point["error"] = "目标频率超出采样范围"
+        except (ArithmeticError, ValueError) as exc:
+            point["error"] = str(exc)[:300]
+    return dict(points=points, size=spec.map_size, extent=float(extent), unit="mm" if distance else "°",
+                frequency=spec.frequency, rings=spec.rings, grid=spec.grid,
+                note="圆形视场内逐点追迹。RMS 取等权质心半径，几何 MTF 按剩余光强加权。X、Y 为固定像面方向。")
+
+
 def engineering(lens: Lens, spec: Engineering, detail=False):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在镜头数据中。")
@@ -333,6 +389,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     progress("工程分析 · " + spec.kind, 0, 1)
     if spec.kind in ("glass_dispersion", "internal_transmission"):
         result = glass_report(lens, spec)
+    elif spec.kind == "field_map":
+        result = field_map(lens, spec)
     elif spec.kind == "surface":
         result = surface_data(lens.surfaces[spec.surface-1])
     elif spec.kind.startswith("coating_"):

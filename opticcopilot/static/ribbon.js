@@ -40,23 +40,23 @@ const ribbonPages = {
     输出:"像质CSV:export:exportCsv 多图报告:grid:reportLayout 导出结果:export:@download"
   },
   系统设置:{
-    光学系统:"系统参数:tune:systemPanel 面属性:lens:@properties 视场数据:grid:$fields 波长数据:wave:$waves 计算采样:spot:sampling",
+    光学系统:"系统参数:tune:systemPanel 多重结构:glass:+configurations 面属性:lens:@properties 视场数据:grid:$fields 波长数据:wave:$waves 计算采样:spot:sampling",
     澄光:"模型配置:model:!model 个性化:person:!personal 工具权限:tune:!tools 插件管理:plugin:!plugins 记忆库:clock:!memory",
     工程:"版本管理:clock:@history 系统摘要:page:$summary"
   },
   分析:{
     光路:"二维布局:lens:layout2 三维布局:cube:layout3",
-    像质:"点列图:spot:spotsView FFT·MTF:graph:mtfView FFT·PSF:psf:/psf",
+    像质:"点列图:spot:spotsView FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 二维视场:grid:/field_map",
     像差:"光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
     更多:"分析目录:search:analysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
   优化:{
     手动调整:"联合调焦:focus:focus 滑块调整:tune:tune 玻璃替换:glass:replaceGlass",
-    自动优化:"评价函数:grid:+merit 变量编辑:tune:+optimize 执行优化:run:doOptimize 参数扫描:graph:+scan 全局搜索:search:+global",
+    自动优化:"多重结构:glass:+configurations 评价函数:grid:+merit 变量编辑:tune:+optimize 执行优化:run:doOptimize 参数扫描:graph:+scan 全局搜索:search:+global",
     OpticStudio:"局部优化:focus:^optimize Hammer:run:^hammer 全局优化:model:^global"
   },
-  公差:{公差分析:"公差编辑:grid:+tolerance 复制约束:page:@transferLimits 灵敏度:graph:+sensitivity 蒙特卡洛:hist:doTolerance",数据:"计算记录:clock:recordsBtn 多图报告:grid:@reportLayout"},
+  公差:{公差分析:"公差编辑:grid:+tolerance 装调补偿:tune:+compensator 复制约束:page:@transferLimits 灵敏度:graph:+sensitivity 蒙特卡洛:hist:doTolerance",数据:"计算记录:clock:recordsBtn 多图报告:grid:@reportLayout"},
   照明:{照明:"光源探测:psf:~illuminate 鬼像路径:lens:~ghosts 前向散射:spot:/scatter 偏振光瞳:wave:/jones",原生追迹:"矩形探测器:grid:^detector 实光线:spot:^spot"},
   设计库:{镜头:"双高斯样例:lens:example Zemax样例:open:zemaxLibrary 搜索结构:search:~search OS项目:page:~reference",材料与膜系:"玻璃目录:glass:@chooseGlass 色散:graph:/glass_dispersion 内透射率:graph:/internal_transmission 镀膜光谱:wave:/coating_spectrum 镀膜角度:fan:/coating_angle"},
   工具:{扩展:"OpticStudio:lens:nativeSettings 原生目录:grid:^catalog 插件管理:plugin:!plugins 运行插件:run:pluginRun 工具权限:tune:!tools",计算:"计算记录:clock:@recordsBtn 多图报告:page:@reportLayout"},
@@ -89,7 +89,7 @@ function buildRibbon() {
               case "!": return settingsDialog(value);
               case "$": return switchSheet(value);
               case "/": return openAnalysis(value);
-              case "+": return guard(() => openPlan(["tolerance","sensitivity"].includes(value) ? "tolerance":"optimize",value));
+              case "+": return guard(() => openPlan(["tolerance","sensitivity","compensator"].includes(value) ? "tolerance":"optimize",value));
               case "~": return selectMode(value);
               case "^": $("nativeOp").value = value; $("nativeOp").onchange(); $("nativeSettings").click();
             }

@@ -30,8 +30,69 @@ class Variable(Parameter):
     upper: float
 
 
+class Offset(Parameter):
+    delta: float
+
+
+class Configuration(Model):
+    name: str = Field(min_length=1, max_length=60, pattern=r"\S")
+    weight: Positive = 1
+    object_distance_mm: float | None = Field(default=None, ge=0, description="空白继承，0 表示无穷远")
+    aperture: Positive | None = None
+    temperature_c: float | None = Field(default=None, gt=-273.15)
+    pressure_atm: float | None = Field(default=None, ge=0)
+    expansion_ppm_k: float = 0
+    efl_mm: float | None = None
+    efl_tolerance_mm: Positive | None = None
+    offsets: list[Offset] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def check(self):
+        if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
+            raise ValueError("单独设定结构焦距时，须同时给出容差。")
+        if self.temperature_c is None and (self.expansion_ppm_k or self.pressure_atm is not None):
+            raise ValueError("温压与热膨胀工况需要明确指定温度。")
+        if len({(p.surface, p.parameter) for p in self.offsets}) != len(self.offsets):
+            raise ValueError("同一结构内单个参数只能设置一个增量。")
+        return self
+
+    def build(self, lens):
+        data = lens.model_dump()
+        if self.object_distance_mm is not None:
+            data["object_distance_mm"] = self.object_distance_mm or None
+        if self.aperture is not None:
+            if lens.aperture_type == "float_by_stop_size":
+                raise ValueError("随光阑浮动时请设置光阑面的 clear 增量。")
+            data["epd" if lens.aperture_type == "EPD" else "aperture_value"] = self.aperture
+        for offset in self.offsets:
+            start = offset.read(lens)
+            value = start + offset.delta
+            if offset.parameter == "radius" and start*value <= 0:
+                raise ValueError(f"面 {offset.surface} 的曲率半径增量跨越零。")
+            data["surfaces"][offset.surface-1][offset.parameter] = value
+        if self.temperature_c is not None:
+            reference = lens.environment.temperature_c if lens.environment else 20
+            pressure = lens.environment.pressure_atm if lens.environment else 1
+            data["environment"] = dict(temperature_c=self.temperature_c,
+                                       pressure_atm=pressure if self.pressure_atm is None else self.pressure_atm)
+            # 各向同性相似缩放满足 z_new(r) = scale * z_old(r/scale)。
+            scale = 1 + (self.temperature_c-reference)*self.expansion_ppm_k*1e-6
+            if not math.isfinite(scale) or scale <= 0:
+                raise ValueError("热膨胀比例必须为有限正数。")
+            for surface in data["surfaces"]:
+                for key in ("gap", "clear", "radius"):
+                    if surface[key] is not None:
+                        surface[key] *= scale
+                for order in range(3, 11):
+                    surface[f"a{order}"] *= scale**(1-order)
+        return Lens.model_validate(data)
+
+
 class Deviation(Parameter):
     sigma: Positive
+    distribution: Literal["normal", "uniform", "triangular"] = "normal"
+    group: int = Field(default=0, ge=-1000, le=1000, description="0 独立，相同绝对组号共用一次抽样，负号反向")
+    bias: float = 0
 
 
 class FieldRmsLimit(Model):
@@ -39,15 +100,22 @@ class FieldRmsLimit(Model):
     max_rms_um: Positive
 
 
+RAY_METRICS = {"REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
+               "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2)}
+
+
 class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
+        "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC",
         "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
     surface: int | None = Field(default=None, ge=1)
     frequency_lp_mm: Positive | None = None
+    px: float = 0
+    py: float = 0
     relation: Literal["=", "<=", ">="] = "="
     target: float
     scale: Positive = 1
@@ -60,8 +128,11 @@ class Operand(Model):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
             raise ValueError("多色 MTF 使用镜头数据的全部谱线。")
-        if (self.metric in ("EDGE", "GAP")) != (self.surface is not None):
-            raise ValueError("仅边厚及轴向间隔操作数需要指定面号。")
+        if self.metric in RAY_METRICS:
+            if self.px**2 + self.py**2 > 1:
+                raise ValueError("实光线操作数的瞳坐标超出单位圆。")
+        elif (self.metric in ("EDGE", "GAP")) != (self.surface is not None) or self.px or self.py:
+            raise ValueError("请核对操作数的面号和瞳坐标。")
         if self.metric in ("TTL", "EDGE", "GAP") and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
         if self.metric in ("TTL", "EDGE", "GAP", "EFL", "BFL", "FNO") and self.field_deg is not None:
@@ -71,7 +142,7 @@ class Operand(Model):
         return self
 
 
-def _operand_values(lens, rows, operand, combined):
+def _operand_values(lens, rows, operand, combined, paths):
     from .aberrations import Diffraction, Wavefront, diffraction, wavefront
 
     key = operand.metric
@@ -85,7 +156,7 @@ def _operand_values(lens, rows, operand, combined):
     if key == "TTL":
         yield "首面至像面", sum(s.gap for s in lens.surfaces)
         return
-    if operand.surface is not None:
+    if key in ("GAP", "EDGE"):
         i = operand.surface
         s = lens.surfaces[i - 1]
         distance = s.gap
@@ -108,7 +179,21 @@ def _operand_values(lens, rows, operand, combined):
             if operand.field_deg not in (None, angle) or (key == "DIST" and not angle):
                 continue
             label = f"{wave:g} nm / {angle:g}°"
-            if key in ("MTFT", "MTFS"):
+            if key in RAY_METRICS:
+                from .aberrations import SingleRay, single_ray
+
+                ray = (i, angle, operand.px, operand.py)
+                if ray not in paths:
+                    spec = SingleRay(line=i, field_deg=angle, px=operand.px, py=operand.py)
+                    paths[ray] = single_ray(lens, spec)["path"]
+                dest = operand.surface or "image"
+                label += f" / {dest} / P({operand.px:g},{operand.py:g})"
+                hit = next((row for row in paths[ray] if row["surface"] == dest and row["passed"]), None)
+                if hit is None:
+                    raise ValueError(f"{label} 光线未通过目标面。")
+                group, axis = RAY_METRICS[key]
+                value = hit[group][axis]
+            elif key in ("MTFT", "MTFS"):
                 freq = operand.frequency_lp_mm
                 label += f" / {freq:g} lp/mm"
                 value = next((s["value"] for s in f["mtf"][key[-1]]["samples"]
@@ -135,7 +220,7 @@ def _operand_values(lens, rows, operand, combined):
 
 def _operand_report(lens, rows, operands, rings):
     report = []
-    combined = {}
+    combined, paths = {}, {}
     for op in operands:
         if op.metric in ("POLYT", "POLYS"):
             for angle in lens.fields:
@@ -143,7 +228,7 @@ def _operand_report(lens, rows, operands, rings):
                 if op.field_deg in (None, angle) and key not in combined:
                     combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings)["mtf"]
     for number, operand in enumerate(operands, 1):
-        values = list(_operand_values(lens, rows, operand, combined))
+        values = list(_operand_values(lens, rows, operand, combined, paths))
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         for label, value in values:
@@ -165,6 +250,7 @@ def _operand_report(lens, rows, operands, rings):
 
 
 class Limits(Model):
+    configurations: list[Configuration] = Field(default_factory=list, max_length=30)
     operands: list[Operand] = Field(default_factory=list, max_length=80)
     max_rms_um: Positive | None = None
     max_distortion_pct: Positive | None = Field(
@@ -182,6 +268,9 @@ class Limits(Model):
 
     @model_validator(mode="after")
     def validate_limits(self):
+        names = ["基准", *(c.name.strip() for c in self.configurations)]
+        if len(set(names)) != len(names):
+            raise ValueError("各结构名称必须唯一，基准为保留名。")
         if len({item.field_deg for item in self.field_rms}) != len(self.field_rms):
             raise ValueError("同一视场不能重复指定 RMS 上限。")
         if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
@@ -227,6 +316,15 @@ class Optimization(Model):
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10
 
+    def bounds(self, lens):
+        x = initial(lens, self.variables)
+        for p, x0 in zip(self.variables, x, strict=True):
+            if not p.lower <= x0 <= p.upper or p.lower >= p.upper:
+                raise ValueError(f"第 {p.surface} 面 {p.parameter} 初值须在有效的上下界内。")
+            if p.parameter == "radius" and p.lower <= 0 <= p.upper:
+                raise ValueError("曲率半径的区间不能跨越零。")
+        return x, ([p.lower for p in self.variables], [p.upper for p in self.variables])
+
     @model_validator(mode="after")
     def check_population(self):
         # 差分进化必须有初始种群和至少一代试验向量。
@@ -237,11 +335,35 @@ class Optimization(Model):
         return self
 
 
-class Tolerance(Model):
+class Compensator(Parameter):
+    span: Positive = Field(description="以制造后参数为中心，两侧各允许的调节量")
+    steps: int = Field(default=4, ge=1, le=32, description="单侧等距步数")
+
+
+class Sensitivity(Model):
     deviations: list[Deviation] = Field(min_length=1, max_length=40)
-    limits: Limits
+    limits: Limits = Field(default_factory=Limits)
+    compensator: Compensator | None = None
+
+    @model_validator(mode="after")
+    def check_groups(self):
+        groups = {}
+        for d in self.deviations:
+            if d.group and groups.setdefault(abs(d.group), d.distribution) != d.distribution:
+                raise ValueError("共用随机偏差的误差项必须使用同一种分布。")
+        return self
+
+
+class Tolerance(Sensitivity):
+    limits: Limits = Field(...)
     trials: int = Field(gt=0, le=100000)
     seed: int = Field(ge=0)
+    keep_samples: bool = False
+
+
+class TrialReplay(Model):
+    plan: Tolerance
+    sample: int = Field(ge=1)
 
 
 def _evaluate(lens, limits, rings):
@@ -314,7 +436,40 @@ def modified(lens, params, values):
     return Lens.model_validate(data)
 
 
+class InvalidConfiguration(ValueError):
+    """结构增量使当前实物无法装配。"""
+
+
 def summary(lens, limits, rings=12):
+    base = _single_summary(lens, limits, rings)
+    if not limits.configurations:
+        return base
+    states = [dict(base, name="基准", weight=1, lens=lens.model_dump(),
+                   efl_target=limits.efl_mm, efl_tolerance=limits.efl_tolerance_mm)]
+    for i, cfg in enumerate(limits.configurations, 1):
+        progress("追迹结构 · " + cfg.name, i, len(limits.configurations))
+        local = limits if cfg.efl_mm is None else limits.model_copy(update={
+            "efl_mm": cfg.efl_mm, "efl_tolerance_mm": cfg.efl_tolerance_mm,
+        })
+        try:
+            variant = cfg.build(lens)
+        except ValueError as exc:
+            raise InvalidConfiguration(f"结构 {cfg.name} 无效，{exc}") from exc
+        try:
+            report = _single_summary(variant, local, rings)
+        except (ValueError, ArithmeticError) as exc:
+            raise ValueError(f"结构 {cfg.name} 无法评价，{exc}") from exc
+        states.append(dict(report, name=cfg.name, weight=cfg.weight, lens=variant.model_dump(),
+                           efl_target=local.efl_mm, efl_tolerance=local.efl_tolerance_mm))
+    weights = [r["weight"] for r in states]
+    return dict(base, configurations=states,
+                merit=float(np.average([r["merit"] for r in states], weights=weights)),
+                weighted_rms_um=math.sqrt(np.average([r["weighted_rms_um"]**2 for r in states], weights=weights)),
+                rms_um=math.sqrt(np.mean([r["rms_um"]**2 for r in states])),
+                violations=[r["name"]+" · "+v for r in states for v in r["violations"]])
+
+
+def _single_summary(lens, limits, rings):
     limits.check_fields(lens)
     values = _evaluate(lens, limits, rings)
     operands = _operand_report(lens, values, limits.operands, rings)
@@ -336,15 +491,8 @@ def summary(lens, limits, rings=12):
 
 def optimize(lens: Lens, plan: Optimization):
     plan.limits.check_fields(lens)
-    params = plan.variables
-    x = initial(lens, params)
-    for p, x0 in zip(params, x):
-        if not p.lower <= x0 <= p.upper or p.lower >= p.upper:
-            raise ValueError("初值须在有效的上下界内。")
-        if p.parameter == "radius" and p.lower <= 0 <= p.upper:
-            raise ValueError("曲率半径的区间不能跨越零。")
+    x, bounds = plan.bounds(lens)
     before = summary(lens, plan.limits)
-    bounds = ([p.lower for p in params], [p.upper for p in params])
     rng = np.random.default_rng(plan.seed)
     runs = []
     best_merit = math.inf
@@ -389,18 +537,26 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
     counts = {"evaluations": 0, "invalid": 0}
 
     def residual(report):
+        states = report.get("configurations")
+        if not states:
+            return single_residual(report, limits.efl_mm, limits.efl_tolerance_mm, 1)
+        total = sum(s["weight"] for s in states)
+        return np.concatenate([single_residual(s, s["efl_target"], s["efl_tolerance"],
+                                               math.sqrt(s["weight"]/total)) for s in states])
+
+    def single_residual(report, target, tolerance, factor):
         values = report["lines"]
-        result = [r["residual"] * (100 if r["hard"] else 1) for r in report["operands"]]
+        result = [r["residual"] * (100 if r["hard"] else factor) for r in report["operands"]]
         for line_no, v in enumerate(values):
-            if limits.efl_mm is not None:
-                deviation = (v["efl_mm"] - limits.efl_mm) / limits.efl_tolerance_mm
+            if target is not None:
+                deviation = (v["efl_mm"] - target) / tolerance
                 result.append(100 * max(0, abs(deviation) - 1) if limits.operands else deviation)
             for field_no, f in enumerate(v["fields"]):
                 weight = ((lens.wavelength_weights[line_no] if lens.wavelength_weights else 1)
                           * (lens.field_weights[field_no] if lens.field_weights else 1))
                 result.extend(
                     [
-                        *([] if limits.operands else [math.sqrt(weight) * f["rms_um"] / plan.rms_scale_um]),
+                        *([] if limits.operands else [factor * math.sqrt(weight) * f["rms_um"] / plan.rms_scale_um]),
                         1e3
                         * max(
                             0.0, limits.min_ray_fraction - f["arrived"] / f["launched"]
@@ -516,60 +672,170 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
     }
 
 
-def tolerance(lens: Lens, plan: Tolerance):
-    plan.limits.check_fields(lens)
-    rng = np.random.default_rng(plan.seed)
-    x = initial(lens, plan.deviations)
-    sigma = np.array([d.sigma for d in plan.deviations])
-    passed = failed = invalid = 0
-    merits = []
-    errors = []
-    for i in range(plan.trials):
-        progress("蒙特卡洛", i, plan.trials)
-        y = x + rng.normal(size=len(x)) * sigma
-        try:
-            candidate = modified(lens, plan.deviations, y)
-        except ValueError:
-            failed += 1
-            invalid += 1
-            continue
-        try:
-            sample = summary(candidate, plan.limits, 8)
-            merits.append(sample["merit"])
-            if sample["violations"]:
-                failed += 1
+def _draw_errors(rng, deviations):
+    groups = {}
+    values = []
+    for d in deviations:
+        group = abs(d.group)
+        if group and group in groups:
+            z = groups[group]
+        else:
+            # 三种分布均按单位标准差归一，sigma 始终是实际标准差。
+            if d.distribution == "uniform":
+                z = rng.uniform(-math.sqrt(3), math.sqrt(3))
+            elif d.distribution == "triangular":
+                z = rng.triangular(-math.sqrt(6), 0, math.sqrt(6))
             else:
-                passed += 1
+                z = rng.standard_normal()
+            if group:
+                groups[group] = z
+        values.append(d.bias + d.sigma * (-z if d.group < 0 else z))
+    return values
+
+
+def _adjust(lens, limits, compensator, rings, replay=False):
+    """同一件实物的所有工况共享一个调节量。优先可行，再比较评价函数。"""
+    points = [0.0]
+    if compensator:
+        center = compensator.read(lens)
+        for i in range(1, compensator.steps + 1):
+            delta = compensator.span * i / compensator.steps
+            points.extend([-delta, delta])
+    best = best_key = None
+    incomplete = []
+    trials = []
+    for shift in points:
+        variant = lens
+        if shift:
+            progress("补偿器搜索", len(trials), len(points))
+            try:
+                if compensator.parameter == "radius" and center*(center+shift) <= 0:
+                    raise ValueError("补偿后的半径跨越零。")
+                variant = modified(lens, [compensator], [center + shift])
+            except ValueError as exc:
+                trials.append(dict(shift=shift, state="invalid", error=str(exc)[:400]))
+                continue
+        try:
+            report = summary(variant, limits, rings)
+        except InvalidConfiguration as exc:
+            trials.append(dict(shift=shift, state="invalid", error=str(exc)[:400]))
+            continue
         except (ValueError, ArithmeticError) as exc:
-            if len(errors) < 5:
-                errors.append({"sample": i + 1, "error": str(exc)})
+            trials.append(dict(shift=shift, state="unknown", error=str(exc)[:400]))
+            incomplete.append(str(exc))
+            continue
+        fail = bool(report["violations"])
+        trials.append(dict(shift=shift, state="fail" if fail else "pass",
+                           merit=report["merit"], rms_um=report["rms_um"],
+                           reason=next(iter(report["violations"]), None)))
+        if replay and not shift:
+            trials[0]["report"] = report
+        key = (fail, report["merit"], abs(shift))
+        if best_key is None or key < best_key:
+            best_key = key
+            best = dict(lens=variant, report=report, state=trials[-1]["state"], shift=shift)
+    if best is None and not incomplete:
+        return dict(state="invalid", error=trials[0]["error"], positions=trials)
+    if best is None or best["state"] == "fail" and incomplete:
+        return dict(state="unknown", error=incomplete[0][:400], positions=trials)
+    return dict(best, positions=trials)
+
+
+def _trial(lens, plan, x, errors, index, replay=False):
+    row = dict(sample=index, errors=errors)
+    try:
+        values = x + errors
+        for d, a, b in zip(plan.deviations, x, values, strict=True):
+            if d.parameter == "radius" and a*b <= 0:
+                raise ValueError(f"面 {d.surface} 制造后的曲率半径跨越零。")
+        piece = modified(lens, plan.deviations, values)
+    except ValueError as exc:
+        return dict(row, state="invalid", raw_state="invalid", error=str(exc)[:400])
+    result = _adjust(piece, plan.limits, plan.compensator, 8, replay)
+    raw = result["positions"][0]
+    row.update(state=result["state"], raw_state=raw["state"], raw_merit=raw.get("merit"),
+               missing_positions=sum(p["state"] == "unknown" for p in result["positions"]))
+    if replay:
+        row.update(unadjusted=piece.model_dump(), positions=result["positions"],
+                   raw_report=raw.pop("report", None))
+    if result["state"] in ("unknown", "invalid"):
+        return dict(row, error=result["error"])
+    report = result["report"]
+    row.update(shift=result["shift"], merit=report["merit"], rms_um=report["rms_um"],
+               reason=next(iter(report["violations"]), None))
+    if replay:
+        row.update(adjusted=result["lens"].model_dump(), report=report)
+    return row
+
+
+def _tolerance_inputs(lens, plan):
+    plan.limits.check_fields(lens)
+    if plan.compensator:
+        plan.compensator.read(lens)
+    for cfg in plan.limits.configurations:
+        cfg.build(lens)
+    return initial(lens, plan.deviations)
+
+
+def replay_trial(lens: Lens, spec: TrialReplay):
+    plan = spec.plan
+    if spec.sample > plan.trials:
+        raise ValueError("样本号超过本次抽样次数。")
+    rng = np.random.default_rng(plan.seed)
+    x = _tolerance_inputs(lens, plan)
+    for i in range(spec.sample):
+        if i % 500 == 0:
+            progress("定位公差样本", i, spec.sample)
+        errors = _draw_errors(rng, plan.deviations)
+    return _trial(lens, plan, x, errors, spec.sample, replay=True)
+
+
+def tolerance(lens: Lens, plan: Tolerance):
+    rng = np.random.default_rng(plan.seed)
+    x = _tolerance_inputs(lens, plan)
     n = plan.trials
+    passed = failed = invalid = raw_passed = raw_unknown = rescued = incomplete = 0
+    merits, errors, samples, shifts = [], [], [], []
+    for i in range(n):
+        progress("蒙特卡洛", i, n)
+        row = _trial(lens, plan, x, _draw_errors(rng, plan.deviations), i+1)
+        if plan.keep_samples:
+            samples.append(row)
+        raw_passed += row["raw_state"] == "pass"
+        raw_unknown += row["raw_state"] == "unknown"
+        incomplete += bool(row.get("missing_positions"))
+        if row["state"] == "pass":
+            passed += 1
+            rescued += row["raw_state"] == "fail"
+        elif row["state"] in ("fail", "invalid"):
+            failed += 1
+            invalid += row["state"] == "invalid"
+        elif len(errors) < 5:
+            errors.append({"sample": i+1, "error": row["error"]})
+        if "merit" in row:
+            merits.append(row["merit"])
+            shifts.append(row["shift"])
     unknown = n - passed - failed
-    out = {
-        "seed": plan.seed,
-        "trials": n,
-        "passed": passed,
-        "failed": failed,
-        "unknown": unknown,
-        "errors": errors,
-        "yield_fraction": None,
-        "wilson95": None,
-        "possible_range": [passed / n, (passed + unknown) / n],
-    }
-    out["invalid"] = invalid
+    out = dict(seed=plan.seed, trials=n, passed=passed, failed=failed, unknown=unknown,
+               errors=errors, invalid=invalid, yield_fraction=None, wilson95=None,
+               possible_range=[passed/n, (passed+unknown)/n], raw_passed=raw_passed,
+               raw_unknown=raw_unknown, rescued=rescued, incomplete_searches=incomplete)
+    if plan.keep_samples:
+        out["samples"] = samples
+    if plan.compensator and shifts:
+        values, counts = np.unique(shifts, return_counts=True)
+        out["adjustments"] = dict(values=values.tolist(), counts=counts.tolist())
     if merits:
         counts, edges = np.histogram(merits, bins=min(40, math.ceil(math.sqrt(len(merits)))))
         out["histogram"] = {"counts": counts.tolist(), "edges": edges.tolist(),
-                            "percentiles": np.percentile(merits, [5, 50, 95]).tolist()}
+                            "percentiles": np.percentile(merits, [5, 50, 95]).tolist(),
+                            "cdf": (counts.cumsum()/len(merits)).tolist()}
     if not unknown:
         p = passed / n
         z = 1.959963984540054
-        center = (p + z * z / (2 * n)) / (1 + z * z / n)
-        half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-        out.update(
-            yield_fraction=p,
-            wilson95=[max(0.0, center - half), min(1.0, center + half)],
-        )
+        center = (p + z*z/(2*n)) / (1 + z*z/n)
+        half = z * math.sqrt(p*(1-p)/n + z*z/(4*n*n)) / (1 + z*z/n)
+        out.update(yield_fraction=p, wilson95=[max(0.0, center-half), min(1.0, center+half)])
     return out
 
 
@@ -579,19 +845,20 @@ class Scan(Model):
     points: int = Field(default=21, ge=2, le=201)
 
 
-class Sensitivity(Model):
-    deviations: list[Deviation] = Field(min_length=1, max_length=40)
-    limits: Limits = Field(default_factory=Limits)
-
-
-def _sample(lens, parameter, value, limits):
+def _sample(lens, parameter, value, limits, compensator=None):
     row = {"value": float(value)}
     try:
+        if isinstance(parameter, Deviation) and parameter.parameter == "radius" and parameter.read(lens)*value <= 0:
+            raise ValueError("扰动半径跨越零。")
         variant = modified(lens, [parameter], [value])
     except ValueError as exc:
         return dict(row, state="invalid", error=str(exc))
     try:
-        report = summary(variant, limits)
+        result = _adjust(variant, limits, compensator, 12)
+        if result["state"] in ("unknown", "invalid"):
+            return dict(row, state=result["state"], error=result["error"])
+        report = result["report"]
+        row.update(shift=result["shift"], positions=result["positions"])
     except (ValueError, ArithmeticError) as exc:
         return dict(row, state="unknown", error=str(exc))
     return dict(row, state="fail" if report["violations"] else "pass",
@@ -615,18 +882,22 @@ def scan(lens: Lens, spec: Scan):
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
-    nominal = summary(lens, spec.limits)
+    center = _tolerance_inputs(lens, spec)
+    adjusted = _adjust(lens, spec.limits, spec.compensator, 12)
+    if adjusted["state"] in ("unknown", "invalid"):
+        raise ValueError("名义设计无法评价，" + adjusted["error"])
+    nominal = adjusted["report"]
     rows = []
-    for d, x in zip(spec.deviations, initial(lens, spec.deviations), strict=True):
+    for d, x in zip(spec.deviations, center, strict=True):
         progress("灵敏度", len(rows), len(spec.deviations))
-        sides = [_sample(lens, d, x + sign * d.sigma, spec.limits) for sign in (-1, 1)]
+        sides = [_sample(lens, d, x + sign * d.sigma, spec.limits, spec.compensator) for sign in (-1, 1)]
         slope = worst = None
         if all("merit" in side for side in sides):
             slope = (sides[1]["merit"] - sides[0]["merit"]) / (2 * d.sigma)
             worst = max(abs(side["merit"] - nominal["merit"]) for side in sides)
         rows.append({**d.model_dump(), "minus": sides[0], "plus": sides[1],
                      "slope": slope, "max_abs_change": worst})
-    return {"nominal": nominal, "rows": rows}
+    return {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows}
 
 
 class Substitution(Model):

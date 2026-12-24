@@ -158,7 +158,7 @@ async function pluginPanel(panel,error) {
   panel.onsubmit=e=>e.preventDefault();
   const tools=await request("tools").catch(e=>{error.textContent=e.message;});
   if (!tools || !panel.isConnected) return;
-  const allowed=Object.keys(tools).filter(k=>tools[k].requires_lens && !["optimize","substitute","tolerance","sensitivity","scan"].includes(k));
+  const allowed=Object.keys(tools).filter(k=>tools[k].requires_lens && !["optimize","substitute","tolerance","tolerance_replay","sensitivity","scan"].includes(k));
   const upload=document.createElement("input"), list=document.createElement("div");
   upload.type="file"; upload.accept=".json";
   const draw=()=>{
@@ -222,6 +222,7 @@ async function runPlugin(plugin) {
       const data=await request("tool/"+step.tool,{lens:input,args:step.args});
       if (!$("workspaceInfo").open || !msg.isConnected) return;
       if (data.note) panel.append(document.createElement("br"),data.note);
+      if(data.kind==="field_map") drawFieldMap(panel,data);
       for (const curve of data.curves ?? []) chart(curve.title,curve.x,curve.series,panel);
       const detail=document.createElement("details"), title=document.createElement("summary"), pre=document.createElement("pre");
       title.textContent=step.args.kind || step.tool;

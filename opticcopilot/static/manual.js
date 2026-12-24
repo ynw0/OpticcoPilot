@@ -38,10 +38,14 @@ function tuneSurface() {
       if (my !== serial) return;
       const text = ["原值 " + surface[key.value] + " → " + v,
         "评价函数 " + fmt(before.merit,6) + " → " + fmt(after.merit,6)];
-      after.lines.forEach((line,i) => line.fields.forEach((f,j) => {
-        text.push(line.wavelength_nm + " nm · " + f.field_deg + "°  RMS " +
-          fmt(before.lines[i].fields[j].rms_um) + " → " + fmt(f.rms_um) + " μm");
-      }));
+      (after.configurations ?? [after]).forEach((state,k)=>{
+        const old=(before.configurations ?? [before])[k];
+        if (state.name) text.push(state.name+" · "+fmt(old.merit,6)+" → "+fmt(state.merit,6));
+        state.lines.forEach((line,i)=>line.fields.forEach((f,j)=>{
+          text.push(line.wavelength_nm+" nm · "+f.field_deg+"°  RMS "+
+            fmt(old.lines[i].fields[j].rms_um)+" → "+fmt(f.rms_um)+" μm");
+        }));
+      });
       message.textContent = [...text,...after.violations].join("\n");
       apply.disabled = false;
       apply.onclick = () => {

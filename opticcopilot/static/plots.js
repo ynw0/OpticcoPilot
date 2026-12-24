@@ -152,3 +152,60 @@ function plots(fs) {
   });
   b.restore();
 }
+
+// 所有单元格共用一个物理标尺；以各自到达像面的光线质心为原点。
+function drawSpotMatrix(spectralLines, panel) {
+  let extent = 0;
+  for (const line of spectralLines)
+    for (const field of line.fields)
+      for (const [x, y] of field.spots_um)
+        extent = Math.max(extent, Math.abs(x), Math.abs(y));
+  // 全部光线恰好落在质心时仍提供一个非零标尺。
+  const limit = extent || 1;
+  const plotSize = 160, center = plotSize / 2, half = 70;
+  const scale = half / limit;
+  const description = document.createElement("p");
+  description.textContent = "当前结构 · 标称像面 · 各谱线各视场质心参考（不显示横向色移） · 统一 X/Y 范围 ±" +
+    Number(limit.toPrecision(5)) + " μm · RMS 为等权质心半径";
+  const table = document.createElement("table");
+  table.className = "spot-matrix";
+  const header = table.createTHead().insertRow();
+  for (const title of ["波长 / 视场", ...spectralLines[0].fields.map(f => f.field_deg + "°")]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = title;
+    header.append(th);
+  }
+  const body = table.createTBody();
+  spectralLines.forEach((line, i) => {
+    const row = body.insertRow();
+    const wave = document.createElement("th");
+    wave.scope = "row";
+    wave.textContent = line.wavelength_nm + " nm";
+    row.append(wave);
+    line.fields.forEach(field => {
+      const cell = row.insertCell();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = plotSize;
+      canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + field.field_deg + "° 点列图（质心参考）");
+      const ctx = canvas.getContext("2d");
+      ctx.strokeStyle = "#a1b4bf";
+      ctx.strokeRect(center - half, center - half, 2 * half, 2 * half);
+      ctx.beginPath();
+      ctx.moveTo(center - half, center);
+      ctx.lineTo(center + half, center);
+      ctx.moveTo(center, center - half);
+      ctx.lineTo(center, center + half);
+      ctx.stroke();
+      ctx.fillStyle = palette(i);
+      for (const [x, y] of field.spots_um)
+        ctx.fillRect(center + x * scale - 1, center - y * scale - 1, 2, 2);
+      const metrics = document.createElement("div");
+      metrics.textContent = "RMS " + fmt(field.rms_um, 3) + " μm";
+      const counts = document.createElement("div");
+      counts.textContent = "到达 / 发射 " + field.arrived + " / " + field.launched;
+      cell.append(canvas, metrics, counts);
+    });
+  });
+  panel.append(description, table);
+}

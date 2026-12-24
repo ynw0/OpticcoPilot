@@ -110,7 +110,8 @@ ruff format --check opticcopilot tests
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）
 - [x] 单色 FFT PSF 与 MTF、几何 MTF、多色衍射 MTF、惠更斯 PSF 与截面、离焦分析及二维视场 RMS、通光和 MTF。（imaging.py、engineering.py、aberrations.py）
-- [ ] 支持全视场、波长、离焦和结构矩阵点列图，可统一比例尺及切换参考点。
+- [x] 当前结构、标称像面的全视场 × 全波长点列图矩阵，统一 X/Y 标尺，质心参考及逐格 RMS、到达/发射数。（imaging.py 现有 trace、static/plots.js、diagnostics.js；Python 3.12 下新增 API 回归 2 项通过；Chromium 实际工作台验证 1×3、2×3、改参失效、报告与副窗；全量 25 通过，2 项在原分支同样失败）
+- [ ] 将点列图矩阵扩展到离焦、多重结构及可切换参考点，支持公共参考下的横向色移。
 - [ ] 补齐逐面赛德尔系数与贡献、YNI 贡献、轴向色焦移和全视场像差报告，区分三级近似与实光线结果。
 - [ ] 增加光瞳光程差截面、干涉图、傅科分析和对比度损失图，明确参考球和去项方式。
 - [ ] 分别实现 Fringe、Standard、Annular Zernike，显示编号、归一化、遮拦比、拟合残差与系数随视场变化。

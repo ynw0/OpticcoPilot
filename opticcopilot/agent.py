@@ -80,6 +80,12 @@ def _brief(data):
             report.update(notes=data["notes"], omitted_records=data["omitted_records"],
                           primary_line=data["primary_line"],
                           glass_sources=data.get("glass_sources", []), catalog_sources=data.get("catalog_sources", []))
+    if "opl_reference" in data:
+        path = data["path"]
+        report.update(arrived=data["arrived"], px=data["px"], py=data["py"],
+                      opl_reference=data["opl_reference"], last_surface=path[-1],
+                      max_incidence=max((r for r in path if r["passed"]),
+                                        key=lambda r: r["incidence_deg"], default=None))
     if "extent_um" in data and "lines" in data:
         cells = [dict(f, configuration=l["configuration"], dz_mm=l["dz_mm"], wavelength_nm=l["wavelength_nm"])
                  for l in data["lines"] for f in l["fields"]]
@@ -331,9 +337,11 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "指定 group_end 时参数取 gap，从 surface 到 group_end 刚性平移。pickup 为另一结构名称，取该结构相同行增量乘 factor 加 delta。"
                 "变焦只判定已采样位置。区分未完成加密、超限、无效和未知。未提供外径或筒段时不得声称相应装配检查通过。"
                 "逐结构复核限值。采用含 candidate_plan 的候选后继续使用该方案及其结构参数。此时空参数的 merit 和 optimize 沿用该方案。"
-                "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，surface 留空指像面。"
+                "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，OPL 取累计光程 mm，AOI 取局部入射角 °，surface 留空指像面。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
+                "ZERN 取 OSA/ANSI 六阶波前拟合系数，单位 λ，必须指定 zernike_j（0 至 27），保留活塞和倾斜。"
+                "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
                 "EFL/BFL/TTL/GAP/EDGE/CHIEF 为 mm，FNO 无量纲。hard=true 的不等式必须满足。"
                 "有操作数时，目标为每个样本加权归一残差的平方和。"
                 "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"

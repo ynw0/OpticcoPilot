@@ -56,10 +56,9 @@ def surface_data(s):
     z = [s.sag(v) for v in h]
     c = 1 / s.radius if s.radius else 0
     q = np.sqrt(1 - (1 + s.conic) * (h*c)**2)
-    slope = c*h/q
+    slope = s.sag_slope(h)
     second = c/q**3
     for k, a in enumerate(s.asphere, 3):
-        slope += k*a*h*abs(h)**(k-2)
         second += k*(k-1)*a*abs(h)**(k-2)
     curvature = second / (1+slope**2)**1.5
     return {

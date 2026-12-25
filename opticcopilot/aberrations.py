@@ -1,5 +1,6 @@
 """以实际像面为基准，逐谱线计算顺序系统的实光线像差。"""
 
+import math
 from typing import Literal
 
 import numpy as np
@@ -225,6 +226,16 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     return result
 
 
+def _incidence(surface, x, y, incoming):
+    # 对径向矢高 z(r) 求梯度。像面为平面，在光轴处取连续极限。
+    r = math.hypot(x, y)
+    radial = surface.sag_slope(r) / r if surface is not None and r else 0.0
+    normal = (-x * radial, -y * radial, 1.0)
+    # atan2 保留接近法向入射时的角度精度，并消除法线方向的二义性。
+    return math.degrees(math.atan2(math.hypot(*np.cross(incoming, normal)),
+                                   abs(math.sumprod(incoming, normal))))
+
+
 def single_ray(lens: Lens, spec: SingleRay):
     if spec.px**2 + spec.py**2 > 1:
         raise ValueError("光瞳坐标超出单位圆。")
@@ -236,14 +247,44 @@ def single_ray(lens: Lens, spec: SingleRay):
     positions = (surfaces.x, surfaces.y, surfaces.z)
     directions = (surfaces.L, surfaces.M, surfaces.N)
     intensities = surfaces.intensity
+    distance = lens.object_distance_mm
+    opl = 0.0
     for i in range(1, len(lens.surfaces) + 2):
         coords = _values([a[i, 0] for a in positions])
         passed = bool(intensities[i, 0] > 0 and None not in coords)
+        incoming = _values([a[i-1, 0] for a in directions])
+        segment = incidence = None
+        index = lens.surfaces[i-2].index(spec.line) if i > 1 else 1.0
+        if passed:
+            if None in incoming or not math.hypot(*incoming):
+                raise ValueError(f"面 {i} 的入射方向无效。")
+            surface = lens.surfaces[i-1] if i <= len(lens.surfaces) else None
+            x, y, _ = coords
+            incidence = _incidence(surface, x, y, incoming)
+            if i > 1:
+                segment = index * math.dist(rows[-1]["xyz_mm"], coords)
+            else:
+                # 不使用引擎为无穷远物点构造的有限发射距离。
+                sag = surface.sag(math.hypot(x, y))
+                if distance is None:
+                    segment = math.sumprod(incoming, (x, y, sag)) / math.hypot(*incoming)
+                else:
+                    if incoming[2] <= 0:
+                        raise ValueError("有限物距首面入射光线没有正向轴向分量。")
+                    segment = (distance + sag) * math.hypot(*incoming) / incoming[2]
+            opl += segment
         rows.append(
             {
                 "surface": i if i <= len(lens.surfaces) else "image",
                 "xyz_mm": coords,
                 "lmn": _values([a[i, 0] for a in directions]),
+                "incoming_lmn": incoming,
+                "incidence_deg": incidence,
+                "axis_angle_deg": math.degrees(math.atan2(math.hypot(*incoming[:2]), abs(incoming[2])))
+                if passed else None,
+                "index_before": index,
+                "segment_opl_mm": segment,
+                "opl_mm": opl if passed else None,
                 "intensity": _values([intensities[i, 0]])[0],
                 "passed": passed,
             }
@@ -252,6 +293,8 @@ def single_ray(lens: Lens, spec: SingleRay):
             break
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
+        "field_deg": spec.field_deg, "px": spec.px, "py": spec.py,
+        "opl_reference": "object_point" if distance is not None else "first_vertex_wavefront",
         "path": rows,
         "arrived": rows[-1]["passed"],
     }

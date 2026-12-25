@@ -211,19 +211,22 @@ class FieldRmsLimit(Model):
 
 
 RAY_METRICS = {"REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
-               "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2)}
+               "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
+               "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
+TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 
 
 class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
-        "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC",
+        "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
     surface: int | None = Field(default=None, ge=1)
     frequency_lp_mm: Positive | None = None
+    zernike_j: int | None = Field(default=None, ge=0, le=27, description="仅 ZERN 使用，OSA/ANSI 序号 j")
     px: float = 0
     py: float = 0
     relation: Literal["=", "<=", ">="] = "="
@@ -234,6 +237,8 @@ class Operand(Model):
 
     @model_validator(mode="after")
     def check_scope(self):
+        if (self.metric == "ZERN") != (self.zernike_j is not None):
+            raise ValueError("仅 ZERN 需要指定 OSA/ANSI 序号 j（0 至 27）。")
         if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
@@ -252,8 +257,8 @@ class Operand(Model):
         return self
 
 
-def _operand_values(lens, rows, operand, combined, paths):
-    from .aberrations import Diffraction, Wavefront, diffraction, wavefront
+def _operand_values(lens, rows, operand, combined, paths, fits, rings):
+    from .aberrations import Diffraction, Wavefront, diffraction, wavefront, zernike
 
     key = operand.metric
     if key in ("POLYT", "POLYS"):
@@ -289,7 +294,7 @@ def _operand_values(lens, rows, operand, combined, paths):
             if operand.field_deg not in (None, angle) or (key == "DIST" and not angle):
                 continue
             label = f"{wave:g} nm / {angle:g}°"
-            if key in RAY_METRICS:
+            if key in RAY_METRICS or key in TELECENTRIC_METRICS:
                 from .aberrations import SingleRay, single_ray
 
                 ray = (i, angle, operand.px, operand.py)
@@ -301,8 +306,13 @@ def _operand_values(lens, rows, operand, combined, paths):
                 hit = next((row for row in paths[ray] if row["surface"] == dest and row["passed"]), None)
                 if hit is None:
                     raise ValueError(f"{label} 光线未通过目标面。")
-                group, axis = RAY_METRICS[key]
-                value = hit[group][axis]
+                if key in TELECENTRIC_METRICS:
+                    # 仅对完整到达像面的中心瞳光线判定物方、像方远心偏差。
+                    label = f"{wave:g} nm / {angle:g}° / " + ("物方" if key == "TCOB" else "像方")
+                    value = (paths[ray][0] if key == "TCOB" else hit)["axis_angle_deg"]
+                else:
+                    group, axis = RAY_METRICS[key]
+                    value = hit[group] if axis is None else hit[group][axis]
             elif key in ("MTFT", "MTFS"):
                 freq = operand.frequency_lp_mm
                 label += f" / {freq:g} lp/mm"
@@ -314,6 +324,16 @@ def _operand_values(lens, rows, operand, combined, paths):
                     value = abs(value)
             elif key in ("CHIEF", "CRA"):
                 value = f["chief"] and f["chief"]["angle_deg" if key == "CRA" else "height_mm"]
+            elif key == "ZERN":
+                if (i, angle) not in fits:
+                    spec = Wavefront(line=i, field_deg=angle, rings=rings, remove_tilt=False)
+                    try:
+                        fits[i, angle] = zernike(lens, spec)["coefficients"]
+                    except ValueError as exc:
+                        raise ValueError(f"{label} · ZERN {rings} 环拟合失败，{exc}") from exc
+                term = fits[i, angle][operand.zernike_j]
+                label += f" / OSA j={term['j']} (n={term['n']}, m={term['m']}) / {rings} 环"
+                value = term["waves"]
             elif key == "WFE":
                 spec = Wavefront(line=i, field_deg=angle, remove_tilt=True)
                 value = wavefront(lens, spec, False)["rms_waves"]
@@ -330,7 +350,7 @@ def _operand_values(lens, rows, operand, combined, paths):
 
 def _operand_report(lens, rows, operands, rings, grid=128):
     report = []
-    combined, paths = {}, {}
+    combined, paths, fits = {}, {}, {}
     for op in operands:
         if op.metric in ("POLYT", "POLYS"):
             for angle in lens.fields:
@@ -338,7 +358,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                 if op.field_deg in (None, angle) and key not in combined:
                     combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
     for number, operand in enumerate(operands, 1):
-        values = list(_operand_values(lens, rows, operand, combined, paths))
+        values = list(_operand_values(lens, rows, operand, combined, paths, fits, rings))
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         for label, value in values:

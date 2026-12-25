@@ -134,7 +134,7 @@ TOOLS = {
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
-    "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"),
+    "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。"),
     "professional_report": (ReportSpec, "按同一采样逐结构追迹，输出镜头版本指纹、RMS/MTF 等最差工况、评价函数、约束与复算数据。"),
     "version_compare": (VersionCompareSpec, "比较两份镜头几何及逐面差异，采用参考镜头共同工况和同一约束、采样复算。"),
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
@@ -163,7 +163,7 @@ TOOLS = {
     ),
     "single_ray": (
         SingleRay,
-        "从归一化瞳坐标 px、py 发射真实光线，逐面返回坐标、方向余弦和通光状态。",
+        "从归一化瞳坐标 px、py 发射真实光线，逐面返回交点、入射与出射方向余弦、局部入射角和光轴夹角（度）、分段与累计光程（mm）和通光状态。有限物距以物点为零，无穷远以过首面顶点的入射波前为零。",
     ),
     "ghosts": (
         GhostSpec,

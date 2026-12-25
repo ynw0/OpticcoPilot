@@ -137,13 +137,18 @@ function drawDiagnostic(view, data) {
       );
     } else panel.append("畸变百分比需要离轴视场。");
   } else if (view === "ray") {
+    const origin = data.opl_reference === "object_point" ? "物点" : "过首面顶点且垂直入射光的波前";
+    panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
+    panel.append("入射角相对局部法线，轴夹角相对光轴。方向余弦取出射方向。光程不含膜层相移。");
     analysisTable(
-      ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "相对强度", "状态"],
+      ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "入射角 °", "入射轴夹角 °", "面前 n",
+       "分段光程 mm", "累计光程 mm", "相对强度", "状态"],
       data.path.map((v) => [
         v.surface === "image" ? "像面" : v.surface,
         ...v.xyz_mm.map((n) => fmt(n, 5)),
         ...v.lmn.map((n) => fmt(n, 6)),
-        fmt(v.intensity,7), v.passed ? "通过" : "中止",
+        fmt(v.incidence_deg,6), fmt(v.axis_angle_deg,6), fmt(v.index_before,7),
+        fmt(v.segment_opl_mm,7), fmt(v.opl_mm,7), fmt(v.intensity,7), v.passed ? "通过" : "中止",
       ]),
     );
   } else if (view === "opd") {

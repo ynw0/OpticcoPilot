@@ -190,10 +190,10 @@ function showLines(s,detail) {
   analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);
 }
 function operandReport(a,b,container) {
-  analysisTable(["行","指标","条件","要求","原值","复核值","平方贡献"],
+  analysisTable(["行","指标","条件","要求","原值","复核值","归一残差","平方贡献"],
     b.operands.map((v,i)=>[v.number,metrics[v.metric],v.scope,
       v.relation+" "+v.target+(v.hard?" *":""),fmt(a?.operands[i].value,6),
-      fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.contribution,6)]),container);
+      fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.residual,6),fmt(v.contribution,6)]),container);
 }
 
 function toleranceReport(data,entry) {

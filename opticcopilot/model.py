@@ -114,6 +114,14 @@ class Surface(Model):
             return self._indices[line]
         return self.n[line] if isinstance(self.n, list) else self.n
 
+    def sag_slope(self, height):
+        """有符号子午截面的一阶导数，height 可为标量或采样数组。"""
+        c = 1 / self.radius if self.radius else 0
+        slope = c * height / (1 - (1 + self.conic) * (height*c)**2)**0.5
+        for k, coefficient in enumerate(self.asphere, 3):
+            slope += k * coefficient * height * abs(height)**(k-2)
+        return slope
+
     def sag(self, height):
         r2 = height**2
         delta = r2**2 * (self.a4 + r2 * (self.a6 + r2 * (self.a8 + r2 * self.a10)))

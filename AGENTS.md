@@ -155,8 +155,11 @@ ruff format --check opticcopilot tests
 
 - [x] 评价函数支持实光线交点和方向余弦、RMS、MTF、波前、通光及几何约束。支持扫描、有界最小二乘、多起点、差分进化及联合复核。（design.py）
 - [ ] 优化向导根据设计要求生成可编辑的操作数、采样、权重、尺度及制造约束，保留用户已有行。
-- [ ] 扩展操作数的行引用、组合运算、条件和结构选择，显示每行实际值、归一残差和贡献。
-- [ ] 增加光程、入射角、瞳像差、远心度、渐晕、主光线及波前系数操作数，复用对应分析计算。
+- [x] 评价复核表逐行显示实际值、归一残差、约束状态与平方贡献。（static/configurations.js · operandReport，未运行测试）
+- [ ] 扩展操作数的行引用、组合运算、条件和结构选择。
+- [x] 逐面显示分段与累计光程、局部入射角、入射轴夹角，支持 OPL、AOI 和物像方远心偏差 TCOB、TCIM 操作数。（aberrations.py · single_ray、model.py · sag_slope、design.py · _operand_values、static/diagnostics.js，未运行测试）
+- [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
+- [ ] 增加瞳像差、渐晕及更多主光线操作数，复用对应分析计算。
 - [ ] 增加材料、最小边厚、全口径间隙、装配包络、成本和公差灵敏度操作数。
 - [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · dlsReport，未运行测试）
 - [ ] 实现正交下降优化，记录各方向的搜索区间与接受步。
@@ -224,6 +227,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 对照有限物距和无穷远轴上光程、球面 Snell 角、非球面离轴法线、截光和远心偏差，核对 ZERN 同环数分析与优化复核。
 - [ ] 用单变量解析步、触界、无效差分和拒步核对 DLS，复核多结构候选、预算及工作台导出与工具返回一致性。
 - [ ] 对照非等距节点、实光线像面平移、窄筒段穿越和加密预算耗尽场景，逐项核对曲线、限位、装配余量与未解决区间。
 - [ ] 用独立展开的相邻镜组位置核对共用间隔、增量拾取和结构限值，检查只改结构变量的候选往返、变焦扫描轴向漂移、截光和干涉。

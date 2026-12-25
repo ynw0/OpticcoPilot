@@ -3,6 +3,7 @@
 const metrics = {
   REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
+  ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
@@ -12,6 +13,7 @@ const metrics = {
 };
 
 function operandEditor(current, operands, number, select) {
+  const isRay = key => key.startsWith("REA") || key === "OPL" || key === "AOI";
   const options = values => [["", "全部"], ...values.map(v => [v, v])];
   const body = $("operands");
   body.replaceChildren();
@@ -27,12 +29,15 @@ function operandEditor(current, operands, number, select) {
       el.required = false;
     }
     const surface = choice([["image","像面"],...current.surfaces.map((_,i)=>[i+1,i+1])],
-      op.surface ?? (op.metric.startsWith("REA") ? "image" : 1),"面号");
+      op.surface ?? (isRay(op.metric) ? "image" : 1),"面号");
     const px = number(tr.insertCell(),"",op.px ?? 0,true);
     const py = number(tr.insertCell(),"",op.py ?? 0,true);
     const cell = tr.insertCell();
     const frequency = number(cell, "", op.frequency_lp_mm ?? $("frequency").value, true);
     const freqInput = cell.querySelector("input");
+    const term = select(cell, Array.from({length:28}, (_,j) => [j, "j = "+j]),
+      op.zernike_j ?? 4, "OSA/ANSI 序号 j");
+    term.title = "OSA/ANSI 六阶拟合，保留活塞与倾斜";
     const relation = choice([["=", "="], ["<=", "≤"], [">=", "≥"]], op.relation ?? "=", "关系");
     const target = number(tr.insertCell(), "", op.target ?? 0, true);
     const scale = number(tr.insertCell(), "", op.scale ?? 1, true);
@@ -49,7 +54,7 @@ function operandEditor(current, operands, number, select) {
     tr.insertCell().append(remove);
     const refresh = () => {
       const key = metric.value;
-      const ray = key.startsWith("REA");
+      const ray = isRay(key);
       surface.disabled = !ray && !["EDGE","GAP"].includes(key);
       surface.options[0].disabled = !ray;
       if (!ray && surface.value === "image") surface.value = "1";
@@ -59,6 +64,8 @@ function operandEditor(current, operands, number, select) {
       angle.disabled = wave.disabled || ["EFL", "BFL", "FNO"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
+      term.disabled = term.hidden = key !== "ZERN";
+      freqInput.parentElement.hidden = !term.hidden;
       hard.disabled = relation.value === "=";
     };
     metric.onchange = relation.onchange = refresh;
@@ -69,8 +76,9 @@ function operandEditor(current, operands, number, select) {
       field_deg: !angle.disabled && angle.value !== "" ? +angle.value : null,
       wavelength_nm: !wave.disabled && wave.value ? +wave.value : null,
       surface: surface.disabled || surface.value === "image" ? null : +surface.value,
-      px:metric.value.startsWith("REA") ? px() : 0, py:metric.value.startsWith("REA") ? py() : 0,
+      px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
+      zernike_j: term.disabled ? null : +term.value,
     });
   }
   for (const op of operands) add(op);

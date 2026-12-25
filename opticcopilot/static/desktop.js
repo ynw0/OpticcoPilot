@@ -22,6 +22,7 @@ function closeWindow(win, keep = false) {
     if (win.classList.contains("snapshot")) win.remove();
   }
   win.tab.classList.remove("active");
+  refreshDockLayout();
   if (win.id === "assistant") $("toggleAgent").setAttribute("aria-expanded","false");
 }
 function openWindow(id, title) {
@@ -31,6 +32,7 @@ function openWindow(id, title) {
   win.querySelector(".windowTitle strong").textContent = win.tab.textContent = title;
   win.hidden = false;
   if (!win.tab.isConnected) $("tray").append(win.tab);
+  refreshDockLayout();
   if (id === "assistant") $("toggleAgent").setAttribute("aria-expanded","true");
   front(win);
   fitWindow(win);
@@ -73,11 +75,20 @@ function closeOtherWindows(win) {
   front(win);
 }
 const windowLayoutKey="optic.workbenchLayout";
+function refreshDockLayout() {
+  const box=$("desktop"), sides=new Set([...box.children].filter(w=>w.tab?.isConnected&&w.classList.contains("docked"))
+    .map(w=>w.dataset.dockSide));
+  const horizontal=sides.has("left")||sides.has("right");
+  const row=horizontal&&sides.has("top")&&sides.has("bottom")?"25%":"50%";
+  box.style.setProperty("--dock-top",sides.has("top")?row:"0%");
+  box.style.setProperty("--dock-bottom",sides.has("bottom")?row:"0%");
+}
 const windowGeometry=win=>Object.fromEntries(["left","top","width","height"].map(key=>[key,win.style[key]]));
 function clearWindowDock(win,restore=false) {
   if(restore&&win.floatGeometry)Object.assign(win.style,win.floatGeometry);
   delete win.floatGeometry;delete win.dataset.dockSide;
   win.classList.remove("docked");
+  refreshDockLayout();
 }
 function setWindowDock(win,side) {
   if(side==="float") {clearWindowDock(win,true);fitWindow(win);return;}
@@ -90,7 +101,7 @@ function setWindowDock(win,side) {
   }
   win.classList.remove("compareHalf","full");delete win.dataset.compareSide;
   win.classList.add("docked");win.dataset.dockSide=side;
-  Object.assign(win.style,{left:"",top:"",width:"",height:""});front(win);
+  Object.assign(win.style,{left:"",top:"",width:"",height:""});refreshDockLayout();front(win);
 }
 function saveWindowLayout() {
   const windows=[...$("desktop").children].filter(w=>w.tab?.isConnected);
@@ -127,6 +138,7 @@ function restoreWindowLayout() {
       restored.push(w);
     }
   }
+  refreshDockLayout();
   const top=restored.filter(w=>!w.hidden).at(-1);
   if(top)front(top);
   else for(const w of restored){w.classList.remove("front");w.tab.classList.remove("active");}
@@ -342,12 +354,20 @@ function analysisGraphImages(source) {
     const matrixLabel=table?.classList.contains("spot-matrix")?
       [row.cells[0].innerText,table.tHead.rows[0].cells[cell.cellIndex]?.innerText].filter(Boolean).join(" · "):"";
     const label=group?.querySelector("figcaption,h3")?.innerText||matrixLabel||node.getAttribute("aria-label")||
-      node.alt||"图 "+(i+1);
+      node.alt||$("view").selectedOptions[0]?.text||"图 "+(i+1);
     const legend=[...(group?.querySelectorAll(".legend span,.legend label")??[])].map(item=>({
       text:item.innerText,color:getComputedStyle(item).color
     }));
+    if(!group&&$("view").value==="footprint"){
+      for(const tr of source.querySelectorAll("tbody tr"))
+        if(tr.style.color&&tr.cells[0])legend.push({text:tr.cells[0].innerText,color:getComputedStyle(tr).color});
+    }
+    // OPD/PSF/footprint display their colour scale or physical dimensions as
+    // a text sibling, rather than drawing it into the canvas.
+    const notes=[...source.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE)
+      .map(child=>child.textContent.trim()).filter(Boolean);
     const caption=matrixLabel?[source.querySelector("p")?.innerText,cell.innerText].filter(Boolean).join("\n"):
-      node.parentElement===source?source.querySelector("p")?.innerText:"";
+      !group?[source.querySelector(":scope > p")?.innerText,...notes].filter(Boolean).join("\n"):"";
     return {label,legend,caption:caption??"",png:node instanceof HTMLCanvasElement?node.toDataURL("image/png"):node.src};
   });
 }

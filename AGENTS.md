@@ -242,7 +242,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 28 插件导入预览：安装前预览名称、顺序、工具与参数，定位不支持步骤或同名冲突；仅有效确认后保存，取消不改列表且不发起计算。（static/settings.js · pluginPanel · pluginIssues；未运行测试）
 - [x] 工作台 29 澄光单条消息复制：每条用户消息及澄光回答提供复制正文，保留原换行，仅复制该条可见正文，不包含工具记录、其他轮次或凭据。（static/collaboration.js · logTurn；未运行测试）
 - [x] 工作台 30 候选差异筛选：按面号、参数名及系统/镜面/结构分类过滤显示和计数，保留新增删除面标记及候选结构工况、增量；采用完整候选不受筛选影响。（static/collaboration.js · setCandidate；未运行测试）
-- [x] 工作台 31 分析图 PNG：从当前可见画布或原生图片读取真实像素，选择图形，附原计算条件、标题与图例后保存 PNG，不发起复算。（static/desktop.js · analysisGraphImages、graphPng、analysisPngDialog，static/index.html；未运行测试）
+- [x] 工作台 31 分析图 PNG：从当前可见画布或原生图片读取真实像素，选择图形，附原计算条件、标题与图例后保存 PNG，不发起复算。（static/desktop.js · analysisGraphImages、graphPng、analysisPngDialog，static/index.html；人工复核补齐独立画布色阶、像素单位及足迹图例；未运行测试）
 - [x] 工作台 32 快照批量导出：窗口功能区选择多个仍登记的快照，独立 JSON 包保留原计算记录、创建时条件、真实 PNG 图形及显示文字，重命名仅影响展示标题。（static/desktop.js · keepAnalysis、exportSnapshotBatch，static/ribbon.js；未运行测试）
 - [x] 工作台 33 镜头表键盘导航：可见参数格方向键、Tab、Enter/Shift+Enter、Home/End 与 Ctrl+Home/End 导航；文字光标未到边缘时保留原编辑操作，跳过隐藏/禁用列，光阑导航不意外切换。（static/desktop.js · navigateSurfaceTable；未运行测试）
 - [x] 工作台 34 镜头表列显示设置：面数据表可选择显示列与恢复全部显示，本机保存纯显示偏好；面号/面型固定，非球面开关照常，显示变化清除失效选区，不改变处方。（static/desktop.js · surfaceColumnDialog、applySurfaceColumns，static/index.html；未运行测试）
@@ -254,12 +254,12 @@ ruff format --check opticcopilot tests
 - [x] 工作台 40 澄光历史消息检索：只查询已显示的对话正文，逐条计数、前后跳转和高亮，保留上下文；清除搜索或对话后恢复。（static/collaboration.js · setupChatSearch、logTurn、clearChat，static/index.html、workbench.css；未运行测试）
 - [x] 工作台 41 常用玻璃收藏：材料行按完整目录材料代码及实际来源 SHA-256 收藏/取消；收藏列表显示来源和版本，查看材料读取当前真实目录，版本变化明确提示，不自动选材或修改镜头。（static/workspace.js · chooseGlass · drawFavorites、saveFavorites、render；未运行测试）
 - [x] 工作台 42 常用分析收藏：按实际分析入口与绘图方式保存通用及该分析专用参数，常用分析和分析目录均可载入与移除；校验原控件，保留当前镜头、候选与场/色/面选择，旧计算失效，明确等待手动更新。（static/ribbon.js · captureAnalysisPreset、applyAnalysisPreset、showAnalysisDirectory，static/app.js · resetResults，static/index.html；未运行测试）
-- [x] 工作台 43 - [x] 工作台 43 快捷键设置与帮助：帮助 → 快捷键及系统设置同一入口，可配置保存、计算/对话、工程撤销重做、记录、澄光及帮助快捷键，禁止重复，支持关闭或恢复默认；文本编辑与固定键盘操作保留，浏览器本地存储。（static/settings.js · workbenchShortcuts、handleWorkbenchShortcut、settingsDialog，static/desktop.js、ribbon.js；未运行测试）
-- [x] 工作台 44 - [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
+- [x] 工作台 43 快捷键设置与帮助：帮助 → 快捷键及系统设置同一入口，可配置保存、计算/对话、工程撤销重做、记录、澄光及帮助快捷键，禁止重复，支持关闭或恢复默认；文本编辑与固定键盘操作保留，浏览器本地存储。（static/settings.js · workbenchShortcuts、handleWorkbenchShortcut、settingsDialog，static/desktop.js、ribbon.js；未运行测试）
+- [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
 - [x] 工作台 45 工程未保存状态与离开提醒：按完整工程有效输入、候选方案、需求和对话同步显示未保存；无效输入仍提示，保存完整工程或版本后更新基准，打开工程/镜头、载入样例、新建及恢复历史前提醒；关闭或刷新触发浏览器标准提示，不因仅导出镜头清除标记。（static/project.js · projectInput、hasUnsavedProject、markProjectSaved、confirmProjectReplacement、observeProjectChanges；app.js、index.html、ribbon.js、settings.js、workspace.js、solves.js、style.css，未运行测试）
 - [x] 工作台 46 自动保存与意外关闭恢复：完整工程经现有接口验证，停止编辑 1.2 秒后写独立浏览器草稿；防止过期请求覆盖当前工作副本，保留之前的有效草稿，提示无效输入及配额/写入错误，不保存模型设置中的密钥或改写导出文件。文件→恢复草稿支持选择、校验恢复、导出、删除和重试，启动仍为空白，恢复后保持未保存状态。（static/project.js · scheduleProjectRecovery、beginProjectRecovery、showProjectRecovery、restoreProject，app.js、ribbon.js、index.html，未运行测试）
 - [x] 工作台 47 分析窗口独立采样：在现有实时分析浮窗按分析类型保留局部环数、FFT 网格及频率（仅实际使用的字段），支持跟随系统和显式更新；常用分析载入局部设置，不修改系统采样、普通追迹、优化或旧快照。（static/diagnostics.js · windowSamplingDialog、applyWindowSampling、showAnalysis，static/app.js、desktop.js、ribbon.js、index.html；未运行测试）
-- [x] 工作台 48 窗口停靠及布局保存恢复：标题栏菜单可停靠四侧、取消停靠或拖动退出，已有占用不覆盖；窗口功能区保存本机布局并恢复几何、停靠、最大化、最小化、层序，已关闭结果不重建，快照按创建时间匹配。（static/desktop.js · setWindowDock、saveWindowLayout、restoreWindowLayout，static/ribbon.js、workbench.css；未运行测试）
+- [x] 工作台 48 窗口停靠及布局保存恢复：标题栏菜单可停靠四侧、取消停靠或拖动退出，已有占用不覆盖，混合方向按可用区域配合停靠；窗口功能区保存本机布局并恢复几何、停靠、最大化、最小化、层序，已关闭结果不重建，快照按创建时间匹配。（static/desktop.js · setWindowDock、saveWindowLayout、restoreWindowLayout，static/ribbon.js、workbench.css；未运行测试）
 - [x] 工作台 49 项目记忆与设计决定：独立编辑启用项、适用范围、决定依据及确切已保存版本关联，随工程与版本持久化，新建/打开其他镜头清空，旧工程缺省为空；全局记忆独立，合计启用额度沿用原规则，不写入密钥。（api.py · ProjectMemory、Project，static/settings.js · projectMemoryEditor、assistantOptions，static/project.js、collaboration.js、workspace.js；未运行测试）
 - [x] 工作台 50 分析参数预设库：多套命名参数可从当前分析新建，实际控件字段直接编辑、搜索、更名、另存、替换、删除及应用；复用分析收藏采样参数白名单、校验与无复算装载，保存不改当前设计，应用保留工程相关谱线/视场/面号/结构选择。（static/ribbon.js · analysisPresetLibrary、captureAnalysisPreset、validateAnalysisPreset、applyAnalysisPreset，static/settings.js；未运行测试）
 

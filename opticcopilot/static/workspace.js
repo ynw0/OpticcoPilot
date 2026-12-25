@@ -454,7 +454,7 @@ function chooseGlass() {
     }
     const notes=document.createElement("p");notes.textContent=data.notes.join(" ");body.append(notes);
     const {headers,rows}=tableRows(data);
-    analysisTable(["选择","应用",...headers],rows.map(row=>["","",...row]),body);
+    analysisTable(["选择","应用","复制牌号","复制行",...headers],rows.map(row=>["","","","",...row]),body);
     const table=body.querySelector("table");
     const tbody=table.tBodies[0];
     data.rows.forEach((r,i)=>{
@@ -464,6 +464,14 @@ function chooseGlass() {
       const button=control("应用",()=>guard(()=>applyMaterial(r.code)));
       button.disabled=!input||input.readOnly||(data.operation!=="diagram"&&!r.indices.every(Number.isFinite));
       tbody.rows[i].cells[1].append(button);
+      tbody.rows[i].cells[2].append(control("复制",()=>copyWorkbenchText(r.code,"复制完整玻璃牌号")));
+      tbody.rows[i].cells[3].append(control("复制",()=>{
+        const cell=v=>{
+          const text=String(v??"");
+          return /[\t\r\n"]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
+        };
+        copyWorkbenchText(rows[i].map(cell).join("\t"),"复制可见材料行");
+      }));
     });
     matches.append(body);
   }

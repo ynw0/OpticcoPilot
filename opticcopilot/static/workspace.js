@@ -82,6 +82,28 @@ async function copyWorkbenchText(value, label="复制文本") {
     box.focus();box.select();
   }
 }
+function historyToolArgs(args) {
+  const hidden=new Set(["apikey","accesstoken","refreshtoken","token","authorization","password","secret","clientsecret","accesskey","privatekey","credentials","credential","headers"]);
+  return JSON.stringify(args,(key,value)=>hidden.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value,2);
+}
+function showHistoricalInput(item,time) {
+  const panel=info("历史输入 · "+item.name+" · "+time);
+  const lens=item.lens, args=item.args;
+  const values=v=>Array.isArray(v)?v.join(" / "):v==null?"未记录":String(v);
+  const sampling=["rings","grid","sampling","distribution","points","section_points","frequency","frequency_samples","steps","map_size"].flatMap(k=>
+    args&&typeof args==="object"&&args[k]!=null?[k+" = "+values(args[k])]:[]);
+  panel.append(control("返回记录",showRecords),"只读查看，不替换当前镜头或触发计算。");
+  analysisTable(["输入条件","历史记录"],[
+    ["镜头名称",lens?.name??"独立任务 / 未记录"],
+    ["工具",item.name],["波长 nm",values(lens?.wavelengths)],
+    ["视场 °",values(lens?.fields)],["采样",sampling.join("；")||"未记录"],
+  ],panel);
+  if(args!=null){
+    const text=historyToolArgs(args),pre=document.createElement("pre");
+    pre.textContent=text;
+    panel.append(control("复制工具参数 JSON",()=>copyWorkbenchText(text,"复制工具参数")),pre);
+  }else panel.append("未记录工具参数。");
+}
 const recordFilters={tool:"",lens:"",query:""};
 function showRecords() {
   const panel = info("本次会话 · 最近 12 次计算");
@@ -99,7 +121,7 @@ function showRecords() {
     recordFilters.tool=tool.value;recordFilters.lens=lensName.value;recordFilters.query=keyword.value;
     const matches=records.filter(({time,item})=>
       (!tool.value||item.name===tool.value)&&lower(item.lens?.name??"独立任务").includes(lower(lensName.value.trim()))&&
-      lower([time,item.name,item.lens?.name,JSON.stringify(item.args??{}),item.result?.note,item.result?.error,item.result?.reason].join(" ")).includes(lower(keyword.value.trim())));
+      lower([time,item.name,item.lens?.name,historyToolArgs(item.args??{}),item.result?.note,item.result?.error,item.result?.reason].join(" ")).includes(lower(keyword.value.trim())));
     count.textContent="匹配 "+matches.length+" / "+records.length+" 条";
     list.replaceChildren();
     if(!matches.length)list.append(records.length?"没有匹配记录。":"本次会话还没有计算结果。");
@@ -153,6 +175,7 @@ function showRecords() {
         };
         row.append(review);
       }
+      if(item.lens||item.args!=null)row.append(control("只读查看历史输入",()=>showHistoricalInput(item,time)));
       if (item.lens) {
         const load = document.createElement("button");
         load.textContent = "复核输入镜头数据";

@@ -83,6 +83,12 @@ def test_integrated_analysis_tools_stdio():
                 lens,
             )
             assert mtf["samples"][1]["mtf"]["T"][0] == pytest.approx(1)
+            energy = await call("engineering", {
+                "kind": "diffraction_energy", "grid": 64, "rings": 4,
+                "energy_bins": 31, "source_width_um": 10,
+            }, lens)
+            assert 0 < energy["summary"]["circle_fraction"] <= 1
+            assert len(energy["energy_curves"]["total"]["extended_s"]) == 31
             glass = await call(
                 "glass_catalog", {"operation": "compare", "materials": ["schott:N-BK7"]}
             )

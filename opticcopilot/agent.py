@@ -109,6 +109,10 @@ def _brief(data):
         report.update(kind=data["kind"], point_count=len(points), valid_count=len(valid),
                       worst_rms=max(valid, key=lambda p: p["rms_waves"], default=None),
                       first_points=points[:12], errors=[p for p in points if p.get("error")][:8])
+    if data.get("kind") in ("diffraction_energy", "geometric_energy"):
+        report.update(kind=data["kind"], reference=data["reference"], reference_nm=data["reference_nm"],
+                      radius_um=data["radius_um"], source_width_um=data["source_width_um"],
+                      summary=data["summary"], sources=data["sources"], note=data["note"])
     if data.get("kind") in ("poly_focus_mtf", "geometric_focus_mtf", "mtf3d"):
         report.update(kind=data["kind"], reference=data["reference"],
                       frequencies_lp_mm=data["frequencies_lp_mm"], note=data["note"])

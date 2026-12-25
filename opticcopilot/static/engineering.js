@@ -9,6 +9,7 @@ const engineeringGroups = {
   "衍射与传递": {
     fft_sections:"FFT 截面、线扩散、边缘扩散与能量", huygens:"惠更斯 PSF、MTF 与能量",
     poly_mtf:"多色衍射 MTF", geometric_mtf:"几何 MTF",
+    diffraction_energy:"多色衍射圈入能量", geometric_energy:"多色几何圈入能量与线扩散",
     poly_focus_mtf:"多色衍射离焦 MTF", geometric_focus_mtf:"多色几何离焦 MTF", mtf3d:"三维空间频率 MTF", mtf_field:"MTF 随视场", gaussian:"近轴高斯束与单模耦合",
   },
   "表面与偏振": {
@@ -18,7 +19,11 @@ const engineeringGroups = {
   },
 };
 const engineeringViews = new Set(Object.values(engineeringGroups).flatMap(group => Object.keys(group)));
+const energyViews = new Set(["diffraction_energy","geometric_energy"]);
 const engineeringInputs = {
+  energy_radius_um:[[...energyViews],"圈半径 / 显示半宽 μm（0 自动）",0],
+  energy_bins:[[...energyViews],"线扩散分箱数",401],
+  source_width_um:[[...energyViews],"等效线源宽 μm（0 点源）",0],
   map_size:[["field_map","wave_rms_map"],"每轴点数（奇数）",9],
   frequency_samples:[["poly_focus_mtf","geometric_focus_mtf","mtf3d"],"频率采样点数",51],
   incidence_deg:["coating_spectrum","入射角 °",0],
@@ -36,6 +41,14 @@ function setupEngineering() {
     for (const [key, name] of Object.entries(views)) options.append(new Option(name,key));
     $("view").append(options);
   }
+  const energyLabel = document.createElement("label"), energyReference = document.createElement("select");
+  energyReference.id = "energy_reference";
+  energyReference.add(new Option("所选谱线主光线","chief_ray"));
+  energyReference.add(new Option("多色能量质心","centroid"));
+  energyLabel.append("共同像面参考 ", energyReference);
+  energyLabel.hidden = true;
+  $("footLabel").after(energyLabel);
+  energyReference.onchange = () => { $("spotRefWave").disabled=energyReference.value==="centroid"; activeAnalysis=null; $("diagnostic").replaceChildren("参数已更改，请重新计算。"); $("download").disabled=true; };
   for (const [id, [,name,value]] of Object.entries(engineeringInputs)) {
     const label = document.createElement("label");
     const input = document.createElement("input");
@@ -51,10 +64,12 @@ function setupEngineering() {
   }
 }
 function engineeringOptions(view) {
+  $("energy_reference").parentElement.hidden = !energyViews.has(view);
+  if(energyViews.has(view)){ $("spotRefWaveLabel").hidden=false; $("spotRefWave").disabled=$("energy_reference").value==="centroid"; }
   for (const [id,[kind]] of Object.entries(engineeringInputs))
     $(id).parentElement.hidden = Array.isArray(kind) ? !kind.includes(view) : kind !== view;
   if (!engineeringViews.has(view)) return;
-  $("angle").hidden = !["poly_mtf","fft_sections","huygens","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
+  $("angle").hidden = !energyViews.has(view) && !["poly_mtf","fft_sections","huygens","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
   $("footLabel").hidden = !["glass_dispersion","internal_transmission","coating_angle","coating_spectrum","surface","angle_height","scatter"].includes(view);
   const focus = ["wave_rms_focus","poly_focus_mtf","geometric_focus_mtf"].includes(view);
   $("spanLabel").hidden = !focus && view !== "focus_spots";
@@ -67,6 +82,7 @@ function engineeringParams(view) {
   if (!$("footLabel").hidden) args.surface = +$("footSurface").value;
   if (!$("spanLabel").hidden) args.half_span_mm = $("span").valueAsNumber;
   if (!$("stepLabel").hidden) args.steps = $("steps").valueAsNumber;
+  if (energyViews.has(view)) {args.energy_reference = $("energy_reference").value; args.line=+$("spotRefWave").value;}
   if (view.startsWith("wave_rms_")) args.remove_tilt = $("removeTilt").checked;
   if (["poly_mtf","geometric_mtf","spectrum","mtf_field","field_map","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view)) args.frequency = $("frequency").valueAsNumber;
   for (const [id,[kind]] of Object.entries(engineeringInputs))
@@ -103,6 +119,7 @@ function densityMap(title, values, logarithmic, peak = 1) {
 function drawEngineering(data) {
   const panel = $("diagnostic");
   panel.append(data.note || "");
+  if (energyViews.has(data.kind)) return drawEnergy(panel,data);
   if (data.kind==="field_map") return drawFieldMap(panel,data);
   if (data.kind.startsWith("wave_rms_")) return drawWaveDistribution(panel,data);
   if (["poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(data.kind)) return drawTransferAnalysis(panel,data);
@@ -335,4 +352,36 @@ function drawTransferAnalysis(panel,data) {
   const table=document.createElement("details"),summary=document.createElement("summary");
   summary.textContent="全离焦位置的光谱权重、通光、像移";table.append(summary);
   sourceTable(sources,table);panel.append(table);
+}
+
+
+function drawEnergy(panel, data) {
+  const c=data.energy_curves, q=data.summary;
+  const sourceSeries=[{...c.total,wavelength_nm:null},...c.series];
+  const label=s=>s.wavelength_nm==null?"多色合成":s.wavelength_nm+" nm";
+  const series=key=>sourceSeries.map(s=>({name:label(s),y:s[key]}));
+  const num=v=>Number.isFinite(v)?Number(v.toPrecision(7)):"—";
+  panel.append(bar("视场 "+data.field_deg+"° · "+(data.reference_nm==null?"综合质心":data.reference_nm+" nm 主光线")+
+    " · 圈半径 "+num(data.radius_um)+" μm · 分箱 "+num(data.bin_width_um)+" μm",
+    control("导出圈入能量 CSV",()=>saveTableCsv(data.kind+"-EE",
+      ["半径 μm",...sourceSeries.map(label)],c.radius_um.map((r,i)=>[r,...sourceSeries.map(s=>s.encircled[i])]))),
+    control("导出线扩散 CSV",()=>saveTableCsv(data.kind+"-LSF",
+      ["位置 μm","箱左 μm","箱右 μm",...sourceSeries.flatMap(s=>[label(s)+" S /μm",label(s)+" T /μm",...(data.source_width_um?[label(s)+" 扩展 S /μm",label(s)+" 扩展 T /μm"]:[])])],
+      c.position_um.map((x,i)=>[x,c.bin_edges_um[i],c.bin_edges_um[i+1],...sourceSeries.flatMap(s=>[s.lsf_s[i],s.lsf_t[i],...(data.source_width_um?[s.extended_s[i],s.extended_t[i]]:[])])])))));
+  chart("圈入能量 · 到达能量比例 / 半径 μm",c.radius_um,series("encircled"),panel);
+  chart("弧矢 S 线扩散 · 能量密度 / μm",c.position_um,series("lsf_s"),panel);
+  chart("子午 T 线扩散 · 能量密度 / μm",c.position_um,series("lsf_t"),panel);
+  if(data.source_width_um){
+    chart("均匀线源 S · "+data.source_width_um+" μm · 能量密度 / μm",c.position_um,series("extended_s"),panel);
+    chart("均匀线源 T · "+data.source_width_um+" μm · 能量密度 / μm",c.position_um,series("extended_t"),panel);
+  }
+  const fields=["r50_um","r80_um","r90_um","r95_um","r99_um","circle_fraction","strip_s_fraction","strip_t_fraction",...(data.source_width_um?["extended_strip_s_fraction","extended_strip_t_fraction"]:[])];
+  const headings=["谱线","到达/发射","谱线权重","透过通量","合成权重","质心 S 偏移 μm","质心 T 偏移 μm","R50 μm","R80 μm","R90 μm","R95 μm","R99 μm","圈内比例","S 条带内比例","T 条带内比例",...(data.source_width_um?["扩展源 S 条带比例","扩展源 T 条带比例"]:[]),"FFT 完整窗内半径 μm","备注"];
+  const rows=[["多色合成","—","—",num(q.transmitted_fraction),1,"—","—",...fields.map(k=>num(q[k])),num(q.common_window_circle_radius_um),""],
+    ...data.sources.map(s=>[s.wavelength_nm+" nm",s.arrived+" / "+s.launched,num(s.spectral_weight),num(s.flux),num(s.normalized_weight),num(s.center_dx_um),num(s.center_dy_um),...fields.map(k=>num(s[k])),num(s.window_circle_radius_um),s.error??""])];
+  analysisTable(headings,rows,panel);
+  panel.append("圈内能量 / 入射归一："+num(q.incident_circle_fraction)+"；绝对光功率需给定入射功率。");
+  if(data.source_width_um) panel.append("等效线源条带内比例 S / T："+num(q.extended_strip_s_fraction)+" / "+num(q.extended_strip_t_fraction));
+  if(q.common_window_circle_radius_um!=null) panel.append("共同 FFT 窗内完整圆半径："+num(q.common_window_circle_radius_um)+" μm。"+(data.radius_um>q.common_window_circle_radius_um?"计算圈超出至少一色窗口，圈入结果仅计入实际窗口内像素。":"仍不计采样窗口外衍射尾部。"));
+  panel.append(bar(control("导出能量指标与通量 CSV",()=>saveTableCsv(data.kind+"-summary",headings,rows))));
 }

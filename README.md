@@ -21,7 +21,7 @@
 - **相关公差**：公差编辑 → 误差相关矩阵，输入正态、组号 0 的各偏差相关系数，矩阵 `Cij=ρij σi σj`，服务端验证对称、对角线和半正定（含秩亏矩阵）。相同种子原样重放；输出全部实际抽样（含几何无效样本）的均值、标准差、实际/目标协方差及相关系数。不混用一般协方差和旧分组/非正态机制；独立模式保留。
 - **澄光需求审阅**：先输入设计需求，点击整理设计需求，配置的兼容模型提取带原文证据的指标、单位、硬约束、目标与可调变量；服务端归一化明确单位，提示同工况矛盾或缺失。用户在需求审阅确认后作为后续模型调用上下文，并随工程保存。需求审阅通过不是光学指标已经达标，模型不能替代真实复算。
 
-这些分析共用数值入口：`professional_report`、`version_compare`、`glass_catalog`、`engineering`（kind=`wave_rms_spectrum`、`wave_rms_focus`、`wave_rms_map`、`poly_focus_mtf`、`geometric_focus_mtf`、`mtf3d`）、`substitute`（可选 optimization/material_constraints）、`tolerance`（可选 covariance）及`requirements_validate`。通过 `GET /api/tools` 查实际参数定义；`POST /api/requirements/extract` 或后台 requirements 任务调已配置模型整理设计需求。MCP 可使用同一注册数值工具和需求校验；模型提取需模型服务及用户审阅。
+这些分析共用数值入口：`professional_report`、`version_compare`、`glass_catalog`、`engineering`（kind=`wave_rms_spectrum`、`wave_rms_focus`、`wave_rms_map`、`poly_focus_mtf`、`geometric_focus_mtf`、`mtf3d`、`diffraction_energy`、`geometric_energy`）、`substitute`（可选 optimization/material_constraints）、`tolerance`（可选 covariance）及`requirements_validate`。通过 `GET /api/tools` 查实际参数定义；`POST /api/requirements/extract` 或后台 requirements 任务调已配置模型整理设计需求。MCP 可使用同一注册数值工具和需求校验；模型提取需模型服务及用户审阅。
 
 ## 安装与启动
 
@@ -166,6 +166,8 @@ HTTP/MCP/澄光共用 `standard_spot`。默认 `line=null`、`field_deg=null`，
 无穷远按 X、Y 场角等间隔取点，有限物距按物高取点。每点独立发射六角环光线，等权计算质心 RMS，按剩余强度计算几何 MTF。FFT MTF 重新采样瞳面，使用 Optiland 的两条频率轴。两个方向始终指像面 X、Y。主光线被挡时保留有效几何量，缺少的 FFT 数据和超出频率范围的值显示为灰格。采样点数越多、FFT 网格越大，计算耗时越长，可在场点之间取消。
 
 **光线与场** 提供离焦点列、网格畸变、光瞳像差、入射角与瞳高、逐色及随视场分析。Y–Ybar 使用近轴光线，赛德尔图是三级像差诊断。**衍射与传递** 提供几何 MTF、FFT 和惠更斯 PSF 截面、二维 MTF、线与边缘扩散、衍射包围能量及多色 MTF。几何和多色曲线用系统参数区的空间频率作为横轴上限。高斯束按 ABCD 传递，像面模式重叠仅用于同轴 TEM₀₀，未包含截光、像差或界面损耗。
+
+**分析 → 圈入能量 / 几何线扩散**：当前镜头选定视场的全部谱线分别追迹。衍射模式复用原生 Optiland FFT PSF 像素值和物理像面间距，几何模式直接使用真实像面落点及剩余光强。可在分析窗选择参考谱线的主光线或多色能量质心，设定圈半径（0 自动）、线扩散分箱数及像面等效均匀线源宽度（0 点源）；各色按谱线权重 × 采样透过通量非相干合成，不独立居中而丢失横向色差。显示逐色/合成 R50/R80/R90/R95/R99（μm）、指定半径圈内能量、S/T 条带内能量、透过通量与入射归一圈内能量。圈入曲线是离散光线或 FFT 像素中心的累计能量；FFT PSF 仅以有限计算窗内能量归一，线扩散把像素视作其有限宽度内均匀能量，守恒重分箱为每 μm 的密度（不将显示窗内积分强行归一为 1）。超出共同采样窗口的圈明确提示。局部均匀线源分别沿 S/T 与点响应做非相干卷积，仅适用于局部空间不变模型，不等于跨视场的光源照明或空间变化 PSF。支持逐色曲线及合成曲线 CSV、完整计算 JSON、独立 HTML 报告和快照；HTTP/MCP/澄光使用同一 `engineering` 入口，`kind=diffraction_energy|geometric_energy`，`field_deg`、`line`（参考谱线）、`energy_reference=chief_ray|centroid`、`energy_radius_um`、`energy_bins`、`source_width_um`、`rings`、`grid`。原生 FFT PSF 与几何分析按各色实际入瞳求值，不宣称与 Zemax 实机数值完全一致。
 
 **表面与偏振** 提供径向矢高、斜率、子午曲率、Jones 光瞳及薄膜角度和光谱扫描。膜系使用相干传输矩阵，报告 s、p 两个方向的反射率、透射率、吸收率、相位、相位差和透射二向衰减。选中理想透射面时，膜系工具单独报告对应裸界面。前向散射在选定面折射后，按给定概率与随机种子在局部切平面抽取高斯斜率并继续逐面追迹。它限于近轴入瞳瞄准和忽略偏振的理想透射系统，丢弃后向光线，独立于相干波前和优化计算。
 

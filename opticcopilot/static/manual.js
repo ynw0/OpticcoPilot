@@ -215,7 +215,7 @@ function pinReport() {
   const block = document.createElement("article");
   const title = document.createElement("h3");
   title.textContent = lens.name + " · " + $("view").selectedOptions[0].text + " · " +
-    (view === "spot_matrix" ? "全波长" : view === "standard_spot" ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
+    (view === "spot_matrix" ? "全波长" : (view === "standard_spot" || energyViews.has(view)) ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
   const detail = document.createElement("details");
   const summary = document.createElement("summary");
   summary.textContent = "采样、参数和镜头数据";

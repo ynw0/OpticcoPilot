@@ -46,7 +46,7 @@ const ribbonPages = {
   },
   分析:{
     光路:"二维布局:lens:layout2 三维布局:cube:layout3",
-    像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 二维视场:grid:/field_map",
+    像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     像差:"光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
     更多:"分析目录:search:analysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"

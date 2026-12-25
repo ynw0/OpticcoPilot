@@ -9,6 +9,7 @@ from pydantic import Field
 
 from .aberrations import Diffraction, _values, diffraction
 from .advanced_analysis import TRANSFER_KINDS, WAVE_KINDS, transfer_analysis, wave_distribution
+from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, trace
 from .jobs import progress
 from .model import Lens, Positive
@@ -22,6 +23,7 @@ class Engineering(Diffraction):
         "mtf_field", "rms_field", "wave_field", "field_map",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d",
+        "diffraction_energy", "geometric_energy",
     ]
     surface: int = Field(default=1, ge=1)
     rings: int = Field(default=12, ge=2, le=64)
@@ -36,6 +38,10 @@ class Engineering(Diffraction):
     half_span_mm: Positive = 0.25
     map_size: int = Field(default=9, ge=3, le=33, description="二维视场图每轴点数，奇数")
     steps: int = Field(default=5, ge=1, le=50, description="离焦单侧采样间隔数")
+    energy_reference: Literal["chief_ray", "centroid"] = "chief_ray"
+    energy_radius_um: float = Field(default=0, ge=0, description="计算圈半径及线扩散显示半宽 μm，0 自动")
+    energy_bins: int = Field(default=401, ge=21, le=2001)
+    source_width_um: float = Field(default=0, ge=0, description="像面等效均匀线源宽 μm，0 点源")
     remove_tilt: bool = False
     frequency_samples: int = Field(default=51, ge=3, le=201, description="频率采样点数，三维 MTF 须为奇数")
 
@@ -397,6 +403,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     progress("工程分析 · " + spec.kind, 0, 1)
     if spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)
+    elif spec.kind in ENERGY_KINDS:
+        result = energy_analysis(lens, spec)
     elif spec.kind in TRANSFER_KINDS:
         result = transfer_analysis(lens, spec, detail)
     elif spec.kind in ("glass_dispersion", "internal_transmission"):

@@ -142,7 +142,7 @@ TOOLS = {
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何；可指定 optimization 对原材料和各替换候选按同一方案真实重优化。material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅返回满足全部条件且相对同条件原材料改善或解除材料限制的候选。"),
-    "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
+    "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。diffraction_energy、geometric_energy 为多色圈入能量与线扩散，line 为参考谱线（或 energy_reference=centroid）；energy_radius_um、energy_bins 控制计算半径和采样，source_width_um 为局部像面等效均匀线源宽度。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),

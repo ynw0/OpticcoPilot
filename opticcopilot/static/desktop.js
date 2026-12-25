@@ -99,7 +99,7 @@ function keepAnalysis() {
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,"　"+src.lens.name+"　"+(src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),copy);
+  win.append(save,"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),copy);
   $("desktop").append(win);
   initWindow(win);
   openWindow(win.id,"快照 "+snapshotNumber+" · "+$("analysis").tab.textContent);

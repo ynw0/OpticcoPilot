@@ -248,7 +248,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 34 镜头表列显示设置：面数据表可选择显示列与恢复全部显示，本机保存纯显示偏好；面号/面型固定，非球面开关照常，显示变化清除失效选区，不改变处方。（static/desktop.js · surfaceColumnDialog、applySurfaceColumns，static/index.html；未运行测试）
 - [x] 工作台 35 撤销历史查看：主界面撤销历史按钮从现有最多 50 步的真实撤销栈按最近至最早展示镜头、方案、锁定状态的变更前后差异；按面序号对应并标注增删，不修改镜头或撤销栈。（static/app.js · undoChanges、showUndoHistory、static/index.html；未运行测试）
 - [x] 工作台 36 计算记录批量导出：按当前工具、镜头和关键词筛选匹配记录，一次导出带筛选条件及原时间、输入和完整结果的 JSON，保持原顺序，不改变记录。（static/workspace.js · showRecords；未运行测试）
-- [ ] 工作台 37 历史计算重新执行。
+- [x] 工作台 37 历史计算重新执行：查询服务端注册工具，按历史原镜头及参数调用真实工具，长任务沿用可取消队列且仅归档新结果，记录复算来源，不替换当前镜头、候选、分析或对话；不重放模型对话或原始文件缺失的导入。（static/workspace.js · rerunHistoricalCalculation、showRecords、queueCalculation；未运行测试）
 - [ ] 工作台 38 报告附件独立预览。
 - [ ] 工作台 39 澄光对话导出。
 - [ ] 工作台 40 澄光历史消息检索。

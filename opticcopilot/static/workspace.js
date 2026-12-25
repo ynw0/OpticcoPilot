@@ -104,6 +104,20 @@ function showHistoricalInput(item,time) {
     panel.append(control("复制工具参数 JSON",()=>copyWorkbenchText(text,"复制工具参数")),pre);
   }else panel.append("未记录工具参数。");
 }
+// 仅重放服务端注册的数值工具，不重放对话、原生文件导入或旧记录里的模型设置。
+async function rerunHistoricalCalculation(item,time) {
+  if(activeJob)throw Error("已有后台任务，请等待完成或取消后再复算。");
+  const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
+  const replay={time,name:item.name,lens_name:item.lens?.name??null};
+  $("workspaceInfo").close();
+  status("正在按历史输入重新计算 · "+item.name);
+  if(["optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name))
+    return queueCalculation(item.name,body,null,replay);
+  const result=await request("tool/"+item.name,body);
+  archive({name:item.name,...body,result,replay_of:replay});
+  status("历史计算完成；当前镜头和候选未改变。");
+  showRecords();
+}
 const recordFilters={tool:"",lens:"",query:""};
 function showRecords() {
   const panel = info("本次会话 · 最近 12 次计算");
@@ -118,6 +132,9 @@ function showRecords() {
   keyword.placeholder="关键词（工具、参数、说明）";keyword.value=recordFilters.query;
   const lower=v=>String(v??"").toLocaleLowerCase();
   const exportMatching=control("导出匹配记录 JSON",()=>{});
+  const replayNote=document.createElement("p");
+  replayNote.textContent="读取可重放工具…";
+  let replayTools={};
   function draw(){
     recordFilters.tool=tool.value;recordFilters.lens=lensName.value;recordFilters.query=keyword.value;
     const matches=records.filter(({time,item})=>
@@ -135,7 +152,12 @@ function showRecords() {
       const save = document.createElement("button");
       save.textContent = "导出 JSON";
       save.onclick = () => download(item, item.name);
-      row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务"), save);
+      row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务")+
+        (item.replay_of?" · 历史复算":""),save);
+      const schema=replayTools[item.name];
+      if(schema && item.args && typeof item.args==="object" && !Array.isArray(item.args) &&
+          (!schema.requires_lens || item.lens))
+        row.append(control("按原输入复算",()=>guard(()=>rerunHistoricalCalculation(item,time))));
       if (item.name === "requirements" && item.result?.record)
         row.append(control("审阅需求",()=>openRequirementsReview(item.result.record)));
       if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan","zoom_sweep"].includes(item.name))
@@ -200,8 +222,16 @@ function showRecords() {
   tool.onchange=lensName.oninput=keyword.oninput=draw;
   panel.append(bar(tool,lensName,keyword,control("清除筛选",()=>{
     tool.value=lensName.value=keyword.value="";draw();
-  }),count,exportMatching),list);
+  }),count,exportMatching),replayNote,list);
   draw();
+  request("tools").then(tools=>{
+    if(!list.isConnected)return;
+    replayTools=tools;
+    replayNote.textContent="复算使用原镜头和原工具参数，只新增一条计算记录；不重放模型对话或未保存原始文件的导入。";
+    draw();
+  }).catch(error=>{
+    if(list.isConnected)replayNote.textContent="无法读取可复算工具："+error.message;
+  });
 }
 
 function setupWorkspace() {
@@ -545,9 +575,9 @@ function jobContext() {
     ...["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotWave","spotField","spotColor","spotRefWave","spotScale","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
 
-async function queueCalculation(name, body, apply) {
+async function queueCalculation(name, body, apply, replay=null) {
   if (activeJob) throw Error("已有后台任务，请先等待完成或取消。");
-  const context = jobContext();
+  const context = replay ? null : jobContext();
   const prior = record;
   const job = await request("jobs/" + name, ["agent","requirements"].includes(name) ? {...body, settings:assistantOptions()} : body);
   if (["agent","requirements"].includes(name)) agentBusy(true);
@@ -587,6 +617,10 @@ async function queueCalculation(name, body, apply) {
       }
       if (state.state === "cancelled") status("任务已取消");
       else if (state.state === "failed") status(state.error, true);
+      else if(replay) {
+        archive({name,...body,result:state.result,replay_of:replay});
+        status("历史计算完成，可从「计算记录」查看；当前镜头和候选未改变。");
+      }
       else {
         let unchanged = false;
         try { unchanged = !busy && record === prior && context === jobContext(); }

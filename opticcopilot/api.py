@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
@@ -38,6 +38,30 @@ class Task(Model):
     requirements: RequirementsRecord | None = None
 
 
+class ProjectMemoryVersion(Model):
+    id: str = Field(pattern=r"\S", max_length=128)
+    branch: str = Field(pattern=r"\S", max_length=80)
+    lens_name: str = Field(pattern=r"\S", max_length=120)
+
+
+class ProjectDecision(Model):
+    on: bool = True
+    scope: str = Field(pattern=r"\S", max_length=2000)
+    text: str = Field(pattern=r"\S", max_length=12000)
+    version: ProjectMemoryVersion | None = None
+
+
+class ProjectMemory(Model):
+    enabled: bool = False
+    entries: list[ProjectDecision] = Field(default_factory=list, max_length=40)
+
+    @model_validator(mode="after")
+    def check_length(self):
+        if sum(len(row.scope) + len(row.text) for row in self.entries) > 12000:
+            raise ValueError("项目记忆的适用范围与决定共计不能超过 12000 字。")
+        return self
+
+
 class Project(Model):
     format: Literal["opticcopilot.project/1"]
     lens: Lens
@@ -51,6 +75,7 @@ class Project(Model):
     analysis: Analysis
     lock_plan: bool = False
     line: int = Field(default=0, ge=0)
+    project_memory: ProjectMemory = Field(default_factory=ProjectMemory)
 
 
 @app.post("/api/project")

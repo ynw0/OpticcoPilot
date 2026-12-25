@@ -61,6 +61,7 @@ function setupChatSearch() {
 function clearChat(clearProject=false) {
   if (clearProject === true) {
     windowSampling.clear();
+    projectMemory = emptyProjectMemory();
     requirementsRecord = null;
     refreshRequirementsState();
   }
@@ -83,8 +84,9 @@ function logTurn(task, response) {
     author.textContent = who;
     entry.append(author, document.createTextNode(message));
     const pin = document.createElement("button");
-    pin.textContent = "存入记忆";
+    pin.textContent = "存入全局记忆";
     pin.onclick = () => settingsDialog("memory",message);
+    entry.append(control("存入项目记忆",()=>settingsDialog("projectMemory",message)));
     entry.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
     $("chat").append(entry);
   }

@@ -57,7 +57,17 @@ function handleWorkbenchShortcut(e){
 }
 function assistantOptions() {
   const {endpoint,model,instructions,disabled_tools,memory,useMemory} = preferences;
-  return {endpoint,model,instructions,disabled_tools,memory:useMemory ? memory.filter(m=>m.on).map(m=>m.text):[]};
+
+  const active=useMemory ? memory.filter(m=>m.on).map(m=>m.text):[];
+  if(projectMemory.enabled) {
+    for(const item of projectMemory.entries.filter(m=>m.on)) {
+      const reference=item.version ? "；记录版本 "+item.version.id+"（"+item.version.branch+" · "+item.version.lens_name+"）" : "";
+      active.push("【项目记忆，适用："+item.scope+reference+"】"+item.text);
+    }
+  }
+  if(active.length>40 || active.reduce((n,m)=>n+m.length,0)>12000)
+    throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
+  return {endpoint,model,instructions,disabled_tools,memory:active};
 }
 function agentBusy(yes) {
   document.body.classList.toggle("thinking",yes);
@@ -101,7 +111,7 @@ async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
   const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"记忆",shortcuts:"快捷键"})) {
+  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键"})) {
     const item=control(title,()=>settingsDialog(key));
     if (page===key) item.className="primary";
     tabs.append(item);
@@ -212,6 +222,8 @@ async function settingsDialog(page,initial="") {
       if (memory.length>40 || memory.reduce((n,m)=>n+m.text.length,0)>12000) throw Error("最多 40 条记忆，共 12000 字。");
       storePreferences({memory,useMemory:form.elements.enabled.checked});
     };
+  } else if (page==="projectMemory") {
+    save=projectMemoryEditor(form,error,initial);
   } else if (page==="tools") {
     form.append("允许澄光调用的工具。手动设计仍可使用全部工具。");
     const tools=await request("tools").catch(e=>{error.textContent=e.message;});
@@ -249,6 +261,72 @@ async function settingsDialog(page,initial="") {
   form.onsubmit=e=>{
     e.preventDefault();
     notice(error,()=>{save();$("workspaceInfo").close();status("设置已保存");})();
+  };
+}
+
+function projectMemoryEditor(form,error,initial="") {
+  const draft=structuredClone(projectMemory), list=document.createElement("div"),
+    enabled=document.createElement("input"), usage=document.createElement("output");
+  enabled.type="checkbox";enabled.checked=draft.enabled;
+  const enabledLabel=document.createElement("label");
+  enabledLabel.className="inline";enabledLabel.append(enabled,"在后续澄光请求中启用本工程的勾选项");
+  form.append(enabledLabel,reportElement("p","这些决定随当前工程 JSON 和版本快照保存，不写入浏览器全局记忆。新建或打开其他镜头时清空；关闭后不向模型附加。启用项会发送至配置的模型服务，请勿记录密钥。"),usage,list);
+  const add=(text="")=>draft.entries.push({on:true,scope:"",text,version:null});
+  if(initial || !draft.entries.length) add(initial);
+  const populated=()=>draft.entries.filter(item=>item.scope.trim()||item.text.trim()||item.version);
+  function updateUsage() {
+    const entries=populated();
+    const chars=entries.reduce((n,item)=>n+item.scope.length+item.text.length,0);
+    usage.textContent="本工程 "+entries.length+" / 40 条 · "+chars+" / 12000 字；全局与项目启用项合计仍限 40 条、12000 字。";
+  }
+  function draw() {
+    list.replaceChildren();
+    for(const [i,item] of draft.entries.entries()) {
+      const block=document.createElement("fieldset"), title=document.createElement("legend");
+      title.textContent="设计决定 "+(i+1);
+      const on=document.createElement("input"), scope=document.createElement("input"), text=document.createElement("textarea");
+      const onLabel=document.createElement("label"),scopeLabel=document.createElement("label"),textLabel=document.createElement("label");
+      on.type="checkbox";on.checked=item.on;onLabel.className="inline";onLabel.append(on,"启用本条");
+      scope.value=item.scope;scope.maxLength=2000;scope.placeholder="如 S3 材料限制、变焦位置 A，或整个工程";
+      scopeLabel.append("适用范围（必填）",scope);
+      text.value=item.text;text.rows=4;text.maxLength=12000;textLabel.append("设计决定与依据（必填）",text);
+      on.onchange=()=>{item.on=on.checked;};
+      scope.oninput=()=>{item.scope=scope.value;updateUsage();};
+      text.oninput=()=>{item.text=text.value;updateUsage();};
+      const reference=reportElement("p","");
+      const link=control("关联当前已保存版本",notice(error,async()=>{
+        const project=await captureProject();
+        const context=versionContext(project);
+        if(context.state!=="saved") throw Error("请先在版本管理保存当前工程，再关联实际版本。");
+        const version=readVersionTree().items.find(v=>v.id===context.id);
+        if(!version) throw Error("所选版本已不存在。");
+        item.version={id:version.id,branch:version.branch,lens_name:project.lens.name};
+        if(form.isConnected) renderReference();
+      }));
+      const unlink=control("解除版本关联",()=>{item.version=null;renderReference();updateUsage();});
+      function renderReference() {
+        reference.textContent=item.version ?
+          "记录版本："+item.version.id+" · "+item.version.branch+" · "+item.version.lens_name :
+          "未关联版本";
+        unlink.disabled=!item.version;
+        updateUsage();
+      }
+      renderReference();
+      block.append(title,onLabel,scopeLabel,textLabel,reference,bar(link,unlink,
+        control("删除本条",()=>{draft.entries.splice(i,1);draw();})));
+      list.append(block);
+    }
+    updateUsage();
+  }
+  form.append(control("＋ 新增项目决定",()=>{add();draw();list.lastElementChild.querySelector('input:not([type="checkbox"])').focus();}));
+  draw();
+  return ()=>{
+    const entries=populated().map(item=>({...item,scope:item.scope.trim(),text:item.text.trim()}));
+    const invalid=entries.findIndex(item=>!item.scope||!item.text);
+    if(invalid>=0) throw Error("第 "+(invalid+1)+" 条项目决定需填写适用范围及决定与依据。");
+    if(entries.length>40 || entries.reduce((n,item)=>n+item.scope.length+item.text.length,0)>12000)
+      throw Error("项目记忆最多 40 条，适用范围与决定共 12000 字。");
+    projectMemory={enabled:enabled.checked,entries};
   };
 }
 
@@ -400,7 +478,7 @@ function persistVersionTree(state) {
 function versionContext(project) {
   const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
   return {id:item?.id ?? null,branch:state.active,reason:item?.note ?? null,
-    state:item?(JSON.stringify(item.data)===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
+    state:item?(JSON.stringify({...item.data,project_memory:item.data.project_memory??emptyProjectMemory()})===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
 }
 function validateVersionTree(tree) {
   if(tree.format!==versionFormat || !Array.isArray(tree.items) || !Array.isArray(tree.branches) || !tree.branches.length)

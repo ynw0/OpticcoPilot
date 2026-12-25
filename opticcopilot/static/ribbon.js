@@ -41,7 +41,7 @@ const ribbonPages = {
   },
   系统设置:{
     光学系统:"系统参数:tune:systemPanel 多重结构:glass:+configurations 拾取求解:tune:@solve 求解报告:page:solveReport 面属性:lens:@properties 视场数据:grid:$fields 波长数据:wave:$waves 计算采样:spot:sampling",
-    澄光:"模型配置:model:!model 个性化:person:!personal 工具权限:tune:!tools 插件管理:plugin:!plugins 记忆库:clock:!memory",
+    澄光:"模型配置:model:!model 个性化:person:!personal 工具权限:tune:!tools 插件管理:plugin:!plugins 全局记忆:clock:!memory 项目记忆:clock:!projectMemory",
     工程:"版本管理:clock:@history 系统摘要:page:$summary"
   },
   分析:{

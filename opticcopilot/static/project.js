@@ -3,6 +3,11 @@
 // 手工设置的任务随工程保存，只有镜面结构改变时才移除失去对应关系的面号。
 const savedPlans = new Map();
 
+function emptyProjectMemory() {
+  return {enabled:false,entries:[]};
+}
+let projectMemory = emptyProjectMemory();
+
 function savePlanDraft() {
   const mode = $("mode").value;
   if (["optimize", "tolerance"].includes(mode))
@@ -36,7 +41,8 @@ function projectInput() {
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
     tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
-    line:+$("line").value
+    line:+$("line").value,
+    project_memory:structuredClone(projectMemory)
   };
 }
 
@@ -273,6 +279,7 @@ function showProjectRecovery() {
 
 function restoreProject(data,recovered=false) {
   clearChat(true); clearPlans();
+  projectMemory=structuredClone(data.project_memory ?? emptyProjectMemory());
   requirementsRecord=data.requirements ?? null;
   refreshRequirementsState();
   previous = []; future = []; selected = 0;

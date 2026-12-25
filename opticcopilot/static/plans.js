@@ -59,7 +59,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     container.append(el);
     return el;
   };
-  let method, starts, budget, scale, trials, damping, difference, step, tolerance;
+  let method, starts, budget, scale, trials, damping, difference, step, tolerance, radius;
   if (optimizing) {
     const label = document.createElement("label");
     label.textContent = "优化方法";
@@ -69,15 +69,17 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       [
         ["least_squares", "有界最小二乘"],
         ["orthogonal", "正交下降"],
+        ["hammer", "本地 Hammer"],
         ["dls", "阻尼最小二乘 DLS"],
         ["differential_evolution", "差分进化"],
       ],
       globalSearch
         ? "differential_evolution"
-        : action === "orthogonal" ? action : (plan.method ?? "least_squares"),
+        : ["orthogonal","hammer"].includes(action) ? action : (plan.method ?? "least_squares"),
       "优化方法",
     );
     starts = number(controls, "起点数", plan.starts ?? 1, true, true);
+    const startInput = controls.lastElementChild.querySelector("input");
     budget = number(
       controls,
       "每起点计算预算",
@@ -93,6 +95,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     damping = number(fields, "初始阻尼 λ", plan.initial_damping ?? 0.01, true);
     difference = number(fields, "差分步长 / 变量区间", plan.difference_step ?? 1e-5, true);
     options.append(fields, "每起点预算包含初值、差分和所有试步，至少为变量总数加 2。12 环复核单独计数。");
+    const hammer = document.createElement("div");
+    hammer.className = "controls";
+    radius = number(hammer,"初始扰动半径 / 区间",plan.hammer_radius ?? 0.15,true);
+    hammer.append("围绕复核最优解扰动，每第三个起点在全区间分层取样。起点数包含当前设计。");
+    options.append(hammer);
     const directions = document.createElement("div");
     directions.style.gridColumn = "1 / -1";
     const inputs = document.createElement("div");
@@ -104,7 +111,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     method.onchange = () => {
       directions.hidden = method.value !== "orthogonal";
       for (const input of inputs.querySelectorAll("input")) input.disabled = directions.hidden;
-      options.hidden = method.value !== "dls";
+      const localHammer = method.value === "hammer";
+      hammer.hidden = hammer.querySelector("input").disabled = !localHammer;
+      startInput.min = localHammer ? 2 : 1;
+      if (localHammer && starts() === 1) startInput.value = 6;
+      options.hidden = !localHammer && method.value !== "dls";
       for (const input of fields.querySelectorAll("input")) input.disabled = options.hidden;
     };
     method.onchange();
@@ -263,7 +274,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       Object.assign(next, {
         method: method.value,
         ...(method.value === "orthogonal" ? {direction_step:step(), direction_tolerance:tolerance()} : {}),
-        ...(method.value === "dls" ? {initial_damping:damping(), difference_step:difference()} : {}),
+        ...(method.value === "hammer" ? {hammer_radius:radius()} : {}),
+        ...(["dls","hammer"].includes(method.value) ? {initial_damping:damping(), difference_step:difference()} : {}),
         starts: starts(),
         max_evaluations: budget(),
         rms_scale_um: scale(),

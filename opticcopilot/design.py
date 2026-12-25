@@ -445,14 +445,16 @@ class Limits(Model):
 
 
 class Optimization(Model):
-    method: Literal["least_squares", "dls", "orthogonal", "differential_evolution"] = "least_squares"
+    method: Literal["least_squares", "dls", "orthogonal", "hammer", "differential_evolution"] = "least_squares"
+    hammer_radius: float = Field(default=0.15, gt=0, le=1, description="本地 Hammer 初始扰动半径占变量区间的比例")
     direction_step: float = Field(default=0.2, gt=0, le=1, description="正交方向初始步长，按变量区间归一")
     direction_tolerance: float = Field(default=1e-5, ge=1e-10, lt=1, description="正交轮询停止步长")
     initial_damping: float = Field(default=0.01, ge=1e-12, le=1e12, description="DLS 初始无量纲阻尼")
     difference_step: float = Field(default=1e-5, ge=1e-10, le=0.1, description="DLS 差分步长占变量区间的比例")
     variables: list[Variable] = Field(default_factory=list, max_length=30)
     limits: Limits = Field(default_factory=Limits)
-    starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前设计")
+    starts: int = Field(default_factory=lambda data: 6 if data.get("method") == "hammer" else 1,
+                        ge=1, le=32, description="起点总数含当前设计，Hammer 默认 6，其他默认 1")
     seed: int = Field(default=42, ge=0, description="生成额外起点的随机种子")
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10
@@ -495,7 +497,9 @@ class Optimization(Model):
             raise ValueError("共享变量与结构独立变量合计最多 30 个。")
         if self.method == "orthogonal" and self.direction_tolerance >= self.direction_step:
             raise ValueError("正交下降的停止步长须小于初始步长。")
-        if self.method == "dls" and count and self.max_evaluations < count + 2:
+        if self.method == "hammer" and self.starts < 2:
+            raise ValueError("本地 Hammer 至少需要 2 个起点，单起点请使用 DLS。")
+        if self.method in ("dls", "hammer") and count and self.max_evaluations < count + 2:
             raise ValueError(f"DLS 每个起点至少需要 {count+2} 次评价，包含初值、差分和试步。")
         if self.method == "differential_evolution" and self.max_evaluations < 10 * count:
             raise ValueError("差分进化每个起点的计算预算至少为变量数的 10 倍。")
@@ -677,8 +681,29 @@ def optimize(lens: Lens, plan: Optimization):
     runs = []
     best_merit = math.inf
     selected = None
+    hammer = plan.method == "hammer"
+    if hammer:
+        from scipy.stats import qmc
+
+        lower, upper = np.asarray(bounds)
+        anchor, radius = x, plan.hammer_radius
+        # 每第三个起点从整个盒内分层抽样，其他起点围绕已复核的最优解。
+        if plan.starts >= 3:
+            design = qmc.LatinHypercube(d=len(x), rng=rng)
+            global_points = qmc.scale(design.random(plan.starts // 3), lower, upper)
     for i in range(plan.starts):
-        start = x if i == 0 else rng.uniform(*bounds)
+        if i == 0:
+            start = x
+            origin = dict(kind="original")
+        elif not hammer:
+            start = rng.uniform(*bounds)
+        elif (i+1) % 3 == 0:
+            start = global_points[(i+1)//3-1]
+            origin = dict(kind="latin_hypercube")
+        else:
+            span = radius * (upper-lower)
+            start = rng.uniform(np.maximum(lower, anchor-span), np.minimum(upper, anchor+span))
+            origin = dict(kind="local", radius=radius, parent=selected, center=anchor.tolist())
         result = _solve(lens, plan, x, start, bounds, before, rng, i + 1)
         runs.append(
             {
@@ -695,19 +720,37 @@ def optimize(lens: Lens, plan: Optimization):
                 else None,
             }
         )
-        if plan.method in ("dls", "orthogonal"):
-            runs[-1][plan.method] = result.pop(plan.method)
+        for key in ("dls", "orthogonal", "verification", "alternative"):
+            if key in result:
+                runs[-1][key] = result.pop(key)
         if i == 0:
             best = result
         if result["improved"] and result["after"]["merit"] < best_merit:
             best = result
             best_merit = result["after"]["merit"]
             selected = i + 1
+        if hammer:
+            run = runs[-1]
+            if selected == i+1:
+                anchor = np.asarray(run["alternative"]["point"])
+                radius = max(plan.hammer_radius / 16, radius * 0.7)
+            elif origin["kind"] == "local":
+                if run["alternative"] is None:
+                    radius = max(plan.hammer_radius / 16, radius / 2)
+                else:
+                    radius = min(1.0, radius * 1.5)
+            run.update(origin=origin, incumbent=selected, incumbent_merit=(
+                best["after"]["merit"] if best["feasible"] else None
+            ))
     for key in ("evaluations", "invalid", "verification_evaluations"):
         best[key] = sum(run[key] for run in runs)
     return {
         **best,
         "method": plan.method,
+        **({"hammer": dict(search_budget=plan.starts * plan.max_evaluations,
+                           per_start=plan.max_evaluations, initial_radius=plan.hammer_radius,
+                           baseline_evaluations=1, search_rings=6, verification_rings=12)}
+           if hammer else {}),
         "seed": plan.seed,
         "runs": runs,
         "selected_start": selected,
@@ -791,7 +834,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             feasible_points[tuple(y)] = merit
         return values
 
-    if plan.method == "dls":
+    if plan.method in ("dls", "hammer"):
         solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points)
     elif plan.method == "orthogonal":
         solution = orthogonal_descent(evaluate, start, bounds, plan, feasible_points)
@@ -823,34 +866,54 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         solution.x = lower + width * solution.x
     # 参数在边界内也可能违反光学要求。复核末点和粗采样下表现最好的可行点。
     candidate, after, chosen = lens, before, limits
-    checked = set()
+    checked = {}
+    hammer = plan.method == "hammer"
+    verification, alternative = [], None
 
-    def consider(point):
-        nonlocal candidate, after, chosen
-        if tuple(point) in checked:
-            return None
+    def consider(point, source):
+        nonlocal candidate, after, chosen, alternative
+        key = tuple(point)
+        if key in checked:
+            return checked[key]
         progress(f"起点 {run_number}/{plan.starts} · 复核", len(checked))
-        checked.add(tuple(point))
+        if hammer:
+            check = dict(source=source, point=list(map(float, point)))
+            verification.append(check)
         try:
             design, settings = plan.at_point(lens, point)
             report = summary(design, settings)
-        except (ValueError, ArithmeticError):
+        except (ValueError, ArithmeticError) as exc:
+            checked[key] = None
+            if hammer:
+                check.update(state="invalid", error=str(exc))
             return None
+        # 回退二分可能命中已复核的点，仅缓存判定所需的状态。
+        checked[key] = {"violations": report["violations"]}
+        if hammer:
+            check.update(state="fail" if report["violations"] else "pass",
+                         violations=report["violations"], merit=report["merit"], rms_um=report["rms_um"])
+            if not report["violations"] and (alternative is None or report["merit"] < alternative["merit"]):
+                alternative = dict(index=len(verification), point=check["point"], merit=report["merit"],
+                                   rms_um=report["rms_um"], lens=design.model_dump(),
+                                   candidate_plan=plan.model_copy(update={"limits": settings}).model_dump()
+                                   if plan.local_variables else None,
+                                   configurations=[dict(name=c["name"], merit=c["merit"], rms_um=c["rms_um"])
+                                                   for c in report.get("configurations", [])])
         if not report["violations"] and (
             after["violations"] or report["merit"] < after["merit"]
         ):
             candidate, after, chosen = design, report, settings
         return report
 
-    final = consider(solution.x)
+    final = consider(solution.x, "terminal")
     for point in sorted(feasible_points, key=feasible_points.get)[:4]:
-        consider(point)
+        consider(point, "shortlist")
     if not before["violations"] and (final is None or final["violations"]):
         # 沿本次优化的位移回退。只接受在较密采样下验证通过的参数。
         lo, hi = 0.0, 1.0
         for _ in range(10):
             step = (lo + hi) / 2
-            report = consider(x + (solution.x - x) * step)
+            report = consider(x + (solution.x - x) * step, "backtrack")
             if report is not None and not report["violations"]:
                 lo = step
             else:
@@ -863,7 +926,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         **counts,
         "converged": bool(solution.success)
         and counts["invalid"] < counts["evaluations"],
-        **({plan.method: solution[plan.method]} if plan.method in ("dls", "orthogonal") else {}),
+        **{k: solution[k] for k in ("dls", "orthogonal") if k in solution},
+        **(dict(verification=verification, alternative=alternative) if hammer else {}),
         "solver_status": solution.status
         if plan.method == "least_squares"
         else solution.message,

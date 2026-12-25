@@ -86,7 +86,9 @@ function operandEditor(current, operands, number, select) {
   return () => Array.from(body.rows, tr => tr.operand());
 }
 
-function studyResult(name, data, entry=record) {
+function studyResult(name, data, entry=null) {
+  const historical = entry !== null;
+  entry ??= record;
   activeAnalysis = entry;
   openWindow("analysis","评价与公差结果");
   const panel = $("diagnostic");
@@ -97,7 +99,7 @@ function studyResult(name, data, entry=record) {
   const title = document.createElement("h3");
   title.textContent = {zoom_sweep:"变焦行程",tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
   if (name === "tolerance") title.textContent = "蒙特卡洛良率与评价函数分布";
-  if(entry!==record) {
+  if(historical) {
     title.textContent="历史结果 · "+entry.lens.name+" · "+title.textContent;
     panel.append(bar("按当时的镜头和参数计算",control("导出此记录",()=>download(entry,entry.name))));
   }
@@ -170,7 +172,10 @@ function studyResult(name, data, entry=record) {
   const a = data.before ?? data, b = data.after ?? data;
   panel.append("12 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
-  if (["orthogonal", "dls"].includes(data.method)) solverReport(data, panel);
+  if (["orthogonal", "dls", "hammer"].includes(data.method)) solverReport(data, panel, entry, historical);
+  if (data.hammer) panel.append(bar(data.selected_start
+    ? "以下为搜索入选方案的复核数据 · 起点 "+data.selected_start
+    : "以下为原设计的复核数据"));
   if (b.configurations) configurationReport(a,b);
   else if (b.operands.length) operandReport(a,b);
   else panel.append(" · 默认目标为 RMS 半径均方值（μm²）");
@@ -180,9 +185,10 @@ function sampleState(row) {
   return row.error || row.violations?.join("；") || {pass:"合格",fail:"超限",invalid:"无效",unknown:"未确定"}[row.state];
 }
 
-function solverReport(data, panel) {
+function solverReport(data, panel, entry, historical) {
+  const hammer = data.method === "hammer";
   const orthogonal = data.method === "orthogonal";
-  const title = orthogonal ? "正交下降" : "阻尼最小二乘";
+  const title = orthogonal ? "正交下降" : hammer ? "本地 Hammer" : "阻尼最小二乘";
   const display = n => n == null ? "—" : Number(n.toPrecision(6));
   const select = document.createElement("select");
   select.setAttribute("aria-label", "查看"+title+"起点");
@@ -209,8 +215,9 @@ function solverReport(data, panel) {
     saveTableCsv("DLS",["起点","停止原因","试步","累计评价","阻尼","步前残差平方和","试步残差平方和",
       "预测下降","增益比","归一化步长","触界","状态","异常",...labels.map(label=>"Δ "+label)],rows);
   }
+  const showChecks = hammer ? hammerReport(data, panel, entry, labels, display, historical) : null;
   select.onchange = () => {
-    const run = data.runs[select.selectedIndex], d = run[data.method];
+    const run = data.runs[select.selectedIndex], d = orthogonal ? run.orthogonal : run.dls;
     details.replaceChildren();
     details.append(`搜索 ${run.evaluations} 次 · 无效 ${run.invalid} 次 · 复核 ${run.verification_evaluations} 次 · ` +
       `接受 ${d.accepted_steps} / ${d.steps.length} 步`);
@@ -218,6 +225,7 @@ function solverReport(data, panel) {
     if (d.last_error) details.append(bar("最近一次无效评价 · "+d.last_error));
     analysisTable(["变量（原单位）","下限","初值","求解器末点","上限"],
       data.variable_order.map((v,i)=>[labels[i],v.lower,display(run.initial[i]),display(d.final[i]),v.upper]),details);
+    if (hammer) showChecks(run, select.selectedIndex+1, details);
     if (!d.steps.length) return;
     if (orthogonal) {
       chart("6 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
@@ -237,4 +245,54 @@ function solverReport(data, panel) {
   };
   panel.append(bar(title,select,control("导出全部试步 CSV",exportSteps)),details);
   select.onchange();
+}
+
+function hammerReport(data, panel, entry, labels, display, historical) {
+  const h = data.hammer;
+  const source = {original:"原设计", local:"局部扰动", latin_hypercube:"全区间分层"};
+  const stage = {terminal:"求解末点", shortlist:"搜索优选", backtrack:"回退"};
+  const state = {pass:"合格",fail:"超限",invalid:"无法复核"};
+  const origin = r => r.origin.kind === "local"
+    ? (r.origin.parent ? "起点 "+r.origin.parent : "原设计")+" ±"+display(100*r.origin.radius)+"%"
+    : source[r.origin.kind];
+  const exportChecks = () => {
+    const rows = data.runs.flatMap((r,i)=>r.verification.map((v,j)=>[
+      i+1,source[r.origin.kind],r.origin.parent,r.origin.radius,r.evaluations,j+1,stage[v.source],
+      state[v.state],v.merit,v.rms_um,v.error||v.violations?.join("，"),...v.point
+    ]));
+    saveTableCsv("Hammer-复核",["起点","来源","父起点","归一半径","搜索次数","复核序号","复核来源",
+      "状态","评价函数","RMS μm","原因",...labels],rows);
+  };
+  panel.append(bar(`本地 Hammer · 种子 ${data.seed} · 搜索 ${data.evaluations} / ${h.search_budget} · `+
+    `基准 ${h.baseline_evaluations} 次 · 复核 ${data.verification_evaluations} 次`,
+    control("导出复核 CSV",exportChecks)));
+  analysisTable(["起点","搜索中心与范围","搜索","无效","复核","合格方案评价","RMS μm","累计最优","状态"],
+    data.runs.map((r,i)=>[i+1,origin(r),r.evaluations,r.invalid,r.verification_evaluations,
+      display(r.alternative?.merit),display(r.alternative?.rms_um),display(r.incumbent_merit),
+      i+1===data.selected_start ? "入选" : r.improved ? "改善" : r.alternative ? "合格未改善" : "无合格方案"]),panel);
+  const live = !historical && record === entry;
+  const inputs = () => JSON.stringify([read(),savedPlans.get("optimize"),$("lockPlan").checked]);
+  const initial = live ? inputs() : null;
+  return (run,number,details) => {
+    const alt = run.alternative;
+    analysisTable(["12 环复核","来源","评价函数","RMS μm","结果"],
+      run.verification.map((v,i)=>[i+1,stage[v.source],display(v.merit),display(v.rms_um),
+        v.error || v.violations?.join("，") || state[v.state]]),details);
+    if (!alt) return;
+    const actions = bar(`本起点最优合格点 · 复核 ${alt.index}`,
+      control("导出镜头",()=>download(alt.lens,"Hammer-"+number)),
+      control("导出优化方案",()=>download(alt.candidate_plan ?? entry.args,"Hammer-"+number+"-plan")));
+    if (run.improved && live) actions.append(control("送入候选区",()=>guard(()=>{
+      if (record !== entry || inputs() !== initial) throw Error("镜头或优化方案已变化，请重新优化。");
+      setCandidate(alt.lens,alt.candidate_plan);
+      $("changes").prepend(bar("本地 Hammer · 起点 "+number+" · 12 环评价 "+display(alt.merit)+
+        " · RMS "+display(alt.rms_um)+" μm"));
+      showSide(true);
+      status("起点 "+number+" 的合格方案已送入候选区，原设计未改变。");
+    })));
+    details.append(actions);
+    analysisTable(["变量","复核合格值（原单位）"],labels.map((label,i)=>[label,alt.point[i]]),details);
+    if (alt.configurations.length) analysisTable(["结构","评价函数","RMS μm"],
+      alt.configurations.map(c=>[c.name,display(c.merit),display(c.rms_um)]),details);
+  };
 }

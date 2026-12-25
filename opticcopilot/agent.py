@@ -34,16 +34,21 @@ def _brief(data):
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
-    if data.get("method") in ("dls", "orthogonal") and "runs" in data:
+    if data.get("method") in ("dls", "orthogonal", "hammer") and "runs" in data:
         report.update(evaluations=data["evaluations"], verification_evaluations=data["verification_evaluations"],
                       solver_status=data["solver_status"], solver_violations=data["solver_violations"][:5])
         report["runs"] = [
             dict(start=i, stop=run["solver_status"], evaluations=run["evaluations"],
-                 invalid=run["invalid"], accepted=run[data["method"]]["accepted_steps"],
+                 invalid=run["invalid"], accepted=run["dls" if "dls" in run else "orthogonal"]["accepted_steps"],
                  candidate_merit=run["candidate_merit"],
                  **({"damping": run["dls"]["final_damping"]} if "dls" in run else {}))
             for i, run in enumerate(data["runs"], 1)
         ]
+        if "hammer" in data:
+            report["hammer"] = data["hammer"]
+            for row, run in zip(report["runs"], data["runs"], strict=True):
+                row.update(origin=run["origin"]["kind"], incumbent=run["incumbent"],
+                           verified_merit=run["alternative"]["merit"] if run["alternative"] else None)
     if "all_sampled_pass" in data:
         report.update(counts=data["counts"], positions=data["positions"], all_sampled_pass=data["all_sampled_pass"],
                       nodes=data["nodes"], interpolation=data["interpolation"], compensation=data["compensation"],

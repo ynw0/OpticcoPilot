@@ -396,10 +396,25 @@ HTTP 可用 `POST /api/plan/zoom_sweep` 校验输入表，再通过 `POST /api/j
 ### 优化和公差
 
 - **变量**　可选曲率半径 `radius`、间距 `gap`、圆锥系数 `conic`、通光半径 `clear` 和 `a3` 至 `a10`。批量添加半径或厚度时默认使用当前值的 ±10%，可在执行前修改。初值须落在给定区间内，曲率半径区间不能包含零。
-- **搜索**　默认 `least_squares` 使用 SciPy 有界最小二乘法，`max_evaluations` 对应每个起点的 `max_nfev`，数值求导还会调用目标函数。全局搜索选用 `differential_evolution`，种群规模为变量数的 5 倍，按预算执行完整代数，至少需要 2 个种群的评估量。两者使用相同的 6 环采样、RMS、焦距残差和超限惩罚。`starts` 默认 1，最多 32。第一个起点使用当前设计，其他起点按 `seed` 在各变量范围内均匀抽取。
+- **搜索**　默认 `least_squares` 使用 SciPy 有界最小二乘法，`max_evaluations` 对应每个起点的 `max_nfev`，数值求导还会调用目标函数。全局搜索选用 `differential_evolution`，种群规模为变量数的 5 倍，按预算执行完整代数，至少需要 2 个种群的评估量。两者使用相同的 6 环采样、RMS、焦距残差和超限惩罚。`starts` 默认 1，最多 32。第一个起点使用当前设计，其他起点按 `seed` 在各变量范围内均匀抽取。本地 Hammer 另有起点策略，见下文。
 - **畸变**　`limits.max_distortion_pct` 约束镜头数据内各离轴视场的 f-tan 畸变绝对值，单位为百分数。各谱线分别计算。只有轴上视场的镜头数据无法指定畸变要求。
 - **复核**　原设计与候选统一使用 12 环。对每个起点复核求解器末点和搜索中表现较好的可行点，必要时向原设计回退。优先满足约束，再比较评价函数。`converged` 表示选中起点的求解器状态（未选中候选时取第一个起点），`feasible` 表示符合要求，`improved` 表示找到可采用的改善方案。`runs` 记录每个起点，`selected_start` 从 1 计数。没有改善时保留原设计，`selected_start` 为空。
 - **约束**　`limits` 可指定 `max_rms_um` 和 `min_ray_fraction`，后者默认为 1。焦距目标 `efl_mm` 与允许偏差 `efl_tolerance_mm` 配对使用。`min_mtf` 和 `frequency_lp_mm` 配对使用，所有谱线、视场和两个方向均须满足下限。
+
+#### 本地 Hammer 多起点搜索
+
+在 **优化 → 本地 Hammer** 中设置变量、起点数、每起点预算、初始扰动半径和 DLS 参数。也可通过 HTTP、MCP 或澄光的 `optimize` 调用。以 `examples/singlet.json` 的像距和前表面半径为例，以下参数使用原有各视场 RMS 目标。
+
+```json
+{"method":"hammer","starts":6,"seed":42,"max_evaluations":40,"hammer_radius":0.15,
+ "variables":[{"surface":1,"parameter":"radius","lower":46,"upper":54},
+              {"surface":2,"parameter":"gap","lower":46,"upper":52}]}
+```
+
+- 这是项目本地的迭代搜索策略，无需安装 OpticStudio。原生文件的 Hammer 仍由 **优化 → OpticStudio → Hammer** 调用。两条路径的算法、评价函数和预算定义不同，局部收敛不能证明全局最优。
+- 每个起点运行一次有界 DLS。第一个使用当前设计。第 3、6、9 等起点用 [SciPy LatinHypercube](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.qmc.LatinHypercube.html) 在整个变量盒内分层取样。其余在累计最优合格点附近均匀扰动，尚无改善时围绕当前设计。初始半径为各自变量区间宽度的 15%，截取与边界的交集。找到新的最优解时半径乘 0.7，局部起点未产生合格点时减半，合格但未刷新最优时乘 1.5。下限为初始半径的 1/16，上限为整个区间宽度。
+- `starts` 为 2 至 32，默认 6。6 环搜索最多评价 `starts × max_evaluations` 次。另有一次 12 环原设计评价。每个起点按 12 环复核末点、最多四个搜索合格点，必要时向合格原设计回退最多十次。同一起点重复参数只复核一次。搜索、基准和复核分开计数。
+- 复核表记录每个起点的来源、合格方案和累计最优。选中起点可查看每次复核的状态和原因，导出复核 CSV、镜头和优化方案。`runs[].alternative` 保存该起点最优合格方案，无合格点时为空。仅改善原设计的方案可送入候选区，手动采用后才替换当前设计。独立结构增量随候选方案一起保存。历史记录可查看和导出。
 
 #### 有界正交下降
 

@@ -59,7 +59,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     container.append(el);
     return el;
   };
-  let method, starts, budget, scale, trials, damping, difference;
+  let method, starts, budget, scale, trials, damping, difference, step, tolerance;
   if (optimizing) {
     const label = document.createElement("label");
     label.textContent = "优化方法";
@@ -68,12 +68,13 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       label,
       [
         ["least_squares", "有界最小二乘"],
+        ["orthogonal", "正交下降"],
         ["dls", "阻尼最小二乘 DLS"],
         ["differential_evolution", "差分进化"],
       ],
       globalSearch
         ? "differential_evolution"
-        : (plan.method ?? "least_squares"),
+        : action === "orthogonal" ? action : (plan.method ?? "least_squares"),
       "优化方法",
     );
     starts = number(controls, "起点数", plan.starts ?? 1, true, true);
@@ -92,8 +93,17 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     damping = number(fields, "初始阻尼 λ", plan.initial_damping ?? 0.01, true);
     difference = number(fields, "差分步长 / 变量区间", plan.difference_step ?? 1e-5, true);
     options.append(fields, "每起点预算包含初值、差分和所有试步，至少为变量总数加 2。12 环复核单独计数。");
-    controls.append(options);
+    const directions = document.createElement("div");
+    directions.style.gridColumn = "1 / -1";
+    const inputs = document.createElement("div");
+    inputs.className = "controls";
+    step = number(inputs,"初始步长 / 区间",plan.direction_step ?? 0.2,true);
+    tolerance = number(inputs,"停止步长 / 区间",plan.direction_tolerance ?? 1e-5,true);
+    directions.append(inputs,"沿正交方向追迹，预算含初值、边界试探和插值复算。较多变量时请增加预算。");
+    controls.append(options,directions);
     method.onchange = () => {
+      directions.hidden = method.value !== "orthogonal";
+      for (const input of inputs.querySelectorAll("input")) input.disabled = directions.hidden;
       options.hidden = method.value !== "dls";
       for (const input of fields.querySelectorAll("input")) input.disabled = options.hidden;
     };
@@ -252,6 +262,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     if (optimizing)
       Object.assign(next, {
         method: method.value,
+        ...(method.value === "orthogonal" ? {direction_step:step(), direction_tolerance:tolerance()} : {}),
         ...(method.value === "dls" ? {initial_damping:damping(), difference_step:difference()} : {}),
         starts: starts(),
         max_evaluations: budget(),

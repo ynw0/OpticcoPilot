@@ -170,7 +170,7 @@ function studyResult(name, data, entry=record) {
   const a = data.before ?? data, b = data.after ?? data;
   panel.append("12 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
-  if (data.method === "dls") dlsReport(data, panel);
+  if (["orthogonal", "dls"].includes(data.method)) solverReport(data, panel);
   if (b.configurations) configurationReport(a,b);
   else if (b.operands.length) operandReport(a,b);
   else panel.append(" · 默认目标为 RMS 半径均方值（μm²）");
@@ -180,10 +180,12 @@ function sampleState(row) {
   return row.error || row.violations?.join("；") || {pass:"合格",fail:"超限",invalid:"无效",unknown:"未确定"}[row.state];
 }
 
-function dlsReport(data, panel) {
+function solverReport(data, panel) {
+  const orthogonal = data.method === "orthogonal";
+  const title = orthogonal ? "正交下降" : "阻尼最小二乘";
   const display = n => n == null ? "—" : Number(n.toPrecision(6));
   const select = document.createElement("select");
-  select.setAttribute("aria-label", "查看 DLS 起点");
+  select.setAttribute("aria-label", "查看"+title+"起点");
   data.runs.forEach((run,i) => select.add(new Option(
     `起点 ${i+1}${i+1 === data.selected_start ? " · 入选" : ""} · ${run.solver_status}`, i)));
   select.selectedIndex = (data.selected_start ?? 1) - 1;
@@ -192,6 +194,14 @@ function dlsReport(data, panel) {
     `${i+1} · ${v.configuration} S${v.surface}${v.group_end ? "–S"+v.group_end : ""} ${v.parameter}`);
   const hits = step => step.bounds.map(b => b.index+(b.side==="lower" ? " 下限" : " 上限")).join("、");
   function exportSteps() {
+    if (orthogonal) {
+      const rows = data.runs.flatMap((run,i) => run.orthogonal.steps.map(s => [
+        i+1,run.solver_status,s.sweep,s.axis,...s.interval,s.evaluations,s.cost,s.next_cost,
+        s.t,JSON.stringify(s.samples),...s.direction,...s.delta
+      ]));
+      return saveTableCsv(title,["起点","停止原因","轮","方向","下界","上界","累计评价","步前平方和",
+        "步后平方和","接受步","试探记录",...labels.map(k=>"方向 "+k),...labels.map(k=>"Δ "+k)],rows);
+    }
     const rows = data.runs.flatMap((run,i) => run.dls.steps.map((s,j) => [
       i+1,run.solver_status,j+1,s.evaluations,s.damping,s.cost,s.trial_cost,s.predicted_decrease,
       s.gain_ratio,s.step_norm,hits(s),s.accepted ? "接受" : "拒绝",s.error,...s.delta
@@ -200,14 +210,24 @@ function dlsReport(data, panel) {
       "预测下降","增益比","归一化步长","触界","状态","异常",...labels.map(label=>"Δ "+label)],rows);
   }
   select.onchange = () => {
-    const run = data.runs[select.selectedIndex], d = run.dls;
+    const run = data.runs[select.selectedIndex], d = run[data.method];
     details.replaceChildren();
     details.append(`搜索 ${run.evaluations} 次 · 无效 ${run.invalid} 次 · 复核 ${run.verification_evaluations} 次 · ` +
-      `接受 ${d.accepted_steps} / ${d.steps.length} 步 · λ ${display(d.initial_damping)} → ${display(d.final_damping)}`);
+      `接受 ${d.accepted_steps} / ${d.steps.length} 步`);
+    if (!orthogonal) details.append(` · λ ${display(d.initial_damping)} → ${display(d.final_damping)}`);
     if (d.last_error) details.append(bar("最近一次无效评价 · "+d.last_error));
     analysisTable(["变量（原单位）","下限","初值","求解器末点","上限"],
       data.variable_order.map((v,i)=>[labels[i],v.lower,display(run.initial[i]),display(d.final[i]),v.upper]),details);
     if (!d.steps.length) return;
+    if (orthogonal) {
+      chart("6 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
+        [{name:"当前解",y:[d.initial_cost,...d.steps.map(s=>s.next_cost)]}],details);
+      analysisTable(["轮","方向","单位方向向量","搜索区间","试探步 → 平方和","接受步","步后平方和","累计评价"],
+        d.steps.map(s=>[s.sweep,s.axis,s.direction.map(display).join(" / "),s.interval.map(display).join(" 至 "),
+          s.samples.map(p=>display(p.t)+" → "+(p.error || display(p.cost))).join("，") || "无可行试步",
+          s.accepted ? display(s.t) : "—",display(s.next_cost),s.evaluations]),details);
+      return;
+    }
     chart("6 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
       [{name:"当前解",y:[d.initial_cost,...d.steps.map(s=>s.accepted ? s.trial_cost : s.cost)]},
        {name:"试步",y:[d.initial_cost,...d.steps.map(s=>s.trial_cost)]}],details);
@@ -215,6 +235,6 @@ function dlsReport(data, panel) {
       d.steps.map((s,i)=>[i+1,s.evaluations,display(s.damping),display(s.step_norm),display(s.cost),
         display(s.trial_cost),display(s.gain_ratio),hits(s)||"—",s.error|| (s.accepted ? "接受" : "拒绝")]),details);
   };
-  panel.append(bar("阻尼最小二乘",select,control("导出全部试步 CSV",exportSteps)),details);
+  panel.append(bar(title,select,control("导出全部试步 CSV",exportSteps)),details);
   select.onchange();
 }

@@ -161,8 +161,8 @@ ruff format --check opticcopilot tests
 - [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
 - [ ] 增加瞳像差、渐晕及更多主光线操作数，复用对应分析计算。
 - [ ] 增加材料、最小边厚、全口径间隙、装配包络、成本和公差灵敏度操作数。
-- [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · dlsReport，未运行测试）
-- [ ] 实现正交下降优化，记录各方向的搜索区间与接受步。
+- [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · solverReport，未运行测试）
+- [x] 实现有界正交下降优化，按净位移旋转正交基，记录各方向区间、实测代价、接受步与原单位增量。（orthogonal.py · orthogonal_descent、design.py · _solve、static/studies.js · solverReport，未运行测试）
 - [ ] 实现本地 Hammer 搜索，保留不同起点的可行候选、计算预算和加密复核结果。
 - [x] 从固定几何玻璃替换扩展到替换后再优化，约束供应、色散、热特性及成本。（design.py · Substitution、GlassConstraints、substitute；原材料和各材料共用优化计划及硬约束，目录真实色散、温区平均热色散；供货和报价只采用用户填写的来源记录，未知不能满足硬约束；两项 API 回归及 Chromium）
 - [ ] 逐面比较非球面化收益，支持面型转换并报告拟合误差和像质变化。
@@ -228,6 +228,7 @@ ruff format --check opticcopilot tests
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
 - [ ] 对照有限物距和无穷远轴上光程、球面 Snell 角、非球面离轴法线、截光和远心偏差，核对 ZERN 同环数分析与优化复核。
+- [ ] 核对耦合二次目标的方向正交性、盒角可行步、失效试探、评价预算与实光线复核，核对工作台试步 CSV。
 - [ ] 用单变量解析步、触界、无效差分和拒步核对 DLS，复核多结构候选、预算及工作台导出与工具返回一致性。
 - [ ] 对照非等距节点、实光线像面平移、窄筒段穿越和加密预算耗尽场景，逐项核对曲线、限位、装配余量与未解决区间。
 - [ ] 用独立展开的相邻镜组位置核对共用间隔、增量拾取和结构限值，检查只改结构变量的候选往返、变焦扫描轴向漂移、截光和干涉。

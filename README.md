@@ -401,6 +401,14 @@ HTTP 可用 `POST /api/plan/zoom_sweep` 校验输入表，再通过 `POST /api/j
 - **复核**　原设计与候选统一使用 12 环。对每个起点复核求解器末点和搜索中表现较好的可行点，必要时向原设计回退。优先满足约束，再比较评价函数。`converged` 表示选中起点的求解器状态（未选中候选时取第一个起点），`feasible` 表示符合要求，`improved` 表示找到可采用的改善方案。`runs` 记录每个起点，`selected_start` 从 1 计数。没有改善时保留原设计，`selected_start` 为空。
 - **约束**　`limits` 可指定 `max_rms_um` 和 `min_ray_fraction`，后者默认为 1。焦距目标 `efl_mm` 与允许偏差 `efl_tolerance_mm` 配对使用。`min_mtf` 和 `frequency_lp_mm` 配对使用，所有谱线、视场和两个方向均须满足下限。
 
+#### 有界正交下降
+
+选择 **优化 → 正交下降**，或给 `optimize` 传入 `method="orthogonal"`。适用于难以稳定差分的目标。初始步长 `direction_step` 默认 0.2，停止步长 `direction_tolerance` 默认 0.00001，均按各变量上下界宽度归一。每起点预算包括初值、无效评价和插值试步，复核单独计数。
+
+从坐标轴开始，求每条直线与变量边界及当前步长范围的交集。追迹两端和区间内可用的凸二次插值极小点，只接受实测残差平方和下降的步。成功一轮后用净位移替换投影最大的方向，经 NumPy QR 分解重新正交化。无改善时先回到坐标轴，再折半步长。轮询步长达标时每个坐标轴都须有有效试探。方法借鉴 [Rosenbrock 的旋转方向搜索](https://doi.org/10.1093/comjnl/3.3.175)，这里使用上述有界试探和步长规则。
+
+复核窗口可按起点查看方向向量和试步。导出的 `runs[].orthogonal.steps` 中 `interval`、`t` 分别为归一化搜索区间和接受步，`delta` 为原单位的参数变化量，顺序对应 `variable_order`。
+
 #### 阻尼最小二乘 DLS
 
 在优化面板选择 **阻尼最小二乘 DLS**，设置初始阻尼和差分比例。HTTP、MCP 和澄光共用 `optimize`。例如载入 `examples/singlet.json` 后，可用以下参数按多视场 RMS 优化像距。

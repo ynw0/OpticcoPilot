@@ -11,7 +11,7 @@ function result(name, r) {
   }
   if (name === "optimize") setCandidate(r.improved ? r.candidate : null,r.candidate_plan);
   let s = "";
-  if (["merit", "sensitivity", "scan", "tolerance"].includes(name) || (name === "optimize" && (r.method === "dls" || r.after.operands.length || r.after.configurations)))
+  if (["merit", "sensitivity", "scan", "tolerance"].includes(name) || (name === "optimize" && (["orthogonal","dls"].includes(r.method) || r.after.operands.length || r.after.configurations)))
     studyResult(name, r);
   if (name === "merit")
     s = "评价函数 " + fmt(r.merit, 6) + " · " + (r.violations.join("；") || "满足已设硬约束");
@@ -43,8 +43,8 @@ function result(name, r) {
       r.improved ? "候选设计符合已设要求" : "未找到更好的合格方案，保留原设计",
       ...r.after.violations,
     ];
-    if (r.method === "dls") {
-      report.push(`DLS · 搜索 ${r.evaluations} 次 · 无效 ${r.invalid} 次 · 复核 ${r.verification_evaluations} 次`,
+    if (["orthogonal","dls"].includes(r.method)) {
+      report.push(`${r.method === "dls" ? "DLS" : "正交下降"} · 搜索 ${r.evaluations} 次 · 无效 ${r.invalid} 次 · 复核 ${r.verification_evaluations} 次`,
         `起点 ${r.selected_start ?? 1} · ${r.solver_status}`);
     }
     if (r.runs.length > 1) {

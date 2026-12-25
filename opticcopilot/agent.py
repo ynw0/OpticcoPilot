@@ -34,13 +34,14 @@ def _brief(data):
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
-    if data.get("method") == "dls" and "runs" in data:
+    if data.get("method") in ("dls", "orthogonal") and "runs" in data:
         report.update(evaluations=data["evaluations"], verification_evaluations=data["verification_evaluations"],
                       solver_status=data["solver_status"], solver_violations=data["solver_violations"][:5])
         report["runs"] = [
             dict(start=i, stop=run["solver_status"], evaluations=run["evaluations"],
-                 invalid=run["invalid"], accepted=run["dls"]["accepted_steps"],
-                 damping=run["dls"]["final_damping"], candidate_merit=run["candidate_merit"])
+                 invalid=run["invalid"], accepted=run[data["method"]]["accepted_steps"],
+                 candidate_merit=run["candidate_merit"],
+                 **({"damping": run["dls"]["final_damping"]} if "dls" in run else {}))
             for i, run in enumerate(data["runs"], 1)
         ]
     if "all_sampled_pass" in data:
@@ -175,7 +176,7 @@ def _brief(data):
             report["error_statistics"]["max_sample_correlation_difference"] = max(differences, default=None)
     if "reference_optimization" in data:
         reference = data["reference_optimization"]
-        if reference and any("dls" in run for run in reference["runs"]):
+        if reference and any("dls" in run or "orthogonal" in run for run in reference["runs"]):
             reference = {k: v for k, v in reference.items() if k != "runs"}
         report.update(reoptimized=data["reoptimized"], reference_optimization=reference,
                       reference_material=data["reference_material"], selected_glass=data.get("selected_glass"),

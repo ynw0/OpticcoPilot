@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
 from .dls import damped_least_squares
+from .orthogonal import orthogonal_descent
 from .imaging import polychromatic, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
@@ -444,7 +445,9 @@ class Limits(Model):
 
 
 class Optimization(Model):
-    method: Literal["least_squares", "dls", "differential_evolution"] = "least_squares"
+    method: Literal["least_squares", "dls", "orthogonal", "differential_evolution"] = "least_squares"
+    direction_step: float = Field(default=0.2, gt=0, le=1, description="正交方向初始步长，按变量区间归一")
+    direction_tolerance: float = Field(default=1e-5, ge=1e-10, lt=1, description="正交轮询停止步长")
     initial_damping: float = Field(default=0.01, ge=1e-12, le=1e12, description="DLS 初始无量纲阻尼")
     difference_step: float = Field(default=1e-5, ge=1e-10, le=0.1, description="DLS 差分步长占变量区间的比例")
     variables: list[Variable] = Field(default_factory=list, max_length=30)
@@ -490,6 +493,8 @@ class Optimization(Model):
         count = len(self.variables) + len(self.local_variables)
         if count > 30:
             raise ValueError("共享变量与结构独立变量合计最多 30 个。")
+        if self.method == "orthogonal" and self.direction_tolerance >= self.direction_step:
+            raise ValueError("正交下降的停止步长须小于初始步长。")
         if self.method == "dls" and count and self.max_evaluations < count + 2:
             raise ValueError(f"DLS 每个起点至少需要 {count+2} 次评价，包含初值、差分和试步。")
         if self.method == "differential_evolution" and self.max_evaluations < 10 * count:
@@ -690,8 +695,8 @@ def optimize(lens: Lens, plan: Optimization):
                 else None,
             }
         )
-        if plan.method == "dls":
-            runs[-1]["dls"] = result.pop("dls")
+        if plan.method in ("dls", "orthogonal"):
+            runs[-1][plan.method] = result.pop(plan.method)
         if i == 0:
             best = result
         if result["improved"] and result["after"]["merit"] < best_merit:
@@ -788,6 +793,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
 
     if plan.method == "dls":
         solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points)
+    elif plan.method == "orthogonal":
+        solution = orthogonal_descent(evaluate, start, bounds, plan, feasible_points)
     elif plan.method == "differential_evolution":
 
         def merit(y):
@@ -856,7 +863,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         **counts,
         "converged": bool(solution.success)
         and counts["invalid"] < counts["evaluations"],
-        **({"dls": solution.dls} if plan.method == "dls" else {}),
+        **({plan.method: solution[plan.method]} if plan.method in ("dls", "orthogonal") else {}),
         "solver_status": solution.status
         if plan.method == "least_squares"
         else solution.message,

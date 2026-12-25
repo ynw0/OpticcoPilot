@@ -54,14 +54,69 @@ function drawSpace() {
   ctx.fillText("拖动旋转 · 滚轮缩放 · 双击复位", 24, 650);
 }
 
+// 保存已经显示的光路，不发起额外追迹。二维曲面描边由工作台 CSS
+// 提供，单文件 SVG 必须把这些已显示属性带入，不能依赖页面样式表。
+function layoutSvgSnapshot() {
+  const source=$("layout"), clone=source.cloneNode(true);
+  const box=source.viewBox.baseVal;
+  const width=1440, height=Math.max(1,Math.round(width*box.height/box.width));
+  clone.removeAttribute("id");
+  clone.setAttribute("width",width);clone.setAttribute("height",height);
+  const ns="http://www.w3.org/2000/svg";
+  const title=document.createElementNS(ns,"title");
+  title.textContent=lens.name+" · "+$("line").selectedOptions[0].text+" · "+
+    [...$("legend").querySelectorAll("label")].filter(label=>label.querySelector("input")?.checked)
+      .map(label=>label.textContent.trim()).join(" / ");
+  clone.prepend(title);
+  for(const el of clone.querySelectorAll("[data-surface]")){
+    const original=source.querySelector('[data-surface="'+el.dataset.surface+'"]');
+    const style=getComputedStyle(original);
+    el.setAttribute("stroke",style.stroke);
+    el.setAttribute("stroke-width",style.strokeWidth.replace(/px$/,""));
+    el.removeAttribute("class");
+  }
+  // 使用与光路容器一致的底色，透明区也能在独立图片中清楚阅读。
+  const background=document.createElementNS(ns,"rect");
+  background.setAttribute("x",box.x);background.setAttribute("y",box.y);
+  background.setAttribute("width",box.width);background.setAttribute("height",box.height);
+  background.setAttribute("fill",getComputedStyle(source.closest(".drawing")).backgroundColor);
+  title.after(background);
+  return {blob:new Blob([new XMLSerializer().serializeToString(clone)],{type:"image/svg+xml;charset=utf-8"}),width,height};
+}
+function canvasLayoutBlob(canvas) {
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error("PNG 编码失败。")),"image/png"));
+}
+async function exportLayoutDrawing(format) {
+  if(!lines[Number($("line").value)])throw Error("请先执行追迹，当前没有可导出的光路。");
+  const spatial=$("layoutType").value==="space";
+  const filename=(lens.name+"-"+$("line").selectedOptions[0].text+"-"+(spatial?"三维光路":"二维光路")).replace(/[\\/:*?"<>|]/g,"_");
+  if(spatial){
+    if(format!=="png")throw Error("当前三维 Canvas 仅支持 PNG。");
+    saveBlob(await canvasLayoutBlob($("space")),filename+".png");
+    return;
+  }
+  const {blob,width,height}=layoutSvgSnapshot();
+  if(format==="svg"){saveBlob(blob,filename+".svg");return;}
+  const url=URL.createObjectURL(blob);
+  try{
+    const im=new Image();im.src=url;await im.decode();
+    const canvas=document.createElement("canvas");
+    canvas.width=width;canvas.height=height;
+    canvas.getContext("2d").drawImage(im,0,0);
+    saveBlob(await canvasLayoutBlob(canvas),filename+".png");
+  }finally{URL.revokeObjectURL(url);}
+}
 function setupSpace() {
   const canvas = $("space");
+  $("exportLayoutSvg").onclick=()=>guard(()=>exportLayoutDrawing("svg"));
+  $("exportLayoutPng").onclick=()=>guard(()=>exportLayoutDrawing("png"));
   $("layoutType").onchange = () => {
     if (!$("optics").hidden) openWindow("optics",$("layoutType").selectedOptions[0].text);
     const spatial = $("layoutType").value === "space";
     $("layout").style.display = spatial ? "none" : "block";
     canvas.hidden = !spatial;
     $("position").hidden = spatial;
+    $("exportLayoutSvg").hidden=spatial;
     if (spatial) drawSpace();
   };
   canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);

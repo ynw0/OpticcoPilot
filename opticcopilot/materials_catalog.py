@@ -61,6 +61,7 @@ def agf_provenance(source):
             header.append(words[1])
     return {
         "source": "AGF",
+        "origin": "imported" if source[3] is None and source[0].parent.resolve() == agf.imported_catalog_dir() else "configured",
         "catalog": p.stem,
         "file": p.name,
         "catalog_version": "\n".join(header) or None,

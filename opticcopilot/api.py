@@ -8,13 +8,14 @@ from pydantic import Field
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
+from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
 from .requirements import RequirementsRecord
-from .zoom import ZoomSettings, ZoomSweep, prepare_path
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
+from .zoom import ZoomSettings, ZoomSweep, prepare_path
 
 root = Path(__file__).parent
 app = FastAPI(title="OpticcoPilot")
@@ -82,6 +83,14 @@ def validate_plan(name: Literal["optimize", "tolerance", "zoom_sweep"], body: Re
             tolerance_inputs(manufacturing_lens(body.lens), plan)
         return plan
     except (ValueError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/glass-catalog/import")
+def upload_glass_catalog(filename: str, content: bytes = Body(media_type="application/octet-stream")):
+    try:
+        return import_agf(filename, content)
+    except (ValueError, OSError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

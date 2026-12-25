@@ -1,9 +1,14 @@
-"""只访问服务端配置的 OpticStudio 玻璃目录，不接受客户端文件路径。"""
+"""配置的与用户导入的真实 AGF 目录；不接受客户端文件路径。"""
 
+import hashlib
 import math
+import os
+import re
+import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 
@@ -22,6 +27,13 @@ class Entry:
     transmission: tuple[tuple[str, ...], ...]
 
 
+def imported_catalog_dir():
+    """Persistent, server-owned directory for uploaded original AGF files."""
+    configured = os.environ.get("OPTICCOPILOT_GLASSCAT_DIR")
+    return (Path(configured).expanduser() if configured else
+            Path.home() / ".opticcopilot" / "Glasscat").resolve()
+
+
 def catalogs():
     from optiland.materials.agf import agf_search_dirs
 
@@ -31,15 +43,18 @@ def catalogs():
         if key in result:
             raise ValueError(f"AGF 目录 {key} 重复。")
         result[key] = source
-    for folder in agf_search_dirs():
-        directory = Path(folder)
+    managed = imported_catalog_dir()
+    directories = [Path(folder) for folder in agf_search_dirs()]
+    if managed.exists():
+        directories.append(managed)
+    for directory in directories:
         if not directory.is_dir():
             raise ValueError(f"未找到配置的 AGF 目录 {directory.name}。")
         for file in sorted(directory.iterdir()):
             if file.suffix.lower() != ".agf" or not file.is_file():
                 continue
             key = file.stem.casefold()
-            if key in result and result[key][0].resolve() != file.resolve():
+            if key in result and (result[key][3] is not None or result[key][0].resolve() != file.resolve()):
                 raise ValueError(f"存在同名 AGF 目录 {file.stem}，请保留一个来源。")
             st = file.stat()
             result[key] = (file, st.st_size, st.st_mtime_ns, None)
@@ -50,7 +65,11 @@ def catalogs():
 def _records(source):
     # 逐个牌号报告错误，避免把无法解析的色散系数当作零。
     path = Path(source[3] or source[0])
-    content = decode(read(source))
+    return _parse_records(read(source), path.name)
+
+
+def _parse_records(raw, filename):
+    content = decode(raw)
     records = {}
     name = None
     for number, line in enumerate(content.splitlines(), 1):
@@ -60,7 +79,7 @@ def _records(source):
         tag = parts[0].upper()
         if tag == "NM":
             if len(parts) < 3:
-                raise ValueError(f"{path.name} 第 {number} 行 NM 记录不完整。")
+                raise ValueError(f"{filename} 第 {number} 行 NM 记录不完整。")
             name = parts[1].casefold()
             if name in records:
                 records[name]["problem"] = "同一目录内牌号重复"
@@ -76,7 +95,7 @@ def _records(source):
             # Optional manufacturer metadata is not needed to evaluate dispersion.
             records[name][tag] = parts[1:]
     if not records:
-        raise ValueError(f"{path.name} 没有可读取的 NM 记录。")
+        raise ValueError(f"{filename} 没有可读取的 NM 记录。")
     return records
 
 
@@ -99,6 +118,10 @@ def entry(code):
     record = _records(path).get(glass.casefold())
     if record is None:
         raise ValueError(f"{catalog} 不含牌号 {glass}。")
+    return _entry(record, code)
+
+
+def _entry(record, code):
     if "problem" in record:
         raise ValueError(f"{code} {record['problem']}。")
     nm = record["NM"]
@@ -126,9 +149,12 @@ def _air(wave_um, temperature, pressure):
 
 
 def indices(code, wavelengths, temperature=None, pressure=1.0):
+    return _indices(entry(code), code, wavelengths, temperature, pressure)
+
+
+def _indices(record, code, wavelengths, temperature=None, pressure=1.0):
     from optiland.materials.agf import evaluate_agf_formula
 
-    record = entry(code)
     lo, hi = record.limits_um
     if temperature is not None:
         if len(record.thermal) != 7:
@@ -162,6 +188,82 @@ def indices(code, wavelengths, temperature=None, pressure=1.0):
             raise ValueError(f"{code} 在 {wave:g} nm 的折射率不适用于当前系统。")
         values.append(n)
     return tuple(values)
+
+
+
+_import_lock = Lock()
+
+
+def import_agf(filename: str, raw: bytes):
+    """Validate actual dispersion via the existing evaluator and preserve the original bytes.
+
+    An uploaded catalog may contain records that the current optical model cannot
+    evaluate. Preserve them with explicit diagnostics only when at least one
+    record is usable; all further calculations still validate the selected glass.
+    Existing AGF names are never overwritten.
+    """
+    if (not re.fullmatch(r'[^/\\:*?"<>|,，\x00-\x1f]+[.]agf', filename, re.IGNORECASE)
+            or not Path(filename).stem.strip() or filename.startswith(".")):
+        raise ValueError("请选择有效的 .agf 文件名，不能含路径或非法字符。")
+    if len(raw) > 64 * 1024 * 1024:
+        raise ValueError("单个 AGF 文件不能超过 64 MiB。")
+    stem = Path(filename).stem
+    if len(stem) > 150:
+        raise ValueError("AGF 目录名太长。")
+    records = _parse_records(raw, filename)
+    issues = []
+    for record in records.values():
+        name = record["NM"][0]
+        code = f"agf:{stem}:{name}"
+        try:
+            if len(code) > 192 or re.search(r'[:/\\,，\s]', name):
+                raise ValueError("牌号不符合可引用的玻璃代码格式。")
+            material = _entry(record, code)
+            lo, hi = material.limits_um
+            wave = 587.5618 if lo*1000 <= 587.5618 <= hi*1000 else (lo+hi)*500
+            _indices(material, code, (wave,))
+        except (ValueError, ArithmeticError) as exc:
+            issues.append({"glass": name, "error": str(exc)})
+    usable = len(records) - len(issues)
+    if not usable:
+        sample = "；".join(f"{r['glass']}：{r['error']}" for r in issues[:3])
+        raise ValueError(f"{filename} 没有可用于当前色散引擎的玻璃记录。{sample}")
+
+    digest = hashlib.sha256(raw).hexdigest()
+    with _import_lock:
+        existing = catalogs().get(stem.casefold())
+        if existing is not None:
+            if read(existing) != raw:
+                raise ValueError(f"已存在不同内容的 {stem}.AGF；拒绝覆盖现有镜头使用的目录。"
+                                 "请改为明确的新目录名称，或在原始数据源中管理其版本。")
+            saved_name = Path(existing[3] or existing[0]).name
+            status = "already_present"
+        else:
+            directory = imported_catalog_dir()
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / filename
+            # Write to a non-AGF temporary file so catalog scans never see
+            # a partially uploaded record. The lock covers same-server uploads.
+            temp = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", delete=False) as handle:
+                    temp = Path(handle.name)
+                    handle.write(raw)
+                if target.exists():
+                    raise ValueError("目标 AGF 已存在，拒绝覆盖。")
+                temp.replace(target)
+            finally:
+                if temp is not None:
+                    temp.unlink(missing_ok=True)
+            saved_name = filename
+            status = "imported"
+    return {
+        "status": status, "catalog": Path(saved_name).stem,
+        "id": f"agf:{Path(saved_name).stem}", "filename": saved_name,
+        "sha256": digest, "size_bytes": len(raw), "count": len(records),
+        "usable_count": usable, "unavailable_count": len(issues), "issues": issues,
+        "note": "保留原始 AGF；可用数为目录范围内代表波长的实际色散校验，不代表任意波长、热参数或透射率均可用。",
+    }
 
 
 def transmittance(code, waves_nm, thickness_mm):

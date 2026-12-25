@@ -170,7 +170,8 @@ function setupWorkspace() {
 }
 
 function chooseGlass() {
-  const input = $("rows").rows[selected]?.querySelector('[data-param="n"]');
+  const surfaceIndex=selected;
+  const input = $("rows").rows[surfaceIndex]?.querySelector('[data-param="n"]');
   const panel = info("玻璃目录 · 管理、玻璃图与材料比较");
   const form = document.createElement("div");
   const catalog = document.createElement("select"), query = document.createElement("input");
@@ -179,6 +180,8 @@ function chooseGlass() {
   const thermalWave = document.createElement("input"), matches = document.createElement("div");
   const sources = document.createElement("details"), sourceTitle = document.createElement("summary");
   const selectedPanel = document.createElement("div");
+  const importFile = document.createElement("input"), importResults = document.createElement("div");
+  importFile.type="file"; importFile.accept=".agf"; importFile.multiple=true; importFile.hidden=true;
   const current = read(), env = current.environment;
   const chosen = new Set(input?.value.includes(":") ? [input.value] : []);
   let offset = 0, total = 0, busy = false;
@@ -207,9 +210,14 @@ function chooseGlass() {
       thermal_wavelength_nm:+thermalWave.value};
   }
   function fmtValue(v,d=6) { return Number.isFinite(v)?Number(v.toPrecision(d)):"—"; }
-  function applyMaterial(code) {
+  async function applyMaterial(code) {
     if (!input || input.readOnly) throw Error("材料由拾取控制或无选中镜面，请修改源面。");
-    remember(read());
+    const prior=read(), design=structuredClone(prior);
+    design.surfaces[surfaceIndex].n=code;
+    // Validate the chosen material at the actual design wavelengths, not
+    // merely the optional browse/diagram wavelengths.
+    await request("validate",design);
+    remember(prior);
     input.value = code;
     refreshSolves();
     $("workspaceInfo").close();
@@ -246,9 +254,9 @@ function chooseGlass() {
       catalog.value=[...catalog.options].some(o=>o.value===old)&&old?old:
         [...catalog.options].find(o=>o.value.toLowerCase()===prefix.toLowerCase())?.value??"";
       sources.replaceChildren(sourceTitle);
-      sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.count,c.catalog_version??c.package_version??"未注明",
+      sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.origin==="imported"?"已导入":c.source,c.count,c.catalog_version??c.package_version??"未注明",
         c.sha256??"逐材料校验",c.modified_utc??"—"]));
-      analysisTable(["来源/厂商","材料数","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
+      analysisTable(["来源/厂商","类型","材料数","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
       matches.textContent="目录已刷新；选择目录后可查看完整玻璃图。";
     } catch (error) { matches.textContent=error.message; }
     finally {busy=false;}
@@ -264,6 +272,52 @@ function chooseGlass() {
     } catch(error) {matches.textContent=error.message;}
     finally {busy=false;}
   }
+  const importButton=control("导入 AGF 玻璃库",()=>{
+    if(busy) {importResults.textContent="请等待当前目录操作完成。";return;}
+    importFile.click();
+  });
+  importFile.onchange=async()=>{
+    const selectedFiles=[...importFile.files]; importFile.value="";
+    if(!selectedFiles.length||busy)return;
+    busy=true;importButton.disabled=true;
+    const records=[],failures=[];
+    try {
+      for(const file of selectedFiles) {
+        importResults.textContent="正在校验并导入 "+file.name+"…";
+        try {
+          records.push(await request("glass-catalog/import?filename="+encodeURIComponent(file.name),file));
+        } catch(error) {failures.push([file.name,error.message]);}
+      }
+      importResults.replaceChildren();
+      const summary=document.createElement("p");
+      summary.textContent="导入完成："+records.filter(r=>r.status==="imported").length+
+        " 个新目录，"+records.filter(r=>r.status==="already_present").length+
+        " 个已存在目录，"+failures.length+" 个失败。原始 AGF 内容不修改，也不会覆盖同名目录。";
+      importResults.append(summary);
+      if(records.length) {
+        analysisTable(["文件","结果","材料数","代表波长可用","未通过检查","原文件 SHA-256"],
+          records.map(r=>[r.filename,r.status==="imported"?"已保存":"已存在",r.count,r.usable_count,r.unavailable_count,r.sha256]),importResults);
+        for(const r of records) if(r.issues.length){
+          const details=document.createElement("details"), title=document.createElement("summary");
+          title.textContent=r.filename+" · "+r.issues.length+" 项未通过色散检查";
+          details.append(title);
+          analysisTable(["玻璃牌号","原因"],r.issues.map(v=>[v.glass,v.error]),details);
+          importResults.append(details);
+        }
+        importResults.append(control("导出导入核对记录",()=>download({records,failures},"agf-import")));
+      }
+      if(failures.length) analysisTable(["未导入文件","原因"],failures,importResults);
+    } finally {
+      busy=false; importButton.disabled=false;
+    }
+    if(records.length) {
+      await refreshCatalogs();
+      const id=records.at(-1).id;
+      if([...catalog.options].some(o=>o.value===id)) {
+        catalog.value=id;query.value="";offset=0;await runCatalog("browse");
+      }
+    }
+  };
   function tableRows(data) {
     const dataWaves=data.operation==="diagram"?[]:data.settings.wavelengths;
     const headers=["材料","厂商","状态","nd","Vd","dn/dT (1/K)","CTE (ppm/K)","热光焦度 (ppm/K)",
@@ -326,19 +380,19 @@ function chooseGlass() {
       const check=document.createElement("input");check.type="checkbox";check.checked=chosen.has(r.code);
       check.onchange=()=>{try{toggle(r.code,check.checked);}catch(e){check.checked=false;status(e.message,true);}};
       tbody.rows[i].cells[0].append(check);
-      const button=control("应用",()=>{try{applyMaterial(r.code);}catch(e){status(e.message,true);}});
+      const button=control("应用",()=>guard(()=>applyMaterial(r.code)));
       button.disabled=!input||input.readOnly||(data.operation!=="diagram"&&!r.indices.every(Number.isFinite));
       tbody.rows[i].cells[1].append(button);
     });
     matches.append(body);
   }
-  form.append(bar(labeled("目录",catalog),query,control("刷新目录",refreshCatalogs)),
+  form.append(bar(labeled("目录",catalog),query,control("刷新目录",refreshCatalogs),importButton,importFile),
     bar(labeled("波长 nm",waves),labeled("厚度 mm",thickness),labeled("温度 °C",temp),
       labeled("压力 atm",pressure),labeled("热分析波长 nm",thermalWave)),
     bar(control("查询目录",()=>{offset=0;runCatalog("browse");}),
       control("玻璃图 / 无热化图",()=>runCatalog("diagram")),
       control("比较选中材料",()=>runCatalog("compare"))));
-  panel.append(form,sources,selectedPanel,matches);
+  panel.append(form,importResults,sources,selectedPanel,matches);
   refreshCatalogs();
 }
 

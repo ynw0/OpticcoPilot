@@ -81,13 +81,13 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
   target.append(table);
 }
 
-function drawDiagnostic(view, data) {
+function drawDiagnostic(view, data, args={}) {
   const panel = $("diagnostic");
   panel.replaceChildren();
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data);
-  surveyPlots(view, data);
+  surveyPlots(view, data, args);
   if (view === "energy") {
     const field = data.fields.find(f => f.field_deg === +$("angle").value);
     chart("几何包围能量比例 / 质心半径 μm", field.energy.radius_um,
@@ -361,7 +361,7 @@ function finishAnalysis(current, name, args, view, result) {
   const line = Number($("line").value);
   const data = view === "energy" ? result.lines[line] : result;
   lens = current;
-  drawDiagnostic(view, data);
+  drawDiagnostic(view, data, args);
   record = { name, lens, args, result };
   activeAnalysis = record;
   $("download").disabled = false;
@@ -391,7 +391,7 @@ function updateSelectors(current) {
   }
 }
 
-function surveyPlots(view, data) {
+function surveyPlots(view, data, args={}) {
   const panel = $("diagnostic");
   if (view === "field_survey") {
     for (const [key, label] of [
@@ -430,10 +430,19 @@ function surveyPlots(view, data) {
     const scale = 320 / data.clear_mm;
     data.fields.forEach((f, i) => {
       ctx.fillStyle = palette(i) + "ab";
-      for (const [x,y] of f.xy_mm)
+      for (const [x,y] of f.xy_mm??[])
         ctx.fillRect(scale*x - 2, -scale*y - 2, 4, 4);
     });
     panel.append(canvas, "第 " + data.surface + " 面 · 通光半径 " + data.clear_mm + " mm · 只显示通过该面的光线");
+    const header=["面号","波长 nm","半视场 °","环数","通光半径 mm","通过数","发射数","最大半径 mm","径向余量 mm","备注"];
+    const row=f=>[data.surface,data.wavelength_nm,f.field_deg,args.rings,data.clear_mm,
+      f.passed,f.launched,f.radius_mm,f.margin_mm,f.error??(f.passed===0?"无通光":"")];
+    const points=control("导出逐点足迹 CSV",()=>saveTableCsv("光线足迹-逐点",
+      [...header,"落点序号（返回顺序）","X mm","Y mm"],
+      data.fields.flatMap(f=>(f.xy_mm??[]).map((xy,i)=>[...row(f),i+1,xy[0],xy[1]]))));
+    points.disabled=!data.fields.some(f=>Array.isArray(f.xy_mm));
+    panel.append(bar(control("导出逐视场足迹 CSV",()=>saveTableCsv("光线足迹-逐视场",header,data.fields.map(row))),points));
+    if(data.fields.some(f=>!Array.isArray(f.xy_mm)))panel.append("部分视场未返回逐点明细，未补造落点。");
     analysisTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
       data.fields.map(f => [f.field_deg, f.passed + " / " + f.launched, fmt(f.radius_mm, 5), fmt(f.margin_mm, 5)]));
     panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));

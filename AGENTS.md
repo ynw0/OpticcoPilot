@@ -225,6 +225,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 11 逐面光线 CSV：逐面光线：导出原始面号、XYZ、入射/出射方向余弦、入射角/轴夹角、介质、分段/累计光程、强度与状态，以及波长、场角、Px/Py、光程参考和中止面；不补造失败数据。（static/diagnostics.js · drawDiagnostic；未运行测试）
 - [x] 工作台 12 Zernike 系数 CSV：按原始 OSA/ANSI j、n、m、有符号波数输出，包括波长、视场、采样、去项状态、拟合残差及条件数。（static/diagnostics.js · surveyPlots；未运行测试）
 - [x] 工作台 13 光程差双轴截面 CSV：分别按子午与弧矢轴独立采样顺序导出实际瞳坐标、波数与遮挡空值、参考基准、采样与去项方式。（static/diagnostics.js · drawDiagnostic；未运行测试）
+- [x] 工作台 14 光线足迹 CSV：分别导出逐视场汇总及实际返回落点，记录面号、波长、环数、口径、通过/发射数、径向余量；未返回明细不补画。（static/diagnostics.js · surveyPlots、finishAnalysis；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

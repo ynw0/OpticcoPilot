@@ -81,19 +81,19 @@ async function request(path, body) {
     );
   return data;
 }
-function resetResults() {
+function resetResults(preserveCandidate=false) {
   lines = [];
   if ($("analysis").tab) { closeWindow($("analysis")); closeWindow($("optics")); }
   activeAnalysis = null;
   hiddenFields.clear();
   resetViewport();
-  setCandidate(null);
+  if(!preserveCandidate) setCandidate(null);
   $("diagnostic").replaceChildren();
   $("space").getContext("2d").clearRect(0, 0, 1440, 680);
   $("angle").replaceChildren();
   $("footSurface").replaceChildren();
   record = null;
-  $("candidate").hidden = true;
+  if(!preserveCandidate) $("candidate").hidden = true;
   $("download").disabled = true;
   for (const id of [
     "stats",

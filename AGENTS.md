@@ -253,7 +253,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 39 澄光对话导出：Markdown/JSON 仅导出当前显示的已完成轮次正文，保留原换行，不包含独立的计算记录、模型配置或凭据字段。（static/collaboration.js · exportConversation、refreshConversationExports，static/index.html；未运行测试）
 - [x] 工作台 40 澄光历史消息检索：只查询已显示的对话正文，逐条计数、前后跳转和高亮，保留上下文；清除搜索或对话后恢复。（static/collaboration.js · setupChatSearch、logTurn、clearChat，static/index.html、workbench.css；未运行测试）
 - [x] 工作台 41 常用玻璃收藏：材料行按完整目录材料代码及实际来源 SHA-256 收藏/取消；收藏列表显示来源和版本，查看材料读取当前真实目录，版本变化明确提示，不自动选材或修改镜头。（static/workspace.js · chooseGlass · drawFavorites、saveFavorites、render；未运行测试）
-- [ ] 工作台 42 常用分析收藏。
+- [x] 工作台 42 常用分析收藏：按实际分析入口与绘图方式保存通用及该分析专用参数，常用分析和分析目录均可载入与移除；校验原控件，保留当前镜头、候选与场/色/面选择，旧计算失效，明确等待手动更新。（static/ribbon.js · captureAnalysisPreset、applyAnalysisPreset、showAnalysisDirectory，static/app.js · resetResults，static/index.html；未运行测试）
 - [ ] 工作台 43 快捷键设置与帮助。
 - [ ] 工作台 44 后台任务详情。
 - [ ] 工作台 45 工程未保存状态与离开提醒。

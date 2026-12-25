@@ -48,7 +48,7 @@ const ribbonPages = {
     光路:"二维布局:lens:layout2 三维布局:cube:layout3 有效入瞳:spot:/vignetting",
     像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     像差:"光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
-    更多:"分析目录:search:analysisList 近轴核对:focus:compare",
+    更多:"分析目录:search:analysisList 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
   优化:{
@@ -110,30 +110,162 @@ function buildRibbon() {
     if (name === "分析") tab.click();
   }
 }
+// 常用分析与参数预设共用同一组实际输入控件，不保存镜头、面号或谱线索引。
+const analysisPresetLabels={
+  rings:"瞳面环数",grid:"FFT 采样",frequency:"空间频率 lp/mm",
+  spotDistribution:"点列瞳采样",spotSampling:"点列采样密度",spotColor:"点列颜色",
+  spotSymbols:"区分符号",spotReference:"点列参考",spotScale:"图格宽 μm",
+  spotAiry:"Airy 圆",spotCompare:"OS Optics 同瞳复算",
+  matrixReference:"矩阵参考",matrixDz:"离焦 mm",span:"离焦 ±mm",steps:"单侧步数",
+  cutPoints:"截面点数",removeTilt:"去除倾斜与活塞",projection:"畸变参考",
+  px:"Px",py:"Py",energy_reference:"共同像面参考",
+};
+function analysisPresetLabel(id) {
+  return analysisPresetLabels[id]??engineeringInputs[id]?.[1]??id;
+}
+function analysisPresetControls(view) {
+  const ids=["rings","grid","frequency",...({
+    standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotScale","spotAiry","spotCompare"],
+    spot_matrix:["matrixReference","matrixDz"], through_focus:["span","steps"],
+    opd:["cutPoints","removeTilt"],zernike:["removeTilt"],field:["projection"],ray:["px","py"],
+  }[view]??[])];
+  if(energyViews.has(view)) ids.push("energy_reference");
+  if(view.startsWith("wave_rms_")) ids.push("removeTilt");
+  if(["wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","focus_spots"].includes(view)) ids.push("span");
+  if(["wave_rms_focus","poly_focus_mtf","geometric_focus_mtf"].includes(view)) ids.push("steps");
+  for(const [id,[kind]] of Object.entries(engineeringInputs))
+    if(Array.isArray(kind)?kind.includes(view):kind===view) ids.push(id);
+  return ids;
+}
+function analysisPresetTitle(entry) {
+  const option=[...$("view").options].find(o=>o.value===entry.view&&!o.hidden);
+  return entry.view==="quality"&&entry.plot==="mtf"?"FFT MTF":
+    entry.view==="quality"&&entry.plot==="spots"?"快速点列图预览":option?.text??entry.view;
+}
+function validateAnalysisPreset(entry) {
+  const {view,plot,sampling}=entry;
+  if(![...$("view").options].some(o=>o.value===view&&!o.hidden)||
+    !["both","spots","mtf"].includes(plot)||view!=="quality"&&plot!=="both")
+    throw Error("该分析入口在当前版本中不可用。");
+  const ids=analysisPresetControls(view),values={};
+  for(const id of ids) {
+    if(!Object.hasOwn(sampling,id)) throw Error("缺少 "+analysisPresetLabel(id));
+    const original=$(id), field=original.cloneNode(true), value=sampling[id];
+    if(original.type==="checkbox") {
+      if(typeof value!=="boolean") throw Error(analysisPresetLabel(id)+" 须为勾选状态。");
+      values[id]=value;continue;
+    }
+    if(id==="spotSampling") field.min=values.spotDistribution==="uniform"?3:2;
+    field.value=String(value);
+    if(field.value!==String(value)||!field.value.trim()||!field.checkValidity()||
+      field.type==="number"&&!Number.isFinite(field.valueAsNumber)||
+      id==="frequency"&&!(field.valueAsNumber>0)||
+      id==="matrixDz"&&!list(field.value).every(Number.isFinite))
+      throw Error("请检查 "+analysisPresetLabel(id)+" 的值。");
+    values[id]=field.value;
+  }
+  return {view,plot,sampling:values};
+}
+function captureAnalysisPreset() {
+  const view=$("view").value,plot=view==="quality"?$("analysis").dataset.plot??"both":"both";
+  const sampling=Object.fromEntries(analysisPresetControls(view).map(id=>[
+    id,$(id).type==="checkbox"?$(id).checked:$(id).value
+  ]));
+  return validateAnalysisPreset({view,plot,sampling});
+}
+function applyAnalysisPreset(entry) {
+  if(activeJob) throw Error("请先等待当前计算完成或取消任务。");
+  const preset=validateAnalysisPreset(entry), current=read();
+  const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
+  const selectedValues=Object.fromEntries(picks.map(id=>[id,$(id).value]));
+  const commonChanged=["rings","grid","frequency"].some(id=>$(id).value!==preset.sampling[id]);
+  for(const [id,value] of Object.entries(preset.sampling)) {
+    if($(id).type==="checkbox") $(id).checked=value;
+    else $(id).value=value;
+  }
+  if(commonChanged) resetResults(true);
+  updateSelectors(current);
+  for(const id of picks)
+    if([...$(id).options].some(o=>o.value===selectedValues[id])) $(id).value=selectedValues[id];
+  $("view").value=preset.view;
+  $("analysis").dataset.plot=preset.plot;
+  if(Object.hasOwn(preset.sampling,"spotDistribution")) $("spotDistribution").oninput();
+  analysisOptions();
+  if([...$("matrixConfig").options].some(o=>o.value===selectedValues.matrixConfig))
+    $("matrixConfig").value=selectedValues.matrixConfig;
+  activeAnalysis=null;
+  $("standard").hidden=true;
+  $("diagnostic").hidden=false;
+  $("diagnostic").replaceChildren("常用分析参数已载入。核对当前镜头、谱线和视场后点击更新计算。");
+  $("download").disabled=true;
+  openWindow("analysis",analysisPresetTitle(preset));
+  status("已载入 "+analysisPresetTitle(preset)+" 的参数，尚未计算。");
+}
+
+const analysisFavoritesKey="optic.analysisFavorites";
+function readAnalysisFavorites() {
+  return JSON.parse(localStorage.getItem(analysisFavoritesKey)||"[]");
+}
+function saveAnalysisFavorite() {
+  const entry=captureAnalysisPreset(), favorites=readAnalysisFavorites();
+  const index=favorites.findIndex(f=>f.view===entry.view&&f.plot===entry.plot);
+  if(index<0) favorites.push(entry); else favorites[index]=entry;
+  localStorage.setItem(analysisFavoritesKey,JSON.stringify(favorites));
+  status((index<0?"已收藏 ":"已更新收藏参数 ")+analysisPresetTitle(entry));
+}
+function showAnalysisDirectory(favoritesOnly=false) {
+  const panel=info(favoritesOnly?"常用分析":"分析目录"), favoriteList=document.createElement("div");
+  const error=document.createElement("p");error.className="error";
+  function drawFavorites() {
+    const favorites=readAnalysisFavorites();
+    favoriteList.replaceChildren();
+    const heading=document.createElement("h3");
+    heading.textContent="常用分析 · "+favorites.length+" 项";
+    favoriteList.append(heading);
+    if(!favorites.length) favoriteList.append("尚无收藏。可在分析窗口点击收藏 / 更新参数。");
+    favorites.forEach((entry,i)=>{
+      const summary=document.createElement("small");
+      summary.textContent=Object.entries(entry.sampling).map(([id,value])=>
+        analysisPresetLabel(id)+" "+(typeof value==="boolean"?(value?"是":"否"):value)).join(" · ");
+      favoriteList.append(bar(analysisPresetTitle(entry),
+        control("载入参数",notice(error,()=>{
+          applyAnalysisPreset(entry);
+          $("workspaceInfo").close();
+        })),
+        control("移除",notice(error,()=>{
+          const remaining=readAnalysisFavorites();remaining.splice(i,1);
+          localStorage.setItem(analysisFavoritesKey,JSON.stringify(remaining));
+          drawFavorites();
+        }))),summary);
+    });
+  }
+  panel.append(favoriteList,error);
+  drawFavorites();
+  if(favoritesOnly)return;
+  const query=document.createElement("input");
+  query.placeholder="搜索名称或关键词";
+  const list=document.createElement("div");
+  list.className="catalog";
+  panel.append(query,list);
+  for(const option of $("view").options) {
+    if(option.hidden)continue;
+    const btn=control(option.text,()=>{$("workspaceInfo").close();openAnalysis(option.value);});
+    list.append(btn);
+  }
+  query.oninput=()=>{
+    for(const b of list.children)b.hidden=!b.textContent.toLowerCase().includes(query.value.trim().toLowerCase());
+  };
+  query.focus();
+}
+
 function setupRibbon() {
   $("layout2").onclick = () => openLayout(false);
   $("layout3").onclick = () => openLayout(true);
   $("spotsView").onclick = () => openAnalysis("standard_spot");
   $("mtfView").onclick = () => openAnalysis("quality","mtf");
-  $("analysisList").onclick = () => {
-    const panel = info("分析目录");
-    const query = document.createElement("input");
-    query.placeholder = "搜索名称或关键词";
-    const list = document.createElement("div");
-    list.className = "catalog";
-    panel.append(query,list);
-    for (const option of $("view").options) {
-      if (option.hidden) continue;
-      const btn = document.createElement("button");
-      btn.textContent = option.text;
-      btn.onclick = () => { $("workspaceInfo").close(); openAnalysis(option.value); };
-      list.append(btn);
-    }
-    query.oninput = () => {
-      for (const b of list.children) b.hidden = !b.textContent.toLowerCase().includes(query.value.trim().toLowerCase());
-    };
-    query.focus();
-  };
+  $("analysisList").onclick=()=>showAnalysisDirectory();
+  $("favoriteAnalysisList").onclick=()=>showAnalysisDirectory(true);
+  $("favoriteAnalysis").onclick=()=>guard(saveAnalysisFavorite);
   $("history").onclick = versionDialog;
   $("agentSettings").onclick = $("preferences").onclick = () => settingsDialog("model");
   $("zoomSweep").onclick=()=>guard(zoomDialog);

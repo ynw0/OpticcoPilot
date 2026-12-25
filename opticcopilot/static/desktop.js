@@ -322,6 +322,7 @@ function paintSurfaceRange() {
   for(const td of $("rows").querySelectorAll(".surfaceRangeCell"))td.classList.remove("surfaceRangeCell");
   const range=selectedSurfaceRange();
   $("copySurfaceRange").disabled=$("copySurfaceHeaders").disabled=!range;
+  $("fillSurfaceRange").disabled=!range||range.endRow===range.startRow;
   if(!range){$("surfaceRangeStatus").textContent="";return;}
   for(let i=range.startRow;i<=range.endRow;i++)
     for(const k of range.columns)$("rows").rows[i].cells[k].classList.add("surfaceRangeCell");
@@ -359,6 +360,31 @@ function surfaceRangeTsv(includeHeaders=false) {
     values.push(range.columns.map(k=>cellText(rows[i].cells[k])));
   const quote=value=>/[\t\r\n"]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;
   return values.map(row=>row.map(quote).join("\t")).join("\n");
+}
+async function fillSurfaceRange() {
+  const range=selectedSurfaceRange();
+  if(!range||range.endRow===range.startRow)throw Error("请选择同一参数列至少两个面。");
+  if(range.columns.length!==1)throw Error("S"+(range.startRow+1)+"：请只选择同一个参数列，整批未修改。");
+  const col=range.columns[0], rows=$("rows").rows;
+  const first=rows[range.startRow].cells[col].querySelector("[data-param]");
+  const key=first?.dataset.param;
+  if(!key||key==="stop")throw Error("S"+(range.startRow+1)+"：不支持填充光阑或非参数格，整批未修改。");
+  const original=read(), draft=structuredClone(original);
+  for(let i=range.startRow;i<=range.endRow;i++){
+    const field=rows[i].cells[col].querySelector("[data-param]");
+    if(!field||field.dataset.param!==key||field.readOnly||field.disabled||ruleFor(original,i+1,key))
+      throw Error("S"+(i+1)+"."+key+" 为受控或不兼容参数，整批未修改。");
+  }
+  for(let i=range.startRow+1;i<=range.endRow;i++)
+    draft.surfaces[i][key]=structuredClone(original.surfaces[range.startRow][key]);
+  let parsed;
+  try{parsed=await request("validate",draft);}
+  catch(error){throw Error("S"+(range.startRow+1)+" 至 S"+(range.endRow+1)+"."+key+
+    " 整批未修改："+error.message);}
+  remember(original);
+  lens=parsed;selected=range.startRow;
+  resetResults();editor();updateMode();
+  status("已向下填充 "+(range.endRow-range.startRow)+" 个面："+key);
 }
 let lastSurfaceParameter="radius";
 function surfaceParameterText(input) {
@@ -446,6 +472,7 @@ function setupDesktop() {
   $("rows").addEventListener("click",surfaceSelectionClick,true);
   $("copySurfaceRange").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(),"复制选区"));
   $("copySurfaceHeaders").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(true),"带表头复制"));
+  $("fillSurfaceRange").onclick=()=>guard(fillSurfaceRange);
   $("rows").addEventListener("copy",e=>{
     if(!selectedSurfaceRange())return;
     const input=e.target;

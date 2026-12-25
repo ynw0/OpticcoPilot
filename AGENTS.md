@@ -219,6 +219,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 07 参数右键菜单：点击面参数即定位该面，按类型启用原值、面号/参数名复制、面属性、拾取/求解与优化变量入口；复制失败提供手动文本。（static/app.js · editor，desktop.js · parameterContextMenu，solves.js · solveDialog，workspace.js · copyWorkbenchText；未运行测试）
 - [x] 工作台 08 面数据矩形选区：单击参数单元格设起点、Shift 单击另一参数格扩展可见矩形并显示行列数，Esc 清除；普通输入文本选择保留，切换表页、非球面可见性、面表重建时清除失效选区。（static/desktop.js · selectedSurfaceRange、surfaceSelectionClick、clearSurfaceRange，app.js、index.html、workbench.css；未运行测试）
 - [x] 工作台 09 复制面数据选区：工具栏复制选区/带表头、表内 Ctrl+C（保留输入框文字选择），按可见行列序输出 TSV，原值完整精度、平面 ∞、逐谱线材料原字符串；剪贴板失败提供可复制文本。（static/desktop.js · surfaceRangeTsv、setupDesktop，static/index.html；未运行测试）
+- [x] 工作台 10 同列向下填充：同一参数列以首行原值填充后续面，检查受控、光阑、不兼容列，调用既有整表校验，任一失败整批不修改；成功仅一次 remember、旧结果失效。（static/desktop.js · fillSurfaceRange、paintSurfaceRange，static/index.html；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

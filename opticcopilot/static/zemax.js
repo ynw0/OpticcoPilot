@@ -56,10 +56,10 @@ function reviewZmx(report, name) {
   accept.textContent = "保留为候选";
   accept.onclick = () => {
     $("workspaceInfo").close();
-    setCandidate(next);
+    record = {name:"zemax_import",lens,source:name,result:report};
+    setCandidate(next,null,record);
     showSide(true);
     $("candidate").scrollIntoView({block:"nearest"});
-    record = {name:"zemax_import",lens,source:name,result:report};
     archive(record);
     $("download").disabled = false;
     $("log").textContent = report.notes.join("\n");

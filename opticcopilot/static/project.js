@@ -42,7 +42,7 @@ function projectInput() {
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
     tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
     line:+$("line").value,
-    project_memory:structuredClone(projectMemory)
+    project_memory:structuredClone(projectMemory),candidate_archive:structuredClone(candidateArchive)
   };
 }
 
@@ -339,6 +339,7 @@ function showProjectRecovery() {
 function restoreProject(data,recovered=false) {
   clearChat(true); clearPlans();
   projectMemory=structuredClone(data.project_memory ?? emptyProjectMemory());
+  candidateArchive=structuredClone(data.candidate_archive ?? []);
   requirementsRecord=data.requirements ?? null;
   refreshRequirementsState();
   previous = []; future = []; selected = 0;

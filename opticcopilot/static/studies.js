@@ -288,7 +288,7 @@ function hammerReport(data, panel, entry, labels, display, historical) {
       control("导出优化方案",()=>download(alt.candidate_plan ?? entry.args,"Hammer-"+number+"-plan")));
     if (run.improved && live) actions.append(control("送入候选区",()=>guard(()=>{
       if (record !== entry || inputs() !== initial) throw Error("镜头或优化方案已变化，请重新优化。");
-      setCandidate(alt.lens,alt.candidate_plan);
+      setCandidate(alt.lens,alt.candidate_plan,entry);
       $("changes").prepend(bar("本地 Hammer · 起点 "+number+" · 12 环评价 "+display(alt.merit)+
         " · RMS "+display(alt.rms_um)+" μm"));
       showSide(true);

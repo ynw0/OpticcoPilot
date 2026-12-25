@@ -52,7 +52,7 @@ const ribbonPages = {
     计算:"更新:run:@run 导出结果:export:@download"
   },
   优化:{
-    手动调整:"联合调焦:focus:focus 滑块调整:tune:tune 玻璃替换:glass:replaceGlass",
+    手动调整:"联合调焦:focus:focus 滑块调整:tune:tune 玻璃替换:glass:replaceGlass 候选档案:page:candidateArchive",
     自动优化:"多重结构:glass:+configurations 评价函数:grid:+merit 变量编辑:tune:+optimize 执行优化:run:doOptimize 正交下降:tune:+orthogonal 参数扫描:graph:+scan 变焦行程:graph:zoomSweep 全局搜索:search:+global 本地·Hammer:run:+hammer",
     OpticStudio:"局部优化:focus:^optimize Hammer:run:^hammer 全局优化:model:^global"
   },
@@ -437,6 +437,8 @@ function setupRibbon() {
   $("favoriteAnalysis").onclick=()=>guard(saveAnalysisFavorite);
   $("analysisPresets").onclick = analysisPresetLibrary;
   $("history").onclick = versionDialog;
+  $("candidateArchive").onclick=()=>candidateArchiveDialog();
+  $("archiveCandidate").onclick=()=>candidateArchiveDialog(true);
   $("agentSettings").onclick = $("preferences").onclick = () => settingsDialog("model");
   $("zoomSweep").onclick=()=>guard(zoomDialog);
   $("recordsBtn").onclick = showRecords;

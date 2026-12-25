@@ -604,7 +604,7 @@ function persistVersionTree(state) {
 function versionContext(project) {
   const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
   return {id:item?.id ?? null,branch:state.active,reason:item?.note ?? null,
-    state:item?(JSON.stringify({...item.data,project_memory:item.data.project_memory??emptyProjectMemory()})===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
+    state:item?(JSON.stringify({...item.data,project_memory:item.data.project_memory??emptyProjectMemory(),candidate_archive:item.data.candidate_archive??[]})===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
 }
 function validateVersionTree(tree) {
   if(tree.format!==versionFormat || !Array.isArray(tree.items) || !Array.isArray(tree.branches) || !tree.branches.length)

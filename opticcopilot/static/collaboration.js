@@ -62,6 +62,7 @@ function clearChat(clearProject=false) {
   if (clearProject === true) {
     windowSampling.clear();
     projectMemory = emptyProjectMemory();
+    candidateArchive = [];
     requirementsRecord = null;
     refreshRequirementsState();
   }
@@ -123,8 +124,108 @@ function logTurn(task, response) {
 }
 
 let candidatePlan=null;
-function setCandidate(next,plan=null) {
+let candidateArchive=[];
+let candidateProvenance=null;
+
+// 精确匹配当前候选镜头及结构方案。没有对应记录即保留空来源；
+// 不从当前镜头推测候选的原始条件，也不保存模型对话或服务配置。
+function candidateArchiveSource(next,plan,item,time=null) {
+  const same=(data,p)=>JSON.stringify(data)===JSON.stringify(next)&&
+    JSON.stringify(p??null)===JSON.stringify(plan??null);
+  if(item) {
+    if(item.name==="comparison"&&same(item.candidate,item.candidate_plan)) {
+      const {before,after,structureReport}=item;
+      return structuredClone({tool:item.name,time,input_lens:item.lens,arguments:item.args,
+        result:{before,after,structureReport}});
+    }
+    if(["optimize","substitute","zemax_import"].includes(item.name)&&same(item.result?.candidate,item.result?.candidate_plan))
+      return structuredClone({tool:item.name,time,input_lens:item.name==='zemax_import'?null:item.lens??null,
+        arguments:item.args??null,source:item.source??null,result:item.result});
+    if(item.name==="optimize"){
+      const run=item.result?.runs?.find(run=>same(run.alternative?.lens,run.alternative?.candidate_plan));
+      if(run)return structuredClone({tool:"optimize",time,input_lens:item.lens??null,arguments:item.args??null,result:run});
+    }
+    for(const action of [...(item.result?.actions??[])].reverse())
+      if(["optimize","substitute","propose"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan))
+        return structuredClone({tool:action.name,time,input_revision:action.input_revision??null,
+          input_lens:null,arguments:action.arguments??null,result:action.result});
+  }
+  return null;
+}
+
+function candidateArchiveDialog(addCurrent=false) {
+  const panel=info("工程候选档案"),error=document.createElement("p"),list=document.createElement("div");
+  error.className="error";
+  panel.append("收藏与查看均不采用候选或修改镜头。档案与当前工程一起保存；来源显示原计算记录，缺失时不补造。",error);
+  const refresh=()=>{
+    list.replaceChildren();
+    if(!candidateArchive.length)list.append("此工程暂无候选档案。");
+    for(const entry of candidateArchive){
+      const box=document.createElement("details"),summary=document.createElement("summary");
+      summary.textContent=entry.name+" · "+entry.lens.surfaces.length+" 面 · "+new Date(entry.saved_at).toLocaleString();
+      const name=document.createElement("input"),desc=document.createElement("textarea");
+      name.value=entry.name;name.maxLength=120;name.setAttribute("aria-label","候选名称");
+      desc.value=entry.description;desc.maxLength=4000;desc.rows=3;desc.setAttribute("aria-label","候选说明");
+      const source=document.createElement("details"),sourceTitle=document.createElement("summary"),pre=document.createElement("pre");
+      sourceTitle.textContent=entry.source?"原计算来源与条件 · "+entry.source.tool:"未保存对应计算来源";
+      source.append(sourceTitle);
+      source.ontoggle=()=>{
+        if(source.open){
+          pre.textContent=JSON.stringify(entry.source??{source:null},null,2);
+          source.append(pre);
+        }else pre.remove();
+      };
+      box.append(summary,bar("名称",name),"说明",desc,bar(
+        control("保存名称与说明",notice(error,()=>{
+          const next=name.value.trim();
+          if(!next)throw Error("候选名称不能为空。");
+          entry.name=next;entry.description=desc.value.trim();refreshProjectState();refresh();
+        })),
+        control("载入候选审阅",()=>guard(()=>{
+          const current=read();
+          if(candidate&&!confirm("将此档案载入候选审阅，替换当前未采用候选？镜头处方不会改变。"))return;
+          lens=current;
+          setCandidate(structuredClone(entry.lens),structuredClone(entry.plan));
+          candidateProvenance=structuredClone(entry.source);
+          $("workspaceInfo").close();showSide(true);refreshProjectState();
+          status("已载入档案 "+entry.name+" 供审阅，尚未采用。");
+        })),
+        control("导出档案 JSON",()=>download({format:"opticcopilot.candidate-archive/1",entries:[entry]},entry.name+"-候选档案")),
+        control("删除档案",()=>{
+          if(!confirm("删除此候选档案？当前镜头与候选不会更改。"))return;
+          candidateArchive=candidateArchive.filter(item=>item.id!==entry.id);
+          refreshProjectState();refresh();
+        })),source);
+      list.append(box);
+    }
+  };
+  if(candidate){
+    const copy=structuredClone({lens:candidate,plan:candidatePlan,source:candidateProvenance});
+    const name=document.createElement("input"),desc=document.createElement("textarea");
+    name.maxLength=120;name.value=copy.lens.name;name.setAttribute("aria-label","新候选名称");
+    desc.rows=3;desc.maxLength=4000;desc.placeholder="设计依据或说明";desc.setAttribute("aria-label","新候选说明");
+    const form=document.createElement("div");
+    form.append("收藏当前待审阅候选",bar(name),desc,bar(control("确认收藏",notice(error,()=>{
+      if(!name.value.trim())throw Error("候选名称不能为空。");
+      if(candidateArchive.length>=30)throw Error("每个工程最多收藏 30 个候选，请先导出或删除不需要的档案。");
+      const id=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
+      candidateArchive.push({id,name:name.value.trim(),description:desc.value.trim(),
+        saved_at:new Date().toISOString(),...structuredClone(copy)});
+      refreshProjectState();refresh();status("已收藏候选档案");
+    }))));
+    panel.append(form);
+    if(addCurrent)name.focus();
+  }
+  panel.append(bar(control("导出全部档案 JSON",()=>{
+    if(!candidateArchive.length){error.textContent="没有可导出的候选档案。";return;}
+    download({format:"opticcopilot.candidate-archive/1",entries:candidateArchive},"工程候选档案");
+  })),list);
+  refresh();
+}
+
+function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   candidatePlan=next?plan:null;
+  candidateProvenance=next?candidateArchiveSource(next,candidatePlan,sourceRecord,sourceTime):null;
   candidate = next;
   $("comparison").replaceChildren();
   $("candidate").hidden = !next;
@@ -294,6 +395,7 @@ async function reviewCandidate() {
     before,
     after,
   };
+  candidateProvenance=candidateArchiveSource(candidate,candidatePlan,record);
   $("download").disabled = false;
   status("当前 → 候选 · " + args.rings + " 环 · " + args.frequency + " lp/mm");
 }
@@ -322,7 +424,7 @@ function finishChat(mode, body, response) {
   logTurn(task, response);
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
-    setCandidate(response.candidate,response.candidate_plan);
+    setCandidate(response.candidate,response.candidate_plan,record);
     $("mode").value = "continue";
     updateMode();
   }

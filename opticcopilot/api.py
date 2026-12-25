@@ -62,6 +62,16 @@ class ProjectMemory(Model):
         return self
 
 
+class CandidateArchiveEntry(Model):
+    id: str = Field(pattern=r"\S", max_length=128)
+    name: str = Field(pattern=r"\S", max_length=120)
+    description: str = Field(default="", max_length=4000)
+    saved_at: str = Field(pattern=r"\S", max_length=64)
+    lens: Lens
+    plan: Optimization | None = None
+    source: dict | None = None
+
+
 class Project(Model):
     format: Literal["opticcopilot.project/1"]
     lens: Lens
@@ -76,6 +86,7 @@ class Project(Model):
     lock_plan: bool = False
     line: int = Field(default=0, ge=0)
     project_memory: ProjectMemory = Field(default_factory=ProjectMemory)
+    candidate_archive: list[CandidateArchiveEntry] = Field(default_factory=list, max_length=30)
 
 
 @app.post("/api/project")
@@ -90,6 +101,15 @@ def validate_project(project: Project):
             project.candidate_plan.limits.check_configurations(project.candidate)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+    if len({entry.id for entry in project.candidate_archive}) != len(project.candidate_archive):
+        raise HTTPException(422, "候选档案标识不能重复。")
+    for entry in project.candidate_archive:
+        if entry.plan:
+            try:
+                entry.plan.bounds(entry.lens)
+                entry.plan.limits.check_configurations(entry.lens)
+            except ValueError as exc:
+                raise HTTPException(422, f"候选档案 {entry.name}：{exc}") from exc
     return project
 
 

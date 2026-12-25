@@ -330,7 +330,7 @@ function showRecords() {
           $("workspaceInfo").close();
           guard(() => {
             lens = read();
-            setCandidate(item.result.candidate,item.result.candidate_plan);
+            setCandidate(item.result.candidate,item.result.candidate_plan,item,time);
             showSide(true);
           });
         };

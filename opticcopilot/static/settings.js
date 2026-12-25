@@ -94,6 +94,7 @@ function notice(target,action) {
     target.textContent="";
     try { await action(); }
     catch (e) { target.textContent=e.message; }
+    finally { refreshProjectState(); }
   };
 }
 async function settingsDialog(page,initial="") {
@@ -479,16 +480,17 @@ function versionDialog() {
       throw Error("当前检出了历史版本，先从该版本创建分支后再保存。");
     const reason=note.value.trim();
     if(!reason) throw Error("填写本次修改原因后再保存。");
-    const data=await captureProject(),id=crypto.randomUUID();
+    const input=projectInput(),signature=JSON.stringify(input);
+    const data=await captureProject(input),id=crypto.randomUUID();
     state.items.unshift({id,parent:state.checkout,branch:activeBranch.name,time:new Date().toISOString(),note:reason,data});
     activeBranch.head=state.checkout=id;
-    persistVersionTree(state); note.value=""; draw();
+    persistVersionTree(state); markProjectSaved(signature); note.value=""; draw();
   }));
   save.className="primary";
   async function restore(item, name=null) {
     if(!item) throw Error("该分支没有保存的版本。");
     const restored=await request("project",item.data);
-    if(!confirm("恢复此版本会替换当前编辑内容及对话。继续？")) return false;
+    if(!confirm((hasUnsavedProject()?"当前工程有未保存的修改。":"")+"恢复此版本会替换当前编辑内容及对话。继续？")) return false;
     restoreProject(restored); state.checkout=item.id; state.active=name;
     persistVersionTree(state);
     status("已恢复版本 "+short(item.id)+(name?" · "+name:" · 历史检出"));
@@ -507,7 +509,7 @@ function versionDialog() {
     const name=branchName.value.trim();
     if(!name || state.branches.some(b=>b.name===name)) throw Error("填写尚未存在的分支名称。");
     const restored=await request("project",item.data);
-    if(!confirm("创建分支并恢复所选版本会替换当前编辑内容及对话。继续？")) return;
+    if(!confirm((hasUnsavedProject()?"当前工程有未保存的修改。":"")+"创建分支并恢复所选版本会替换当前编辑内容及对话。继续？")) return;
     restoreProject(restored);
     state.branches.push({name,head:item.id});state.active=name;state.checkout=item.id;
     persistVersionTree(state);branchName.value="";draw();

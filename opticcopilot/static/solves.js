@@ -70,6 +70,7 @@ function refreshSolves() {
       if(revision!==solveRevision) return;
       updateSolvedCells(result);
       highlight();
+      refreshProjectState();
     } catch(e) {
       if(revision!==solveRevision) return;
       for(const input of inputs) input.title="保留上次有效值 · "+e.message;

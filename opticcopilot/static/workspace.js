@@ -772,6 +772,7 @@ async function queueCalculation(name, body, apply, replay=null) {
     if (modelTask) agentBusy(false);
     activeJob = null;
     $("jobBar").hidden = true;
+    refreshProjectState();
   }
   setTimeout(poll, 350);
 }

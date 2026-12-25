@@ -59,6 +59,8 @@ header .brandText{color:#a7bece;letter-spacing:2px;margin-right:12px}
 header button,header input{border-color:transparent;background:transparent;color:inherit}
 header button:hover:not(:disabled),header input:focus,header input:hover{background:#ffffff16;color:white;border-color:#ffffff40}
 header button{padding:3px 7px}
+#projectState{white-space:nowrap;font-size:.9em}
+#projectState.error{color:#ffca9f}
 .quick{display:flex;gap:2px;border-left:1px solid #ffffff30;padding-left:12px}
 #name{position:absolute;left:50%;transform:translateX(-50%);width:min(26vw,440px);color:#ecf5fc;text-align:center}
 #fullScreen{font-size:21px}

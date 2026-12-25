@@ -430,6 +430,7 @@ async function guard(fn) {
     document.querySelector("main").inert = false;
     document.querySelector("header").inert = false;
     $("commands").inert = false;
+    refreshProjectState();
   }
 }
 async function run(name = "analyze", args = {}) {
@@ -585,8 +586,8 @@ for (const id of ["undo", "redo"])
     });
 $("new").onclick = () =>
   guard(() => {
-    lens = read();
-    remember();
+    if (!confirmProjectReplacement("新建设计")) return;
+    rememberBeforeProjectReplacement();
     clearChat(true);
     clearPlans();
     lens = structuredClone(blankDesign);
@@ -598,6 +599,7 @@ $("new").onclick = () =>
     editor();
     $("mode").value="agent"; updateMode();
     status("已新建空白设计");
+    markProjectSaved();
     $("rows").querySelector("[data-param]").focus();
   });
 $("open").onclick = () => $("file").click();
@@ -607,8 +609,8 @@ $("file").onchange = () =>
     if (!f) return;
     $("file").value = "";
     const l = await request("validate", JSON.parse(await f.text()));
-    lens = read();
-    remember();
+    if (!confirmProjectReplacement("打开镜头")) return;
+    rememberBeforeProjectReplacement();
     lens = l;
     clearChat(true);
     clearPlans();
@@ -617,6 +619,7 @@ $("file").onchange = () =>
     editor();
     updateMode();
     status("已打开镜头数据");
+    markProjectSaved();
   });
 for (const id of ["add", "remove","moveUp","moveDown"])
   $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
@@ -678,5 +681,6 @@ guard(async () => {
   $("source").replaceChildren(...data.cases.map((key) => new Option(key, key)));
   editor();
   updateMode();
+  markProjectSaved();
   status("就绪");
 });

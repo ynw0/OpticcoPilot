@@ -28,8 +28,8 @@ function currentAnalysis() {
   };
 }
 
-function captureProject() {
-  return request("project", {
+function projectInput() {
+  return {
     format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
     history:conversation, requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
@@ -37,6 +37,67 @@ function captureProject() {
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
     tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
     line:+$("line").value
+  };
+}
+
+function captureProject(input=projectInput()) {
+  return request("project",input);
+}
+
+let savedProjectSignature=null, projectStateTimer=null;
+function projectSignature() {
+  // 无法组成有效工程数据时，仍当作未保存修改，而不是遗漏无效输入。
+  if ([...$("editor").querySelectorAll('input[type="number"]')].some(input=>input.validity.badInput))
+    throw Error("镜头或采样数值尚未填写完整。");
+  return JSON.stringify(projectInput());
+}
+
+function hasUnsavedProject() {
+  if (savedProjectSignature===null) return false;
+  try { return projectSignature()!==savedProjectSignature; }
+  catch { return true; }
+}
+
+function refreshProjectState() {
+  if (savedProjectSignature===null) return;
+  const dirty=hasUnsavedProject(), indicator=$("projectState");
+  const label=dirty?"未保存":"未修改";
+  if (indicator.textContent!==label) indicator.textContent=label;
+  indicator.title=dirty?"工程存在未保存的参数、方案或对话":"工程自载入或保存后没有修改";
+  indicator.classList.toggle("error",dirty);
+}
+
+function markProjectSaved(signature) {
+  if (signature===undefined) {
+    try { signature=projectSignature(); }
+    catch { signature=""; } // 新设计保留的旧采样可能仍需填写。
+  }
+  savedProjectSignature=signature;
+  refreshProjectState();
+}
+
+function confirmProjectReplacement(action) {
+  return !hasUnsavedProject() || confirm("当前工程有未保存的修改。"+action+"会替换当前工程，继续？");
+}
+
+function rememberBeforeProjectReplacement() {
+  let prior;
+  try { prior=read(); }
+  catch { previous=[]; future=[]; return; } // 已确认离开，未完成的输入无法成为撤销记录。
+  remember(prior);
+}
+
+function observeProjectChanges() {
+  // 多个同步事件合并为一次，等待控件自身更新完毕。
+  const schedule=()=>{
+    clearTimeout(projectStateTimer);
+    projectStateTimer=setTimeout(refreshProjectState,0);
+  };
+  for (const type of ["input","change","click","submit"]) document.addEventListener(type,schedule,true);
+  window.addEventListener("beforeunload",event=>{
+    if (!hasUnsavedProject()) return;
+    event.preventDefault();
+    event.returnValue="";
   });
 }
 
@@ -62,19 +123,25 @@ function restoreProject(data) {
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
   status("已载入工程 · "+lens.name);
+  markProjectSaved();
 }
 
 function projectFiles() {
+  observeProjectChanges();
   $("saveProject").onclick = () => guard(async () => {
-    const data = await captureProject();
+    const input=projectInput(), signature=JSON.stringify(input);
+    const data = await captureProject(input);
     download(data,data.lens.name+".optic");
+    markProjectSaved(signature);
   });
   $("loadProject").onclick = () => $("projectFile").click();
   $("projectFile").onchange = () => guard(async () => {
     const file = $("projectFile").files[0];
     if (!file) return;
     $("projectFile").value = "";
-    restoreProject(await request("project", JSON.parse(await file.text())));
+    const restored=await request("project", JSON.parse(await file.text()));
+    if (!confirmProjectReplacement("打开工程")) return;
+    restoreProject(restored);
   });
   $("exportCsv").onclick = () =>
     guard(() => {

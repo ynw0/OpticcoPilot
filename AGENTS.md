@@ -256,7 +256,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 42 常用分析收藏：按实际分析入口与绘图方式保存通用及该分析专用参数，常用分析和分析目录均可载入与移除；校验原控件，保留当前镜头、候选与场/色/面选择，旧计算失效，明确等待手动更新。（static/ribbon.js · captureAnalysisPreset、applyAnalysisPreset、showAnalysisDirectory，static/app.js · resetResults，static/index.html；未运行测试）
 - [x] 工作台 43 - [x] 工作台 43 快捷键设置与帮助：帮助 → 快捷键及系统设置同一入口，可配置保存、计算/对话、工程撤销重做、记录、澄光及帮助快捷键，禁止重复，支持关闭或恢复默认；文本编辑与固定键盘操作保留，浏览器本地存储。（static/settings.js · workbenchShortcuts、handleWorkbenchShortcut、settingsDialog，static/desktop.js、ribbon.js；未运行测试）
 - [x] 工作台 44 - [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
-- [ ] 工作台 45 工程未保存状态与离开提醒。
+- [x] 工作台 45 工程未保存状态与离开提醒：按完整工程有效输入、候选方案、需求和对话同步显示未保存；无效输入仍提示，保存完整工程或版本后更新基准，打开工程/镜头、载入样例、新建及恢复历史前提醒；关闭或刷新触发浏览器标准提示，不因仅导出镜头清除标记。（static/project.js · projectInput、hasUnsavedProject、markProjectSaved、confirmProjectReplacement、observeProjectChanges；app.js、index.html、ribbon.js、settings.js、workspace.js、solves.js、style.css，未运行测试）
 - [ ] 工作台 46 自动保存与意外关闭恢复。
 - [ ] 工作台 47 分析窗口独立采样设置。
 - [ ] 工作台 48 窗口停靠及布局保存、恢复。

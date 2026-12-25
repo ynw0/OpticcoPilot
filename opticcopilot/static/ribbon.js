@@ -294,12 +294,14 @@ function setupRibbon() {
   }
   $("example").onclick = () => guard(async () => {
     const sample = await request("examples/double-gauss");
-    remember(read());
+    if (!confirmProjectReplacement("载入双高斯样例")) return;
+    rememberBeforeProjectReplacement();
     clearPlans(); clearChat(true);
     lens = sample;
     selected = 0;
     resetResults(); editor(); updateMode();
     status("已载入双高斯样例");
+    markProjectSaved();
   });
   $("docs").onclick = () => window.open("/docs","_blank","noopener");
   $("guide").onclick = () => info("顺序光学设计").append(

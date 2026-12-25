@@ -35,7 +35,7 @@ function icon(key) {
 
 const ribbonPages = {
   文件: {
-    工程:"新建设计:add:@new 打开工程:open:@loadProject 保存工程:save:saveProject 版本管理:clock:@history",
+    工程:"新建设计:add:@new 打开工程:open:@loadProject 保存工程:save:saveProject 恢复草稿:clock:projectRecovery 版本管理:clock:@history",
     镜头数据:"打开镜头:open:open 保存镜头:save:save 导入ZMX/ZAR/ZIP:page:readZmx OS导入:glass:importOs",
     输出:"像质CSV:export:exportCsv 多图报告:grid:reportLayout 导出结果:export:@download"
   },
@@ -301,7 +301,7 @@ function setupRibbon() {
     selected = 0;
     resetResults(); editor(); updateMode();
     status("已载入双高斯样例");
-    markProjectSaved();
+    markProjectSaved(undefined,true);
   });
   $("docs").onclick = () => window.open("/docs","_blank","noopener");
   $("guide").onclick = () => info("顺序光学设计").append(

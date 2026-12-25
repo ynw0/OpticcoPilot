@@ -599,7 +599,7 @@ $("new").onclick = () =>
     editor();
     $("mode").value="agent"; updateMode();
     status("已新建空白设计");
-    markProjectSaved();
+    markProjectSaved(undefined,true);
     $("rows").querySelector("[data-param]").focus();
   });
 $("open").onclick = () => $("file").click();
@@ -619,7 +619,7 @@ $("file").onchange = () =>
     editor();
     updateMode();
     status("已打开镜头数据");
-    markProjectSaved();
+    markProjectSaved(undefined,true);
   });
 for (const id of ["add", "remove","moveUp","moveDown"])
   $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
@@ -681,6 +681,6 @@ guard(async () => {
   $("source").replaceChildren(...data.cases.map((key) => new Option(key, key)));
   editor();
   updateMode();
-  markProjectSaved();
+  markProjectSaved(undefined,true);
   status("就绪");
 });

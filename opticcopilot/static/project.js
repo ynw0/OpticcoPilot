@@ -60,18 +60,22 @@ function hasUnsavedProject() {
 
 function refreshProjectState() {
   if (savedProjectSignature===null) return;
-  const dirty=hasUnsavedProject(), indicator=$("projectState");
+  let signature=null;
+  try { signature=projectSignature(); } catch { /* 尚有无效输入，不能自动保存。 */ }
+  const dirty=signature!==savedProjectSignature, indicator=$("projectState");
   const label=dirty?"未保存":"未修改";
   if (indicator.textContent!==label) indicator.textContent=label;
   indicator.title=dirty?"工程存在未保存的参数、方案或对话":"工程自载入或保存后没有修改";
   indicator.classList.toggle("error",dirty);
+  scheduleProjectRecovery(signature,dirty);
 }
 
-function markProjectSaved(signature) {
+function markProjectSaved(signature,replaced=false) {
   if (signature===undefined) {
     try { signature=projectSignature(); }
     catch { signature=""; } // 新设计保留的旧采样可能仍需填写。
   }
+  if(replaced || !recoveryKey) beginProjectRecovery();
   savedProjectSignature=signature;
   refreshProjectState();
 }
@@ -101,7 +105,173 @@ function observeProjectChanges() {
   });
 }
 
-function restoreProject(data) {
+// 自动保存只采用完整工程接口校验后的对象，不包含模型设置、密钥或工具日志。
+// 每个工作副本使用独立键；切换设计不会重写另一份草稿或用户磁盘上的工程。
+const recoveryPrefix="optic.projectRecovery.";
+let recoveryKey=null, recoveryTimer=null, recoveryRevision=0,
+  recoveryAttempt=null, recoveryWritten=false, recoveryAvailable=true;
+
+function recoveryState(label,detail="",error=false) {
+  const el=$("autosaveState");
+  el.textContent=label;
+  el.title=detail || label;
+  el.classList.toggle("error",error);
+}
+
+function recoveryDrafts() {
+  const items=[];
+  for (let i=0;i<localStorage.length;i++) {
+    const key=localStorage.key(i);
+    if(!key?.startsWith(recoveryPrefix)) continue;
+    try {
+      const entry=JSON.parse(localStorage.getItem(key));
+      if(entry.format!=="opticcopilot.recovery/1" || entry.data?.format!=="opticcopilot.project/1" ||
+          typeof entry.data.lens?.name!=="string" || !Number.isFinite(Date.parse(entry.time)))
+        throw Error("草稿格式无效。");
+      items.push({key,entry});
+    } catch {
+      items.push({key,error:"此草稿无法读取或格式已损坏。"});
+    }
+  }
+  return items.sort((a,b)=>(b.entry?.time??"").localeCompare(a.entry?.time??""));
+}
+
+function refreshRecoveryButton() {
+  try {
+    let count=0;
+    for(let i=0;i<localStorage.length;i++)
+      if(localStorage.key(i)?.startsWith(recoveryPrefix)) count++;
+    $("projectRecovery").lastChild.textContent="恢复草稿"+(count?" ("+count+")":"");
+    recoveryAvailable=true;
+  } catch(e) {
+    recoveryAvailable=false;
+    recoveryState("草稿存储不可用",e.message,true);
+  }
+}
+
+function cancelRecoveryWrite() {
+  clearTimeout(recoveryTimer);
+  recoveryRevision++;
+}
+
+function beginProjectRecovery() {
+  cancelRecoveryWrite();
+  // getRandomValues 也适用于没有 https 的本机局域网工作台。
+  recoveryKey=recoveryPrefix+Array.from(crypto.getRandomValues(new Uint32Array(4)),
+    n=>n.toString(16).padStart(8,"0")).join("");
+  recoveryAttempt=null;
+  recoveryWritten=false;
+  recoveryState("自动保存待命","有有效修改时自动保存本浏览器的独立恢复草稿，不替代保存工程。");
+  refreshRecoveryButton();
+}
+
+function scheduleProjectRecovery(signature,dirty) {
+  if(!recoveryKey) return;
+  if(!dirty) {
+    if(recoveryAttempt!==null || recoveryWritten) cancelRecoveryWrite();
+    recoveryAttempt=null;
+    if(recoveryWritten){
+      try { localStorage.removeItem(recoveryKey); recoveryWritten=false; }
+      catch(e) { recoveryState("清除草稿失败",e.message,true); return; }
+      refreshRecoveryButton();
+    }
+    if(recoveryAvailable) recoveryState("自动保存待命");
+    return;
+  }
+  if(signature===null) {
+    cancelRecoveryWrite();
+    recoveryAttempt=null;
+    recoveryState("输入未完成",recoveryWritten?"保留上次有效草稿；当前无效输入尚未保存。":"尚无有效草稿，需先完成输入。",true);
+    return;
+  }
+  if(signature===recoveryAttempt) return;
+  cancelRecoveryWrite();
+  recoveryAttempt=signature;
+  const key=recoveryKey, revision=recoveryRevision;
+  recoveryState("等待自动保存","停止编辑 1.2 秒后校验并写入恢复草稿。");
+  recoveryTimer=setTimeout(async()=>{
+    const stillCurrent=()=>{
+      if(key!==recoveryKey || revision!==recoveryRevision || !hasUnsavedProject()) return false;
+      try { return projectSignature()===signature; } catch { return false; }
+    };
+    if(!stillCurrent()) return;
+    try {
+      const data=await captureProject(JSON.parse(signature));
+      if(!stillCurrent()) return;
+      const time=new Date().toISOString();
+      localStorage.setItem(key,JSON.stringify({format:"opticcopilot.recovery/1",time,data}));
+      recoveryWritten=true;
+      recoveryState("草稿已保存 "+new Date(time).toLocaleTimeString(),"仅保存在本浏览器；工程文件未被修改。");
+      refreshRecoveryButton();
+    } catch(e) {
+      if(stillCurrent()) recoveryState(e.name==="QuotaExceededError"?"草稿空间不足":"自动保存失败",
+        e.message+"；上次有效草稿未被覆盖，可在恢复草稿中重试。",true);
+    }
+  },1200);
+}
+
+function showProjectRecovery() {
+  const panel=info("本地工程草稿 · 恢复");
+  panel.append("恢复草稿只保存在本浏览器。每个工作副本独立保存，加载新工程仍保持原有草稿。恢复需主动选择，页面启动仍为空白；恢复后需要保存工程文件。");
+  const list=document.createElement("div"), message=document.createElement("p");
+  message.className="error";
+  panel.append(bar(control("重试当前工程自动保存",()=>{
+    if(!hasUnsavedProject()) { message.textContent="当前工程没有未保存修改。"; return; }
+    recoveryAttempt=null;
+    refreshProjectState();
+    message.textContent=$("autosaveState").textContent;
+  })),message,list);
+  const draw=()=>{
+    list.replaceChildren();
+    let drafts;
+    try { drafts=recoveryDrafts(); }
+    catch(e) { message.textContent=e.message; return; }
+    if(!drafts.length) list.append("没有恢复草稿。");
+    for (const {key,entry,error} of drafts) {
+      const row=document.createElement("div"), label=document.createElement("span");
+      row.className="bar";
+      label.textContent=error || entry.data.lens.name+" · "+new Date(entry.time).toLocaleString()+
+        (key===recoveryKey?" · 当前工作副本":"");
+      row.append(label);
+      if(entry) row.append(
+        control("恢复",()=>guard(async()=>{
+          message.textContent="";
+          try {
+            // 选择的是列表显示的时间点；不悄悄替换为其他页面更新的版本。
+            const current=recoveryDrafts().find(item=>item.key===key)?.entry;
+            if(!current || current.time!==entry.time) throw Error("草稿已更新、删除或损坏，请重新打开恢复列表。");
+            if(!confirmProjectReplacement("恢复草稿")) return;
+            const data=await request("project",current.data);
+            restoreProject(data,true);
+            $("workspaceInfo").close();
+            status("已恢复本地草稿 · 请保存完整工程");
+          } catch(e) { message.textContent=e.message; }
+        })),
+        control("导出工程",()=>download(entry.data,entry.data.lens.name+".optic"))
+      );
+      row.append(control("删除草稿",()=>{
+        if(!confirm("删除所选的本地恢复草稿？不会删除任何已导出的工程文件。")) return;
+        try {
+          localStorage.removeItem(key);
+          if(key===recoveryKey){
+            cancelRecoveryWrite();
+            recoveryWritten=false;
+            // 当前数据保持不变；下一次修改或主动重试才重新生成草稿。
+            try { recoveryAttempt=projectSignature(); } catch { recoveryAttempt=null; }
+            recoveryState("当前草稿已删除","再次修改或主动重试后会自动保存。");
+          }
+          message.textContent="";
+          refreshRecoveryButton();
+          draw();
+        } catch(e) { message.textContent=e.message; }
+      }));
+      list.append(row);
+    }
+  };
+  draw();
+}
+
+function restoreProject(data,recovered=false) {
   clearChat(true); clearPlans();
   requirementsRecord=data.requirements ?? null;
   refreshRequirementsState();
@@ -123,11 +293,19 @@ function restoreProject(data) {
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
   status("已载入工程 · "+lens.name);
-  markProjectSaved();
+  if(recovered){
+    beginProjectRecovery();
+    savedProjectSignature=""; // 恢复的是尚未保存的工作副本，不能标作已保存工程。
+    refreshProjectState();
+  } else markProjectSaved(undefined,true);
 }
 
 function projectFiles() {
   observeProjectChanges();
+  $("projectRecovery").onclick=showProjectRecovery;
+  window.addEventListener("storage",event=>{
+    if(event.key===null || event.key.startsWith(recoveryPrefix)) refreshRecoveryButton();
+  });
   $("saveProject").onclick = () => guard(async () => {
     const input=projectInput(), signature=JSON.stringify(input);
     const data = await captureProject(input);

@@ -50,6 +50,8 @@ python3.12 -m venv .venv
 
 打开 [工作台](http://127.0.0.1:8765/) 或 [交互式接口文档](http://127.0.0.1:8765/docs)。首次打开需等待计算库加载。默认只监听本机，服务没有账户认证。使用照明工具还需要可用的 LLVM 运行库。
 
+工作台启动回归：修复 OPD 双轴 CSV 与独立采样中的两处 JavaScript 语法错误，恢复工作台按钮初始化。Python 3.12 构建安装、19 个前端脚本语法检查、Chromium 实际双高斯追迹、点列图、OPD CSV、独立采样和实时分析窗口回归通过；pytest 123 项通过、1 项跳过。Windows/ZOS-API 未验证。开发者可在本地服务运行时安装 Playwright（`python -m pip install playwright`、`python -m playwright install chromium`），另开终端执行 `python tests/workbench_smoke.py` 复查实际按钮操作和计算结果。已有 Chromium 可用 `--chromium` 指定可执行文件。
+
 <details>
 <summary>离线安装</summary>
 

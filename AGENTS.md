@@ -224,7 +224,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 10 同列向下填充：同一参数列以首行原值填充后续面，检查受控、光阑、不兼容列，调用既有整表校验，任一失败整批不修改；成功仅一次 remember、旧结果失效。（static/desktop.js · fillSurfaceRange、paintSurfaceRange，static/index.html；未运行测试）
 - [x] 工作台 11 逐面光线 CSV：逐面光线：导出原始面号、XYZ、入射/出射方向余弦、入射角/轴夹角、介质、分段/累计光程、强度与状态，以及波长、场角、Px/Py、光程参考和中止面；不补造失败数据。（static/diagnostics.js · drawDiagnostic；未运行测试）
 - [x] 工作台 12 Zernike 系数 CSV：按原始 OSA/ANSI j、n、m、有符号波数输出，包括波长、视场、采样、去项状态、拟合残差及条件数。（static/diagnostics.js · surveyPlots；未运行测试）
-- [x] 工作台 13 光程差双轴截面 CSV：分别按子午与弧矢轴独立采样顺序导出实际瞳坐标、波数与遮挡空值、参考基准、采样与去项方式。（static/diagnostics.js · drawDiagnostic；未运行测试）
+- [x] 工作台 13 光程差双轴截面 CSV：分别按子午与弧矢轴独立采样顺序导出实际瞳坐标、波数与遮挡空值、参考基准、采样与去项方式。（static/diagnostics.js · drawDiagnostic；已通过 Chromium 实际 OPD 计算、双轴 CSV 下载回归）
 - [x] 工作台 14 光线足迹 CSV：分别导出逐视场汇总及实际返回落点，记录面号、波长、环数、口径、通过/发射数、径向余量；未返回明细不补画。（static/diagnostics.js · surveyPlots、finishAnalysis；未运行测试）
 - [x] 工作台 15 离焦扫描 CSV：按原顺序逐点输出位移、RMS、T/S MTF、频率、到达/发射数与原错误，保留失败行及空值。（static/diagnostics.js · surveyPlots；未运行测试）
 - [x] 工作台 16 计算记录筛选：按工具类型、镜头名称和关键词筛选最近计算记录，并显示匹配与总数；清除恢复原顺序，原操作仍指向对应记录。（static/workspace.js · showRecords；未运行测试）
@@ -258,7 +258,8 @@ ruff format --check opticcopilot tests
 - [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
 - [x] 工作台 45 工程未保存状态与离开提醒：按完整工程有效输入、候选方案、需求和对话同步显示未保存；无效输入仍提示，保存完整工程或版本后更新基准，打开工程/镜头、载入样例、新建及恢复历史前提醒；关闭或刷新触发浏览器标准提示，不因仅导出镜头清除标记。（static/project.js · projectInput、hasUnsavedProject、markProjectSaved、confirmProjectReplacement、observeProjectChanges；app.js、index.html、ribbon.js、settings.js、workspace.js、solves.js、style.css，未运行测试）
 - [x] 工作台 46 自动保存与意外关闭恢复：完整工程经现有接口验证，停止编辑 1.2 秒后写独立浏览器草稿；防止过期请求覆盖当前工作副本，保留之前的有效草稿，提示无效输入及配额/写入错误，不保存模型设置中的密钥或改写导出文件。文件→恢复草稿支持选择、校验恢复、导出、删除和重试，启动仍为空白，恢复后保持未保存状态。（static/project.js · scheduleProjectRecovery、beginProjectRecovery、showProjectRecovery、restoreProject，app.js、ribbon.js、index.html，未运行测试）
-- [x] 工作台 47 分析窗口独立采样：在现有实时分析浮窗按分析类型保留局部环数、FFT 网格及频率（仅实际使用的字段），支持跟随系统和显式更新；常用分析载入局部设置，不修改系统采样、普通追迹、优化或旧快照。（static/diagnostics.js · windowSamplingDialog、applyWindowSampling、showAnalysis，static/app.js、desktop.js、ribbon.js、index.html；未运行测试）
+- [x] 工作台 47 分析窗口独立采样：在现有实时分析浮窗按分析类型保留局部环数、FFT 网格及频率（仅实际使用的字段），支持跟随系统和显式更新；常用分析载入局部设置，不修改系统采样、普通追迹、优化或旧快照。（static/diagnostics.js · windowSamplingDialog、applyWindowSampling、showAnalysis，static/app.js、desktop.js、ribbon.js、index.html；已通过 Chromium 实际独立采样与更新回归（请求环数 6，系统环数不变））
+- [x] 工作台启动回归修复：修复 13 的 OPD CSV 右括号缺失和 47 的独立采样数组语法，避免 diagnostics.js 无法解析导致 setupAnalysisPolicies 未定义、按钮和镜头表未初始化；19 个脚本语法检查、Python 3.12 安装构建、实际 Optiland 双高斯追迹/点列/OPD/CSV/独立采样/实时窗浏览器回归通过；pytest 123 通过、1 跳过；未在 Windows/ZOS-API 环境验证。（static/diagnostics.js，tests/workbench_smoke.py）
 - [x] 工作台 48 窗口停靠及布局保存恢复：标题栏菜单可停靠四侧、取消停靠或拖动退出，已有占用不覆盖，混合方向按可用区域配合停靠；窗口功能区保存本机布局并恢复几何、停靠、最大化、最小化、层序，已关闭结果不重建，快照按创建时间匹配。（static/desktop.js · setWindowDock、saveWindowLayout、restoreWindowLayout，static/ribbon.js、workbench.css；未运行测试）
 - [x] 工作台 49 项目记忆与设计决定：独立编辑启用项、适用范围、决定依据及确切已保存版本关联，随工程与版本持久化，新建/打开其他镜头清空，旧工程缺省为空；全局记忆独立，合计启用额度沿用原规则，不写入密钥。（api.py · ProjectMemory、Project，static/settings.js · projectMemoryEditor、assistantOptions，static/project.js、collaboration.js、workspace.js；未运行测试）
 - [x] 工作台 50 分析参数预设库：多套命名参数可从当前分析新建，实际控件字段直接编辑、搜索、更名、另存、替换、删除及应用；复用分析收藏采样参数白名单、校验与无复算装载，保存不改当前设计，应用保留工程相关谱线/视场/面号/结构选择。（static/ribbon.js · analysisPresetLibrary、captureAnalysisPreset、validateAnalysisPreset、applyAnalysisPreset，static/settings.js；未运行测试）

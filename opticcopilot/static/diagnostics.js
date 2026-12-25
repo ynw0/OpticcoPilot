@@ -334,7 +334,7 @@ function drawDiagnostic(view, data, args={}, display=null) {
       sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
         data.wavelength_nm,data.field_deg,data.rings,data.section_points,data.reference,data.remove_tilt,
         label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
-      ])))));
+      ]))))));
     panel.append(detail);
   } else if (view === "psf") {
     const canvas = document.createElement("canvas");
@@ -475,7 +475,7 @@ function windowSamplingValue(view,id) {return windowSampling.get(view)?.[id]??$(
 function applyWindowSampling(view,args) {
   const local=windowSampling.get(view)??{};
   return {...args,...Object.fromEntries(Object.entries(local)
-    .filter(([key])=>Object.hasOwn(args,key)).map(([key,value])=>[key:Number(value)]))};
+    .filter(([key])=>Object.hasOwn(args,key)).map(([key,value])=>[key,Number(value)]))};
 }
 function setWindowSampling(view,values) {
   const local=Object.fromEntries(windowSamplingKeys(view).filter(id=>Object.hasOwn(values,id)).map(id=>[id,String(values[id])]));

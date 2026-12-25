@@ -434,6 +434,10 @@ function surveyPlots(view, data) {
   if (view === "zernike") {
     panel.append("OSA/ANSI · 六阶拟合残差 " + fmt(data.residual_waves, 6) +
       " λ RMS · 条件数 " + fmt(data.condition, 2));
+    panel.append(bar(control("导出 Zernike 系数 CSV",()=>saveTableCsv("Zernike-OSA-ANSI",
+      ["编号标准","波长 nm","视场 °","环数","去除倾斜与活塞","参考基准","拟合残差 λ RMS","条件数","j","n","m","系数 λ"],
+      data.coefficients.map(t=>[data.convention,data.wavelength_nm,data.field_deg,data.rings,
+        data.remove_tilt,data.reference,data.residual_waves,data.condition,t.j,t.n,t.m,t.waves])))));
     chart("Zernike 系数 λ / 序号", data.coefficients.map(t => t.j),
       [{name:data.field_deg + "°", y:data.coefficients.map(t => t.waves)}]);
     analysisTable(["j", "径向阶 n", "方位阶 m", "系数 λ"],

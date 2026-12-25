@@ -34,7 +34,23 @@ function reviewZmx(report, name) {
   const skipped = document.createElement("details");
   const summary = document.createElement("summary");
   summary.textContent = "未映射的原生记录";
-  skipped.append(summary,report.omitted_records.join(" · "));
+  const omitted=report.omitted_records??[], search=document.createElement("input"),
+    matches=document.createElement("output"), omittedList=document.createElement("div");
+  search.placeholder="检索未映射记录";
+  const recordText=v=>typeof v==="string"?v:JSON.stringify(v);
+  const filtered=()=>omitted.filter(v=>recordText(v).toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()));
+  const copyMatches=control("复制命中记录",()=>copyWorkbenchText(filtered().map(recordText).join("\n"),"复制未映射记录"));
+  const copyAll=control("复制全部记录",()=>copyWorkbenchText(omitted.map(recordText).join("\n"),"复制全部未映射记录"));
+  function drawOmitted(){
+    const rows=filtered();
+    matches.textContent="匹配 "+rows.length+" / "+omitted.length+" 条";
+    omittedList.replaceChildren();copyMatches.disabled=!rows.length;copyAll.disabled=!omitted.length;
+    if(rows.length)analysisTable(["原始未映射记录"],rows.map(v=>[recordText(v)]),omittedList);
+    else omittedList.append("没有匹配的未映射记录。");
+  }
+  search.oninput=drawOmitted;
+  skipped.append(summary,bar(search,control("清除",()=>{search.value="";drawOmitted();}),matches,copyMatches,copyAll),omittedList);
+  drawOmitted();
   const accept = document.createElement("button");
   accept.className = "primary";
   accept.textContent = "保留为候选";

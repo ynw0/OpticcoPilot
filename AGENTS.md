@@ -263,7 +263,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 49 项目记忆与设计决定：独立编辑启用项、适用范围、决定依据及确切已保存版本关联，随工程与版本持久化，新建/打开其他镜头清空，旧工程缺省为空；全局记忆独立，合计启用额度沿用原规则，不写入密钥。（api.py · ProjectMemory、Project，static/settings.js · projectMemoryEditor、assistantOptions，static/project.js、collaboration.js、workspace.js；未运行测试）
 - [x] 工作台 50 分析参数预设库：多套命名参数可从当前分析新建，实际控件字段直接编辑、搜索、更名、另存、替换、删除及应用；复用分析收藏采样参数白名单、校验与无复算装载，保存不改当前设计，应用保留工程相关谱线/视场/面号/结构选择。（static/ribbon.js · analysisPresetLibrary、captureAnalysisPreset、validateAnalysisPreset、applyAnalysisPreset，static/settings.js；未运行测试）
 - [x] 工作台 51 分析快照包导入与离线查看：按快照包原条件、原 PNG 及原始计算记录恢复可重命名、对照、停靠的只读浮窗；可选条目、显示来源与原创建时间、再导出，不改当前镜头。（static/desktop.js · readSnapshotPackage、restoreArchivedSnapshot、importSnapshotDialog，static/ribbon.js；未运行测试）
-- [ ] 工作台 52 历史计算 JSON 导入及离线结果查看。
+- [x] 工作台 52 历史计算 JSON 导入及离线结果查看：分离式离线列表支持单条与批量记录、多文件导入、来源/时间、搜索、移除与再导出；复用纯结果绘图入口及可分页展开的原数据浏览，不复算、不采用候选、不改变实时记录。（static/workspace.js · readCalculationFile、showOfflineCalculations、drawArchivedCalculation、archivedResultBrowser，static/ribbon.js；未运行测试）
 - [ ] 工作台 53 多图报告附件导入与复用。
 - [ ] 工作台 54 二维光路 SVG/PNG 与三维光路 PNG 导出。
 - [ ] 工作台 55 优化变量表、评价函数表、公差表复制与批量粘贴。

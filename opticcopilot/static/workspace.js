@@ -118,6 +118,141 @@ async function rerunHistoricalCalculation(item,time) {
   status("历史计算完成；当前镜头和候选未改变。");
   showRecords();
 }
+// 离线导入记录与正常会话记录分开，不能触发复算或采用候选。
+const offlineCalculationRecords=[];
+async function readCalculationFile(file) {
+  const data=JSON.parse(await file.text());
+  const rows=data?.format==="opticcopilot.calculations/1"?data.records:[{time:null,item:data}];
+  if(!Array.isArray(rows)||!rows.length)throw Error("文件没有计算记录。");
+  return rows.map((row,i)=>{
+    if(!row||!validArchivedCalculation(row.item)||(row.time!=null&&typeof row.time!=="string")||
+      (row.imported_from!=null&&typeof row.imported_from!=="string"))
+      throw Error("第 "+(i+1)+" 项不是工作台导出的计算记录。");
+    return {item:row.item,time:row.time??null,source:file.name,imported_from:row.imported_from??file.name};
+  });
+}
+function archivedResultBrowser(item,target) {
+  const section=document.createElement("section"), roots=document.createElement("select");
+  const navigation=document.createElement("div"), content=document.createElement("div");
+  const sections={result:item.result,args:item.args,lens:item.lens,record:item};
+  for(const [key,title] of [["result","原始结果"],["args","原始参数"],["lens","原始镜头"],["record","完整记录"]])
+    if(sections[key]!==undefined)roots.add(new Option(title,key));
+  let path=[],page=0;
+  const pageSize=100;
+  const go=key=>{path.push(key);page=0;draw();};
+  function draw(){
+    let value=sections[roots.value];
+    for(const part of path)value=value[part];
+    const breadcrumb=document.createElement("output");
+    breadcrumb.textContent=roots.selectedOptions[0].text+path.map(key=>" / "+key).join("");
+    const back=control("上一级",()=>{path.pop();page=0;draw();});back.disabled=!path.length;
+    navigation.replaceChildren(bar(back,breadcrumb,
+      control("复制当前 JSON",()=>copyWorkbenchText(JSON.stringify(value,null,2),"复制原始数据")),
+      control("导出当前 JSON",()=>download(value,"离线-"+item.name+"-"+roots.value))));
+    content.replaceChildren();
+    if(value===null||typeof value!=="object"){
+      const pre=document.createElement("pre");pre.style.whiteSpace="pre-wrap";pre.style.wordBreak="break-word";
+      pre.textContent=typeof value==="string"?value:JSON.stringify(value);
+      content.append(pre);return;
+    }
+    const entries=Object.keys(value),start=page*pageSize;
+    const prev=control("上一页",()=>{page--;draw();}), next=control("下一页",()=>{page++;draw();});
+    prev.disabled=page===0;next.disabled=start+pageSize>=entries.length;
+    content.append(bar(prev,next,entries.length?String(start+1)+"—"+Math.min(start+pageSize,entries.length)+" / "+entries.length:"空数据"));
+    const table=document.createElement("table"), header=table.createTHead().insertRow();
+    for(const label of ["字段 / 索引","值","操作"]) {
+      const th=document.createElement("th");th.textContent=label;header.append(th);
+    }
+    const body=table.createTBody();
+    for(const key of entries.slice(start,start+pageSize)){
+      const child=value[key], complex=child!==null&&typeof child==="object";
+      const row=body.insertRow();
+      row.insertCell().textContent=key;
+      const display=complex?(Array.isArray(child)?"数组 · "+child.length+" 项":"对象"):(typeof child==="string"?child:JSON.stringify(child));
+      row.insertCell().textContent=display.length>240?display.slice(0,240)+"…":display;
+      row.insertCell().append(control(complex?"展开":"查看原值",()=>go(key)));
+    }
+    content.append(table);
+  }
+  roots.onchange=()=>{path=[];page=0;draw();};
+  section.append(bar("查看",roots),navigation,content);target.append(section);draw();
+}
+function drawArchivedCalculation(item,target) {
+  const data=item.result;
+  if(!data||typeof data!=="object")return;
+  const graph=document.createElement("div");target.append(graph);
+  try{
+    // 这些既有绘图入口只读取传入的结果，不读取当前镜头或调用计算工具。
+    if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
+      drawStandardSpot(data,graph);
+    else if(item.name==="spot_matrix"&&Number.isFinite(data.extent_um)&&data.extent_um>0&&
+      Array.isArray(data.lines)&&data.lines.length&&data.lines.every(line=>Array.isArray(line.fields)&&line.fields.length&&
+      line.fields.every(field=>field.error||Array.isArray(field.spots_um))))
+      drawSpotMatrix(data,graph);
+    else if(item.name==="engineering"&&data.kind==="field_map"&&Number.isFinite(data.extent)&&Number.isInteger(data.size)&&data.size>1&&Array.isArray(data.points))
+      drawFieldMap(graph,data);
+    else if(item.name==="engineering"&&data.kind==="vignetting"&&Number.isFinite(data.epd_mm)&&data.epd_mm>0&&Array.isArray(data.fields)&&data.fields.length)
+      drawPupilBoundary(graph,data);
+    else if(typeof data.png==="string"&&archivedPng("data:image/png;base64,"+data.png))
+      renderArchivedGraphs([{label:item.name+" · 记录内原图",legend:[],caption:"",png:"data:image/png;base64,"+data.png}],graph);
+    else graph.append("此记录无专用离线图形入口；下方保留原始数据可逐级查看。");
+  }catch(error){
+    graph.replaceChildren("无法按现有绘图入口显示：",error.message,"。原始结果仍可查看。");
+  }
+}
+function showOfflineCalculation(entry) {
+  const {item}=entry, panel=info("离线计算记录 · "+item.name);
+  panel.append(bar(control("返回离线记录",showOfflineCalculations),
+    control("导出原始记录",()=>download(item,item.name))),
+    "来源文件："+entry.source+" · 原记录时间 "+(entry.time??"未记录")+
+    (entry.imported_from!==entry.source?" · 记录来源 "+entry.imported_from:"")+"。只查看文件内容，不复算、不采用候选。");
+  analysisTable(["记录","值"],[["工具",item.name],["原镜头",item.lens?.name??"独立任务 / 未记录"],
+    ["谱线 nm",Array.isArray(item.lens?.wavelengths)?item.lens.wavelengths.join(" / "):"未记录"],
+    ["视场 °",Array.isArray(item.lens?.fields)?item.lens.fields.join(" / "):"未记录"]],panel);
+  drawArchivedCalculation(item,panel);
+  const title=document.createElement("h3");title.textContent="原始数据浏览";
+  panel.append(title);archivedResultBrowser(item,panel);
+}
+function showOfflineCalculations() {
+  const panel=info("导入与查看离线计算记录"),file=document.createElement("input"),
+    message=document.createElement("p"), query=document.createElement("input"), list=document.createElement("div"),count=document.createElement("output");
+  file.type="file";file.accept=".json,application/json";file.multiple=true;
+  query.type="search";query.placeholder="搜索工具、镜头、文件名";
+  message.setAttribute("role","status");
+  let revision=0;
+  const exportButton=control("导出匹配离线记录",()=>{});
+  function draw(){
+    const keyword=query.value.trim().toLocaleLowerCase();
+    const matches=offlineCalculationRecords.filter(entry=>[entry.item.name,entry.item.lens?.name,entry.time,entry.source,entry.imported_from]
+      .some(value=>String(value??"").toLocaleLowerCase().includes(keyword)));
+    list.replaceChildren();count.textContent="匹配 "+matches.length+" / "+offlineCalculationRecords.length+" 条";
+    exportButton.disabled=!matches.length;
+    exportButton.onclick=()=>download({format:"opticcopilot.calculations/1",records:matches.map(({item,time,imported_from})=>({item,time,imported_from}))},"离线计算记录");
+    if(!matches.length)list.append("暂无匹配离线记录。");
+    for(const entry of matches){
+      const row=bar(entry.item.name+" · "+(entry.item.lens?.name??"独立任务")+" · "+entry.source+" · "+(entry.time??"时间未记录"),
+        control("离线查看",()=>showOfflineCalculation(entry)),
+        control("移除",()=>{offlineCalculationRecords.splice(offlineCalculationRecords.indexOf(entry),1);draw();}));
+      list.append(row);
+    }
+  }
+  query.oninput=draw;
+  file.onchange=async()=>{
+    const current=++revision, sources=[...file.files];
+    const imported=[], errors=[];
+    message.textContent="正在读取 "+sources.length+" 个文件…";
+    for(const source of sources){
+      try{imported.push(...await readCalculationFile(source));}
+      catch(error){errors.push(source.name+"："+error.message);}
+    }
+    if(current!==revision||!panel.contains(file))return;
+    offlineCalculationRecords.push(...imported);
+    message.textContent="已导入 "+imported.length+" 条记录。"+(errors.length?" 未导入："+errors.join("；"):"");
+    file.value="";draw();
+  };
+  panel.append("接受单条「导出 JSON」或批量「导出匹配记录 JSON」文件。仅保存在本次页面会话的离线列表，不进入正常会话记录。",file,message,bar(query,count,exportButton),list);
+  draw();
+}
 const recordFilters={tool:"",lens:"",query:""};
 function showRecords() {
   const panel = info("本次会话 · 最近 12 次计算");
@@ -222,7 +357,7 @@ function showRecords() {
   tool.onchange=lensName.oninput=keyword.oninput=draw;
   panel.append(bar(tool,lensName,keyword,control("清除筛选",()=>{
     tool.value=lensName.value=keyword.value="";draw();
-  }),count,exportMatching),replayNote,list);
+  }),count,exportMatching,control("导入 / 查看离线记录",showOfflineCalculations)),replayNote,list);
   draw();
   request("tools").then(tools=>{
     if(!list.isConnected)return;

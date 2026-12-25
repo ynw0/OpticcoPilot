@@ -81,54 +81,68 @@ function setCandidate(next,plan=null) {
   const title = document.createElement("summary");
   title.textContent = "对比当前设计";
   details.append(title);
-  function change(label, a, b) {
+  const rows=[];
+  function change(category,label,key,a,b,face=null) {
     if (JSON.stringify(a) === JSON.stringify(b)) return;
-    const p = document.createElement("div");
-    p.textContent = label + "　" + JSON.stringify(a ?? null) + " → " + JSON.stringify(b ?? null);
-    details.append(p);
+    rows.push({category,label,key,face,text:label+"　"+JSON.stringify(a??null)+" → "+JSON.stringify(b??null)});
   }
   for (const [key, label] of [
-    ["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],
+    ["name","镜头名称"],["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],
     ["agf_absorption","AGF 体吸收"], ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
-    ["wavelength_weights","谱线权重"],
-    ["aiming", "瞄准方式"],
-    ["object_distance_mm", "物距 mm"],
-    ["wavelengths", "波长 nm"],
-    ["fields", "视场 °"], ["solves","参数求解"],
-  ])
-    change(label, lens[key], next[key]);
+    ["wavelength_weights","谱线权重"], ["aiming", "瞄准方式"], ["object_distance_mm", "物距 mm"],
+    ["wavelengths", "波长 nm"], ["fields", "视场 °"], ["solves","参数求解"],
+  ]) change("system",label,key,lens[key],next[key]);
   const names = {
-    comment: "备注", radius: "半径",
-    gap: "轴向间距",
-    n: "折射率",
-    clear: "通光半径",
-    conic: "圆锥系数",
-    stop: "光阑",
-    coating:"界面", layers:"膜层", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])) ,
+    comment: "备注", radius: "半径", gap: "轴向间距", n: "折射率",
+    clear: "通光半径", conic: "圆锥系数", stop: "光阑",
+    coating:"界面", layers:"膜层", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])),
   };
-  for (
-    let i = 0;
-    i < Math.max(lens.surfaces.length, next.surfaces.length);
-    i++
-  ) {
-    const a = lens.surfaces[i],
-      b = next.surfaces[i];
-    for (const [key, label] of Object.entries(names))
-      change("面 " + (i + 1) + " · " + label, a?.[key], b?.[key]);
+  for(let i=0;i<Math.max(lens.surfaces.length,next.surfaces.length);i++){
+    const a=lens.surfaces[i], b=next.surfaces[i], face=i+1;
+    if(!a||!b){
+      const label="面 "+face+" · "+(!a?"新增面":"删除面");
+      rows.push({category:"surface",label,key:"surface",face,text:label});
+    }
+    for(const [key,label] of Object.entries(names))
+      change("surface","面 "+face+" · "+label,key,a?.[key],b?.[key],face);
   }
   if(candidatePlan) {
     summary.append(" · 采用时同步更新优化方案及结构增量");
-    for(const c of candidatePlan.limits.configurations) {
-      for(const o of c.offsets.filter(o=>o.lower!=null)) {
-        const line=document.createElement("div");
-        line.textContent=c.name+" · S"+o.surface+(o.group_end?"–S"+o.group_end:"."+o.parameter)+
-          " · 增量 "+o.delta+" ["+o.lower+", "+o.upper+"]";
-        details.append(line);
+    for(const c of candidatePlan.limits?.configurations??[]){
+      const {offsets,...conditions}=c;
+      rows.push({category:"structure",label:c.name+" · 结构工况",key:"configuration",face:null,
+        text:c.name+" · 工况 "+JSON.stringify(conditions)});
+      for(const o of offsets??[]){
+        const label=c.name+" · S"+o.surface+(o.group_end?"–S"+o.group_end:"."+o.parameter);
+        rows.push({category:"structure",label,key:o.parameter,face:o.surface,lastFace:o.group_end??o.surface,
+          text:label+" · 增量 "+o.delta+(o.lower!=null?" ["+o.lower+", "+o.upper+"]":"")+
+          (o.pickup?" · 拾取 "+o.pickup+" × "+o.factor:"")});
       }
     }
-    details.append(control("导出候选方案",()=>download(candidatePlan,"候选结构方案")));
     details.open=true;
   }
+  const category=document.createElement("select"),face=document.createElement("input"),query=document.createElement("input"),
+    count=document.createElement("output"),list=document.createElement("div");
+  for(const [value,label] of [["","全部"],["system","系统参数"],["surface","镜面数据"],["structure","结构增量"]])
+    category.add(new Option(label,value));
+  face.type="number";face.min=1;face.step=1;face.placeholder="面号";face.setAttribute("aria-label","筛选面号");
+  query.placeholder="搜索参数名";
+  const draw=()=>{
+    const q=query.value.trim().toLocaleLowerCase(), n=face.valueAsNumber;
+    const matches=rows.filter(r=>(!category.value||r.category===category.value)&&
+      (!face.value||Number.isInteger(n)&&r.face!=null&&n>=r.face&&n<=(r.lastFace??r.face))&&
+      (r.key+" "+r.label).toLocaleLowerCase().includes(q));
+    count.textContent="匹配 "+matches.length+" / "+rows.length+" 项";
+    list.replaceChildren();
+    for(const r of matches){const line=document.createElement("div");line.textContent=r.text;list.append(line);}
+    if(!matches.length)list.append("没有匹配差异。");
+  };
+  category.onchange=face.oninput=query.oninput=draw;
+  details.append("逐面差异按面序号对应；筛选仅影响展示。",bar(category,face,query,control("清除筛选",()=>{
+    category.value=face.value=query.value="";draw();
+  }),count),list);
+  draw();
+  if(candidatePlan)details.append(control("导出候选方案",()=>download(candidatePlan,"候选结构方案")));
   $("changes").append(summary, details);
 }
 

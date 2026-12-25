@@ -39,6 +39,7 @@ from .illumination import Illumination, illuminate
 from .imaging import trace
 from .zmx import LibraryQuery, Sample, library, sample
 from .engineering import Engineering, engineering
+from .optical_solves import solve_report
 from .model import Environment, Lens, Model, Positive, glass_indices
 
 
@@ -118,6 +119,7 @@ INDEPENDENT_TOOLS = {"zemax_library", "zemax_sample", "glasses", "illuminate", "
 
 
 TOOLS = {
+    "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
@@ -192,6 +194,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头数据，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "solve_report":
+        return solve_report(lens)
     if name == "zemax_library":
         return library(params)
     if name == "zemax_sample":

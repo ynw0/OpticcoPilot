@@ -98,6 +98,7 @@ function tuneSurface() {
 
 function replaceGlass() {
   const current = read();
+  if (ruleFor(current,selected+1,"n")) throw Error("材料由拾取控制，请替换源面的玻璃。");
   if (selected >= current.surfaces.length-1) throw Error("请选择镜片的入射面。");
   const limits = handLimits();
   const panel = info("第 " + (selected+1) + " 面 · 玻璃替换优化");
@@ -107,7 +108,7 @@ function replaceGlass() {
   const execute = document.createElement("button");
   execute.textContent = "逐项复算";
   execute.className = "primary";
-  panel.append("输入候选厂商与牌号，以换行或逗号分隔。固定面型、厚度和像面，沿用手工评价函数及硬约束。", input,execute);
+  panel.append("输入候选厂商与牌号，以换行或逗号分隔。替换后重算已有求解，沿用手工评价函数及硬约束。", input,execute);
   execute.onclick = () => {
     const materials = input.value.trim().split(/[\s,，]+/).filter(Boolean);
     if (!materials.length) { input.focus(); return; }

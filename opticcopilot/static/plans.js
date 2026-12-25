@@ -11,6 +11,10 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   }
   const plan = proposal ?? JSON.parse($("args").value);
   const optimizing = mode === "optimize";
+  const controlled=(surface,param)=>{
+    const rule=ruleFor(current,surface,param);
+    return rule && (optimizing || !opticalMethods.includes(rule.kind));
+  };
   const key = optimizing ? "variables" : "deviations";
   const limits = plan.limits ?? {};
   const fields = current.fields;
@@ -25,6 +29,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     ? (proposal && !manual ? "澄光方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
   $("variableTitle").textContent = optimizing ? "可调变量" : "制造误差";
+  if (!optimizing && current.solves.some(r=>opticalMethods.includes(r.kind)))
+    $("variableTitle").append(" · 光学求解按名义值固定，仅显式补偿器可调节");
   const number = (
     container,
     title,
@@ -130,8 +136,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     });
   }
   if(!proposal && !savedPlans.has(mode) && plan[key].length===1 &&
-      ruleFor(current,plan[key][0].surface,plan[key][0].parameter)) {
-    const idx=current.surfaces.findLastIndex((s,i)=>!ruleFor(current,i+1,"gap"));
+      controlled(plan[key][0].surface,plan[key][0].parameter)) {
+    const idx=current.surfaces.findLastIndex((s,i)=>!controlled(i+1,"gap"));
     if(idx<0) plan[key]=[];
     else {
       const gap=current.surfaces[idx].gap;
@@ -145,7 +151,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       const existing = Array.from($("variables").rows, row => row.parameters());
       current.surfaces.forEach((s,i) => {
         const v = s[parameter];
-        if (v == null || ruleFor(current,i+1,parameter) || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
+        if (v == null || controlled(i+1,parameter) || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
         const delta = Math.abs(v)*0.1;
         addRow({surface:i+1, parameter, lower:v-delta, upper:v+delta});
       });

@@ -163,6 +163,7 @@ function setupWorkspace() {
 
 function chooseGlass() {
   const input = $("rows").rows[selected].querySelector('[data-param="n"]');
+  if(input.readOnly) throw Error("材料由拾取控制，请修改源面或解除联动。");
   const panel = info("第 " + (selected+1) + " 面 · 面后玻璃");
   const form = document.createElement("form");
   form.className = "bar";
@@ -196,6 +197,7 @@ function chooseGlass() {
           try {
             remember(read());
             input.value = item.code;
+            refreshSolves();
             $("workspaceInfo").close();
             resetResults();
             highlight();

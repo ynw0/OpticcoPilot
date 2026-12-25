@@ -294,3 +294,94 @@ def test_solve_dependency_order_and_invalid_references():
     data["solves"].append({"kind": "pickup", "surface": 1, "parameter": "radius", "source": 2})
     with pytest.raises(ValueError, match="循环依赖"):
         Lens.model_validate(data)
+
+
+@pytest.mark.parametrize(("distance", "gap"), [(None, 2900/59), (100, 100)])
+def test_focus_after_thick_element_power(distance, gap):
+    from opticcopilot.design import Parameter, manufacturing_lens, modified
+
+    data = lens.model_dump()
+    data["object_distance_mm"] = distance
+    data["surfaces"][-1]["radius"] = None
+    # 两个 +10 D 折射面，n=1.5，厚 5 mm，合成光焦度 59/3 D。
+    # 无限远轴上光线在末面高 29/30，物距 100 时首面出射平行。
+    data["solves"] = [
+        dict(kind="paraxial_focus", surface=2, wavelength_nm=546),
+        dict(kind="power", surface=2, scope="element", target_dpt=59/3, wavelength_nm=546),
+    ]
+    solved = Lens.model_validate(data)
+    assert solved.surfaces[1].radius == pytest.approx(-50, abs=1e-10)
+    assert solved.surfaces[1].gap == pytest.approx(gap, abs=1e-10)
+    rows = execute("solve_report", {}, solved)["rows"]
+    assert [r["residual"] for r in rows] == pytest.approx([0, 0], abs=1e-10)
+    # 制造时曲率误差不能让第二面及像面自动补偿。
+    piece = modified(manufacturing_lens(solved), [Parameter(surface=1, parameter="radius")], [51])
+    assert piece.surfaces[1] == solved.surfaces[1]
+    assert len(solved.solves) == 2
+
+
+def test_ray_height_and_angle_against_spherical_snell():
+    from math import asin, degrees, sqrt, tan
+
+    data = lens.model_dump()
+    data["surfaces"][0]["radius"] = 60
+    data["surfaces"][1]["radius"] = None
+    # 首面光阑，轴向平行光入射。按球面法线和两次 Snell 折射独立推算。
+    h = 2.5
+    z = 50-sqrt(50**2-h**2)
+    u = asin(h/75)-asin(h/50)
+    y = h+(5-z)*tan(u)
+    exit_angle = asin(1.5*np.sin(u))
+    ray = dict(wavelength_nm=546, field_deg=0, px=0, py=0.5)
+    data["solves"] = [
+        dict(kind="ray_angle", surface=1, target_deg=degrees(u),
+             lower_curvature=0.01, upper_curvature=0.03, **ray),
+        dict(kind="ray_height", surface=2, target_mm=0.25, **ray),
+    ]
+    solved = Lens.model_validate(data)
+    assert solved.surfaces[0].radius == pytest.approx(50, abs=1e-7)
+    assert solved.surfaces[1].gap == pytest.approx((0.25-y)/tan(exit_angle), abs=1e-7)
+    angle, height = execute("solve_report", {}, solved)["rows"]
+    assert angle["actual"] == pytest.approx(degrees(u), abs=1e-7)
+    assert height["ray"]["xyz_mm"][1] == pytest.approx(0.25, abs=1e-8)
+    data["solves"][0]["target_deg"] = 10
+    with pytest.raises(ValueError, match="区间未夹住目标"):
+        Lens.model_validate(data)
+
+
+def test_flat_solution_and_invalid_reference():
+    data = lens.model_dump()
+    for rule in (dict(kind="power", target_dpt=0),
+                 dict(kind="ray_angle", target_deg=0, lower_curvature=-0.01, upper_curvature=0.01)):
+        data["solves"] = [dict(surface=1, wavelength_nm=546, **rule)]
+        result = Lens.model_validate(data)
+        assert result.surfaces[0].radius is None
+        assert execute("solve_report", {}, result)["rows"][0]["curvature_per_mm"] == 0
+    data["solves"] = [dict(kind="ray_height", surface=2, wavelength_nm=546, py=0)]
+    with pytest.raises(ValueError, match="斜率"):
+        Lens.model_validate(data)
+    data["wavelengths"] = [486]
+    with pytest.raises(ValueError, match="波长表"):
+        Lens.model_validate(data)
+
+
+def test_linked_material_and_cross_column_pickup():
+    data = lens.model_dump()
+    data["wavelengths"] = [486, 656]
+    data["surfaces"][0]["n"] = [1.52, 1.51]
+    data["surfaces"].insert(1, dict(n=1, radius=None, gap=3, clear=10))
+    data["solves"] = [
+        dict(kind="power", surface=3, target_dpt=10.2, wavelength_nm=656),
+        dict(kind="material", surface=2, source=1),
+        dict(kind="pickup", surface=2, parameter="clear", source=2, source_parameter="gap", factor=3),
+    ]
+    result = Lens.model_validate(data)
+    assert result.surfaces[1].clear == 9
+    assert result.surfaces[1].n == [1.52, 1.51]
+    assert result.surfaces[2].radius == pytest.approx(-50, abs=1e-10)
+    data["solves"][-1]["source_parameter"] = "a4"
+    with pytest.raises(ValueError, match="量纲"):
+        Lens.model_validate(data)
+    data["solves"][-1] = dict(kind="material", surface=1, source=2)
+    with pytest.raises(ValueError, match="循环依赖"):
+        Lens.model_validate(data)

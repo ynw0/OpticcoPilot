@@ -131,6 +131,7 @@ function operandReport(a,b,container) {
 function toleranceReport(data,entry) {
   const panel=$("diagnostic");
   const limits=entry.args.limits;
+  if(data.frozen_solves?.length) panel.append(bar("固定名义解 · "+data.frozen_solves.map(r=>"S"+r.surface+"."+r.parameter).join("、")));
   if (limits.max_rms_um==null && limits.min_mtf==null && limits.max_distortion_pct==null &&
       limits.efl_mm==null && !limits.field_rms?.length && !limits.operands?.some(o=>o.hard) &&
       !limits.configurations?.some(c=>c.efl_mm!=null))

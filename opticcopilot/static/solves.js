@@ -3,10 +3,46 @@
 function ruleFor(model,surface,parameter) {
   return model.solves?.find(r=>r.surface===surface && r.parameter===parameter);
 }
+const opticalMethods=["power","paraxial_focus","ray_height","ray_angle"];
 function ruleTitle(r) {
-  if(r.kind==="pickup") return "拾取 S"+r.source+"."+r.parameter+" × "+r.factor+" + "+r.offset;
+  if(r.kind==="material") return "材料拾取 S"+r.source;
+  if(r.kind==="power") return (r.scope==="element"?"双面":"单面")+"光焦度 "+r.target_dpt+" D · "+r.wavelength_nm+" nm";
+  if(r.kind==="paraxial_focus") return "近轴焦点 · "+r.wavelength_nm+" nm";
+  if(r.kind==="ray_height" || r.kind==="ray_angle") return (r.kind==="ray_height"?"像高 "+r.target_mm+" mm":"出射角 "+r.target_deg+"°")+
+    " · "+r.wavelength_nm+" nm · "+r.field_deg+"° · P("+r.px+", "+r.py+")";
+  if(r.kind==="pickup") return "拾取 S"+r.source+"."+(r.source_parameter??r.parameter)+" × "+r.factor+" + "+r.offset;
   if(r.kind==="length") return "S"+r.start+" 至 S"+r.end+" 总长 "+r.target_mm+" mm";
   return "边厚 "+r.target_mm+" mm · "+(r.height_mm==null?"公共通光半径":"高度 "+r.height_mm+" mm");
+}
+
+function solutionText(row) {
+  const value=row.value==null?"∞":row.value;
+  const residual=row.residual==null?"":" · 残差 "+row.residual.toExponential(3)+" "+row.metric_unit;
+  return "S"+row.rule.surface+"."+row.rule.parameter+" = "+value+" "+row.unit+residual;
+}
+
+async function showSolveReport() {
+  const data=await request("tool/solve_report",{lens:read(),args:{}});
+  updateSolvedCells(data.lens);
+  highlight();
+  const panel=info("求解报告 · "+data.lens.name);
+  if(!data.rows.length) {
+    panel.append("当前镜头未设置求解。可在镜头数据表右键选择参数。");
+    return;
+  }
+  const labels=["参数","求解方式","参考","波长 nm","解","单位","曲率 mm⁻¹","目标","实算","残差","指标单位"];
+  const rows=data.rows.map(r=>["S"+r.rule.surface+"."+r.rule.parameter,ruleTitle(r.rule),r.reference,
+    r.rule.wavelength_nm??"—",r.value??"∞",r.unit,r.curvature_per_mm??"—",r.target,r.actual,r.residual??"—",r.metric_unit]);
+  panel.append(bar(control("导出 CSV",()=>saveTableCsv("求解报告",labels,rows)),
+    control("完整数据 JSON",()=>download(data,"求解报告")),"残差 = 实算 − 目标"));
+  analysisTable(labels,rows.map(row=>row.map(v=>typeof v==="number"?+v.toPrecision(9):v)),panel);
+  for(const r of data.rows){
+    const detail=bar(control("编辑 S"+r.rule.surface+"."+r.rule.parameter,()=>solveDialog(r.rule.surface-1,r.rule.parameter)));
+    if(r.ray) detail.append("交点 mm ("+r.ray.xyz_mm.join(", ")+") · 方向余弦 ("+r.ray.lmn.join(", ")+")");
+    if(r.indices) detail.append(r.indices.map(([w,n])=>w+" nm · n = "+n).join("　"));
+    if(r.exit_slope!=null) detail.append("末面高度 "+r.last_height_mm+" mm · 出射斜率 "+r.exit_slope);
+    panel.append(detail);
+  }
 }
 
 let refreshTimer, solveRevision=0;
@@ -44,17 +80,48 @@ function refreshSolves() {
 
 function solveDialog(index,initial="gap") {
   const original=read(), surface=index+1;
-  const panel=info("S"+surface+" · 参数拾取与厚度求解");
+  const saved=JSON.parse(savedPlans.get("optimize")??'{"variables":[]}');
+  const panel=info("S"+surface+" · 参数拾取与光学求解");
   const form=document.createElement("form");
   form.innerHTML=`<div class="bar"><label>目标参数 <select name="param"></select></label>
     <label>方式 <select name="methodType">
-      <option value="fixed">固定当前值</option><option value="pickup">拾取同名参数</option>
+      <option value="fixed">固定当前值</option><option value="variable">优化变量</option><option value="pickup">参数拾取</option>
+      <option value="material">材料拾取</option>
+      <option value="paraxial_focus">近轴焦点</option><option value="ray_height">实光线像高</option>
+      <option value="power">光焦度</option><option value="ray_angle">实光线出射角</option>
       <option value="edge">边厚</option><option value="length">面间总长</option>
     </select></label></div>
-    <fieldset class="bar" data-rule="pickup">
+    <fieldset class="bar" data-rule="variable">
+      <label>下限 <input type="number" step="any" required name="lowerBound"></label>
+      <label>上限 <input type="number" step="any" required name="upperBound"></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="pickup material">
       <label>源面 <select name="source"></select></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="pickup">
+      <label>源参数 <select name="sourceParam"></select></label>
       <label>倍率 <input type="number" step="any" required name="factor"></label>
       <label>偏移 <input type="number" step="any" required name="offset"></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="power paraxial_focus ray_angle ray_height">
+      <label>参考波长 nm <select name="waveRef" required></select></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="power">
+      <label>范围 <select name="scope"><option value="surface">本面</option><option value="element">前一面与本面</option></select></label>
+      <label>光焦度 D <input type="number" step="any" required name="powerValue"></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="ray_angle ray_height">
+      <label>视场 ° <select name="fieldRef" required></select></label>
+      <label>Px <input type="number" min="-1" max="1" step="any" required name="pupilX"></label>
+      <label>Py <input type="number" min="-1" max="1" step="any" required name="pupilY"></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="ray_angle">
+      <label>出射角 ° <input type="number" step="any" required name="angleValue"></label>
+      <label>曲率下限 mm⁻¹ <input type="number" step="any" required name="lowerC"></label>
+      <label>曲率上限 mm⁻¹ <input type="number" step="any" required name="upperC"></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="ray_height">
+      <label>像面 Y mm <input type="number" step="any" required name="imageY"></label>
     </fieldset>
     <fieldset class="bar" data-rule="length">
       <label>起始面 <select name="startFace"></select></label><label>终止面 <select name="endFace"></select></label>
@@ -69,8 +136,12 @@ function solveDialog(index,initial="gap") {
   panel.append(form);
   const f=form.elements, error=form.querySelector(".error"), hint=form.querySelector(".hint");
   for(const [key,title] of surfaceParams) f.param.add(new Option(title,key));
+  f.param.add(new Option("面后材料","n"));
+  for(const w of original.wavelengths) f.waveRef.add(new Option(w,w));
+  for(const a of original.fields) f.fieldRef.add(new Option(a,a));
+  f.scope.options[1].disabled=surface===1;
   for(let i=1;i<=original.surfaces.length;i++){
-    if(i!==surface) f.source.add(new Option("S"+i,i));
+    f.source.add(new Option("S"+i,i));
     if(i<=surface) f.startFace.add(new Option("S"+i,i));
     else f.endFace.add(new Option("S"+i,i));
   }
@@ -80,18 +151,53 @@ function solveDialog(index,initial="gap") {
     error.textContent="";
     for(const box of form.querySelectorAll("fieldset"))
       box.disabled=box.hidden=!box.dataset.rule.split(" ").includes(f.methodType.value);
+    const self=f.source.options[surface-1];
+    self.disabled=f.methodType.value==="material" || f.sourceParam.value===f.param.value;
+    if(self.disabled && self.selected) f.source.value=surface===1?2:surface-1;
     hint.textContent={
-      fixed:"解除当前求解并保留表中最近一次有效数值。独立变量在优化表中设置。",
-      pickup:"目标 = 源面同名参数 × 倍率 + 偏移。负倍率可反转半径符号，偏移与目标同单位。",
+      fixed:"解除当前求解或移除变量，保留表中最近一次有效值。",
+      variable:"当前值须在上下限之间，半径区间不得跨零。与优化表共用变量及评价函数。",
+      pickup:"目标 = 源参数 × 倍率 + 偏移。半径、间隔和通光半径可相互拾取。偏移与目标同单位。",
+      material:"联动源面的牌号或折射率数据。温度、压力与波长变化时按当前系统重新计算目录玻璃。",
+      paraxial_focus:"按轴上近轴光线求像距。使用当前物距，首面参考高度归一为 1 mm。",
+      ray_height:"追迹实际光线，沿像方光线移动像面至指定 Y 高度。光瞳坐标取单位圆内的点。",
+      power:"正值会聚，负值发散。双面范围计入前面到本面的厚度。单面光焦度为零时顶点曲率为零。",
+      ray_angle:"出射方向从 +Z 向 +Y 为正。曲率为 1/R，平面填 0。区间两端须可追迹，角度夹住目标。",
       edge:"由两面在指定高度的实际矢高反求轴向间隔。留空取公共通光半径。",
       length:"保持起止面顶点之间的轴向总长，调整当前面后的间隔。"
     }[f.methodType.value];
   }
   function load(){
     const rule=ruleFor(original,surface,f.param.value);
-    for(const op of f.methodType.options)
-      op.disabled=["length","edge"].includes(op.value) && f.param.value!=="gap";
-    f.methodType.value=rule?.kind??"pickup";
+    const key=f.param.value, lengths=["radius","gap","clear"];
+    f.sourceParam.replaceChildren();
+    for(const [k,title] of surfaceParams) if(k===key || (lengths.includes(k) && lengths.includes(key)))
+      f.sourceParam.add(new Option(title,k));
+    f.sourceParam.value=rule?.source_parameter??key;
+    const allowed=["fixed",key==="n"?"material":"pickup"];
+    const current=original.surfaces[index][key];
+    const variable=saved.variables.find(v=>v.surface===surface && v.parameter===key);
+    if(key!=="n" && current!=null) allowed.push("variable");
+    const span=typeof current==="number"?Math.abs(current)*0.2:0;
+    f.lowerBound.value=variable?.lower??(span?current-span:"");
+    f.upperBound.value=variable?.upper??(span?current+span:"");
+    if(key==="gap") {
+      allowed.push("length","edge");
+      if(surface===original.surfaces.length) allowed.push("paraxial_focus","ray_height");
+    }
+    if(key==="radius") allowed.push("power","ray_angle");
+    for(const op of f.methodType.options) op.disabled=!allowed.includes(op.value);
+    f.methodType.value=rule?.kind??(variable?"variable":"fixed");
+    f.scope.value=rule?.scope??"surface";
+    f.waveRef.value=rule?.wavelength_nm??original.wavelengths[0];
+    f.fieldRef.value=rule?.field_deg??0;
+    f.pupilX.value=rule?.px??0;
+    f.pupilY.value=rule?.py??0.7;
+    f.powerValue.value=rule?.target_dpt??"";
+    f.imageY.value=rule?.kind==="ray_height"?rule.target_mm:0;
+    f.angleValue.value=rule?.target_deg??"";
+    f.lowerC.value=rule?.lower_curvature??"";
+    f.upperC.value=rule?.upper_curvature??"";
     f.source.value=rule?.source??(surface===1?2:surface-1);
     f.factor.value=rule?.factor??1;
     f.offset.value=rule?.offset??0;
@@ -102,7 +208,7 @@ function solveDialog(index,initial="gap") {
     changed();
   }
   f.param.onchange=load;
-  f.methodType.onchange=changed;
+  f.methodType.onchange=f.sourceParam.onchange=changed;
   load();
   const preview=document.createElement("output");
   form.lastElementChild.prepend(control("预览",notice(error,()=>resolve(false))),preview);
@@ -114,16 +220,33 @@ function solveDialog(index,initial="gap") {
     const same=r=>r.surface===surface && r.parameter===parameter;
     const draft=structuredClone(original);
     draft.solves=draft.solves.filter(r=>!same(r));
-    if(kind!=="fixed"){
+    const next=structuredClone(saved);
+    const idx=next.variables.findIndex(same);
+    if(kind==="variable"){
+      const variable={surface,parameter,lower:+f.lowerBound.value,upper:+f.upperBound.value};
+      if(idx<0) next.variables.push(variable);
+      else next.variables[idx]=variable;
+    } else if(idx>=0) next.variables.splice(idx,1);
+    if(kind!=="fixed" && kind!=="variable"){
       for(const raw of savedPlans.values()){
         const plan=JSON.parse(raw);
-        const affected=[...(plan.variables??[]),...(plan.deviations??[]),plan.compensator,
+        const protectedItems=opticalMethods.includes(kind)?[]:[...(plan.deviations??[]),plan.compensator];
+        const affected=[...protectedItems,
           ...(plan.limits?.configurations??[]).flatMap(c=>c.offsets??[])];
-        if(affected.some(r=>r && same(r))) throw Error("该参数已设为变量、结构增量、误差或补偿器，请先移除对应设置。");
+        if(affected.some(r=>r && same(r))) throw Error("该参数已设为结构增量、误差或补偿器，请先移除对应设置。");
       }
       const rule={kind,surface,parameter};
-      if(kind==="pickup") Object.assign(rule,{source:+f.source.value,factor:+f.factor.value,offset:+f.offset.value});
-      else {
+      if(kind==="pickup") Object.assign(rule,{source:+f.source.value,source_parameter:f.sourceParam.value,factor:+f.factor.value,offset:+f.offset.value});
+      else if(kind==="material") rule.source=+f.source.value;
+      else if(opticalMethods.includes(kind)) {
+        rule.wavelength_nm=+f.waveRef.value;
+        if(kind==="power") Object.assign(rule,{scope:f.scope.value,target_dpt:+f.powerValue.value});
+        if(kind==="ray_height" || kind==="ray_angle")
+          Object.assign(rule,{field_deg:+f.fieldRef.value,px:+f.pupilX.value,py:+f.pupilY.value});
+        if(kind==="ray_height") rule.target_mm=+f.imageY.value;
+        if(kind==="ray_angle") Object.assign(rule,{target_deg:+f.angleValue.value,
+          lower_curvature:+f.lowerC.value,upper_curvature:+f.upperC.value});
+      } else {
         rule.target_mm=+f.distance.value;
         if(kind==="length") Object.assign(rule,{start:+f.startFace.value,end:+f.endFace.value});
         else rule.height_mm=f.heightValue.value===""?null:+f.heightValue.value;
@@ -132,11 +255,20 @@ function solveDialog(index,initial="gap") {
     }
     form.inert=true;
     try {
-      const result=await request("validate",draft);
+      const {lens:result,rows}=await request("tool/solve_report",{lens:draft,args:{}});
+      const changePlan=idx>=0 || kind==="variable";
+      if(changePlan && next.variables.length) await request("plan/optimize",{lens:result,args:next});
       if(!form.isConnected || !$("workspaceInfo").open) return;
-      preview.textContent="S"+surface+" · "+parameter+" = "+(result.surfaces[index][parameter]??"∞");
+      const solved=rows.find(row=>same(row.rule));
+      preview.textContent=solved?solutionText(solved):"S"+surface+" · "+parameter+" = "+(result.surfaces[index][parameter]??"∞");
+      if(kind==="variable") preview.textContent+=" · 变量 ["+f.lowerBound.value+", "+f.upperBound.value+"]";
+      if(idx>=0 && !next.variables.length) preview.textContent+=" · 移除最后一个变量，保留评价函数";
       if(!apply) return;
       remember(original);
+      if(changePlan) {
+        savedPlans.set("optimize",JSON.stringify(next,null,2));
+        if(!next.variables.length) $("lockPlan").checked=false;
+      }
       lens=result;
       selected=index;
       $("workspaceInfo").close();
@@ -175,7 +307,7 @@ async function editSurfaceOrder(action) {
   }
   for(const rule of next.solves) {
     rule.surface=remap(rule.surface);
-    if(rule.kind==="pickup") rule.source=remap(rule.source);
+    if(rule.kind==="pickup" || rule.kind==="material") rule.source=remap(rule.source);
     if(rule.kind==="length"){rule.start=remap(rule.start);rule.end=remap(rule.end);}
   }
   const result=next.solves.length || action.startsWith("move") ? await request("validate",next) : next;

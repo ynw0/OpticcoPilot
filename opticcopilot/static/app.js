@@ -166,7 +166,7 @@ function editor() {
     for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
       el.dataset.param = key;
-      if (key!=="stop" && key!=="n") el.oncontextmenu=e=>{
+      if (key!=="stop") el.oncontextmenu=e=>{
         e.preventDefault();
         guard(()=>solveDialog(i,key));
       };
@@ -270,10 +270,13 @@ function read() {
   });
   return result;
 }
+function historyEntry(snapshot) {
+  return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked};
+}
 function remember(snapshot = lens) {
   future = [];
   $("redo").disabled = true;
-  previous.push(structuredClone(snapshot));
+  previous.push(historyEntry(snapshot));
   if (previous.length > 50) previous.shift();
   $("undo").disabled = false;
 }
@@ -342,7 +345,7 @@ function updateMode() {
   const isChat = chatModes.includes(mode);
   $("chatBlock").hidden = !isChat;
   if (!$("assistant").hidden) showSide(true);
-  $("lockLabel").hidden = mode === "design" || !savedPlans.has("optimize");
+  $("lockLabel").hidden = mode === "design" || !$("rows").querySelector(".variableCell");
   $("editPlan").hidden = !["optimize", "tolerance"].includes(mode);
   $("launch").textContent = isChat ? "发送" : "执行任务";
   if (mode === "optimize" || mode === "tolerance")
@@ -503,13 +506,15 @@ for (const id of ["undo", "redo"])
       const [from, to] =
         id === "undo" ? [previous, future] : [future, previous];
       try {
-        to.push(read());
+        to.push(historyEntry(read()));
       } catch {
         status("当前输入未完成，撤销后无法重做该次输入。");
       }
-      if ($("rows").rows.length !== from.at(-1).surfaces.length)
-        clearPlans();
-      lens = from.pop();
+      const entry=from.pop();
+      lens=entry.design;
+      clearPlans();
+      for(const [key,value] of entry.plans) savedPlans.set(key,value);
+      $("lockPlan").checked=entry.lock;
       selected = 0;
       resetResults();
       editor();
@@ -552,6 +557,7 @@ $("file").onchange = () =>
   });
 for (const id of ["add", "remove","moveUp","moveDown"])
   $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
+$("solveReport").onclick=()=>guard(showSolveReport);
 $("solve").onclick=()=>guard(()=>solveDialog(selected));
 for (const el of [
   $("rows"),

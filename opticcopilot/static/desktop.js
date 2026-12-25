@@ -176,6 +176,11 @@ function variableLabels() {
     const names = vars.filter(v => typeof v?.parameter === "string" && v.surface === row.sectionRowIndex+1).map(v =>
       ({radius:"R",gap:"T",conic:"K",clear:"D"}[v.parameter] ?? v.parameter.toUpperCase()));
     row.querySelector(".variable").textContent = names.join(" ") || "＋";
+    for(const input of row.querySelectorAll("[data-param]:not(.solved)")){
+      const v=vars.find(x=>x?.surface===row.sectionRowIndex+1 && x.parameter===input.dataset.param);
+      input.classList.toggle("variableCell",!!v);
+      if(input.dataset.param!=="stop") input.title=v?"优化变量 ["+v.lower+", "+v.upper+"] · 右键编辑":"右键设置参数状态";
+    }
   }
 }
 function edgeRows() {
@@ -225,6 +230,7 @@ function switchSheet(tab) {
     axis.value = data.map(v => v[0]).join(",");
     weights.value = data.map(v => v[1]).join(",");
     resetResults();
+    refreshSolves();
   }
   function append(v,w) {
     const row = body.insertRow();

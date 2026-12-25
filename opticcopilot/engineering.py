@@ -414,7 +414,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         if not lens.fields[-1]:
             raise ValueError("请增加非零视场。")
         axis = field_axis(lens, 17)
-        values = lens.model_dump()
+        values = lens.model_dump(exclude={"solves"})
         values.update(fields=axis.tolist(), field_weights=None,
                       wavelengths=[lens.wavelengths[spec.line]], wavelength_weights=None)
         for surface, original in zip(values["surfaces"], lens.surfaces, strict=True):

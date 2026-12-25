@@ -89,7 +89,7 @@ class Configuration(Model):
                         rule["offset"] *= scale
                     elif key.startswith("a"):
                         rule["offset"] *= scale**(1-int(key[1:]))
-                else:
+                elif rule["kind"] in ("edge", "length"):
                     rule["target_mm"] *= scale
                     if rule.get("height_mm") is not None:
                         rule["height_mm"] *= scale
@@ -782,7 +782,13 @@ def _trial(lens, plan, x, errors, index, replay=False):
     return row
 
 
-def _tolerance_inputs(lens, plan):
+def manufacturing_lens(lens):
+    # 光学求解确定名义制造尺寸。误差传播时，只有指定的装调补偿器能重新调焦。
+    mechanical = [r for r in lens.solves if r.kind in ("pickup", "material", "length", "edge")]
+    return lens.model_copy(update={"solves": mechanical})
+
+
+def tolerance_inputs(lens, plan):
     plan.limits.check_fields(lens)
     if plan.compensator:
         plan.compensator.read(lens)
@@ -792,11 +798,12 @@ def _tolerance_inputs(lens, plan):
 
 
 def replay_trial(lens: Lens, spec: TrialReplay):
+    lens = manufacturing_lens(lens)
     plan = spec.plan
     if spec.sample > plan.trials:
         raise ValueError("样本号超过本次抽样次数。")
     rng = np.random.default_rng(plan.seed)
-    x = _tolerance_inputs(lens, plan)
+    x = tolerance_inputs(lens, plan)
     for i in range(spec.sample):
         if i % 500 == 0:
             progress("定位公差样本", i, spec.sample)
@@ -805,8 +812,10 @@ def replay_trial(lens: Lens, spec: TrialReplay):
 
 
 def tolerance(lens: Lens, plan: Tolerance):
+    nominal = lens
+    lens = manufacturing_lens(lens)
     rng = np.random.default_rng(plan.seed)
-    x = _tolerance_inputs(lens, plan)
+    x = tolerance_inputs(lens, plan)
     n = plan.trials
     passed = failed = invalid = raw_passed = raw_unknown = rescued = incomplete = 0
     merits, errors, samples, shifts = [], [], [], []
@@ -830,7 +839,8 @@ def tolerance(lens: Lens, plan: Tolerance):
             merits.append(row["merit"])
             shifts.append(row["shift"])
     unknown = n - passed - failed
-    out = dict(seed=plan.seed, trials=n, passed=passed, failed=failed, unknown=unknown,
+    out = dict(frozen_solves=[r.model_dump() for r in nominal.solves if r not in lens.solves],
+               seed=plan.seed, trials=n, passed=passed, failed=failed, unknown=unknown,
                errors=errors, invalid=invalid, yield_fraction=None, wilson95=None,
                possible_range=[passed/n, (passed+unknown)/n], raw_passed=raw_passed,
                raw_unknown=raw_unknown, rescued=rescued, incomplete_searches=incomplete)
@@ -896,7 +906,8 @@ def scan(lens: Lens, spec: Scan):
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
-    center = _tolerance_inputs(lens, spec)
+    lens = manufacturing_lens(lens)
+    center = tolerance_inputs(lens, spec)
     adjusted = _adjust(lens, spec.limits, spec.compensator, 12)
     if adjusted["state"] in ("unknown", "invalid"):
         raise ValueError("名义设计无法评价，" + adjusted["error"])
@@ -921,6 +932,8 @@ class Substitution(Model):
 
 
 def substitute(lens: Lens, plan: Substitution):
+    if lens.is_solved(plan.surface, "n"):
+        raise ValueError(f"S{plan.surface} 的材料由拾取控制，请替换源面材料。")
     if plan.surface >= len(lens.surfaces):
         raise ValueError("替换面号超出范围或位于像方空气间隔。")
     before = summary(lens, plan.limits)

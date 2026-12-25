@@ -8,7 +8,7 @@ from pydantic import Field
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, run_agent
-from .design import Optimization, Tolerance, initial
+from .design import Optimization, Tolerance, Variable, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
@@ -31,12 +31,17 @@ class Task(Model):
     settings: AssistantSettings | None = None
 
 
+class OptimizationDraft(Optimization):
+    # 工程可只保存评价函数。执行优化仍要求至少一个变量。
+    variables: list[Variable] = Field(max_length=30)
+
+
 class Project(Model):
     format: Literal["opticcopilot.project/1"]
     lens: Lens
     candidate: Lens | None
     history: list[Exchange]
-    optimize: Optimization | None
+    optimize: OptimizationDraft | None
     tolerance: Tolerance | None
     analysis: Analysis
     lock_plan: bool = False
@@ -56,15 +61,13 @@ def validate_plan(name: Literal["optimize", "tolerance"], body: Request):
         raise HTTPException(422, "缺少当前设计。")
     try:
         plan = TOOLS[name][0].model_validate(body.args)
-        plan.limits.check_fields(body.lens)
-        for cfg in plan.limits.configurations:
-            cfg.build(body.lens)
         if name == "optimize":
+            plan.limits.check_fields(body.lens)
+            for cfg in plan.limits.configurations:
+                cfg.build(body.lens)
             plan.bounds(body.lens)
         else:
-            initial(body.lens, plan.deviations)
-            if plan.compensator:
-                plan.compensator.read(body.lens)
+            tolerance_inputs(manufacturing_lens(body.lens), plan)
         return plan
     except (ValueError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc

@@ -132,7 +132,8 @@ class Pickup(Model):
     kind: Literal["pickup"]
     surface: int = Field(ge=1)
     parameter: SurfaceParameter
-    source: int = Field(ge=1, description="源面号，使用同名参数")
+    source: int = Field(ge=1)
+    source_parameter: SurfaceParameter | None = Field(default=None, description="留空拾取同名参数")
     factor: float = 1
     offset: float = 0
 
@@ -154,10 +155,71 @@ class TrackLength(Model):
     target_mm: Positive
 
 
-Solve = Annotated[Pickup | EdgeThickness | TrackLength, Field(discriminator="kind")]
+class MaterialPickup(Model):
+    kind: Literal["material"]
+    surface: int = Field(ge=1)
+    parameter: Literal["n"] = "n"
+    source: int = Field(ge=1)
 
 
-def resolve_surfaces(surfaces, solves):
+class ParaxialFocus(Model):
+    kind: Literal["paraxial_focus"]
+    surface: int = Field(ge=1)
+    parameter: Literal["gap"] = "gap"
+    wavelength_nm: Positive
+
+
+class SurfacePower(Model):
+    kind: Literal["power"]
+    surface: int = Field(ge=1)
+    parameter: Literal["radius"] = "radius"
+    wavelength_nm: Positive
+    scope: Literal["surface", "element"] = "surface"
+    target_dpt: float
+
+
+class ReferenceRay(Model):
+    surface: int = Field(ge=1)
+    wavelength_nm: Positive
+    field_deg: float = Field(default=0, ge=0, lt=90)
+    px: float = Field(default=0, ge=-1, le=1)
+    py: float = Field(default=0.7, ge=-1, le=1)
+
+
+class RayHeight(ReferenceRay):
+    kind: Literal["ray_height"]
+    parameter: Literal["gap"] = "gap"
+    target_mm: float = 0
+
+
+class RayAngle(ReferenceRay):
+    kind: Literal["ray_angle"]
+    parameter: Literal["radius"] = "radius"
+    target_deg: float = Field(gt=-90, lt=90)
+    lower_curvature: float = Field(description="曲率下限，1/mm")
+    upper_curvature: float = Field(description="曲率上限，1/mm")
+
+
+Solve = Annotated[
+    Pickup | MaterialPickup | EdgeThickness | TrackLength | SurfacePower | ParaxialFocus | RayHeight | RayAngle,
+    Field(discriminator="kind"),
+]
+
+
+def power_terms(surfaces, rule, line):
+    """返回常数项和曲率系数，光焦度单位 1/mm。"""
+    j = rule.surface - 1
+    mid = surfaces[j-1].index(line) if j else 1.0
+    delta = surfaces[j].index(line) - mid
+    if rule.scope == "surface":
+        return 0.0, delta
+    front = surfaces[j-1]
+    before = surfaces[j-2].index(line) if j > 1 else 1.0
+    phi = (mid-before)/front.radius if front.radius else 0.0
+    return phi, delta * (1-front.gap*phi/mid)
+
+
+def resolve_surfaces(surfaces, solves, wavelengths):
     from graphlib import CycleError, TopologicalSorter
 
     # 只复制输出面，避免改写传入的 Surface 或候选设计。
@@ -171,10 +233,23 @@ def resolve_surfaces(surfaces, solves):
         i, param = key
         if i > n:
             raise ValueError(f"求解目标 S{i} 超出范围。")
-        if isinstance(rule, Pickup):
+        if isinstance(rule, (Pickup, MaterialPickup)):
             if rule.source > n:
                 raise ValueError(f"S{i} 的拾取源 S{rule.source} 超出范围。")
-            deps = [(rule.source, param)]
+            source = (rule.source_parameter or param) if isinstance(rule, Pickup) else param
+            if source != param and not {source, param} <= {"radius", "gap", "clear"}:
+                raise ValueError(f"S{i}.{param} 与源参数 {source} 的量纲不同。")
+            deps = [(rule.source, source)]
+        elif isinstance(rule, SurfacePower):
+            deps = [(i, "n"), (i-1, "n")]
+            if rule.scope == "element":
+                if i == 1:
+                    raise ValueError("双面光焦度需要前一面。")
+                deps.extend([(i-1, "gap"), (i-1, "radius"), (i-2, "n")])
+        elif isinstance(rule, (ParaxialFocus, RayHeight)):
+            if i != n:
+                raise ValueError(f"焦面求解只能控制末面 S{n} 到像面的间隔。")
+            deps = [other for other in rules if other != key]
         elif isinstance(rule, TrackLength):
             if not rule.start <= i < rule.end <= n+1:
                 raise ValueError(f"S{i} 的间隔必须位于指定的起止面之间。")
@@ -193,8 +268,24 @@ def resolve_surfaces(surfaces, solves):
         i, param = key
         rule = rules[key]
         surface = result[i-1]
-        if isinstance(rule, Pickup):
-            source = getattr(result[rule.source-1], param)
+        if isinstance(rule, (ParaxialFocus, RayHeight)):
+            continue  # 先检查面型，再用完整镜头确定像面。
+        if isinstance(rule, MaterialPickup):
+            src = result[rule.source-1]
+            result[i-1] = surface.model_copy(update={"n": list(src.n) if isinstance(src.n, list) else src.n})
+            result[i-1]._indices = src._indices
+            continue
+        if isinstance(rule, SurfacePower):
+            base, coeff = power_terms(result, rule, wavelengths.index(rule.wavelength_nm))
+            if abs(coeff) < 1e-14:
+                raise ValueError(f"S{i} 的曲率不能独立控制指定光焦度。")
+            curvature = (rule.target_dpt/1000-base)/coeff
+            if curvature == 0 or rule.target_dpt == 1000*base:
+                result[i-1] = surface.model_copy(update={"radius": None})
+                continue
+            value = 1/curvature
+        elif isinstance(rule, Pickup):
+            source = getattr(result[rule.source-1], rule.source_parameter or param)
             if source is None:
                 raise ValueError(f"S{rule.source} 是平面，无法拾取有限半径。")
             value = rule.factor*source + rule.offset
@@ -245,8 +336,6 @@ class Lens(Model):
 
     @model_validator(mode="after")
     def validate_geometry(self):
-        if self.solves:
-            self.surfaces = resolve_surfaces(self.surfaces, self.solves)
         if self.aperture_type != "EPD":
             self.epd = None
         if self.aperture_type in ("EPD", "float_by_stop_size"):
@@ -270,11 +359,37 @@ class Lens(Model):
             raise ValueError("波长不能重复。")
         if sum(s.stop for s in self.surfaces) != 1:
             raise ValueError("请指定一个光阑面。")
+        focus = None
+        angle = None
+        for rule in self.solves:
+            if isinstance(rule, (SurfacePower, ParaxialFocus, ReferenceRay)):
+                if rule.wavelength_nm not in self.wavelengths:
+                    raise ValueError(f"S{rule.surface} 求解引用的 {rule.wavelength_nm:g} nm 不在波长表中。")
+            if isinstance(rule, ReferenceRay):
+                if rule.field_deg not in self.fields or rule.px**2 + rule.py**2 > 1:
+                    raise ValueError(f"S{rule.surface} 求解需要已有视场和单位圆内的光瞳坐标。")
+            if isinstance(rule, RayAngle):
+                if angle is not None:
+                    raise ValueError("每个镜头只支持一个实光线出射角求解。")
+                angle = rule
+            if isinstance(rule, (ParaxialFocus, RayHeight)):
+                focus = rule
+        if angle:
+            from .optical_solves import solve_angle
+
+            if angle.surface > len(self.surfaces) or any(
+                r is not angle and r.surface == angle.surface and r.parameter == "radius" for r in self.solves
+            ):
+                raise ValueError(f"S{angle.surface} 不存在或半径已由其他规则控制。")
+            self.surfaces = solve_angle(self, angle).surfaces
+            return self
         for i, s in enumerate(self.surfaces):
             if (s.coating == "film") != bool(s.layers):
                 raise ValueError(f"第 {i+1} 面的薄膜类型与膜层列表不一致。")
             if self.polarization == "ignore" and s.coating != "ideal":
                 raise ValueError(f"第 {i+1} 面启用了膜层，请选择无偏振或指定偏振态。")
+            if self.is_solved(i+1, "n"):
+                continue
             if isinstance(s.n, str):
                 try:
                     e = self.environment
@@ -285,6 +400,9 @@ class Lens(Model):
                     raise ValueError(f"第 {i + 1} 面材料 {s.n}：{exc}") from exc
             if isinstance(s.n, list) and len(s.n) != len(self.wavelengths):
                 raise ValueError(f"第 {i + 1} 面的折射率数量与波长数量不一致。")
+        if self.solves:
+            self.surfaces = resolve_surfaces(self.surfaces, self.solves, self.wavelengths)
+        for i, s in enumerate(self.surfaces):
             if s.radius == 0 or (s.radius is None and s.conic != 0):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
             if s.radius is not None and (1 + s.conic) * (s.clear / s.radius) ** 2 >= 1:
@@ -293,6 +411,11 @@ class Lens(Model):
             raise ValueError("像方介质的折射率必须为 1。")
         for i, s in enumerate(self.surfaces):
             after = self.surfaces[i + 1] if i + 1 < len(self.surfaces) else None
+            if after is None and focus:
+                from .optical_solves import solve_image
+
+                s = solve_image(self, focus)
+                self.surfaces[i] = s
             edge = min(s.clear, after.clear) if after else s.clear
             for j in range(1, 33):
                 h = edge * j / 32
@@ -305,7 +428,7 @@ class Lens(Model):
         return self
 
 
-def first_order(lens: Lens, line: int):
+def transfer_matrix(lens: Lens, line: int):
     a, b, c, d, n = 1.0, 0.0, 0.0, 1.0, 1.0
     for i, s in enumerate(lens.surfaces):
         m = s.index(line)
@@ -314,6 +437,11 @@ def first_order(lens: Lens, line: int):
         if i + 1 < len(lens.surfaces):
             a, b = a + s.gap * c / m, b + s.gap * d / m
         n = m
+    return a, b, c, d
+
+
+def first_order(lens: Lens, line: int):
+    a, b, c, d = transfer_matrix(lens, line)
     if abs(c) < 1e-14:
         raise ValueError("系统为无焦或接近无焦，无法给出有限焦距。")
     return {"efl_mm": -1 / c, "bfl_mm": -a / c, "abcd": [[a, b], [c, d]]}

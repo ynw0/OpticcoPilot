@@ -8,6 +8,7 @@ function savePlanDraft() {
   if (["optimize", "tolerance"].includes(mode))
     savedPlans.set(mode, $("args").value);
   variableLabels();
+  if (!$("rows").querySelector(".variableCell")) $("lockPlan").checked=false;
 }
 
 function clearPlans() {
@@ -52,7 +53,7 @@ function restoreProject(data) {
   }
   editor();
   $("line").value = data.line;
-  $("lockPlan").checked = data.lock_plan && !!data.optimize;
+  $("lockPlan").checked = data.lock_plan && !!data.optimize?.variables.length;
   for (const {task,answer} of data.history) logTurn(task,{answer,actions:[]});
   setCandidate(data.candidate);
   $("mode").value = data.candidate ? "continue" : "agent";

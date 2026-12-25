@@ -547,18 +547,27 @@ function analysisOptions() {
 }
 
 // Shared by the primary analysis and independently updated live windows.
+function analysisToolName(view) {
+  if(![...$("view").options].some(option=>option.value===view&&!option.hidden)||view==="study")
+    throw Error("该入口不是当前版本可恢复的实时分析类型。");
+  if(engineeringViews.has(view))return "engineering";
+  if(view==="quality"||view==="energy")return "analyze";
+  if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike"].includes(view))return view;
+  if(view==="ray")return "single_ray";
+  if(view==="psf")return "diffraction";
+  if(view==="opd")return "wavefront";
+  if(["fans","field","longitudinal"].includes(view))return "aberrations";
+  throw Error("该分析类型缺少真实工具入口："+view);
+}
 function analysisRequest(view) {
-  if(view==="quality")return {name:"analyze",args:applyWindowSampling(view,currentAnalysis()),line:+$("line").value};
-  if(view==="study")throw Error("评价与公差结果不是独立实时分析类型。");
+  const name=analysisToolName(view);
+  if(view==="quality")return {name,args:applyWindowSampling(view,currentAnalysis()),line:+$("line").value};
   const line = Number($("line").value);
   const angle = Number($("angle").value);
   let args = { line };
-  let name = "aberrations";
   if (engineeringViews.has(view)) {
-    name = "engineering";
     Object.assign(args, engineeringParams(view));
   } else if (view==="standard_spot") {
-    name=view;
     Object.assign(args,{line:$("spotWave").value===""?null:+$("spotWave").value,
       field_deg:$("spotField").value===""?null:+$("spotField").value,
       reference_line:+$("spotRefWave").value,reference:$("spotReference").value,
@@ -566,7 +575,6 @@ function analysisRequest(view) {
       color_by:$("spotColor").value,symbols:$("spotSymbols").checked,plot_scale_um:$("spotScale").valueAsNumber,
       airy_disk:$("spotAiry").checked,compare_os:$("spotCompare").checked});
   } else if (view==="spot_matrix") {
-    name=view;
     const cfg=$("matrixConfig").value;
     const dz=list($("matrixDz").value);
     if(!dz.every(Number.isFinite)) throw Error("请输入用逗号分隔的离焦位置，单位 mm。");
@@ -574,31 +582,23 @@ function analysisRequest(view) {
       defocus_mm:dz,configurations:cfg?(handLimits().configurations??[]):[],
       selected_configuration:cfg.startsWith("cfg/")?cfg.slice(4):null});
   } else if (view === "energy") {
-    name = "analyze";
     delete args.line;
     args.rings = $("rings").valueAsNumber;
   } else if (view === "through_focus") {
-    name = view;
     Object.assign(args, {field_deg: angle, frequency: $("frequency").valueAsNumber,
       grid: +$("grid").value, rings: $("rings").valueAsNumber,
       steps: $("steps").valueAsNumber, half_span_mm: $("span").valueAsNumber});
-  } else if (view === "field_survey") {
-    name = view;
   } else if (view === "footprint") {
-    name = view;
     Object.assign(args, {surface: +$("footSurface").value, rings: $("rings").valueAsNumber});
   } else if (view === "ray") {
-    name = "single_ray";
     Object.assign(args, {
       field_deg: angle,
       px: $("px").valueAsNumber,
       py: $("py").valueAsNumber,
     });
   } else if (view === "psf") {
-    name = "diffraction";
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });
   } else if (view === "opd" || view === "zernike") {
-    name = view === "opd" ? "wavefront" : view;
     if (view==="opd") {
       if (!$("cutPoints").value || !$("cutPoints").checkValidity()) throw Error("截面点数须为 3 至 513 的奇数。");
       args.section_points=$("cutPoints").valueAsNumber;
@@ -608,7 +608,7 @@ function analysisRequest(view) {
       rings: $("rings").valueAsNumber,
       remove_tilt: $("removeTilt").checked,
     });
-  } else args.projection = $("projection").value;
+  } else if(view!=="field_survey")args.projection = $("projection").value;
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};
 }

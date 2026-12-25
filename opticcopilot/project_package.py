@@ -126,6 +126,8 @@ def _workspace_summary(workspace):
             or not isinstance(workspace.get("captured_at"), str)):
         raise ValueError("工作会话附件格式无效。")
     groups = ("records", "offline_records", "snapshots", "attachments")
+    if "live_analyses" in workspace:
+        groups += ("live_analyses",)
     for key in groups:
         rows = workspace.get(key)
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
@@ -139,6 +141,10 @@ def _workspace_summary(workspace):
     for row in workspace["snapshots"] + workspace["attachments"]:
         if not isinstance(row.get("title"), str) or not isinstance(row.get("graphs"), list):
             raise ValueError("工作会话中存在缺少标题或图形列表的归档。")
+    for row in workspace.get("live_analyses", []):
+        if (not isinstance(row.get("view"), str) or not isinstance(row.get("name"), str)
+                or not isinstance(row.get("args"), dict) or "archived_result" not in row):
+            raise ValueError("独立实时分析窗缺少原工具或参数。")
     return {key: len(workspace[key]) for key in groups}
 
 

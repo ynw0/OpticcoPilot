@@ -896,13 +896,18 @@ async function updateIndependentAnalysis(win) {
 
 function openIndependentAnalysis() {
   const current=read(),view=$("view").value;
-  const {name,args,line:initialLine,angle:initialField}=analysisRequest(view);
+  const {name,args,line,angle}=analysisRequest(view);
   const plot=$("analysis").dataset.plot??"both";
   const title=$("analysis").tab.textContent||$("view").selectedOptions[0].text;
+  return createIndependentAnalysis({view,name,args,line,angle,plot,title},current);
+}
+function createIndependentAnalysis(spec,current=read()) {
+  const {view,name,args,line:initialLine,angle:initialField,plot,title}=spec;
+  if(name!==analysisToolName(view))throw Error("分析入口与工具类型不一致。");
   const win=document.createElement("section");
   win.id="independentAnalysis"+(++independentNumber);win.className="independentAnalysis";
   win.dataset.plot=plot;win.windowCreated=new Date().toISOString();
-  const fullTitle="实时分析 "+independentNumber+" · "+title;
+  const fullTitle=spec.restored?title:"实时分析 "+independentNumber+" · "+title;
   const state={win,view,name,title:fullTitle,readers:[],selectors:[],axes:null,pending:false,entry:null,error:"",
     status:document.createElement("p"),message:document.createElement("p"),form:document.createElement("div"),
     body:document.createElement("div"),conditions:document.createElement("div"),displayLine:null,displayField:null};
@@ -939,6 +944,94 @@ function openIndependentAnalysis() {
   win.append(bar(state.update,state.export,state.inspect,state.png,state.report),state.status,state.message,details,state.conditions,state.body);
   $("desktop").append(win);initWindow(win);openWindow(win.id,fullTitle);
   refreshIndependentChoices(state,current);refreshIndependentAnalyses();
+  return win;
+}
+function captureIndependentSession(win) {
+  const state=win.independentAnalysis;
+  let args,display;
+  try {args=structuredClone(independentArgs(state));display=independentDisplay(state);}
+  catch(error){throw Error(state.title+" 的参数未完成："+error.message+"。请完成设置或仅导出工程。");}
+  const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
+  return {view:state.view,name:state.name,title:win.tab.textContent,plot:win.dataset.plot??"both",
+    args,line:display.line,angle:display.field,displayed:state.displayed??null,
+    archived_result:archived,was_pending:state.pending,
+    geometry:windowGeometry(win),float_geometry:win.floatGeometry??null,
+    dock:win.dataset.dockSide??null,compare:win.dataset.compareSide??null,
+    full:win.classList.contains("full"),minimized:win.hidden,z:Number(win.style.zIndex)||0};
+}
+function validArchivedGeometry(geometry) {
+  return geometry!=null&&typeof geometry==="object"&&["left","top","width","height"].every(key=>
+    typeof geometry[key]==="string"&&(!geometry[key]||CSS.supports(key,geometry[key])));
+}
+async function validateIndependentSessions(entries) {
+  if(!Array.isArray(entries))throw Error("独立实时分析窗列表无效。");
+  if(!entries.length)return [];
+  const schemas=await request("tools");
+  for(const [i,item] of entries.entries()){
+    const label="独立实时分析窗 "+(i+1);
+    if(!item||typeof item.title!=="string"||!item.title.trim()||item.name!==analysisToolName(item.view)||
+      !["both","spots","mtf"].includes(item.plot)||(item.view!=="quality"&&item.plot!=="both")||
+      !item.args||typeof item.args!=="object"||Array.isArray(item.args)||
+      !validArchivedGeometry(item.geometry)||(item.float_geometry!=null&&!validArchivedGeometry(item.float_geometry))||
+      ![null,"left","right","top","bottom"].includes(item.dock)||
+      ![null,"left","right"].includes(item.compare)||typeof item.full!=="boolean"||typeof item.minimized!=="boolean"||
+      !Number.isFinite(item.z)||typeof item.was_pending!=="boolean"||!Object.hasOwn(item,"archived_result"))
+      throw Error(label+"：分析入口、参数或窗口布局无效。");
+    const schema=schemas[item.name]?.parameters;
+    if(!schema?.properties||Object.keys(item.args).some(key=>!Object.hasOwn(schema.properties,key))||
+        (schema.required??[]).some(key=>!Object.hasOwn(item.args,key))||
+        (item.name==="engineering"&&item.args.kind!==item.view))
+      throw Error(label+"：工具参数与当前版本不兼容。");
+    if(["quality","energy"].includes(item.view)&&(!Number.isInteger(item.line)||item.line<0))
+      throw Error(label+"：显示谱线无效。");
+    if(item.view==="energy"&&!Number.isFinite(item.angle))throw Error(label+"：显示视场无效。");
+    if(item.archived_result!==null){
+      await validateSnapshotEntries([item.archived_result]);
+      if(item.archived_result.calculation.name!==item.name||!item.archived_result.calculation.lens||
+        !item.displayed||(item.view==="quality"||item.view==="energy")&&
+          (!Number.isInteger(item.displayed.line)||item.displayed.line<0)||
+        item.view==="energy"&&!Number.isFinite(item.displayed.field))
+        throw Error(label+"：已归档结果与独立分析入口不一致。");
+    }
+  }
+  return entries;
+}
+function restoreIndependentSession(item) {
+  const win=createIndependentAnalysis({...item,restored:true}),state=win.independentAnalysis;
+  if(item.archived_result){
+    const archived=item.archived_result;
+    state.entry=archived.calculation;state.displayed=item.displayed;
+    // A restored file records an earlier computation, not a computation
+    // performed by this running window. It remains stale until explicit update.
+    state.sourceSignature=null;state.argsSignature=null;
+    win.classList.add("analysisOutdated");
+    if(archived.graphs.length){
+      renderArchivedGraphs(archived.graphs,state.body);
+      if(archived.visible_text){
+        const detail=document.createElement("details"),title=document.createElement("summary"),pre=document.createElement("pre");
+        title.textContent="原归档图表文字";pre.textContent=archived.visible_text;pre.style.whiteSpace="pre-wrap";
+        detail.append(title,pre);state.body.append(detail);
+      }
+      state.conditions.replaceChildren(snapshotConditions(independentDisplayedRecord(state),state.title));
+    }else{
+      try{renderIndependentResult(state,state.entry,item.displayed);}
+      catch(error){state.renderFailed=true;state.body.textContent="原归档无可直接恢复图形；原始计算记录仍可查看或导出。"+error.message;}
+    }
+    state.error="已恢复原归档结果；不是当前会话的新计算。请显式更新。";
+  }
+  if(item.was_pending)state.error=(state.error?state.error+" ":"")+"保存时任务尚未结束；未自动重放或提交任务。";
+  const rect=Object.fromEntries(["left","top","width","height"].map(key=>[key,item.geometry[key]]));
+  Object.assign(win.style,rect);
+  if(item.dock){
+    try {
+      setWindowDock(win,item.dock);
+      if(item.float_geometry)win.floatGeometry=Object.fromEntries(["left","top","width","height"].map(key=>[key,item.float_geometry[key]]));
+    }catch(error){state.error=(state.error?state.error+" ":"")+"原停靠位置无法还原："+error.message;}
+  }else if(item.compare){win.classList.add("compareHalf");win.dataset.compareSide=item.compare;}
+  win.classList.toggle("full",item.full);fitWindow(win);
+  if(item.minimized)closeWindow(win,true);
+  refreshIndependentAnalyses();
+  return win;
 }
 let surfaceRange=null;
 function surfaceCellAt(target) {

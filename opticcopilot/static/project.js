@@ -878,14 +878,11 @@ function captureWorkspaceArchive() {
     if(activeAnalysis) snapshots.push(workspaceLiveSnapshot(activeAnalysis,displayedAnalysis(),primary.tab.textContent,$("view").value,primary));
     else if(staleLiveAnalysis) snapshots.push(workspaceLiveSnapshot(staleLiveAnalysis.record,$("staleAnalysis"),staleLiveAnalysis.title+" · 旧结果",null,primary));
   }
-  for(const win of independentWindows()){
-    const state=win.independentAnalysis;
-    if(state.entry)snapshots.push(workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win));
-  }
+  const live_analyses=independentWindows().map(captureIndependentSession);
   return {format:"opticcopilot.workspace/1",captured_at:new Date().toISOString(),
     records:records.map(({time,item})=>({time,item:workspaceRecord(item)})),
     offline_records:offlineCalculationRecords.map(({time,item,source,imported_from})=>({time,item:workspaceRecord(item),source,imported_from})),
-    snapshots,attachments:reportPages.map(page=>{
+    snapshots,live_analyses,attachments:reportPages.map(page=>{
       const attachment=structuredClone(reportAttachment(page));
       if(attachment.calculation)attachment.calculation=workspaceRecord(attachment.calculation);
       return attachment;
@@ -906,7 +903,8 @@ async function prepareWorkspaceArchive(data,filename) {
   const snapshots=await validateSnapshotEntries(data.snapshots);
   if(snapshots.some(row=>row.minimized!=null&&typeof row.minimized!=="boolean"))throw Error("会话快照窗口状态无效。");
   const attachments=await validateReportAttachments(data.attachments,filename);
-  return {archived,snapshots,attachments,captured_at:data.captured_at,filename};
+  const live_analyses=await validateIndependentSessions(data.live_analyses??[]);
+  return {archived,snapshots,attachments,live_analyses,captured_at:data.captured_at,filename};
 }
 function restoreWorkspaceArchive(prepared) {
   // Only a newly opened tab receives this archive. Imported historical results
@@ -917,6 +915,7 @@ function restoreWorkspaceArchive(prepared) {
     const win=restoreArchivedSnapshot(entry,prepared.filename);
     if(entry.minimized)closeWindow(win,true);
   }
+  for(const item of [...prepared.live_analyses].sort((a,b)=>a.z-b.z))restoreIndependentSession(item);
   refreshDockLayout();
 }
 
@@ -962,8 +961,8 @@ function openProjectPackage() {
       prepared=await prepareWorkspaceArchive(review.workspace,file.name);
       const label=document.createElement("label");
       label.append(include," 同时恢复归档工作会话");
-      panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件。",
-        "历史图文按原文件离线恢复，不重放计算、不采用旧候选；所含旧记录不额外改变当前材料库。");
+      panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件 · "+prepared.live_analyses.length+" 个可恢复独立实时分析窗。",
+        "历史图文按原文件离线恢复；实时窗恢复独立参数、原始结果及布局，旧结果保持过期直到手动更新。不重放计算、不采用旧候选；所含旧记录不额外改变当前材料库。");
     }
     const apply=control("确认恢复附件并在新标签打开",()=>guard(async()=>{
       ensureProjectSwitchAllowed();

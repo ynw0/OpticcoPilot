@@ -285,7 +285,7 @@ ruff format --check opticcopilot tests
 - [ ] 主引擎后续（工作台 70 的数值依赖）：真实数值任务并行执行；当前 jobs.py 明确使用单工作线程，须先确认 Optiland 等引擎线程安全、全局状态隔离、进程/线程调度及资源预算，再增加并行执行能力，不能将多任务排队视为数值并行。
 - [x] 工作台 71 完整工程工作会话归档：既有可移植 ZIP 可选当前标签的真实计算记录、离线记录、固定快照、当前/过期分析图及报告附件，清单单独校验 workspace.json SHA-256；导入预览验证原记录、PNG 与数量，新标签离线恢复，原工程及其他工程保持不变，不重放结果；不存后台任务访问标识。（project_package.py · build_package、inspect_package，api.py · WorkspacePackageRequest，static/project.js · captureWorkspaceArchive、prepareWorkspaceArchive、restoreWorkspaceArchive，desktop.js、manual.js、ribbon.js；未运行测试）
 - [x] 工作台 72 独立实时分析窗会话恢复：可移植会话保存各独立实时窗实际工具、编辑参数、显示条件、原结果、可见图文和停靠/几何状态；导入按真实工具入口、参数字段及窗口状态核对，执行仍由原引擎校验，在新标签建立可再次计算的独立窗口，旧记录明示过期，未完成任务不再提交，不互相覆盖（static/diagnostics.js · analysisToolName，desktop.js · createIndependentAnalysis、captureIndependentSession、validateIndependentSessions、restoreIndependentSession，project.js、project_package.py；未运行测试）
-- [ ] 工作台 73 后台任务断线接回。
+- [x] 工作台 73 后台任务断线接回：浏览器本地可关闭的任务接回登记保留服务端真实任务 ID、提交时间、原工程及脱敏镜头/工具参数，不保存模型对话、设置或密钥；刷新后显式查询同一任务，复用逐任务轮询、取消、导出和原结果离线查看，未结束/已完成/服务端无记录明确区分，不重放或自动采用旧结果；不改变串行调度（static/workspace.js · recordJobReconnect、showReconnectJobs、attachRecoveredJob、startJobPolling；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

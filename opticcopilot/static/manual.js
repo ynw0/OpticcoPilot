@@ -317,13 +317,16 @@ function renderEngineeringReport(data) {
   return article;
 }
 
-function reportData(data) {
-  return {...data,attachments:reportPages.map(page=>({
+function reportAttachment(page) {
+  return {
     title:page.querySelector("h3")?.textContent ?? "固定分析",
+    description:page.querySelector(".reportDescription")?.textContent ?? "",
     calculation:page.reportRecord ?? null,
-    // 固定的图文由导出的 HTML 保留；此字段区分没有计算数据的旧附件。
     data_available:!!page.reportRecord
-  }))};
+  };
+}
+function reportData(data) {
+  return {...data,attachments:reportPages.map(reportAttachment)};
 }
 
 function reportCsv(data) {
@@ -373,7 +376,20 @@ function reportLayout(data=null) {
       };
       const up=control("上移",()=>move(i-1)),down=control("下移",()=>move(i+1)),first=control("移至首位",()=>move(0));
       up.disabled=first.disabled=i===0;down.disabled=i===reportPages.length-1;
-      row.append(i+1 + " · " + item.querySelector("h3").textContent, up,down,first,remove);
+      const heading=item.querySelector("h3"), title=document.createElement("input"), note=document.createElement("textarea");
+      title.value=heading.textContent;title.setAttribute("aria-label","附件 "+(i+1)+" 标题");
+      note.value=item.querySelector(".reportDescription")?.textContent??"";
+      note.rows=2;note.placeholder="附件说明（可选）";note.setAttribute("aria-label","附件 "+(i+1)+" 说明");
+      title.oninput=()=>{if(title.value.trim())heading.textContent=title.value.trim();};
+      title.onblur=()=>{title.value=heading.textContent;};
+      note.oninput=()=>{
+        let description=item.querySelector(".reportDescription");
+        if(!description&&note.value){
+          description=document.createElement("p");description.className="reportDescription";heading.after(description);
+        }
+        if(description){description.textContent=note.value;description.hidden=!note.value;}
+      };
+      row.append(String(i+1),title,note,up,down,first,remove);
       list.append(row);
     });
     downloadReport.disabled = !data && !reportPages.length;
@@ -383,7 +399,7 @@ function reportLayout(data=null) {
     const count = +size.value;
     const pages = [];
     const payload=data ? reportData(data) : {format:"opticcopilot.analysis-attachments/1",
-      attachments:reportPages.map(page=>({title:page.querySelector("h3")?.textContent,calculation:page.reportRecord ?? null}))};
+      attachments:reportPages.map(reportAttachment)};
     if(data) pages.push('<div class="mainReport">'+renderEngineeringReport(data).outerHTML+'</div>');
     for (let i = 0; i < reportPages.length; i+=count)
       pages.push("<section>" + reportPages.slice(i,i+count).map(block => block.outerHTML).join("") + "</section>");
@@ -395,7 +411,7 @@ function reportLayout(data=null) {
     article{border:1px solid #456;padding:12px;overflow:auto}img,table{max-width:100%}figure{margin:8px 0}
     table{font-size:12px;border-collapse:collapse;margin:8px 0}td,th{padding:5px;border:1px solid #456;text-align:left}
     .mainReport{margin-bottom:20px}h2,h3,h4{break-after:avoid}tr{break-inside:avoid}
-    pre{white-space:pre-wrap;word-break:break-word}summary{cursor:pointer}span{margin-right:10px}
+    pre,.reportDescription{white-space:pre-wrap;word-break:break-word}summary{cursor:pointer}span{margin-right:10px}
     @media print{section{break-after:page}article{break-inside:avoid}details,button{display:none}body{print-color-adjust:exact}}
     </style><body><h1>OpticcoPilot · 光学分析报告</h1><button id="json">下载完整 JSON 数据附件</button>` +
     pages.join("")+'<script type="application/json" id="report-data">'+raw+'</script>'+

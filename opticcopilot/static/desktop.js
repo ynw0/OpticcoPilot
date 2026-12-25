@@ -335,6 +335,30 @@ function analysisPngDialog() {
       saveBlob(blob,((record.lens?.name??"分析")+"-"+graph.label).replace(/[\\/:*?"<>|]/g,"_")+".png");
     }))),preview);
 }
+function exportSnapshotBatch() {
+  const wins=[...$("desktop").children].filter(w=>w.classList.contains("snapshot")&&w.tab?.isConnected&&w.snapshotRecord);
+  if(!wins.length)throw Error("没有保留的分析快照。");
+  const panel=info("批量导出分析快照"),list=document.createElement("div");
+  const selections=wins.map(win=>{
+    const label=document.createElement("label"),check=document.createElement("input");
+    check.type="checkbox";check.checked=true;
+    label.append(check," "+win.tab.textContent+" · "+win.snapshotGraphs.length+" 张图");
+    list.append(label,document.createElement("br"));
+    return {win,check};
+  });
+  const exportButton=control("导出选中快照包 JSON",()=>guard(()=>{
+    const snapshots=selections.filter(({check})=>check.checked).map(({win})=>({
+      title:win.tab.textContent,analysis:win.snapshotAnalysis,created_at:win.snapshotCreated,
+      conditions:win.snapshotConditionRows,graphs:win.snapshotGraphs,
+      visible_text:win.snapshotText,calculation:win.snapshotRecord
+    }));
+    if(!snapshots.length)throw Error("请至少选择一个快照。");
+    download({format:"opticcopilot.snapshots/1",snapshots},"分析快照包");
+  }));
+  panel.append("包含原始计算记录、创建时条件和实际图形 PNG 数据。只导出任务栏中的快照，不复算。",
+    bar(control("全选",()=>selections.forEach(({check})=>check.checked=true)),
+      control("取消全选",()=>selections.forEach(({check})=>check.checked=false)),exportButton),list);
+}
 function keepAnalysis() {
   if (!activeAnalysis) throw Error("请先计算当前分析。");
   const source = $($("view").value === "quality" ? "standard":"diagnostic");
@@ -356,6 +380,12 @@ function keepAnalysis() {
   win.dataset.plot = $("analysis").dataset.plot;
   const src = structuredClone(activeAnalysis);
   const analysisName = $("analysis").tab.textContent;
+  win.snapshotRecord=src;
+  win.snapshotAnalysis=analysisName;
+  win.snapshotCreated=new Date().toISOString();
+  win.snapshotConditionRows=graphConditionRows(src,analysisName);
+  win.snapshotGraphs=analysisGraphImages(source);
+  win.snapshotText=source.innerText;
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
@@ -516,6 +546,7 @@ function setupDesktop() {
   $("hideAll").onclick = () => { for (const w of $("desktop").children) if(w.tab?.isConnected) closeWindow(w,true); };
   $("restoreAll").onclick = restoreWindows;
   $("compareWindows").onclick = () => guard(compareWindows);
+  $("exportSnapshots").onclick=()=>guard(exportSnapshotBatch);
   $("closeAll").onclick = () => { for (const w of [...$("desktop").children]) closeWindow(w); };
   window.addEventListener("resize",() => {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);

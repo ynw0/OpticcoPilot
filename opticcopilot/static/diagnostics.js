@@ -216,6 +216,13 @@ function drawDiagnostic(view, data) {
         label, fmt(p, 6), fmt(part.opd_waves[i], 6),
         part.opd_waves[i] == null ? "未通光" : "通过",
       ])), detail);
+    panel.append(bar(control("导出 OPD 双轴截面 CSV",()=>saveTableCsv("OPD-双轴截面",
+      ["波长 nm","视场 °","环数","截面点数设置","参考基准","去除倾斜与活塞",
+       "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射"],
+      sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
+        data.wavelength_nm,data.field_deg,data.rings,data.section_points,data.reference,data.remove_tilt,
+        label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
+      ])))));
     panel.append(detail);
   } else if (view === "psf") {
     const canvas = document.createElement("canvas");

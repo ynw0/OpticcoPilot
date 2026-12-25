@@ -57,6 +57,13 @@ def _brief(data):
         if "omitted_records" in data:
             report.update(notes=data["notes"], omitted_records=data["omitted_records"],
                           primary_line=data["primary_line"])
+    if "extent_um" in data and "lines" in data:
+        cells = [dict(f, configuration=l["configuration"], dz_mm=l["dz_mm"], wavelength_nm=l["wavelength_nm"])
+                 for l in data["lines"] for f in l["fields"]]
+        valid = [f for f in cells if "reference_rms_um" in f]
+        report.update(reference=data["reference"], reference_nm=data["reference_nm"],
+                      cell_count=len(cells), missing=len(cells)-len(valid),
+                      worst_reference_rms=max(valid, key=lambda f: f["reference_rms_um"], default=None))
     if data.get("kind") == "field_map":
         points = data["points"]
         report.update(frequency=data["frequency"], unit=data["unit"], point_count=len(points),
@@ -142,6 +149,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
                 "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
                 "核实材料和适用条件后用 propose 提交完整镜头数据。"
+                "镜头 solves 中 pickup 按同名源参数乘 factor 加 offset 联动，edge 指定边厚，length 指定两面间总长。保留已有求解，受控单元格不得独立优化、偏移、扰动或补偿。"
                 "多重结构在 limits.configurations 中指定，各结构使用基准设计加面参数增量 offsets，共用变量。每个结构都必须满足硬约束。"
                 "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，surface 留空指像面。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"

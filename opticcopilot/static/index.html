@@ -103,6 +103,8 @@
               </tr></thead><tbody id="objectRow"></tbody><tbody id="rows"></tbody><tbody id="imageRow"></tbody>
             </table>
             <div class="bar rowTools"><span id="selection"></span><button id="setVariable">设为变量</button>
+              <button id="solve">拾取 / 求解</button>
+              <button id="moveUp" title="上移选中面">上移</button><button id="moveDown" title="下移选中面">下移</button>
               <button id="append">＋ 添加面</button></div>
           </div>
           <div id="sheetBody" class="scroll" hidden></div>
@@ -148,6 +150,15 @@
               <option value="ray">逐面光线数据</option>
             </select>
             <select id="angle" aria-label="分析视场" hidden></select>
+            <label hidden id="matrixLabel">参考
+              <select id="matrixReference">
+                <option value="centroid">各色质心</option><option value="chief">各色主光线</option>
+                <option value="common_centroid">工作谱线质心</option><option value="common_chief">工作谱线主光线</option>
+              </select>
+            </label>
+            <label hidden id="configLabel">结构 <select id="matrixConfig"></select></label>
+            <label hidden id="defocusLabel">离焦 mm <input id="matrixDz" value="0" size="13" title="逗号分隔，正值远离末面"></label>
+            <label hidden id="cutLabel">每轴点数 <input id="cutPoints" type="number" min="3" step="2" max="513" value="65"></label>
             <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
             <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
             <label hidden id="stepLabel">单侧步数 <input id="steps" type="number" min="1" max="50" value="10"></label>
@@ -368,6 +379,7 @@
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>
     <script src="/configurations.js"></script>
+    <script src="/solves.js"></script>
     <script src="/plans.js"></script>
     <script src="/collaboration.js"></script>
     <script src="/project.js"></script>

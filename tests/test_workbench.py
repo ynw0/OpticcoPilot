@@ -169,3 +169,128 @@ def test_opd_axis_sections(remove_tilt):
     summary = execute("wavefront", args, clipped)
     assert "samples" not in summary
     assert summary["sections"] == report["sections"]
+
+
+def test_empty_start_and_explicit_example():
+    from fastapi.testclient import TestClient
+
+    from opticcopilot.api import app
+
+    with TestClient(app) as client:
+        blank = client.get("/api/start").json()["lens"]
+        assert len(blank["surfaces"]) == 2
+        assert all(s["radius"] is None and s["n"] == 1 for s in blank["surfaces"])
+        example = client.get("/api/examples/double-gauss").json()
+        assert example["epd"] == 25 and example["fields"] == [0, 10, 15]
+        assert client.post("/api/tool/exec", json={"lens": example}).status_code == 404
+        assert client.post("/api/tool/analyze", json={}).status_code == 422
+        bad = {"lens": example, "args": {"rings": 0}}
+        assert client.post("/api/tool/spot_matrix", json=bad).status_code == 422
+
+
+def test_agent_proposal_optimization_and_matrix_revisions(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from opticcopilot.api import app
+
+    start = lens.model_dump()
+    start["surfaces"][1]["gap"] = 47
+    calls = [
+        ("propose", start),
+        ("optimize", {"variables": [{"surface": 2, "parameter": "gap", "lower": 46, "upper": 51}]}),
+        ("spot_matrix", {"rings": 4}),
+    ]
+
+    def reply(request):
+        body = json.loads(request.content)
+        names = {t["function"]["name"] for t in body["tools"]}
+        index = sum(m["role"] == "tool" for m in body["messages"])
+        assert ("spot_matrix" in names) == (index > 0)
+        assert ("optimize" in names) == (index > 0)
+        message = {"role": "assistant", "content": "已完成"}
+        if index < len(calls):
+            name, args = calls[index]
+            message["tool_calls"] = [{"id": str(index), "type": "function",
+                                      "function": {"name": name, "arguments": json.dumps(args)}}]
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    def with_transport(*args, **kwargs):
+        return run_agent(*args, **kwargs, transport=httpx.MockTransport(reply))
+
+    monkeypatch.setattr("opticcopilot.api.run_agent", with_transport)
+    with TestClient(app) as client:
+        response = client.post("/api/agent", json={
+            "task": "从空白设计生成镜头并调焦，用点列矩阵复核。",
+            "settings": {"endpoint": "http://test/v1", "model": "test-model"},
+        })
+        assert response.status_code == 200, response.text
+        data = response.json()
+        proposal, focus, matrix = data["actions"]
+        assert proposal["result"]["adopted"] and focus["result"]["improved"]
+        assert [x["input_revision"] for x in data["actions"]] == [0, 1, 2]
+        assert data["candidate"] == focus["result"]["candidate"]
+        check = client.post("/api/tool/analyze", json={"lens": data["candidate"], "args": {"rings": 4}})
+        fields = check.json()["lines"][0]["fields"]
+        for sample, measured in zip(matrix["result"]["lines"][0]["fields"], fields, strict=True):
+            assert sample["rms_um"] == pytest.approx(measured["rms_um"], abs=1e-8)
+
+
+@pytest.mark.parametrize("rings", [7, 8])
+def test_opd_cross_and_shared_plane(rings):
+    args = {"rings": rings, "field_deg": 5, "remove_tilt": True, "section_points": 65}
+    report = execute("wavefront", args, lens, detail=True)
+    samples = np.asarray(report["samples"])
+    center = samples[np.hypot(samples[:, 0], samples[:, 1]) < 1e-10, 2].item()
+    for section in report["sections"].values():
+        np.testing.assert_allclose(section["pupil"], np.linspace(-1, 1, 65), atol=1e-12)
+        assert section["opd_waves"][32] == pytest.approx(center, abs=1e-8)
+        assert section["launched"] == 65
+
+
+def test_common_reference_and_independent_detector_motion():
+    data = lens.model_dump()
+    data["wavelengths"] = [486.1, 656.3]
+    data["surfaces"][0]["n"] = [1.52, 1.50]
+    data["solves"] = [{"kind": "length", "surface": 2, "start": 1, "end": 3, "target_mm": 54}]
+    linked = Lens.model_validate(data)
+    result = execute("spot_matrix", {
+        "reference": "common_centroid", "defocus_mm": [0, 0.5],
+        "configurations": [{"name": "缩瞳", "aperture": 6}],
+    }, linked, detail=True)
+    assert len(result["lines"]) == 8
+    assert linked.surfaces[-1].gap == 49
+    for i in range(0, 8, 2):
+        a, b = [row["fields"][1] for row in result["lines"][i:i+2]]
+        assert a["reference_mm"] == b["reference_mm"] == a["centroid_mm"]
+        assert abs(b["centroid_offset_um"][1]) > 0
+        np.testing.assert_allclose(np.mean(b["spots_um"], axis=0), b["centroid_offset_um"], atol=1e-9)
+        assert b["reference_rms_um"]**2 == pytest.approx(
+            b["rms_um"]**2 + np.dot(b["centroid_offset_um"], b["centroid_offset_um"])
+        )
+    assert result["lines"][0]["fields"][0]["rms_um"] != pytest.approx(
+        result["lines"][2]["fields"][0]["rms_um"]
+    )
+
+
+def test_solve_dependency_order_and_invalid_references():
+    from math import sqrt
+
+    data = lens.model_dump()
+    data["solves"] = [
+        {"kind": "length", "surface": 2, "start": 1, "end": 3, "target_mm": 54},
+        {"kind": "edge", "surface": 1, "target_mm": 2},
+        {"kind": "pickup", "surface": 2, "parameter": "radius", "source": 1, "factor": -1},
+    ]
+    data["surfaces"][0]["radius"] = 60
+    linked = Lens.model_validate(data)
+    first, last = linked.surfaces
+    # 等半径双凸球面，中心厚度 = 边厚 + 两倍球冠高度。
+    assert last.radius == -60
+    assert first.gap == pytest.approx(2 + 2*(60-sqrt(60**2 - 10**2)), abs=1e-10)
+    assert first.gap + last.gap == pytest.approx(54)
+    assert data["surfaces"][1]["radius"] == -50
+    with pytest.raises(ValueError, match="求解控制"):
+        execute("scan", {"variable": {"surface": 2, "parameter": "gap", "lower": 45, "upper": 55}}, linked)
+    data["solves"].append({"kind": "pickup", "surface": 1, "parameter": "radius", "source": 2})
+    with pytest.raises(ValueError, match="循环依赖"):
+        Lens.model_validate(data)

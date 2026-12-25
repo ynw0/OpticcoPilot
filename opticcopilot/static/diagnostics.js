@@ -84,7 +84,7 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
 function drawDiagnostic(view, data) {
   const panel = $("diagnostic");
   panel.replaceChildren();
-  if (view === "spot_matrix") return drawSpotMatrix(data.lines, panel);
+  if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data);
   surveyPlots(view, data);
   if (view === "energy") {
@@ -151,7 +151,7 @@ function drawDiagnostic(view, data) {
     canvas.className = "psf";
     const ctx = canvas.getContext("2d");
     const amplitude = Math.max(...data.samples.map((pt) => Math.abs(pt[2])));
-    const radius = 115 / $("rings").valueAsNumber;
+    const radius = 115 / data.rings;
     for (const [px, py, waves] of data.samples) {
       const ratio = amplitude === 0 ? 0 : waves / amplitude;
       ctx.fillStyle = `hsl(${125 - 115 * ratio} 78% 41%)`;
@@ -183,8 +183,8 @@ function drawDiagnostic(view, data) {
         x: part.pupil, y: part.opd_waves,
       })));
     const note = document.createElement("p");
-    note.textContent = "截面仅取 " + data.rings +
-      " 环六角采样中实际位于瞳轴的光线；遮挡处断线，不插值补点。两方向使用同一坐标范围。";
+    note.textContent = "全瞳 "+data.rings+" 环 · 两轴各独立追迹 "+data.section_points+
+      " 点 · 主光线共用，遮挡处断线。";
     panel.append(note);
     const detail = document.createElement("details");
     const summary = document.createElement("summary");
@@ -231,6 +231,16 @@ function analysisOptions() {
   $("standard").hidden = view !== "quality";
   $("diagnostic").hidden = view === "quality";
   $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
+  $("cutLabel").hidden = view!=="opd";
+  $("matrixLabel").hidden=$("defocusLabel").hidden=$("configLabel").hidden=view!=="spot_matrix";
+  if (view==="spot_matrix") {
+    const picker=$("matrixConfig"), old=picker.value;
+    const configs=handLimits().configurations ?? [];
+    picker.replaceChildren(new Option("基准",""));
+    if (configs.length) picker.add(new Option("基准和全部结构","*"));
+    for(const c of configs) picker.add(new Option("基准 + "+c.name,"cfg/"+c.name));
+    if([...picker.options].some(o=>o.value===old)) picker.value=old;
+  }
   $("tiltLabel").hidden = !["opd","zernike"].includes(view);
   $("footLabel").hidden = view !== "footprint";
   $("stepLabel").hidden = $("spanLabel").hidden = view !== "through_focus";
@@ -256,7 +266,14 @@ async function showAnalysis() {
   if (engineeringViews.has(view)) {
     name = "engineering";
     Object.assign(args, engineeringParams(view));
-  } else if (view === "energy" || view === "spot_matrix") {
+  } else if (view==="spot_matrix") {
+    name=view;
+    const cfg=$("matrixConfig").value;
+    const dz=list($("matrixDz").value);
+    if(!dz.every(Number.isFinite)) throw Error("请输入用逗号分隔的离焦位置，单位 mm。");
+    Object.assign(args,{rings:$("rings").valueAsNumber,reference:$("matrixReference").value,
+      defocus_mm:dz,configurations:(handLimits().configurations??[]).filter(c=>cfg==="*" || "cfg/"+c.name===cfg)});
+  } else if (view === "energy") {
     name = "analyze";
     delete args.line;
     args.rings = $("rings").valueAsNumber;
@@ -282,6 +299,10 @@ async function showAnalysis() {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });
   } else if (view === "opd" || view === "zernike") {
     name = view === "opd" ? "wavefront" : view;
+    if (view==="opd") {
+      if (!$("cutPoints").value || !$("cutPoints").checkValidity()) throw Error("截面点数须为 3 至 513 的奇数。");
+      args.section_points=$("cutPoints").valueAsNumber;
+    }
     Object.assign(args, {
       field_deg: angle,
       rings: $("rings").valueAsNumber,
@@ -291,7 +312,7 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
-  if (view === "through_focus" || name === "engineering")
+  if (view === "through_focus" || name === "engineering" || view==="spot_matrix")
     return queueCalculation(name, {lens:current, args}, result =>
       finishAnalysis(current, name, args, view, result));
   finishAnalysis(current, name, args, view, await request("tool/" + name, { lens: current, args }));

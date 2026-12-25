@@ -129,6 +129,15 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
     });
   }
+  if(!proposal && !savedPlans.has(mode) && plan[key].length===1 &&
+      ruleFor(current,plan[key][0].surface,plan[key][0].parameter)) {
+    const idx=current.surfaces.findLastIndex((s,i)=>!ruleFor(current,i+1,"gap"));
+    if(idx<0) plan[key]=[];
+    else {
+      const gap=current.surfaces[idx].gap;
+      plan[key]=[{surface:idx+1,parameter:"gap",...(optimizing?{lower:gap*.9,upper:gap*1.1}:{sigma:0.02})}];
+    }
+  }
   plan[key].forEach(addRow);
   $("clearVariables").onclick = () => $("variables").replaceChildren();
   for (const [id, parameter] of [["allRadii","radius"], ["allGaps","gap"]]) {
@@ -136,7 +145,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       const existing = Array.from($("variables").rows, row => row.parameters());
       current.surfaces.forEach((s,i) => {
         const v = s[parameter];
-        if (v == null || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
+        if (v == null || ruleFor(current,i+1,parameter) || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
         const delta = Math.abs(v)*0.1;
         addRow({surface:i+1, parameter, lower:v-delta, upper:v+delta});
       });

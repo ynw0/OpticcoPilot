@@ -88,7 +88,7 @@ function setCandidate(next) {
     ["aiming", "瞄准方式"],
     ["object_distance_mm", "物距 mm"],
     ["wavelengths", "波长 nm"],
-    ["fields", "视场 °"],
+    ["fields", "视场 °"], ["solves","参数求解"],
   ])
     change(label, lens[key], next[key]);
   const names = {

@@ -222,6 +222,7 @@ async function runPlugin(plugin) {
       const data=await request("tool/"+step.tool,{lens:input,args:step.args});
       if (!$("workspaceInfo").open || !msg.isConnected) return;
       if (data.note) panel.append(document.createElement("br"),data.note);
+      if(step.tool==="spot_matrix") drawSpotMatrix(data,panel);
       if(data.kind==="field_map") drawFieldMap(panel,data);
       for (const curve of data.curves ?? []) chart(curve.title,curve.x,curve.series,panel);
       const detail=document.createElement("details"), title=document.createElement("summary"), pre=document.createElement("pre");

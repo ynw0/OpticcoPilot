@@ -80,6 +80,11 @@ function showRecords() {
         $("workspaceInfo").close();
         studyResult(item.name,item.result,item);
       }));
+    if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
+      const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
+      matrix.append(control("返回记录",showRecords));
+      drawSpotMatrix(item.result,matrix);
+    }));
     if (item.name==="engineering" && item.result.kind==="field_map")
       row.append(control("查看视场图",()=>{
         const map=info("历史视场图 · "+item.lens.name+" · "+time);
@@ -216,10 +221,10 @@ function archive(item) {
 }
 
 function jobContext() {
-  const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input"),el=>[el.value,el.checked]);
-  return JSON.stringify([state,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate, conversation.length, [...savedPlans],
+  const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
+  return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate, conversation.length, [...savedPlans],
     $("lockPlan").checked, $("args").value, $("view").value,
-    ...["frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
+    ...["matrixReference","matrixConfig","matrixDz","cutPoints","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
 
 async function queueCalculation(name, body, apply) {
@@ -230,7 +235,7 @@ async function queueCalculation(name, body, apply) {
   if (name === "agent") agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
-  $("jobName").textContent = {optimize:"优化", tolerance:"公差", agent:"设计对话", tolerance_replay:"公差复算",
+  $("jobName").textContent = {spot_matrix:"点列图矩阵",optimize:"优化", tolerance:"公差", agent:"设计对话", tolerance_replay:"公差复算",
     sensitivity:"灵敏度", scan:"变量扫描", merit:"评价函数", through_focus:"离焦扫描", engineering:"工程分析", substitute:"玻璃替换"}[name];
   $("jobProgress").removeAttribute("value");
   $("jobStatus").textContent = "排队中";
@@ -306,14 +311,18 @@ function surfaceProperties() {
   const f = form.elements;
   f.kind.value = asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
+  if(asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
   f.curvature.value = s.radius == null ? 0 : 1/s.radius;
   f.conic.value = s.conic;
   f.coating.value = s.coating;
+  f.curvature.readOnly=!!ruleFor(current,selected+1,"radius");
+  f.conic.readOnly=!!ruleFor(current,selected+1,"conic");
   for (const key of asphericKeys) {
     const label = document.createElement("label");
     label.innerHTML = key.toUpperCase() + ' <input type="number" step="any" name="' + key + '" required>';
     $("coefficients").append(label);
     f[key].value = s[key];
+    f[key].readOnly=!!ruleFor(current,selected+1,key);
   }
   function addLayer(layer = {}) {
     const row = form.querySelector("tbody").insertRow();
@@ -342,7 +351,7 @@ function surfaceProperties() {
   s.layers.forEach(addLayer);
   f.kind.onchange = f.coating.onchange = update;
   update();
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
     const layers = f.coating.value === "film" ? Array.from(form.querySelectorAll("tbody tr"), tr => {
       const [index, thickness, loss] = tr.querySelectorAll("input");
@@ -354,7 +363,11 @@ function surfaceProperties() {
       form.querySelector("[role=alert]").textContent = "请输入至少一层正折射率、正厚度的膜层。";
       return;
     }
-    remember(current);
+    const error=form.querySelector("[role=alert]");
+    if(asphericKeys.some(key=>f[key].readOnly && f[key].disabled)){
+      error.textContent="此面有求解控制的非球面项，请选择可显示该项的面型。";
+      return;
+    }
     if (f.curvature.valueAsNumber !== (s.radius == null ? 0 : 1/s.radius))
       s.radius = f.curvature.valueAsNumber === 0 ? null : 1/f.curvature.valueAsNumber;
     s.conic = f.conic.valueAsNumber;
@@ -362,7 +375,16 @@ function surfaceProperties() {
     s.coating = f.coating.value;
     s.layers = layers;
     if (s.coating !== "ideal" && current.polarization === "ignore") current.polarization = "unpolarized";
-    lens = current;
+    form.inert=true;
+    try {
+      const result=current.solves.length ? await request("validate",current) : current;
+      if(!form.isConnected || !$("workspaceInfo").open) return;
+      remember(read());
+      lens=result;
+    } catch (e) {
+      error.textContent=e.message;
+      return;
+    } finally {form.inert=false;}
     $("workspaceInfo").close();
     editor();
     resetResults();

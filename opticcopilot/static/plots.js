@@ -153,20 +153,19 @@ function plots(fs) {
   b.restore();
 }
 
-// 所有单元格共用一个物理标尺；以各自到达像面的光线质心为原点。
-function drawSpotMatrix(spectralLines, panel) {
-  let extent = 0;
-  for (const line of spectralLines)
-    for (const field of line.fields)
-      for (const [x, y] of field.spots_um)
-        extent = Math.max(extent, Math.abs(x), Math.abs(y));
-  // 全部光线恰好落在质心时仍提供一个非零标尺。
-  const limit = extent || 1;
-  const plotSize = 160, center = plotSize / 2, half = 70;
-  const scale = half / limit;
-  const description = document.createElement("p");
-  description.textContent = "当前结构 · 标称像面 · 各谱线各视场质心参考（不显示横向色移） · 统一 X/Y 范围 ±" +
-    Number(limit.toPrecision(5)) + " μm · RMS 为等权质心半径";
+function drawSpotMatrix(data, panel) {
+  const spectralLines=data.lines;
+  const limit=data.extent_um || 1;
+  const plotSize=160, center=plotSize/2, half=70, scale=half/limit;
+  const reference={centroid:"各色质心",chief:"各色主光线",common_centroid:"公共质心",common_chief:"公共主光线"}[data.reference];
+  const description=document.createElement("p");
+  description.textContent=reference+(data.reference_nm==null?"":" · "+data.reference_nm+" nm")+
+    " · "+data.rings+" 环 · 统一 X/Y 范围 ±"+Number(limit.toPrecision(5))+" μm · ΔY 为质心相对参考点的偏移";
+  const csv=control("导出点列指标 CSV",()=>saveTableCsv("点列矩阵",
+    ["结构","离焦 mm","波长 nm","视场 °","参考","参考谱线 nm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
+    spectralLines.flatMap(l=>l.fields.map(f=>[l.configuration,l.dz_mm,l.wavelength_nm,f.field_deg,
+      reference,data.reference_nm,f.rms_um,f.reference_rms_um,f.centroid_offset_um?.[0],f.centroid_offset_um?.[1],
+      f.arrived,f.launched,f.error]))));
   const table = document.createElement("table");
   table.className = "spot-matrix";
   const header = table.createTHead().insertRow();
@@ -177,17 +176,28 @@ function drawSpotMatrix(spectralLines, panel) {
     header.append(th);
   }
   const body = table.createTBody();
-  spectralLines.forEach((line, i) => {
+  const waves=[...new Set(spectralLines.map(l=>l.wavelength_nm))];
+  spectralLines.forEach(line => {
+    const i=waves.indexOf(line.wavelength_nm);
     const row = body.insertRow();
     const wave = document.createElement("th");
     wave.scope = "row";
-    wave.textContent = line.wavelength_nm + " nm";
+    wave.append(line.configuration,document.createElement("br"),"Δz "+line.dz_mm+" mm",
+      document.createElement("br"),line.wavelength_nm+" nm");
     row.append(wave);
     line.fields.forEach(field => {
       const cell = row.insertCell();
+      const counts = document.createElement("div");
+      counts.textContent = "到达 / 发射 " + (field.arrived??"—") + " / " + (field.launched??"—");
+      if (field.error) {
+        cell.className="matrixMissing";
+        cell.append(field.error,counts);
+        if(field.rms_um!=null) cell.append("质心 RMS "+fmt(field.rms_um,3)+" μm");
+        return;
+      }
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = plotSize;
-      canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + field.field_deg + "° 点列图（质心参考）");
+      canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + field.field_deg + "° 点列图 · "+reference);
       const ctx = canvas.getContext("2d");
       ctx.strokeStyle = "#a1b4bf";
       ctx.strokeRect(center - half, center - half, 2 * half, 2 * half);
@@ -201,11 +211,12 @@ function drawSpotMatrix(spectralLines, panel) {
       for (const [x, y] of field.spots_um)
         ctx.fillRect(center + x * scale - 1, center - y * scale - 1, 2, 2);
       const metrics = document.createElement("div");
-      metrics.textContent = "RMS " + fmt(field.rms_um, 3) + " μm";
-      const counts = document.createElement("div");
-      counts.textContent = "到达 / 发射 " + field.arrived + " / " + field.launched;
-      cell.append(canvas, metrics, counts);
+      metrics.textContent="质心 RMS "+fmt(field.rms_um,3)+" μm";
+      cell.append(canvas,metrics);
+      if (data.reference!=="centroid") cell.append("参考 RMS "+fmt(field.reference_rms_um,3)+" μm",
+        document.createElement("br"),"ΔY "+fmt(field.centroid_offset_um[1],3)+" μm");
+      cell.append(counts);
     });
   });
-  panel.append(description, table);
+  panel.append(description,csv,table);
 }

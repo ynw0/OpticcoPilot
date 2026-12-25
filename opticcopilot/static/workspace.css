@@ -76,3 +76,7 @@ dialog pre{max-height:52vh;overflow:auto}
 #diagnostic details{overflow:auto}
 #diagnostic summary{cursor:pointer;color:var(--blue);padding:8px 0}
 #diagnostic figure output{display:block;min-height:22px;font-variant-numeric:tabular-nums}
+#rows input.solved{background:var(--pale);color:var(--blue);box-shadow:inset 3px 0 var(--blue);cursor:context-menu}
+#rows input.solved.pending{background:#fff3dc;color:#945d17;box-shadow:inset 3px 0 #c88b31}
+#infoContent fieldset.bar{border:1px solid var(--line);min-width:0;padding:12px}
+#infoContent fieldset.bar input{width:110px}

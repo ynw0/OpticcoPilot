@@ -135,13 +135,17 @@ function editor() {
   $("waveWeights").value = lens.wavelength_weights ?? "";
   $("objectDistance").value = lens.object_distance_mm ?? "";
   $("aiming").value = lens.aiming ?? "paraxial";
-  if (lens.surfaces.some(s => asphericKeys.some(k => s[k]))) {
+  if (lens.surfaces.some(s => asphericKeys.some(k => s[k])) ||
+      lens.solves?.some(r=>asphericKeys.includes(r.parameter))) {
     $("advanced").checked = true;
     $("advanced").onchange();
   }
   $("waves").value = lens.wavelengths;
   $("fields").value = lens.fields;
   $("count").textContent = lens.surfaces.length + " 个面";
+  ++solveRevision;
+  clearTimeout(refreshTimer);
+  $("rows").solves=structuredClone(lens.solves??[]);
   $("rows").replaceChildren();
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
@@ -162,6 +166,10 @@ function editor() {
     for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
       el.dataset.param = key;
+      if (key!=="stop" && key!=="n") el.oncontextmenu=e=>{
+        e.preventDefault();
+        guard(()=>solveDialog(i,key));
+      };
       el.size = 1;
       if (key === "radius") el.placeholder = "∞";
       el.setAttribute(
@@ -200,6 +208,7 @@ function editor() {
       highlight();
     };
   });
+  updateSolvedCells(lens);
   refreshSystem();
   variableLabels();
   highlight();
@@ -252,6 +261,7 @@ function read() {
     wavelengths: list($("waves").value),
     fields: list($("fields").value),
     surfaces,
+    solves:structuredClone($("rows").solves??[]),
   };
   JSON.stringify(result, (k, v) => {
     if (typeof v === "number" && !Number.isFinite(v))
@@ -368,6 +378,11 @@ async function guard(fn) {
 }
 async function run(name = "analyze", args = {}) {
   lens = read();
+  if (lens.solves.length) {
+    lens=await request("validate",lens);
+    updateSolvedCells(lens);
+    highlight();
+  }
   status("正在计算…");
   $("log").replaceChildren();
   $("download").disabled = true;
@@ -409,9 +424,16 @@ $("args").oninput = () => {
 $("line").onchange = () =>
   guard(async () => {
     render();
-    if (!$("analysis").hidden && !["quality", "spot_matrix"].includes($("view").value)) await showAnalysis();
+    if (!$("analysis").hidden && $("view").value !== "quality") await showAnalysis();
   });
 $("view").onchange = () => openAnalysis($("view").value);
+for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints"]) {
+  $(id).oninput=()=>{
+    activeAnalysis=null;
+    $("download").disabled=true;
+    $("diagnostic").replaceChildren("设置已更改，请重新计算。");
+  };
+}
 for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
   $(id).onchange = () => guard(showAnalysis);
 $("recalculate").onclick = () => guard(showAnalysis);
@@ -430,6 +452,7 @@ $("focus").onclick = () =>
     const l = read(),
       n = l.surfaces.length,
       g = l.surfaces.at(-1).gap;
+    if(ruleFor(l,n,"gap")) throw Error("像距由求解控制，请先解除求解或改用源参数优化。");
     return run("optimize", {
       limits: handLimits(),
       variables: [
@@ -527,31 +550,9 @@ $("file").onchange = () =>
     updateMode();
     status("已打开镜头数据");
   });
-for (const id of ["add", "remove"])
-  $(id).onclick = () =>
-    guard(() => {
-      lens = read();
-      if (id === "remove" && lens.surfaces.length <= 2) throw Error("至少保留两个光学面。");
-      remember();
-      clearPlans();
-      if (id === "add")
-        lens.surfaces.splice(++selected, 0, {
-          radius: null,
-          gap: 1,
-          n: 1,
-          clear: 5,
-          conic: 0,
-          stop: false,
-        });
-      else if (lens.surfaces.length > 2) {
-        const [removed] = lens.surfaces.splice(selected, 1);
-        if (removed.stop) lens.surfaces[Math.max(0,selected-1)].stop=true;
-        selected = Math.max(0, selected - 1);
-      }
-      resetResults();
-      editor();
-      updateMode();
-    });
+for (const id of ["add", "remove","moveUp","moveDown"])
+  $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
+$("solve").onclick=()=>guard(()=>solveDialog(selected));
 for (const el of [
   $("rows"),
   $("name"),
@@ -569,6 +570,7 @@ for (const el of [
     future = [];
     $("redo").disabled = true;
     resetResults();
+    refreshSolves();
     for (const row of $("rows").rows)
       row.querySelector(".kind").textContent = asphericKeys.some(key=>Number(row.querySelector('[data-param="'+key+'"]').value)) ? "非球面" : "标准";
     highlight();

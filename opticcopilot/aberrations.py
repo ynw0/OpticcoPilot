@@ -5,7 +5,8 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from .imaging import chief_ray, distortion, field_axis, optic
+from .design import Configuration
+from .imaging import chief_ray, distortion, field_axis, normalized_field, optic
 from .jobs import progress
 from .model import Lens, Model
 
@@ -34,6 +35,8 @@ class Wavefront(Model):
     field_deg: float = Field(default=0, ge=0, lt=90)
     rings: int = Field(default=15, ge=2, le=64)
     remove_tilt: bool = False
+    section_points: int | None = Field(default=None, ge=3, le=513,
+        description="每轴独立追迹的奇数点数。省略时只提取六角环上的轴点。")
 
 
 def _values(samples):
@@ -150,17 +153,43 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
-    opd = OPD(system, field, "primary", num_rays=spec.rings)
+    if spec.section_points is not None and spec.section_points % 2 == 0:
+        raise ValueError("截面点数须为奇数，确保包含主光线。")
+    opd = OPD(system, field, "primary", num_rays=spec.rings,
+              strategy="chief_ray", distribution="hexapolar")
     data = opd.get_data(field, system.primary_wavelength)
-    if spec.remove_tilt:
-        data.opd = opd.fit_and_remove_tilt(data, remove_piston=True)
     passed = np.asarray(data.intensity) > 0
     all_values = np.asarray(data.opd)
+    if not passed.any() or not np.isfinite(all_values[passed]).all():
+        raise ValueError("当前视场无法获得有效波前。")
+    if spec.remove_tilt:
+        # 在实际参考球瞳坐标中只拟合一次，截面与全瞳共用同一平面。
+        x, y = np.asarray(data.pupil_x)[passed], np.asarray(data.pupil_y)[passed]
+        basis = np.column_stack((np.ones_like(x), x, y))
+        w = np.sqrt(np.asarray(data.intensity)[passed])
+        plane, _, rank, _ = np.linalg.lstsq(basis*w[:, None], all_values[passed]*w, rcond=None)
+        if rank < 3:
+            raise ValueError("有效瞳点无法独立拟合活塞与两个方向的倾斜。")
+        all_values = all_values.copy()
+        all_values[passed] -= basis @ plane
     px = np.asarray(opd.distribution.x)
     py = np.asarray(opd.distribution.y)
     values = all_values[passed]
-    if not values.size or not np.isfinite(values).all():
-        raise ValueError("当前视场无法获得有效波前。")
+    if spec.section_points is None:
+        sections = _opd_sections(px, py, all_values, passed)
+    else:
+        cross = OPD(system, field, "primary", num_rays=spec.section_points,
+                    strategy="chief_ray", distribution="cross")
+        cuts = cross.get_data(field, system.primary_wavelength)
+        mask = np.asarray(cuts.intensity) > 0
+        residual = np.asarray(cuts.opd)
+        if spec.remove_tilt:
+            residual = residual - (plane[0] + plane[1]*np.asarray(cuts.pupil_x)
+                                   + plane[2]*np.asarray(cuts.pupil_y))
+        if not np.isfinite(residual[mask]).all():
+            raise ValueError("光程差截面包含无效的通光数据。")
+        sections = _opd_sections(np.asarray(cross.distribution.x),
+                                 np.asarray(cross.distribution.y), residual, mask)
     result = {
         "wavelength_nm": lens.wavelengths[spec.line],
         "field_deg": spec.field_deg,
@@ -171,7 +200,8 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         "reference": "chief_ray_sphere",
         "remove_tilt": spec.remove_tilt,
         "rings": spec.rings,
-        "sections": _opd_sections(px, py, all_values, passed),
+        "sections": sections,
+        "section_points": spec.section_points,
     }
     if detail:
         # 直接返回通光的瞳面采样点，保留遮挡区域。
@@ -292,7 +322,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
-    data = lens.model_dump()
+    data = lens.model_dump(exclude={"solves"})
     data["wavelengths"] = [lens.wavelengths[spec.line]]
     data["wavelength_weights"] = None
     for s, surface in zip(data["surfaces"], lens.surfaces, strict=True):
@@ -346,3 +376,103 @@ def zernike(lens: Lens, spec: Wavefront):
     return dict(report, convention="OSA/ANSI", coefficients=terms,
                 condition=float(singular[0] / singular[-1]),
                 residual_waves=float(np.sqrt(np.mean((matrix @ fit - values)**2))))
+
+
+class SpotMatrix(Model):
+    rings: int = Field(default=8, ge=2, le=64)
+    reference: Literal["centroid", "chief", "common_centroid", "common_chief"] = "centroid"
+    line: int = Field(default=0, ge=0, description="公共参考谱线，从 0 开始")
+    defocus_mm: list[float] = Field(default_factory=lambda: [0.0], min_length=1, max_length=21)
+    configurations: list[Configuration] = Field(default_factory=list, max_length=30)
+
+
+def _matrix_rays(system, angle, rings, use_chief):
+    field = normalized_field(system, angle)
+    system.trace(0., field, system.primary_wavelength, rings, "hexapolar")
+    group = system.surfaces
+    xy = np.column_stack((group.x[-1], group.y[-1]))
+    power = np.asarray(group.intensity[-1]).ravel()
+    xy = xy[(power > 0) & np.isfinite(power) & np.isfinite(xy).all(axis=1)]
+    cell = dict(field_deg=angle, launched=len(power), arrived=len(xy))
+    if not len(xy):
+        cell["error"] = "无有效光线到达像面"
+        return cell, None
+    center = xy.mean(axis=0)
+    cell.update(centroid_mm=center.tolist(),
+                rms_um=float(1000*np.sqrt(np.mean(np.sum((xy-center)**2, axis=1)))))
+    if use_chief:
+        try:
+            ray = system.trace_generic(0., field, 0., 0., system.primary_wavelength)
+        except (ValueError, ArithmeticError) as exc:
+            cell["chief_error"] = str(exc)[:250]
+            return cell, xy
+        if ray.i[0] > 0 and np.isfinite([ray.x[0], ray.y[0]]).all():
+            cell["chief_mm"] = [float(ray.x[0]), float(ray.y[0])]
+    return cell, xy
+
+
+def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
+    if spec.line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出范围。")
+    if len(set(spec.defocus_mm)) != len(spec.defocus_mm):
+        raise ValueError("离焦位置不能重复。")
+    names = ["基准", *(c.name.strip() for c in spec.configurations)]
+    if len(set(names)) != len(names):
+        raise ValueError("结构名称重复，基准为保留名。")
+    common = spec.reference.startswith("common_")
+    use_chief = spec.reference.endswith("chief")
+    origin_key = "chief_mm" if use_chief else "centroid_mm"
+    total = len(names)*len(spec.defocus_mm)*len(lens.fields)*len(lens.wavelengths)
+    # 限制单次返回的光线坐标量，避免大矩阵挤占后台队列内存。
+    if detail and total*(1+3*spec.rings*(spec.rings+1)) > 2_000_000:
+        raise ValueError("本次点列超过 200 万条，请分批选择结构或离焦位置，或减少瞳环数。")
+    lines = []
+    count = 0
+    extent = 0.
+    for name, cfg in zip(names, [None, *spec.configurations], strict=True):
+        try:
+            base = cfg.build(lens) if cfg else lens
+        except ValueError as exc:
+            raise ValueError(f"结构 {name} 无效，{exc}") from exc
+        for dz in spec.defocus_mm:
+            # 先得到装配几何，再独立移动探测平面，避免改变任何实体间隔。
+            data = base.model_dump(exclude={"solves"})
+            data["surfaces"][-1]["gap"] += dz
+            try:
+                current = Lens.model_validate(data)
+            except ValueError as exc:
+                raise ValueError(f"结构 {name} 离焦 {dz:g} mm 无效，{exc}") from exc
+            block = []
+            for i, wave in enumerate(current.wavelengths):
+                system = optic(current, i)
+                fields = []
+                for angle in current.fields:
+                    progress(f"点列矩阵 · {name} · {wave:g} nm", count, total)
+                    count += 1
+                    try:
+                        cell, xy = _matrix_rays(system, angle, spec.rings, use_chief)
+                    except (ValueError, ArithmeticError) as exc:
+                        cell, xy = dict(field_deg=angle, error=str(exc)[:250]), None
+                    fields.append((cell, xy))
+                block.append(fields)
+            for i, fields in enumerate(block):
+                rows = []
+                for j, (cell, xy) in enumerate(fields):
+                    rows.append(cell)
+                    if xy is None:
+                        continue
+                    ref = block[spec.line if common else i][j][0].get(origin_key)
+                    if ref is None:
+                        cell["error"] = block[spec.line if common else i][j][0].get("chief_error") or (
+                            "公共参考光线或质心不可用" if common else "主光线未通过")
+                        continue
+                    offsets = (xy - ref)*1000
+                    extent = max(extent, float(np.abs(offsets).max()))
+                    cell.update(reference_mm=ref,
+                                centroid_offset_um=((np.asarray(cell["centroid_mm"])-ref)*1000).tolist(),
+                                reference_rms_um=float(np.sqrt(np.mean(np.sum(offsets**2, axis=1)))))
+                    if detail:
+                        cell["spots_um"] = offsets.tolist()
+                lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], fields=rows))
+    return dict(lines=lines, extent_um=extent, reference=spec.reference,
+                reference_nm=lens.wavelengths[spec.line] if common else None, rings=spec.rings)

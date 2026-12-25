@@ -9,16 +9,18 @@ from scipy.optimize import differential_evolution, least_squares
 
 from .imaging import polychromatic, trace
 from .jobs import progress
-from .model import Glass, Lens, Model, Positive
+from .model import Glass, Lens, Model, Positive, SurfaceParameter
 
 
 class Parameter(Model):
     surface: int = Field(ge=1)
-    parameter: Literal["radius", "gap", "conic", "clear", "a3", "a5", "a7", "a9", "a4", "a6", "a8", "a10"]
+    parameter: SurfaceParameter
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
             raise ValueError("面号超出当前设计。")
+        if lens.is_solved(self.surface, self.parameter):
+            raise ValueError(f"S{self.surface}.{self.parameter} 由求解控制，请改动源参数或解除求解。")
         v = getattr(lens.surfaces[self.surface - 1], self.parameter)
         if v is None:
             raise ValueError("平面没有有限曲率半径。")
@@ -79,6 +81,18 @@ class Configuration(Model):
             scale = 1 + (self.temperature_c-reference)*self.expansion_ppm_k*1e-6
             if not math.isfinite(scale) or scale <= 0:
                 raise ValueError("热膨胀比例必须为有限正数。")
+            # 增量与目标尺寸和镜头一同缩放，避免重新求解时恢复室温尺寸。
+            for rule in data["solves"]:
+                if rule["kind"] == "pickup":
+                    key = rule["parameter"]
+                    if key in ("gap", "clear", "radius"):
+                        rule["offset"] *= scale
+                    elif key.startswith("a"):
+                        rule["offset"] *= scale**(1-int(key[1:]))
+                else:
+                    rule["target_mm"] *= scale
+                    if rule.get("height_mm") is not None:
+                        rule["height_mm"] *= scale
             for surface in data["surfaces"]:
                 for key in ("gap", "clear", "radius"):
                     if surface[key] is not None:

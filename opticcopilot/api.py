@@ -161,7 +161,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit", "tolerance_replay",
+def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit", "tolerance_replay", "spot_matrix",
                             "through_focus", "substitute", "engineering", "agent"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:

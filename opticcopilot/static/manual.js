@@ -20,7 +20,8 @@ function tuneSurface() {
   const message = $("tuneScores"), apply = $("applyTune");
   const options = {radius:"曲率半径",gap:"厚度",clear:"通光半径",conic:"圆锥系数"};
   for (const k of [...Object.keys(options), ...asphericKeys])
-    if (surface[k] != null) key.add(new Option(options[k] ?? k.toUpperCase(),k));
+    if (surface[k] != null && !ruleFor(original,selected+1,k)) key.add(new Option(options[k] ?? k.toUpperCase(),k));
+  if(!key.length) { panel.replaceChildren("此面没有可独立调整的参数。"); return; }
   let serial = 0;
   const merit = lens => request("tool/merit",{lens,args:limits});
   const base = merit(original);
@@ -51,8 +52,9 @@ function tuneSurface() {
       apply.onclick = () => {
         $("workspaceInfo").close();
         guard(async () => {
+          const result=await request("validate",current);
           remember(original);
-          lens = current;
+          lens = result;
           resetResults();
           editor();
           await run();
@@ -128,6 +130,7 @@ function pinReport() {
     el.replaceWith(img);
   });
   copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+  copy.querySelectorAll("button").forEach(el=>el.remove());
   copy.removeAttribute("id");
   const block = document.createElement("article");
   const title = document.createElement("h3");

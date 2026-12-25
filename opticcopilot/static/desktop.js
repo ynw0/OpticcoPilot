@@ -158,7 +158,8 @@ function variableDialog(index) {
   guard(() => {
     const l = read();
     const plan = JSON.parse(savedPlans.get("optimize") || '{"variables":[]}');
-    const s = l.surfaces[index], key = s.radius == null ? "gap" : "radius";
+    const s = l.surfaces[index], key = ["radius","gap","clear"].find(k=>s[k]!=null && !ruleFor(l,index+1,k));
+    if(!key) throw Error("半径、厚度和口径均不可独立调整，请在变量表选择其他参数。");
     if (!plan.variables.some(v => v.surface === index+1 && v.parameter === key)) {
       const value = s[key], span = Math.abs(value)*0.2;
       plan.variables.push({surface:index+1,parameter:key,lower:value-span,upper:value+span});
@@ -275,6 +276,7 @@ function pasteSurfaces(event) {
       const surface=data.surfaces[start+i];
       row.forEach((raw,j)=>{
         const field=columns[j], value=raw.trim();
+        if(ruleFor(data,start+i+1,field)) throw Error("粘贴区域包含受控参数 S"+(start+i+1)+"."+field+"，请先解除求解。");
         if (field==="radius" && ["","∞","inf","infinity"].includes(value.toLowerCase())) surface.radius=null;
         else if (field==="n" && value.includes(":")) surface.n=value;
         else if (field==="n" && /[,，]/.test(value)) surface.n=list(value);

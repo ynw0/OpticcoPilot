@@ -125,6 +125,99 @@ class Surface(Model):
         )
 
 
+SurfaceParameter = Literal["radius", "gap", "clear", "conic", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"]
+
+
+class Pickup(Model):
+    kind: Literal["pickup"]
+    surface: int = Field(ge=1)
+    parameter: SurfaceParameter
+    source: int = Field(ge=1, description="源面号，使用同名参数")
+    factor: float = 1
+    offset: float = 0
+
+
+class EdgeThickness(Model):
+    kind: Literal["edge"]
+    surface: int = Field(ge=1)
+    parameter: Literal["gap"] = "gap"
+    target_mm: Positive
+    height_mm: Positive | None = Field(default=None, description="留空取相邻面的公共通光半径")
+
+
+class TrackLength(Model):
+    kind: Literal["length"]
+    surface: int = Field(ge=1)
+    parameter: Literal["gap"] = "gap"
+    start: int = Field(ge=1, description="起始面")
+    end: int = Field(ge=2, description="终止面，镜面数加一表示像面")
+    target_mm: Positive
+
+
+Solve = Annotated[Pickup | EdgeThickness | TrackLength, Field(discriminator="kind")]
+
+
+def resolve_surfaces(surfaces, solves):
+    from graphlib import CycleError, TopologicalSorter
+
+    # 只复制输出面，避免改写传入的 Surface 或候选设计。
+    result = list(surfaces)
+    n = len(result)
+    rules = {(s.surface, s.parameter): s for s in solves}
+    if len(rules) != len(solves):
+        raise ValueError("同一参数只能有一条求解规则。")
+    graph = TopologicalSorter()
+    for key, rule in rules.items():
+        i, param = key
+        if i > n:
+            raise ValueError(f"求解目标 S{i} 超出范围。")
+        if isinstance(rule, Pickup):
+            if rule.source > n:
+                raise ValueError(f"S{i} 的拾取源 S{rule.source} 超出范围。")
+            deps = [(rule.source, param)]
+        elif isinstance(rule, TrackLength):
+            if not rule.start <= i < rule.end <= n+1:
+                raise ValueError(f"S{i} 的间隔必须位于指定的起止面之间。")
+            deps = [(j, "gap") for j in range(rule.start, rule.end) if j != i]
+        else:
+            deps = [(j, k) for j, k in rules if j in (i, i+1) and k != "gap"]
+        graph.add(key, *deps)
+    try:
+        order = list(graph.static_order())
+    except CycleError as exc:
+        path = " → ".join(f"S{i}.{k}" for i, k in exc.args[1])
+        raise ValueError(f"参数循环依赖，{path}") from exc
+    for key in order:
+        if key not in rules:
+            continue
+        i, param = key
+        rule = rules[key]
+        surface = result[i-1]
+        if isinstance(rule, Pickup):
+            source = getattr(result[rule.source-1], param)
+            if source is None:
+                raise ValueError(f"S{rule.source} 是平面，无法拾取有限半径。")
+            value = rule.factor*source + rule.offset
+        elif isinstance(rule, TrackLength):
+            others = (result[j-1].gap for j in range(rule.start, rule.end) if j != i)
+            value = rule.target_mm - math.fsum(others)
+        else:
+            following = result[i] if i < n else None
+            clear = min(surface.clear, following.clear) if following else surface.clear
+            h = rule.height_mm if rule.height_mm is not None else clear
+            if h > clear:
+                raise ValueError(f"S{i} 边厚高度 {h:g} mm 超出公共通光半径 {clear:g} mm。")
+            try:
+                value = rule.target_mm + surface.sag(h) - (following.sag(h) if following else 0)
+            except (ValueError, ArithmeticError) as exc:
+                raise ValueError(f"S{i} 边厚求解在高度 {h:g} mm 处无有效矢高。") from exc
+        if (not math.isfinite(value) or (param in ("gap", "clear") and value <= 0)
+                or (param == "radius" and value == 0)):
+            raise ValueError(f"S{i}.{param} 求解结果 {value:g} 不满足物理条件。")
+        result[i-1] = surface.model_copy(update={param: value})
+    return result
+
+
 class Lens(Model):
     name: str = Field(min_length=1, max_length=120)
     epd: Positive | None = None
@@ -145,9 +238,15 @@ class Lens(Model):
         min_length=1, max_length=20
     )
     surfaces: list[Surface] = Field(min_length=2, max_length=100)
+    solves: list[Solve] = Field(default_factory=list)
+
+    def is_solved(self, surface, parameter):
+        return any(r.surface == surface and r.parameter == parameter for r in self.solves)
 
     @model_validator(mode="after")
     def validate_geometry(self):
+        if self.solves:
+            self.surfaces = resolve_surfaces(self.surfaces, self.solves)
         if self.aperture_type != "EPD":
             self.epd = None
         if self.aperture_type in ("EPD", "float_by_stop_size"):

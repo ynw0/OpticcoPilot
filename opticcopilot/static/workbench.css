@@ -95,3 +95,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .spot-matrix th,.spot-matrix td{white-space:nowrap;text-align:center;vertical-align:middle}
 #diagnostic .spot-matrix canvas,.snapshot .spot-matrix img{width:160px;height:160px;margin:auto}
 .spot-matrix td{min-width:172px}
+.spot-matrix td.matrixMissing{white-space:normal;max-width:220px;background:var(--wash);color:#93401e}
+#infoContent .spot-matrix canvas{width:160px;height:160px}
+#matrixDz{width:130px}
+#cutPoints{width:65px}

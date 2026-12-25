@@ -1,5 +1,83 @@
 "use strict";
 
+// 仅复制真实编辑器参数，允许电子表格完整精度的 TSV 往返。
+// 导入先按表的固定字段解析，再通过完整方案校验，不修改其他草稿字段。
+const planTableFields={
+  variables:[["surface","number"],["parameter","text"],["lower","number"],["upper","number"]],
+  deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
+  operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
+    ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"]]
+};
+function planRowsText(kind,rows) {
+  const keys=planTableFields[kind].map(([key])=>key);
+  return [keys.join("\t"),...rows.map(row=>keys.map(key=>row[key]==null?"":String(row[key])).join("\t"))].join("\n");
+}
+function parsePlanRows(kind,text) {
+  const fields=planTableFields[kind], keys=fields.map(([key])=>key);
+  const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(line=>line.trim());
+  if(!lines.length)throw Error("请粘贴数据行。");
+  const split=line=>line.split("\t").map(s=>s.trim());
+  if(split(lines[0]).join("\t")===keys.join("\t"))lines.shift();
+  if(!lines.length)throw Error("只有表头，未导入任何行。");
+  return lines.map((line,i)=>{
+    const cells=split(line);
+    if(cells.length!==fields.length)throw Error("第 "+(i+1)+" 行应有 "+fields.length+" 列："+keys.join(" / "));
+    return Object.fromEntries(fields.map(([key,type],j)=>{
+      const value=cells[j];
+      const fail=()=>{throw Error("第 "+(i+1)+" 行 · "+key+" 无效："+value);};
+      const ray=kind==="operands"&&(cells[0].startsWith("REA")||["OPL","AOI"].includes(cells[0]));
+      if((type==="optional"||type==="surface")&&value==="")return [key,null];
+      // 原操作数 API 使用 null 表示像面；编辑器显示为 image / 像面。
+      if(type==="surface"&&["image","像面"].includes(value))return ray?[key,null]:fail();
+      // 非实光线的 Px/Py 不启用，API 的默认值为 0。
+      if(type==="pupil"&&!ray&&value==="")return [key,0];
+      if(type==="boolean"){
+        if(!["true","false","1","0"].includes(value))return fail();
+        return [key,value==="true"||value==="1"];
+      }
+      if(type==="text"){
+        if(!value)return fail();
+        return [key,value];
+      }
+      const numeric=Number(value);
+      if(!value||!Number.isFinite(numeric))return fail();
+      return [key,numeric];
+    }));
+  });
+}
+function planTableTransfer(table,kind,getRows,applyRows) {
+  if(table.previousElementSibling?.classList.contains("planTableTransfer"))table.previousElementSibling.remove();
+  const details=document.createElement("details");
+  details.className="planTableTransfer";
+  const summary=document.createElement("summary");
+  summary.textContent="表格复制 / 批量粘贴";
+  const help=document.createElement("p");
+  help.textContent="TSV 制表符分隔，按下列字段顺序（可含表头）；空白表示未指定条件。整批通过方案校验后才修改草稿，仍需「保留参数」或执行计算。";
+  const schema=document.createElement("code");
+  schema.textContent=planTableFields[kind].map(([key])=>key).join(" · ");
+  const input=document.createElement("textarea");
+  input.rows=5;input.style.width="100%";input.setAttribute("aria-label","参数表 TSV");
+  const message=document.createElement("p");
+  message.setAttribute("role","status");
+  const copy=control("复制当前表",async()=>{
+    input.value=planRowsText(kind,getRows());
+    input.focus();input.select();
+    try{await navigator.clipboard.writeText(input.value);message.textContent="已复制当前参数表。";}
+    catch{message.textContent="请手动复制已选中的 TSV。";}
+  });
+  const paste=append=>notice(message,async()=>{
+    const rows=parsePlanRows(kind,input.value);
+    const form=$("planForm");
+    form.inert=true;
+    try{
+      await applyRows(rows,append,()=>details.isConnected&&$("planDialog").open);
+      if(details.isConnected)message.textContent="方案校验通过，已更新草稿；尚未保留参数。";
+    }finally{form.inert=false;}
+  });
+  details.append(summary,help,schema,input,bar(copy,control("追加数据行",paste(true)),control("替换整表",paste(false))),message);
+  table.before(details);
+}
+
 // 表格与高级参数框编辑同一个任务，光学判定仍由数值工具完成。
 function openPlan(mode, action = mode, proposal = null, manual = false) {
   const globalSearch = action === "global";
@@ -172,6 +250,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       ...(!optimizing ? {distribution:distribution.value,group:group()} : {}),
       ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
     });
+    if(!optimizing)row.updateCorrelated=next=>{
+      const fields=row.querySelectorAll("input");
+      fields[0].value=next.sigma;fields[1].value=next.bias;fields[2].value=next.group;
+      distribution.value=next.distribution;
+    };
     refreshCovariance();
   }
   if(!proposal && !savedPlans.has(mode) && plan[key].length===1 &&
@@ -245,16 +328,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     const study = action === "scan" || action === "sensitivity";
     b.classList.toggle("primary", b.value === (study ? "study" : action === "merit" ? "merit" : "run"));
   });
-  $("cancelPlan").onclick = () => $("planDialog").close();
-  $("planForm").onsubmit = async (event) => {
-    event.preventDefault();
-    const parameters = Array.from($("variables").rows, (row) =>
-      row.parameters(),
-    );
-    if (!optimizing && !parameters.length) {
-      $("planError").textContent = "请至少选择一个参数。";
-      return;
-    }
+  const getParameters=()=>Array.from($("variables").rows,row=>row.parameters());
+  function buildDraft(parameters=getParameters(),operands=getOperands()) {
     const next = {
       ...plan,
       [key]: parameters,
@@ -262,7 +337,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       limits: {
         ...limits,
         configurations: getConfigs(),
-        operands: getOperands(),
+        operands,
         ...Object.fromEntries(getLimits.map(([k, get]) => [k, get()])),
         field_rms: fields.flatMap((field_deg, i) => {
           const max_rms_um = fieldInputs[i]();
@@ -281,6 +356,50 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
         rms_scale_um: scale(),
       });
     else Object.assign(next,{trials:trials(),covariance:getCovariance(parameters)},getCompensation());
+    return next;
+  }
+  async function updateTable(kind,rows,append,currentDialog) {
+    const previous=getParameters(), priorOperands=getOperands();
+    const isOperand=kind==="operands";
+    const parameters=isOperand?previous:(append?[...previous,...rows]:rows);
+    const operands=isOperand?(append?[...priorOperands,...rows]:rows):priorOperands;
+    const correlated=!optimizing&&getCovariance(previous)!==null;
+    if(correlated&&!isOperand&&(parameters.length!==previous.length||parameters.some((p,i)=>
+      p.surface!==previous[i].surface||p.parameter!==previous[i].parameter)))
+      throw Error("已启用协方差矩阵：批量替换须保留原误差项身份及行顺序；请先在相关矩阵中取消启用，再增删或重排误差项。");
+    if(isOperand)operands.forEach((op,i)=>{
+      if((op.field_deg!=null&&!current.fields.includes(op.field_deg))||
+        (op.wavelength_nm!=null&&!current.wavelengths.includes(op.wavelength_nm))||
+        (op.surface!=null&&(!Number.isInteger(op.surface)||op.surface<1||op.surface>current.surfaces.length)))
+        throw Error("第 "+(i+1)+" 行操作数条件与当前镜头不匹配。");
+    });
+    const next=buildDraft(parameters,operands);
+    const validated=await request("plan/"+mode,{lens:current,args:next});
+    if(!currentDialog())return;
+    if(isOperand){
+      getOperands.replace(validated.limits.operands);
+    }else if(correlated){
+      Array.from($("variables").rows).forEach((row,i)=>row.updateCorrelated(validated[key][i]));
+      refreshCovariance();
+    }else{
+      $("variables").replaceChildren();
+      validated[key].forEach(addRow);
+      refreshCovariance();
+    }
+  }
+  planTableTransfer($("variables").closest("table"),key,getParameters,(rows,append,isCurrent)=>updateTable(key,rows,append,isCurrent));
+  planTableTransfer($("operandTable"),"operands",getOperands,(rows,append,isCurrent)=>updateTable("operands",rows,append,isCurrent));
+  $("cancelPlan").onclick = () => $("planDialog").close();
+  $("planForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const parameters = Array.from($("variables").rows, (row) =>
+      row.parameters(),
+    );
+    if (!optimizing && !parameters.length) {
+      $("planError").textContent = "请至少选择一个参数。";
+      return;
+    }
+    const next = buildDraft(parameters);
     const submit = event.submitter?.value;
     if (optimizing && submit==="run" && !hasDesignVariables(next)) {
       $("planError").textContent="请添加共享变量或结构独立变量。";

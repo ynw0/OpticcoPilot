@@ -85,7 +85,9 @@ function operandEditor(current, operands, number, select) {
   }
   for (const op of operands) add(op);
   $("addOperand").onclick = () => add({metric: "RMS", scale: 10});
-  return () => Array.from(body.rows, tr => tr.operand());
+  const values=()=>Array.from(body.rows,tr=>tr.operand());
+  values.replace=items=>{body.replaceChildren();items.forEach(add);};
+  return values;
 }
 
 function studyResult(name, data, entry=null) {

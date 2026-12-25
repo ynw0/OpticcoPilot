@@ -255,7 +255,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 41 常用玻璃收藏：材料行按完整目录材料代码及实际来源 SHA-256 收藏/取消；收藏列表显示来源和版本，查看材料读取当前真实目录，版本变化明确提示，不自动选材或修改镜头。（static/workspace.js · chooseGlass · drawFavorites、saveFavorites、render；未运行测试）
 - [x] 工作台 42 常用分析收藏：按实际分析入口与绘图方式保存通用及该分析专用参数，常用分析和分析目录均可载入与移除；校验原控件，保留当前镜头、候选与场/色/面选择，旧计算失效，明确等待手动更新。（static/ribbon.js · captureAnalysisPreset、applyAnalysisPreset、showAnalysisDirectory，static/app.js · resetResults，static/index.html；未运行测试）
 - [x] 工作台 43 - [x] 工作台 43 快捷键设置与帮助：帮助 → 快捷键及系统设置同一入口，可配置保存、计算/对话、工程撤销重做、记录、澄光及帮助快捷键，禁止重复，支持关闭或恢复默认；文本编辑与固定键盘操作保留，浏览器本地存储。（static/settings.js · workbenchShortcuts、handleWorkbenchShortcut、settingsDialog，static/desktop.js、ribbon.js；未运行测试）
-- [ ] 工作台 44 后台任务详情。
+- [x] 工作台 44 - [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
 - [ ] 工作台 45 工程未保存状态与离开提醒。
 - [ ] 工作台 46 自动保存与意外关闭恢复。
 - [ ] 工作台 47 分析窗口独立采样设置。

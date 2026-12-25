@@ -231,6 +231,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 17 历史输入只读查看：只读显示原记录镜头、工具、波长、视场与采样，复制工具参数 JSON 并隐藏凭据字段；不替换当前设计或自动计算。（static/workspace.js · showHistoricalInput、historyToolArgs；未运行测试）
 - [x] 工作台 18 多图报告附件排序：固定附件可上移、下移或移至首位；列表、HTML 和 JSON 均使用相同顺序，保留原图片及计算记录。（static/manual.js · reportLayout；未运行测试）
 - [x] 工作台 19 报告附件标题与说明：编辑展示标题和纯文本说明，HTML/JSON 使用相同元数据；旧附件说明为空，计算记录不变。（static/manual.js · reportLayout、reportAttachment、reportData；未运行测试）
+- [x] 工作台 20 评价函数逐行 CSV：评价与复核可导出单结构或全部结构的实际展开操作数，按原行号、指标与条件匹配参考，不合并重复样本，保留残差、贡献与硬约束判定。（static/configurations.js · operandReport、operandPairs、configurationReport；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

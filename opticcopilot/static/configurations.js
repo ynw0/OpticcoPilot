@@ -148,7 +148,7 @@ function configurationReport(before,after) {
   const panel=$("diagnostic");
   panel.append("逐结构复核 · 每一项硬约束分别判断");
   analysisTable(["结构","权重","原评价值","评价值","加权 RMS μm","判定"],states.map((s,i)=>[
-    s.name,s.weight,fmt(before?.configurations[i].merit,6),fmt(s.merit,6),fmt(s.weighted_rms_um,5),
+    s.name,s.weight,fmt(before?.configurations?.find(x=>x.name===s.name)?.merit,6),fmt(s.merit,6),fmt(s.weighted_rms_um,5),
     s.violations.join("，") || "通过"
   ]));
   const table=panel.lastElementChild;
@@ -162,9 +162,12 @@ function configurationReport(before,after) {
   const csv=control("导出全结构 CSV",()=>saveTableCsv("逐结构复核",
     ["结构","权重","评价值","目标焦距 mm","焦距容差 mm",...lineColumns,"超限"],
     states.flatMap(s=>lineRows(s).map(row=>[s.name,s.weight,s.merit,s.efl_target,s.efl_tolerance,...row,s.violations.join("，")]))));
-  table.after(bar("查看结构",pick,save,csv),detail);
+  const operandCsv=control("导出全结构评价函数 CSV",()=>saveTableCsv("全结构评价函数",
+    operandCsvHeader,states.flatMap(s=>operandCsvRows(before?.configurations?.find(x=>x.name===s.name),s))));
+  operandCsv.disabled=!states.some(s=>s.operands?.length);
+  table.after(bar("查看结构",pick,save,csv,operandCsv),detail);
   pick.onchange=()=>{
-    const s=states[+pick.value],old=before?.configurations[+pick.value];
+    const s=states[+pick.value],old=before?.configurations?.find(x=>x.name===s.name);
     detail.replaceChildren();
     const limits=s.requirements??{};
     detail.append(bar("通光 ≥ "+limits.min_ray_fraction,
@@ -189,10 +192,30 @@ function lineRows(s) {
 function showLines(s,detail) {
   analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);
 }
-function operandReport(a,b,container) {
+const operandCsvHeader=["结构","行号","指标","条件","关系","目标","原值","复核值","归一残差","平方贡献","硬约束状态"];
+function operandPairs(a,b) {
+  const key=v=>JSON.stringify([v.number,v.metric,v.scope]);
+  const originals=new Map();
+  for(const v of a?.operands??[]){
+    const id=key(v);
+    if(!originals.has(id))originals.set(id,[]);
+    originals.get(id).push(v);
+  }
+  return (b.operands??[]).map(v=>[originals.get(key(v))?.shift(),v]);
+}
+function operandCsvRows(a,b) {
+  return operandPairs(a,b).map(([old,v])=>[
+    b.name??"基准",v.number,v.metric,v.scope,v.relation,v.target,old?.value,v.value,
+    v.residual,v.contribution,v.hard===true?(v.violated===true?"超限":v.violated===false?"通过":"未判定"):
+      v.hard===false?"非硬约束":"",
+  ]);
+}
+function operandReport(a,b,container=$("diagnostic")) {
+  container.append(bar(control("导出评价函数逐行 CSV",()=>saveTableCsv("评价函数-"+(b.name??"基准"),
+    operandCsvHeader,operandCsvRows(a,b)))));
   analysisTable(["行","指标","条件","要求","原值","复核值","归一残差","平方贡献"],
-    b.operands.map((v,i)=>[v.number,metrics[v.metric],v.scope,
-      v.relation+" "+v.target+(v.hard?" *":""),fmt(a?.operands[i].value,6),
+    operandPairs(a,b).map(([old,v])=>[v.number,metrics[v.metric],v.scope,
+      v.relation+" "+v.target+(v.hard?" *":""),fmt(old?.value,6),
       fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.residual,6),fmt(v.contribution,6)]),container);
 }
 

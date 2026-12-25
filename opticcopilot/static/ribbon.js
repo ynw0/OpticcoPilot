@@ -303,6 +303,6 @@ function setupRibbon() {
   $("docs").onclick = () => window.open("/docs","_blank","noopener");
   $("guide").onclick = () => info("顺序光学设计").append(
     "填写镜面的曲率半径、轴向间隔和面后介质。平面半径留空，最后一个间隔为像距。介质支持数值、各谱线折射率列表或目录牌号。\n\n视场从 0° 递增，波长以 nm 输入，列表用逗号分隔。\n\n点击追迹查看光路。分析目录包含全部像差、衍射和偏振工具。保留副窗可对照当前结果。\n\n在优化中指定变量和评价函数。澄光可按锁定方案优化，采用后才会更改设计。");
-  $("keysHelp").onclick = () => info("快捷键").append("Ctrl + S　保存工程\nCtrl + Enter　追迹或发送对话\nEnter / Shift + Enter　向下或向上编辑\nEsc　收起当前窗口\n双击标题栏　最大化或还原");
+  $("keysHelp").onclick = () => settingsDialog("shortcuts");
   $("fullScreen").onclick = () => guard(() => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 }

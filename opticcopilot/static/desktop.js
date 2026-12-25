@@ -635,10 +635,7 @@ function setupDesktop() {
       const win = [...$("desktop").children].filter(w => !w.hidden).sort((a,b) => b.style.zIndex-a.style.zIndex)[0];
       if (win) closeWindow(win,true);
     }
-    if ((e.ctrlKey || e.metaKey) && ["s","Enter"].includes(e.key)) {
-      e.preventDefault();
-      $(e.key === "s" ? "saveProject" : e.target === $("args") ? "launch":"run").click();
-    }
+    handleWorkbenchShortcut(e);
   });
   $("rows").addEventListener("focusin",e=>{
     if(e.target.dataset.param)lastSurfaceParameter=e.target.dataset.param;

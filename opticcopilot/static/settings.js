@@ -4,9 +4,57 @@
 let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
-  accent:"blue", density:"normal", motion:true, plugins:[],
+  accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
+const shortcutActions={
+  save:{label:"保存工程",button:"saveProject",initial:"Mod+s"},
+  run:{label:"追迹 / 发送对话",button:"run",initial:"Mod+Enter"},
+  undo:{label:"工程撤销",button:"undo",initial:"Mod+z"},
+  redo:{label:"工程重做",button:"redo",initial:"Mod+Shift+z"},
+  records:{label:"计算记录",button:"recordsBtn",initial:""},
+  assistant:{label:"显示 / 隐藏澄光",button:"toggleAgent",initial:""},
+  help:{label:"快捷键设置与帮助",button:"keysHelp",initial:""}
+};
+const shortcutChoices=["","Mod+s","Mod+Enter","Mod+Shift+Enter","Mod+z","Mod+Shift+z",
+  ...Array.from({length:9},(_,i)=>"Mod+Shift+"+(i+1))];
+function shortcutLabel(key) {
+  return key ? key.replace("Mod","Ctrl/⌘").split("+").map(k=>k.length===1?k.toUpperCase():k).join(" + ") : "未设置";
+}
+function workbenchShortcuts() {
+  const used=new Set(), result={};
+  for(const [action,item] of Object.entries(shortcutActions)){
+    const saved=preferences.shortcuts?.[action];
+    const key=shortcutChoices.includes(saved)?saved:item.initial;
+    result[action]=key&&!used.has(key)?key:"";
+    if(result[action])used.add(key);
+  }
+  return result;
+}
+function applyShortcutHints(){
+  const bindings=workbenchShortcuts();
+  for(const [action,item] of Object.entries(shortcutActions)){
+    const button=$(item.button);
+    if(button)button.title=item.label+(bindings[action]?" · "+shortcutLabel(bindings[action]):"");
+  }
+  $("quickSave").title="保存工程"+(bindings.save?" · "+shortcutLabel(bindings.save):"");
+}
+function handleWorkbenchShortcut(e){
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.repeat||e.altKey||
+     !(e.ctrlKey||e.metaKey)||e.ctrlKey&&e.metaKey||busy)return;
+  const key=e.shiftKey&&/^Digit[1-9]$/.test(e.code)?e.code.slice(-1):e.key.length===1?e.key.toLowerCase():e.key;
+  const binding="Mod+"+(e.shiftKey?"Shift+":"")+key;
+  const bindings=workbenchShortcuts();
+  const action=Object.keys(bindings).find(a=>bindings[a]===binding);
+  if(!action)return;
+  const target=e.target, editing=target instanceof Element&&!!target.closest("input,textarea,select,[contenteditable]:not([contenteditable='false'])");
+  // 工程撤销/重做等快捷键不抢占普通字段的文字编辑；显式保存和编辑器/澄光中的计算键保留。
+  if(editing&&action!=="save"&&(action!=="run"||target!==$("args")&&!$("editor").contains(target)))return;
+  const button=action==="run"&&target===$("args")?$("launch"):$(shortcutActions[action].button);
+  if(!button||button.disabled)return;
+  e.preventDefault();
+  button.click();
+}
 function assistantOptions() {
   const {endpoint,model,instructions,disabled_tools,memory,useMemory} = preferences;
   return {endpoint,model,instructions,disabled_tools,memory:useMemory ? memory.filter(m=>m.on).map(m=>m.text):[]};
@@ -21,6 +69,7 @@ function applyPreferences(defaultModel=serverModel) {
   document.body.dataset.density=preferences.density;
   document.body.classList.toggle("still",!preferences.motion);
   $("model").textContent=preferences.model || serverModel || "未配置模型";
+  applyShortcutHints();
 }
 function storePreferences(changes) {
   localStorage.setItem("optic.preferences",JSON.stringify({...preferences,...changes}));
@@ -51,7 +100,7 @@ async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
   const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"记忆"})) {
+  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"记忆",shortcuts:"快捷键"})) {
     const item=control(title,()=>settingsDialog(key));
     if (page===key) item.className="primary";
     tabs.append(item);
@@ -94,6 +143,32 @@ async function settingsDialog(page,initial="") {
     for (const k of ["accent","density","instructions"]) f[k].value=p[k];
     f.motion.checked=p.motion;
     save=()=>storePreferences({motion:f.motion.checked,accent:f.accent.value,density:f.density.value,instructions:f.instructions.value.trim()});
+  } else if (page==="shortcuts") {
+    const current=workbenchShortcuts(), inputs={};
+    form.append("快捷键仅作用于当前工作台。Ctrl/⌘ 在 Windows/Linux 上使用 Ctrl，在 macOS 上使用 Command。可单独关闭操作或设置组合键，不能重复。浏览器或操作系统保留的快捷键可能无法使用。");
+    for(const [action,item] of Object.entries(shortcutActions)){
+      const label=document.createElement("label"), select=document.createElement("select");
+      for(const key of shortcutChoices)select.add(new Option(shortcutLabel(key),key));
+      select.value=current[action];inputs[action]=select;
+      label.append(item.label,select);form.append(label);
+    }
+    form.append(control("恢复默认快捷键",()=>{
+      for(const [action,item] of Object.entries(shortcutActions))inputs[action].value=item.initial;
+      error.textContent="";
+    }));
+    const fixed=document.createElement("p");
+    fixed.textContent="固定操作：面数据 Enter / Shift + Enter 上下移动；Esc 取消选区或收起窗口；双击标题栏最大化或还原；表格选区 Ctrl/⌘ + C 复制。编辑文本时保留浏览器的撤销、重做与复制行为。";
+    form.append(fixed);
+    save=()=>{
+      const shortcuts={},used=new Map();
+      for(const [action,item] of Object.entries(shortcutActions)){
+        const key=inputs[action].value;
+        if(key&&used.has(key))throw Error(item.label+" 与 "+used.get(key)+" 的快捷键重复。");
+        if(key)used.set(key,item.label);
+        shortcuts[action]=key;
+      }
+      storePreferences({shortcuts});
+    };
   } else if (page==="memory") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="enabled">在新请求中使用勾选的记忆</label><p>仅保存在此浏览器。关闭后不再附加这些记忆，已有对话内容仍可作为上下文。</p>';
     const items=structuredClone(p.memory);

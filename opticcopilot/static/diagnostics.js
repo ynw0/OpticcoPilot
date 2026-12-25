@@ -81,6 +81,114 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
   target.append(table);
 }
 
+// 原始结果独立查看器：仅访问本次返回的 JSON，不重绘或调整光学数据。
+function showResultDataInspector(entry=activeAnalysis) {
+  if(!entry||entry.result==null)throw Error("请先计算或选择一个实际计算结果。");
+  const panel=info("原始分析数据 · "+entry.name);
+  const root=entry.result;
+  let path=[],rows=[],columns=[],page=0,order=null,descending=false;
+  const selected=new Set(),pageSize=100;
+  const query=document.createElement("input");query.type="search";query.placeholder="检索当前表";
+  query.setAttribute("aria-label","原始分析数据检索");
+  const breadcrumb=document.createElement("span"),counts=document.createElement("span"),content=document.createElement("div");
+  content.style.overflowX="auto";
+  const up=control("上一级",()=>enter(path.slice(0,-1)));
+  const prev=control("上一页",()=>{page--;draw();});
+  const next=control("下一页",()=>{page++;draw();});
+  const label=v=>v===undefined?"":v===null?"null":typeof v==="object"?JSON.stringify(v):String(v);
+  const preview=v=>v!==null&&typeof v==="object"?
+    (Array.isArray(v)?"数组 · "+v.length+" 项":"对象 · "+Object.keys(v).length+" 字段"):label(v);
+  const fields=v=>v!==null&&typeof v==="object"?Object.keys(v):["value"];
+  const field=(v,key)=>v!==null&&typeof v==="object"?Object.hasOwn(v,key)?v[key]:undefined:key==="value"?v:undefined;
+  const position=()=>path.reduce((node,key)=>node[key],root);
+  const quote=v=>/[\t\r\n"]/.test(v)?'"'+v.replaceAll('"','""')+'"':v;
+  function enter(nextPath) {
+    path=nextPath;
+    const node=position();
+    const values=Array.isArray(node)?node:[node];
+    rows=values.map((value,index)=>({value,index}));
+    const keys=new Set();
+    for(const value of values)for(const key of fields(value))keys.add(key);
+    columns=[...keys];
+    selected.clear();query.value="";page=0;order=null;
+    breadcrumb.textContent="result"+path.map(key=>typeof key==="number"?"["+key+"]":"["+JSON.stringify(key)+"]").join("");
+    up.disabled=!path.length;
+    draw();
+  }
+  function compare(a,b) {
+    if(a==null)return b==null?0:1;
+    if(b==null)return -1;
+    const diff=typeof a==="number"&&typeof b==="number"?a-b:preview(a).localeCompare(preview(b),undefined,{numeric:true});
+    return descending?-diff:diff;
+  }
+  function ordered(input) {
+    return order==null?input:input.slice().sort((a,b)=>compare(field(a.value,order),field(b.value,order))||a.index-b.index);
+  }
+  function matching() {
+    const needle=query.value.trim().toLocaleLowerCase();
+    return ordered(needle?rows.filter(({value})=>columns.some(key=>
+      key.toLocaleLowerCase().includes(needle)||preview(field(value,key)).toLocaleLowerCase().includes(needle))):rows);
+  }
+  function copyRows(asJson) {
+    const chosen=ordered(rows.filter(row=>selected.has(row.index)));
+    if(!chosen.length)throw Error("请先勾选需要复制的数据行。");
+    const text=asJson?JSON.stringify({tool:entry.name,lens_name:entry.lens?.name??null,path,
+      rows:chosen.map(row=>({source_row:row.index+1,value:row.value}))},null,2):
+      [["源序号",...columns],...chosen.map(row=>[String(row.index+1),...columns.map(key=>label(field(row.value,key)))])].
+        map(values=>values.map(quote).join("\t")).join("\n");
+    return copyWorkbenchText(text,asJson?"复制原始数据 JSON":"复制原始数据 TSV");
+  }
+  const copyJson=control("复制所选 JSON",()=>guard(()=>copyRows(true)));
+  const copyTsv=control("复制所选 TSV",()=>guard(()=>copyRows(false)));
+  const all=control("选中检索结果",()=>{matching().forEach(row=>selected.add(row.index));draw();});
+  const clear=control("清空选择",()=>{selected.clear();draw();});
+  function draw() {
+    const matches=matching(),totalPages=Math.max(1,Math.ceil(matches.length/pageSize));
+    page=Math.max(0,Math.min(page,totalPages-1));
+    prev.disabled=page===0;next.disabled=page===totalPages-1;
+    copyJson.disabled=copyTsv.disabled=selected.size===0;
+    counts.textContent="匹配 "+matches.length+" / "+rows.length+" 行 · 第 "+(page+1)+" / "+totalPages+
+      " 页 · 已选 "+selected.size+" 行（含其他页或未匹配行）";
+    const table=document.createElement("table");
+    const head=table.createTHead().insertRow();
+    for(const heading of ["选择","源序号"]){
+      const th=document.createElement("th");th.textContent=heading;head.append(th);
+    }
+    for(const key of columns){
+      const th=document.createElement("th");
+      const sort=control(key+(order===key?(descending?" ▼":" ▲"):""),()=>{
+        if(order===key)descending=!descending;else {order=key;descending=false;}
+        page=0;draw();
+      });
+      th.append(sort);head.append(th);
+    }
+    const body=table.createTBody();
+    const node=position();
+    for(const {value,index} of matches.slice(page*pageSize,(page+1)*pageSize)){
+      const tr=body.insertRow(),check=document.createElement("input");check.type="checkbox";
+      check.checked=selected.has(index);check.setAttribute("aria-label","选择源数据行 "+(index+1));
+      check.onchange=()=>{if(check.checked)selected.add(index);else selected.delete(index);draw();};
+      tr.insertCell().append(check);tr.insertCell().textContent=index+1;
+      for(const key of columns){
+        const data=field(value,key),cell=tr.insertCell();
+        const text=preview(data);
+        cell.textContent=text.length>180?text.slice(0,180)+"…":text;
+        if(data!==null&&typeof data==="object"){
+          const prefix=Array.isArray(node)?[...path,index]:path;
+          cell.append(" ",control("展开",()=>enter([...prefix,key])));
+        }
+      }
+    }
+    content.replaceChildren(table);
+    if(!matches.length)content.append("当前路径没有匹配数据。");
+  }
+  query.oninput=()=>{page=0;draw();};
+  panel.append("只读查看返回值，原字段名、单位、顺序及缺失值保留。可展开嵌套数组或对象；检索与排序针对当前层级，长字段仅显示前 180 字，复制完整数据。",
+    bar(up,breadcrumb),bar(query,all,clear,copyTsv,copyJson),
+    bar(prev,next,counts),content);
+  enter([]);
+}
+
 function drawDiagnostic(view, data, args={}) {
   const panel = $("diagnostic");
   panel.replaceChildren();

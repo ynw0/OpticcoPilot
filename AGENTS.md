@@ -267,7 +267,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 53 多图报告附件导入与复用：固定分析及材料图新增 PNG、可见文字及原计算对象的结构化保存，兼容原有完整报告/附件包/单附件 JSON；按选择与文件顺序追加、显示来源并复用报告排版，旧文件无原图时标明缺失且保留原始数据，不执行导入 HTML 或复算。（static/manual.js · reportAttachmentPackage、readReportAttachmentFile、restoreImportedReportAttachment、reportImportControl，static/workspace.js · 材料报告固定入口；未运行测试）
 - [x] 工作台 54 光路图导出：二维光路按当前视口、已显示的真实光线与曲面输出独立 SVG 或 PNG（保留选面样式），三维光路直接保存当前 Canvas 像素；记录当前波长、可见视场，不重复追迹。（static/space.js · layoutSvgSnapshot、exportLayoutDrawing、setupSpace，static/index.html；未运行测试）
 - [x] 工作台 55 参数表复制与批量粘贴：共享变量、制造误差及评价函数操作数表按真实行字段 TSV 往返，追加或整表替换在完整方案服务端校验后才修改草稿；保持其他方案字段，启用相关矩阵时仅接受原身份及顺序的误差行替换。（static/plans.js · planTableTransfer、buildDraft、updateTable，static/studies.js · operandEditor；未运行测试）
-- [ ] 工作台 56 分析图数据检索、排序及选中行复制。
+- [x] 工作台 56 分析原始数据检索：独立只读查看实际结果 JSON，展开其对象/数组，按原字段搜索与排序，分页逐行选择并按源序号复制完整 TSV 或 JSON，不改动图形与已有结果表。（static/diagnostics.js · showResultDataInspector，static/desktop.js、index.html；未运行测试）
 - [ ] 工作台 57 工作台设置备份与迁移。
 - [ ] 工作台 58 分析预设库导入、导出及冲突核对。
 - [ ] 工作台 59 本地恢复草稿批量管理与搜索。

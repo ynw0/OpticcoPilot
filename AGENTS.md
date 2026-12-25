@@ -237,6 +237,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 23 玻璃牌号复制：材料结果行可复制完整材料标识或可见材料行 TSV，保留来源和厂商前缀，复制不会选材或修改面。（static/workspace.js · chooseGlass · render；未运行测试）
 - [x] 工作台 24 版本树搜索：按分支、镜头名、修改原因和版本 ID 筛选快照，显示命中数并清除；过滤不改检出、分支、目标和恢复对象。（static/settings.js · versionDialog · drawList；未运行测试）
 - [x] 工作台 25 版本差异导出：同工况复算逐面差异导出 CSV，保留两端版本标识和原 SHA、面序号对应、增删标记、参数、单位及原/目标值。（static/settings.js · versionComparisonPanel；未运行测试）
+- [x] 工作台 26 工具权限搜索：按工具名及中文说明筛选，显示已启用/总数与匹配数；批量启用或关闭仅作用匹配项，保存前不改偏好。（static/settings.js · settingsDialog · tools；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

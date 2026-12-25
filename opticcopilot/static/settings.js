@@ -122,17 +122,31 @@ async function settingsDialog(page,initial="") {
     form.append("允许澄光调用的工具。手动设计仍可使用全部工具。");
     const tools=await request("tools").catch(e=>{error.textContent=e.message;});
     if (!tools || !form.isConnected) return;
-    const list=document.createElement("div");
-    list.className="toolList";
-    const toggle=on=>{for (const c of list.querySelectorAll("input")) c.checked=on;};
-    form.append(bar(control("全选",()=>toggle(true)),control("全关",()=>toggle(false))),list);
+    const list=document.createElement("div"), search=document.createElement("input"),count=document.createElement("output");
+    list.className="toolList";search.placeholder="按工具名称或中文说明搜索";
+    const entries=[];
+    function matching(){
+      const q=search.value.trim().toLocaleLowerCase();
+      return entries.filter(e=>e.text.toLocaleLowerCase().includes(q));
+    }
+    function draw(){
+      const visible=new Set(matching());
+      for(const e of entries)e.label.hidden=!visible.has(e);
+      count.textContent="已启用 "+entries.filter(e=>e.box.checked).length+" / "+entries.length+
+        " · 匹配 "+visible.size+" · 匹配已启用 "+[...visible].filter(e=>e.box.checked).length;
+    }
+    function toggle(on){for(const e of matching())e.box.checked=on;draw();}
+    form.append(bar(search,control("清除",()=>{search.value="";draw();}),
+      control("启用匹配项",()=>toggle(true)),control("关闭匹配项",()=>toggle(false)),count),list);
     for (const [name,schema] of Object.entries(tools)) {
       const box=document.createElement("input"), label=document.createElement("label");
       box.type="checkbox"; box.value=name; box.checked=!p.disabled_tools.includes(name);
-      label.append(box,name+"　"+schema.description);
-      list.append(label);
+      const text=name+"　"+(schema.description??"");
+      label.append(box,text);list.append(label);
+      entries.push({box,label,text});box.onchange=draw;
     }
-    save=()=>storePreferences({disabled_tools:Array.from(list.querySelectorAll("input:not(:checked)"),el=>el.value)});
+    search.oninput=draw;draw();
+    save=()=>storePreferences({disabled_tools:entries.filter(e=>!e.box.checked).map(e=>e.box.value)});
   } else return pluginPanel(form,error);
   const submit=document.createElement("button");
   submit.className="primary";

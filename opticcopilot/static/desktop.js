@@ -536,6 +536,45 @@ function locateSurface(number) {
     input.scrollIntoView({block:"nearest",inline:"nearest"});
   });
 }
+function navigateSurfaceTable(event) {
+  const el=event.target,cell=surfaceCellAt(el);
+  if(!cell||event.isComposing||event.altKey||!el.matches("input[data-param]"))return;
+  const rows=[...$("rows").rows];
+  const inputs=row=>[...row.cells].flatMap(td=>{
+    const input=td.querySelector("input[data-param]:not(:disabled)");
+    return input&&td.getClientRects().length?[input]:[];
+  });
+  const all=rows.flatMap(inputs),row=inputs(rows[cell.row]),position=row.indexOf(el),index=all.indexOf(el);
+  if(index<0)return;
+  const ctrl=event.ctrlKey||event.metaKey, key=event.key;
+  let next=null;
+  if(key==="Tab"&&!ctrl)next=all[index+(event.shiftKey?-1:1)];
+  else if(ctrl&&["Home","End"].includes(key))next=key==="Home"?all[0]:all.at(-1);
+  else if(!ctrl&&(!event.shiftKey||key==="Enter")){
+    if(["ArrowUp","ArrowDown","Enter"].includes(key)){
+      const delta=key==="ArrowUp"||event.shiftKey?-1:1;
+      const target=rows[cell.row+delta];
+      next=target&&inputs(target).find(input=>input.dataset.param===el.dataset.param);
+      // Don't let arrows change the selected stop as a side effect.
+      if(!next&&el.type==="radio"&&key!=="Enter")event.preventDefault();
+    }else if(["ArrowLeft","ArrowRight","Home","End"].includes(key)){
+      const left=key==="ArrowLeft"||key==="Home";
+      // Text input retains caret motion until its corresponding edge.
+      const caret=el.selectionStart;
+      if(caret!=null&&(caret!==el.selectionEnd||caret!==(left?0:el.value.length)))return;
+      next=key==="Home"?row[0]:key==="End"?row.at(-1):row[position+(left?-1:1)];
+      if(!next&&el.type==="radio")event.preventDefault();
+    }
+  }
+  if(!next||next===el)return;
+  event.preventDefault();
+  next.focus();
+  if(next.selectionStart!=null) {
+    const end=key==="ArrowLeft"||key==="Home"?0:next.value.length;
+    if(key==="Tab")next.select();else next.setSelectionRange(end,end);
+  }
+  next.scrollIntoView({block:"nearest",inline:"nearest"});
+}
 function setupDesktop() {
   for (const w of $("desktop").children) initWindow(w);
   $("freeze").onclick = () => guard(keepAnalysis);
@@ -597,12 +636,7 @@ function setupDesktop() {
     catch{copyWorkbenchText(surfaceRangeTsv(),"复制选区");}
   });
   $("rows").onpaste = pasteSurfaces;
-  $("rows").onkeydown = e => {
-    if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
-    const cell = e.target.closest("td");
-    const row = $("rows").rows[cell.parentElement.sectionRowIndex+(e.shiftKey?-1:1)];
-    row?.cells[cell.cellIndex]?.querySelector("input")?.focus();
-  };
+  $("rows").onkeydown=navigateSurfaceTable;
   $("sheetTabs").onclick = e => {
     if (e.target.dataset.sheet) switchSheet(e.target.dataset.sheet);
   };

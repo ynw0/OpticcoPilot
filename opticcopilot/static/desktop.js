@@ -342,6 +342,7 @@ function snapshotConditions(record, analysisName) {
     ["计算视场",withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
     ["显示谱线",Number.isInteger(record.display_line??record.analysis_window?.display_line)&&l.wavelengths?.[record.display_line??record.analysis_window?.display_line]!=null?l.wavelengths[record.display_line??record.analysis_window?.display_line]+" nm":"未记录"],
     ["显示视场",Number.isFinite(record.display_field??record.analysis_window?.display_field)?(record.display_field??record.analysis_window?.display_field)+"°":"未记录"],
+    ["独立窗结果状态",record.analysis_window?.display_state==="stale"?"旧结果":record.analysis_window?.display_state==="current"?"当前结果":"未记录"],
     ["采样",sampling.join("；")||"未记录"],["参考基准",reference.join("；")||"未记录"],
   ],details);
   return details;
@@ -921,7 +922,10 @@ function openIndependentAnalysis() {
   state.update=control("更新计算",()=>guard(()=>updateIndependentAnalysis(win)));
   state.export=control("导出显示结果 JSON",()=>guard(()=>download(independentDisplayedRecord(state),state.name)));
   state.inspect=control("数据查看",()=>guard(()=>showResultDataInspector(independentDisplayedRecord(state))));
-  state.png=control("保存图 PNG",()=>guard(()=>analysisPngDialog(independentDisplayedRecord(state),state.body,state.title,state.view)));
+  state.png=control("保存图 PNG",()=>guard(()=>{
+    const entry=independentDisplayedRecord(state);
+    analysisPngDialog(entry,state.body,state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);
+  }));
   state.report=control("加入报告",()=>guard(()=>{
     const entry=independentDisplayedRecord(state);
     pinAnalysisReport(state.body,entry,entry.lens.name+" · "+state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);

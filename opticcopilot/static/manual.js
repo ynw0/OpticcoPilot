@@ -215,6 +215,15 @@ function pinAnalysisReport(source,entry,heading,view) {
     img.src = originals[i].toDataURL();
     el.replaceWith(img);
   });
+  if(view==="quality"){
+    const plot=entry.analysis_window?.plot??$("analysis").dataset.plot;
+    const plots=copy.querySelector(".plots"), tiles=[...(plots?.children??[])];
+    // Fixed report must contain exactly the graph(s) actually displayed;
+    // the detached clone no longer has the original window's data-plot ancestor.
+    if(plot==="spots")tiles[1]?.remove();
+    if(plot==="mtf")tiles[0]?.remove();
+    if(plots&&plot!=="both")plots.style.gridTemplateColumns="1fr";
+  }
   copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
   copy.querySelectorAll("button").forEach(el=>el.remove());
   copy.removeAttribute("id");

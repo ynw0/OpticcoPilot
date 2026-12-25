@@ -691,7 +691,7 @@ function versionDialog() {
   const save=control("保存当前版本",notice(error,async()=>{
     const activeBranch=state.branches.find(b=>b.name===state.active);
     if(!activeBranch || activeBranch.head!==state.checkout)
-      throw Error("当前检出了历史版本，先从该版本创建分支后再保存。");
+      throw Error("当前标签尚未关联可保存的分支头，请新建空分支或从所选版本创建分支，再保存。");
     const reason=note.value.trim();
     if(!reason) throw Error("填写本次修改原因后再保存。");
     const input=projectInput(),signature=JSON.stringify(input);

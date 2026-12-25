@@ -236,7 +236,7 @@ function clearProjectTabSession() {
   $("spaceRayCandidates").replaceChildren();
   $("editor").classList.remove("collapsed","aspheric");
   $("advanced").checked=false;clearSurfaceRange();
-  $("view").value="quality";$("analysis").dataset.plot="both";
+  $("view").value="quality";$("analysis").dataset.plot="both";engineeringOptions("quality");
   $("layoutType").value="section";$("layout").style.display="block";$("space").hidden=true;
   $("analysisValidity").textContent="尚未计算";
   $("toggleAgent").setAttribute("aria-expanded","false");
@@ -262,6 +262,8 @@ function restoreProjectTabState(tab) {
   hiddenFields.clear();for(const field of state.hiddenFields)hiddenFields.add(field);
   applyProjectControls(state.controls);
   for(const [id,nodes] of Object.entries(state.nodes))$(id).replaceChildren(...nodes);
+  // Dynamically created engineering labels have no IDs of their own; restore their visibility from this tab’s actual analysis type.
+  engineeringOptions($("view").value);
   $("rows").solves=state.solves;surfaceRange=state.surfaceRange;lastSurfaceParameter=state.lastSurfaceParameter;
   $("spotSamplingLabel").firstChild.textContent=state.samplingLabel;
   if(state.chatDraft!==undefined)$("chat").dataset.draft=state.chatDraft;else delete $("chat").dataset.draft;

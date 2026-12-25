@@ -39,6 +39,8 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #lde button:hover,#lde input:hover{box-shadow:inset 0 0 0 1px #a3cce8;background:#ffffffab}
 #lde .selected td{background:var(--pale);color:var(--blue)}
 #lde .selected td:first-child{font-weight:700}
+#lde #rows td.surfaceRangeCell{background:#dcecf9;box-shadow:inset 0 0 0 1px #79a5c5}
+#surfaceRangeStatus{color:var(--blue);font-weight:600}
 #lde input:not([type=radio]):focus{background:white;outline:2px solid var(--blue);outline-offset:-2px}
 #lde .variable{color:var(--blue)}
 #lde :is(#objectRow,#imageRow) td{color:#657f95;background:#f7fafc}

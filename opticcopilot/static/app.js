@@ -120,8 +120,10 @@ function refreshSystem() {
 }
 const keys = ["radius", "gap", "n", "clear", "conic"];
 const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
-$("advanced").onchange = () =>
+$("advanced").onchange = () => {
   $("editor").classList.toggle("aspheric", $("advanced").checked);
+  clearSurfaceRange();
+};
 function editor() {
   $("name").value = lens.name;
   $("apertureType").value = lens.aperture_type ?? "EPD";
@@ -146,6 +148,7 @@ function editor() {
   ++solveRevision;
   clearTimeout(refreshTimer);
   $("rows").solves=structuredClone(lens.solves??[]);
+  clearSurfaceRange();
   $("rows").replaceChildren();
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();

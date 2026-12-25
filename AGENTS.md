@@ -217,6 +217,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 05 左右对照：窗口功能区选择两个不同任务栏窗口并左右等分，支持交换；其他窗口不移动，按桌面比例随窗口宽度调整，拖动标题退出对照。（static/desktop.js · compareWindows、fitWindow、arrangeWindows，static/ribbon.js、workbench.css；未运行测试）
 - [x] 工作台 06 按面号定位：面数据工具栏输入 1 起算面号、快捷光阑/末面，校验范围后滚动并高亮，保留最近参数列，无效定位不改变选中面。（static/desktop.js · locateSurface、setupDesktop，static/index.html、workbench.css；未运行测试）
 - [x] 工作台 07 参数右键菜单：点击面参数即定位该面，按类型启用原值、面号/参数名复制、面属性、拾取/求解与优化变量入口；复制失败提供手动文本。（static/app.js · editor，desktop.js · parameterContextMenu，solves.js · solveDialog，workspace.js · copyWorkbenchText；未运行测试）
+- [x] 工作台 08 面数据矩形选区：单击参数单元格设起点、Shift 单击另一参数格扩展可见矩形并显示行列数，Esc 清除；普通输入文本选择保留，切换表页、非球面可见性、面表重建时清除失效选区。（static/desktop.js · selectedSurfaceRange、surfaceSelectionClick、clearSurfaceRange，app.js、index.html、workbench.css；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

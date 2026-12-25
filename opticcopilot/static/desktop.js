@@ -301,6 +301,47 @@ function openAnalysis(view, plot="both") {
   openWindow("analysis",title);
   guard(showAnalysis);
 }
+let surfaceRange=null;
+function surfaceCellAt(target) {
+  const td=target.closest("td");
+  if(!td||td.parentElement.parentElement!==$("rows")||
+     !td.querySelector("[data-param]")||target.closest("button"))return null;
+  return {row:td.parentElement.sectionRowIndex,col:td.cellIndex};
+}
+function selectedSurfaceRange() {
+  if(!surfaceRange)return null;
+  const {anchor,end}=surfaceRange, rows=$("rows").rows;
+  const startRow=Math.min(anchor.row,end.row), endRow=Math.max(anchor.row,end.row);
+  if(endRow>=rows.length)return null;
+  const columns=[...rows[startRow].cells].filter(td=>td.cellIndex>=Math.min(anchor.col,end.col)&&
+    td.cellIndex<=Math.max(anchor.col,end.col)&&td.getClientRects().length).map(td=>td.cellIndex);
+  if(!columns.length)return null;
+  return {startRow,endRow,columns};
+}
+function paintSurfaceRange() {
+  for(const td of $("rows").querySelectorAll(".surfaceRangeCell"))td.classList.remove("surfaceRangeCell");
+  const range=selectedSurfaceRange();
+  if(!range){$("surfaceRangeStatus").textContent="";return;}
+  for(let i=range.startRow;i<=range.endRow;i++)
+    for(const k of range.columns)$("rows").rows[i].cells[k].classList.add("surfaceRangeCell");
+  $("surfaceRangeStatus").textContent="选区 "+(range.endRow-range.startRow+1)+" 行 × "+range.columns.length+" 列";
+}
+function clearSurfaceRange() {
+  surfaceRange=null;
+  paintSurfaceRange();
+}
+function surfaceSelectionClick(e) {
+  const cell=surfaceCellAt(e.target);
+  if(!cell)return;
+  const anchor=surfaceRange?.anchor;
+  if(e.shiftKey&&anchor){
+    // Shift within the same input retains ordinary text selection.
+    if(cell.row===anchor.row&&cell.col===anchor.col)return;
+    e.preventDefault();e.stopPropagation();
+    surfaceRange={anchor,end:cell};
+  }else surfaceRange={anchor:cell,end:cell};
+  paintSurfaceRange();
+}
 let lastSurfaceParameter="radius";
 function surfaceParameterText(input) {
   if(input.dataset.param==="stop")return String(input.checked);
@@ -354,6 +395,9 @@ function setupDesktop() {
   });
   document.addEventListener("keydown",e => {
     if (document.querySelector("dialog[open], .windowMenu:popover-open")) return;
+    if (e.key === "Escape" && surfaceRange && !e.isComposing) {
+      clearSurfaceRange();e.preventDefault();return;
+    }
     if (e.key === "Escape") {
       const win = [...$("desktop").children].filter(w => !w.hidden).sort((a,b) => b.style.zIndex-a.style.zIndex)[0];
       if (win) closeWindow(win,true);
@@ -376,6 +420,12 @@ function setupDesktop() {
     locateSurface(stop.closest("tr").sectionRowIndex+1);
   });
   $("goLast").onclick=()=>guard(()=>locateSurface($("rows").rows.length));
+  $("rows").addEventListener("pointerdown",e=>{
+    const cell=surfaceCellAt(e.target),anchor=surfaceRange?.anchor;
+    if(e.shiftKey&&cell&&anchor&&(cell.row!==anchor.row||cell.col!==anchor.col))
+      e.preventDefault();
+  },true);
+  $("rows").addEventListener("click",surfaceSelectionClick,true);
   $("rows").onpaste = pasteSurfaces;
   $("rows").onkeydown = e => {
     if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
@@ -432,6 +482,7 @@ function edgeRows() {
   }
 }
 function switchSheet(tab) {
+  if(tab!=="surfaces")clearSurfaceRange();
   if (tab === "merit") return guard(() => openPlan("optimize","merit"));
   for (const el of $("sheetTabs").querySelectorAll("button")) el.classList.toggle("active",el.dataset.sheet === tab);
   $("surfaceGrid").hidden = tab !== "surfaces";

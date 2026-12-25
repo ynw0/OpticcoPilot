@@ -15,6 +15,7 @@ function fitWindow(win) {
   win.style.top = Math.max(0,Math.min(win.offsetTop,box.clientHeight-win.offsetHeight))+"px";
 }
 function closeWindow(win, keep = false) {
+  win.querySelector(".windowMenu:popover-open")?.hidePopover();
   win.hidden = true;
   if (!keep) {
     win.tab.remove();
@@ -64,6 +65,47 @@ function renameSnapshot(win, button) {
   input.focus();
   input.select();
 }
+function closeOtherWindows(win) {
+  for (const other of [...$("desktop").children])
+    if (other!==win && other.tab?.isConnected) closeWindow(other);
+  front(win);
+}
+function windowMenu(win, head, before) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.textContent = "⋯";
+  toggle.title = "窗口菜单";
+  toggle.setAttribute("aria-label",toggle.title);
+  const menu = document.createElement("div");
+  menu.className = "windowMenu";
+  menu.setAttribute("popover","auto");
+  const closeOthers = document.createElement("button");
+  closeOthers.type = "button";
+  closeOthers.textContent = "关闭其他窗口";
+  menu.append(closeOthers);
+  head.insertBefore(toggle,before);
+  head.append(menu);
+  toggle.popoverTargetElement = menu;
+  menu.addEventListener("beforetoggle",e=>{
+    if(e.newState==="open") closeOthers.disabled = ![...$("desktop").children].some(w=>w!==win&&w.tab?.isConnected);
+  });
+  menu.addEventListener("toggle",e=>{
+    if(e.newState!=="open")return;
+    const r=toggle.getBoundingClientRect(), m=menu.getBoundingClientRect();
+    menu.style.left=Math.max(0,Math.min(r.left,window.innerWidth-m.width))+"px";
+    menu.style.top=(r.bottom+m.height<=window.innerHeight?r.bottom:Math.max(0,r.top-m.height))+"px";
+    if (!closeOthers.disabled) closeOthers.focus();
+  });
+  closeOthers.onclick = () => {
+    menu.hidePopover();
+    closeOtherWindows(win);
+    toggle.focus();
+  };
+  menu.onkeydown = e => {
+    if(e.key!=="Escape")return;
+    e.preventDefault();e.stopPropagation();menu.hidePopover();toggle.focus();
+  };
+}
 function initWindow(win) {
   win.hidden = true;
   win.classList.add("floating");
@@ -83,6 +125,7 @@ function initWindow(win) {
     rename.onclick = () => renameSnapshot(win,rename);
     head.insertBefore(rename,min);
   }
+  windowMenu(win,head,min);
   const body = document.createElement("div");
   body.className = "windowBody";
   body.append(...win.childNodes);
@@ -217,7 +260,7 @@ function setupDesktop() {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);
   });
   document.addEventListener("keydown",e => {
-    if (document.querySelector("dialog[open]")) return;
+    if (document.querySelector("dialog[open], .windowMenu:popover-open")) return;
     if (e.key === "Escape") {
       const win = [...$("desktop").children].filter(w => !w.hidden).sort((a,b) => b.style.zIndex-a.style.zIndex)[0];
       if (win) closeWindow(win,true);

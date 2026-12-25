@@ -62,8 +62,10 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .front .windowTitle{background:#d4e5f2}
 .windowTitle strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .windowTitle .snapshotName{flex:1;min-width:0;width:0;user-select:text;cursor:text;font:inherit}
-.windowTitle button{background:none;border:none;border-radius:0;height:34px;width:36px;font-size:18px;color:#597388;padding:0}
-.windowTitle button:last-child:hover{background:#c54c46;color:white}
+.windowTitle > button{background:none;border:none;border-radius:0;height:34px;width:36px;font-size:18px;color:#597388;padding:0}
+.windowTitle > button[title="关闭"]:hover{background:#c54c46;color:white}
+.windowMenu{position:fixed;inset:auto;margin:0;padding:4px;width:max-content;min-width:145px;border:1px solid #a5bbcd;border-radius:4px;background:white;box-shadow:0 6px 20px #1a354524;cursor:default}
+.windowMenu button{width:100%;text-align:left;white-space:nowrap}
 .windowBody{padding:10px 12px;overflow:auto;min-height:0;flex:1}
 #optics h2{flex-wrap:wrap}
 #position{margin-left:auto;color:var(--dim)}

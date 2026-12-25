@@ -262,6 +262,26 @@ ruff format --check opticcopilot tests
 - [x] 工作台 48 窗口停靠及布局保存恢复：标题栏菜单可停靠四侧、取消停靠或拖动退出，已有占用不覆盖，混合方向按可用区域配合停靠；窗口功能区保存本机布局并恢复几何、停靠、最大化、最小化、层序，已关闭结果不重建，快照按创建时间匹配。（static/desktop.js · setWindowDock、saveWindowLayout、restoreWindowLayout，static/ribbon.js、workbench.css；未运行测试）
 - [x] 工作台 49 项目记忆与设计决定：独立编辑启用项、适用范围、决定依据及确切已保存版本关联，随工程与版本持久化，新建/打开其他镜头清空，旧工程缺省为空；全局记忆独立，合计启用额度沿用原规则，不写入密钥。（api.py · ProjectMemory、Project，static/settings.js · projectMemoryEditor、assistantOptions，static/project.js、collaboration.js、workspace.js；未运行测试）
 - [x] 工作台 50 分析参数预设库：多套命名参数可从当前分析新建，实际控件字段直接编辑、搜索、更名、另存、替换、删除及应用；复用分析收藏采样参数白名单、校验与无复算装载，保存不改当前设计，应用保留工程相关谱线/视场/面号/结构选择。（static/ribbon.js · analysisPresetLibrary、captureAnalysisPreset、validateAnalysisPreset、applyAnalysisPreset，static/settings.js；未运行测试）
+- [x] 工作台 51 分析快照包导入与离线查看：按快照包原条件、原 PNG 及原始计算记录恢复可重命名、对照、停靠的只读浮窗；可选条目、显示来源与原创建时间、再导出，不改当前镜头。（static/desktop.js · readSnapshotPackage、restoreArchivedSnapshot、importSnapshotDialog，static/ribbon.js；未运行测试）
+- [ ] 工作台 52 历史计算 JSON 导入及离线结果查看。
+- [ ] 工作台 53 多图报告附件导入与复用。
+- [ ] 工作台 54 二维光路 SVG/PNG 与三维光路 PNG 导出。
+- [ ] 工作台 55 优化变量表、评价函数表、公差表复制与批量粘贴。
+- [ ] 工作台 56 分析图数据检索、排序及选中行复制。
+- [ ] 工作台 57 工作台设置备份与迁移。
+- [ ] 工作台 58 分析预设库导入、导出及冲突核对。
+- [ ] 工作台 59 本地恢复草稿批量管理与搜索。
+- [ ] 工作台 60 多候选设计收藏、命名、说明及导出。
+- [ ] 工作台 61 镜头参数批量固定、变量设置及撤销。
+- [ ] 工作台 62 多候选设计同工况复算对比。
+- [ ] 工作台 63 二维光路尺寸测量与标注。
+- [ ] 工作台 64 三维光路线条选取、真实交点查看。
+- [ ] 工作台 65 三维视角预设、剖切显示。
+- [ ] 工作台 66 计算结果过期状态及手动更新策略。
+- [ ] 工作台 67 多个独立实时分析窗口。
+- [ ] 工作台 68 多工程标签页。
+- [ ] 工作台 69 工程及外部材料依赖可移植打包。
+- [ ] 工作台 70 并行任务管理与结果归属。
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

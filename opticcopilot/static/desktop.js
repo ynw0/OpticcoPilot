@@ -425,6 +425,118 @@ function analysisPngDialog() {
       saveBlob(blob,((record.lens?.name??"分析")+"-"+graph.label).replace(/[\\/:*?"<>|]/g,"_")+".png");
     }))),preview);
 }
+// 导入记录只作为离线数据；图片仅接受本工作台导出的 PNG data URL。
+function validArchivedCalculation(item) {
+  return item!=null&&typeof item==="object"&&!Array.isArray(item)&&
+    typeof item.name==="string"&&item.name.trim()!==""&&Object.hasOwn(item,"result");
+}
+function archivedPng(value) {
+  return typeof value==="string"&&/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value);
+}
+async function validateArchivedGraphs(graphs,label) {
+  if(!Array.isArray(graphs))throw Error(label+"：缺少图形数组。");
+  for(const [i,graph] of graphs.entries()){
+    if(!graph||typeof graph.label!=="string"||typeof graph.caption!=="string"||
+      !Array.isArray(graph.legend)||!graph.legend.every(item=>item&&typeof item.text==="string"&&typeof item.color==="string")||
+      !archivedPng(graph.png))
+      throw Error(label+" · 图 "+(i+1)+"：不是有效的 PNG 图形记录。");
+    const img=new Image();
+    img.src=graph.png;
+    try{await img.decode();}catch{throw Error(label+" · 图 "+(i+1)+"：PNG 图像无法解码。");}
+  }
+}
+function renderArchivedGraphs(graphs,target) {
+  for(const graph of graphs){
+    const figure=document.createElement("figure"), heading=document.createElement("figcaption");
+    heading.textContent=graph.label;
+    const img=document.createElement("img");
+    img.src=graph.png;img.alt=graph.label;img.style.maxWidth="100%";img.style.height="auto";
+    figure.append(heading,img);
+    if(graph.caption){const caption=document.createElement("p");caption.textContent=graph.caption;caption.style.whiteSpace="pre-wrap";figure.append(caption);}
+    const labels=document.createElement("p");
+    for(const item of graph.legend){
+      const span=document.createElement("span");
+      span.textContent=item.text;span.style.color=item.color;span.style.marginRight="10px";
+      labels.append(span);
+    }
+    if(graph.legend.length)figure.append(labels);
+    target.append(figure);
+  }
+}
+async function readSnapshotPackage(file) {
+  const data=JSON.parse(await file.text());
+  if(data?.format!=="opticcopilot.snapshots/1"||!Array.isArray(data.snapshots)||!data.snapshots.length)
+    throw Error("请选择由「快照导出」生成的 opticcopilot.snapshots/1 JSON 文件。");
+  for(const [i,entry] of data.snapshots.entries()){
+    const label="快照 "+(i+1);
+    if(!entry||typeof entry.title!=="string"||!entry.title.trim()||typeof entry.analysis!=="string"||
+      typeof entry.created_at!=="string"||!Number.isFinite(Date.parse(entry.created_at))||
+      !Array.isArray(entry.conditions)||!entry.conditions.every(row=>Array.isArray(row)&&row.length===2&&row.every(v=>typeof v==="string"))||
+      typeof entry.visible_text!=="string"||!validArchivedCalculation(entry.calculation)||
+      (entry.imported_from!=null&&typeof entry.imported_from!=="string"))
+      throw Error(label+"：缺少原始标题、条件或计算记录。");
+    await validateArchivedGraphs(entry.graphs,label);
+  }
+  return data.snapshots;
+}
+function restoreArchivedSnapshot(entry,filename) {
+  const win=document.createElement("section");
+  win.id="snapshot"+(++snapshotNumber);win.className="snapshot";
+  win.snapshotRecord=entry.calculation;
+  win.snapshotAnalysis=entry.analysis;
+  win.snapshotCreated=entry.created_at;
+  win.snapshotConditionRows=entry.conditions;
+  win.snapshotGraphs=entry.graphs;
+  win.snapshotText=entry.visible_text;
+  win.snapshotImportedFrom=entry.imported_from??filename;
+  const provenance=document.createElement("p");
+  provenance.textContent="离线导入 · "+filename+" · 原创建时间 "+entry.created_at+
+    (entry.imported_from?" · 记录来源 "+entry.imported_from:"")+"。以下图文来自文件，不代表当前镜头结果。";
+  const conditions=document.createElement("details"), summary=document.createElement("summary");
+  summary.textContent="原始计算条件";conditions.open=true;
+  conditions.append(summary);
+  analysisTable(["条件","值"],entry.conditions,conditions);
+  const text=document.createElement("details"), textTitle=document.createElement("summary"), pre=document.createElement("pre");
+  textTitle.textContent="原始可见文字";pre.textContent=entry.visible_text;
+  pre.style.whiteSpace="pre-wrap";text.append(textTitle,pre);
+  const graphs=document.createElement("div");
+  renderArchivedGraphs(entry.graphs,graphs);
+  if(!entry.graphs.length)graphs.append("原快照无图像记录，请查看原始文字和计算数据。");
+  win.append(provenance,bar(control("导出原计算数据",()=>download(entry.calculation,entry.calculation.name))),conditions,graphs,text);
+  $("desktop").append(win);initWindow(win);openWindow(win.id,entry.title);
+}
+function importSnapshotDialog() {
+  const panel=info("导入分析快照包"), file=document.createElement("input"), message=document.createElement("p");
+  file.type="file";file.accept=".json,application/json";message.setAttribute("role","status");
+  let snapshots=null, filename="",revision=0;
+  const list=document.createElement("div"), importButton=control("打开选中快照",()=>guard(()=>{
+    const selected=[...list.querySelectorAll("input:checked")].map(input=>snapshots[+input.value]);
+    if(!selected.length)throw Error("请至少选择一项快照。");
+    $("workspaceInfo").close();
+    selected.forEach(entry=>restoreArchivedSnapshot(entry,filename));
+    status("已打开 "+selected.length+" 项离线快照，当前镜头未修改。");
+  }));
+  importButton.disabled=true;
+  file.onchange=async()=>{
+    const current=++revision,source=file.files[0];snapshots=null;list.replaceChildren();importButton.disabled=true;
+    if(!source){message.textContent="";return;}
+    message.textContent="正在读取 "+source.name+"…";
+    try{
+      const entries=await readSnapshotPackage(source);
+      if(current!==revision||!panel.contains(file))return;
+      snapshots=entries;filename=source.name;
+      entries.forEach((entry,i)=>{
+        const label=document.createElement("label"), check=document.createElement("input");
+        check.type="checkbox";check.checked=true;check.value=i;
+        label.append(check," "+entry.title+" · "+entry.created_at+" · "+entry.graphs.length+" 张原图");
+        list.append(label,document.createElement("br"));
+      });
+      message.textContent="已读取 "+entries.length+" 项，可选择打开。";
+      importButton.disabled=false;
+    }catch(error){if(current===revision)message.textContent=error.message;}
+  };
+  panel.append("只读导入工作台快照 JSON，按原图、原条件和原始计算记录恢复浮窗，不重新追迹或改变当前镜头。",file,message,list,importButton);
+}
 function exportSnapshotBatch() {
   const wins=[...$("desktop").children].filter(w=>w.classList.contains("snapshot")&&w.tab?.isConnected&&w.snapshotRecord);
   if(!wins.length)throw Error("没有保留的分析快照。");
@@ -439,6 +551,7 @@ function exportSnapshotBatch() {
   const exportButton=control("导出选中快照包 JSON",()=>guard(()=>{
     const snapshots=selections.filter(({check})=>check.checked).map(({win})=>({
       title:win.tab.textContent,analysis:win.snapshotAnalysis,created_at:win.snapshotCreated,
+      imported_from:win.snapshotImportedFrom,
       conditions:win.snapshotConditionRows,graphs:win.snapshotGraphs,
       visible_text:win.snapshotText,calculation:win.snapshotRecord
     }));

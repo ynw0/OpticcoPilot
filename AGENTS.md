@@ -270,7 +270,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 56 分析原始数据检索：独立只读查看实际结果 JSON，展开其对象/数组，按原字段搜索与排序，分页逐行选择并按源序号复制完整 TSV 或 JSON，不改动图形与已有结果表。（static/diagnostics.js · showResultDataInspector，static/desktop.js、index.html；未运行测试）
 - [x] 工作台 57 工作台设置备份与迁移：系统设置备份/迁移页仅导出主题、表格密度、动效、快捷键、工具权限与镜头表显示列白名单；导入逐组核对本机与导入值、当前工具目录及表头，默认保留已有设置，显式选择有效组方可写入；模型服务配置、密钥、记忆、插件、工程数据不进入文件。（static/settings.js · workbenchSettingsBackup、validateBackupGroup、settingsBackupPanel；未运行测试）
 - [x] 工作台 58 分析预设库导入、导出与冲突核对：导出版本化命名预设 JSON；导入预览复用真实参数控件与 validateAnalysisPreset，逐条显示参数、无效原因、同名本机/文件冲突并显式选择新增/跳过/替换/另存；原有记录及未应用编辑保留，不自动应用分析。（static/ribbon.js · analysisPresetLibrary；未运行测试）
-- [ ] 工作台 59 本地恢复草稿批量管理与搜索。
+- [x] 工作台 59 本地恢复草稿批量管理与搜索：按名称、时间与可读取/损坏状态筛选并保留显式勾选；批量导出真实完整工程和原时间的 JSON 包，确认后批量删除，逐项核对原始存储防止陈旧选择删除新版本；损坏项不作为有效工程导出，单项恢复/导出与当前工作副本保护不变。（static/project.js · recoveryDrafts、removeRecoveryDraft、showProjectRecovery；未运行测试）
 - [ ] 工作台 60 多候选设计收藏、命名、说明及导出。
 - [ ] 工作台 61 镜头参数批量固定、变量设置及撤销。
 - [ ] 工作台 62 多候选设计同工况复算对比。

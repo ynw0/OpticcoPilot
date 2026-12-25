@@ -129,14 +129,16 @@ function recoveryDrafts() {
   for (let i=0;i<localStorage.length;i++) {
     const key=localStorage.key(i);
     if(!key?.startsWith(recoveryPrefix)) continue;
+    const raw=localStorage.getItem(key);
+    if(raw===null)continue;
     try {
-      const entry=JSON.parse(localStorage.getItem(key));
+      const entry=JSON.parse(raw);
       if(entry.format!=="opticcopilot.recovery/1" || entry.data?.format!=="opticcopilot.project/1" ||
           typeof entry.data.lens?.name!=="string" || !Number.isFinite(Date.parse(entry.time)))
         throw Error("草稿格式无效。");
-      items.push({key,entry});
+      items.push({key,entry,raw});
     } catch {
-      items.push({key,error:"此草稿无法读取或格式已损坏。"});
+      items.push({key,raw,error:"此草稿无法读取或格式已损坏。"});
     }
   }
   return items.sort((a,b)=>(b.entry?.time??"").localeCompare(a.entry?.time??""));
@@ -216,64 +218,121 @@ function scheduleProjectRecovery(signature,dirty) {
   },1200);
 }
 
+function removeRecoveryDraft(item) {
+  if(localStorage.getItem(item.key)!==item.raw)
+    throw Error("草稿已更新或删除，请刷新列表并重新选择。");
+  localStorage.removeItem(item.key);
+  if(item.key===recoveryKey){
+    cancelRecoveryWrite();
+    recoveryWritten=false;
+    // 删除恢复草稿不改变当前编辑数据；修改或主动重试后才生成新草稿。
+    try { recoveryAttempt=projectSignature(); } catch { recoveryAttempt=null; }
+    recoveryState("当前草稿已删除","再次修改或主动重试后会自动保存。");
+  }
+}
+
 function showProjectRecovery() {
   const panel=info("本地工程草稿 · 恢复");
   panel.append("恢复草稿只保存在本浏览器。每个工作副本独立保存，加载新工程仍保持原有草稿。恢复需主动选择，页面启动仍为空白；恢复后需要保存工程文件。");
-  const list=document.createElement("div"), message=document.createElement("p");
+  const list=document.createElement("div"), message=document.createElement("p"),query=document.createElement("input"),
+    count=document.createElement("output"),stateFilter=document.createElement("select");
+  query.placeholder="搜索工程名称、时间或状态";
+  stateFilter.append(new Option("全部状态","all"),new Option("可读取草稿","valid"),new Option("损坏或不可读","invalid"));
   message.className="error";
+  const selected=new Map();
+  let drafts=[],visible=[];
+  const labelFor=item=>item.error||item.entry.data.lens.name+" · "+new Date(item.entry.time).toLocaleString()+
+    (item.key===recoveryKey?" · 当前工作副本":"");
+  function selection() {
+    if(!selected.size)throw Error("请先勾选草稿。");
+    const latest=recoveryDrafts(),rows=latest.filter(item=>selected.has(item.key));
+    if(rows.length!==selected.size||rows.some(item=>selected.get(item.key)!==item.raw))
+      throw Error("所选草稿已更新或删除，请刷新列表并重新选择。");
+    return rows;
+  }
+  const exportSelected=control("导出选中草稿包",notice(message,()=>{
+    const rows=selection();
+    if(rows.some(item=>!item.entry))throw Error("选中项含损坏草稿，无法导出为完整工程，请取消勾选损坏项。");
+    download({format:"opticcopilot.recovery-bundle/1",drafts:rows.map(item=>item.entry)},"工程恢复草稿包");
+    message.textContent="已导出 "+rows.length+" 份实际草稿及原保存时间。";
+  }));
+  function deleteRows(rows){
+    const active=rows.some(item=>item.key===recoveryKey);
+    if(!confirm("删除选中的 "+rows.length+" 份本地恢复草稿？"+(active?"包含当前工作副本的草稿；当前编辑内容仍保留。":"")+
+      "不会删除任何已导出的工程文件。"))return;
+    // 先核对全部原始记录，避免用陈旧选择删除其他页面刚保存的版本。
+    if(rows.some(item=>localStorage.getItem(item.key)!==item.raw))
+      throw Error("草稿已更新或删除，请刷新列表并重新选择。");
+    let removed=0;const failures=[];
+    for(const item of rows){
+      try{removeRecoveryDraft(item);selected.delete(item.key);removed++;}
+      catch(e){failures.push(labelFor(item)+"："+e.message);}
+    }
+    refreshRecoveryButton();draw();
+    message.textContent="已删除 "+removed+" 份草稿。"+(failures.length?" 未删除 "+failures.length+" 份："+failures.join("；"):"");
+  }
+  const deleteSelected=control("删除选中草稿",notice(message,()=>deleteRows(selection())));
+  function updateSelectionCount(){
+    const matched=visible.filter(item=>selected.has(item.key)).length;
+    count.textContent="匹配 "+visible.length+" / "+drafts.length+" 条 · 已选 "+selected.size+" 条（其中当前筛选 "+matched+" 条）";
+    exportSelected.disabled=deleteSelected.disabled=!selected.size;
+  }
+  const selectMatching=control("勾选全部匹配",()=>{
+    visible.forEach(item=>selected.set(item.key,item.raw));draw();
+  });
+  const clearSelection=control("清除勾选",()=>{selected.clear();draw();});
   panel.append(bar(control("重试当前工程自动保存",()=>{
     if(!hasUnsavedProject()) { message.textContent="当前工程没有未保存修改。"; return; }
     recoveryAttempt=null;
     refreshProjectState();
     message.textContent=$("autosaveState").textContent;
-  })),message,list);
-  const draw=()=>{
+  }),control("刷新草稿",()=>{message.textContent="";draw();})),
+    bar(query,stateFilter,control("清除筛选",()=>{query.value="";stateFilter.value="all";draw();})),
+    bar(selectMatching,clearSelection,count,exportSelected,deleteSelected),
+    reportElement("p","勾选随搜索保留。批量导出是包含完整工程与原保存时间的 JSON 备份包；单个草稿可直接导出工程文件或恢复。损坏草稿只可清理，不会伪装为有效工程。"),
+    message,list);
+  function draw(){
     list.replaceChildren();
-    let drafts;
-    try { drafts=recoveryDrafts(); }
-    catch(e) { message.textContent=e.message; return; }
-    if(!drafts.length) list.append("没有恢复草稿。");
-    for (const {key,entry,error} of drafts) {
-      const row=document.createElement("div"), label=document.createElement("span");
-      row.className="bar";
-      label.textContent=error || entry.data.lens.name+" · "+new Date(entry.time).toLocaleString()+
-        (key===recoveryKey?" · 当前工作副本":"");
+    try {drafts=recoveryDrafts();}
+    catch(e) {message.textContent=e.message;drafts=[];visible=[];selected.clear();updateSelectionCount();return;}
+    const current=new Map(drafts.map(item=>[item.key,item.raw]));
+    let changed=0;
+    for(const [key,raw] of selected)if(!current.has(key)||current.get(key)!==raw){selected.delete(key);changed++;}
+    if(changed)message.textContent=changed+" 份已选草稿已更新或删除，已取消其勾选，请重新核对。";
+    const q=query.value.trim().toLocaleLowerCase();
+    visible=drafts.filter(item=>(stateFilter.value==="all"||(stateFilter.value==="valid")===!!item.entry)&&
+      (labelFor(item)+" "+(item.entry?.time??"")).toLocaleLowerCase().includes(q));
+    if(!visible.length)list.append(drafts.length?"没有匹配的恢复草稿。":"没有恢复草稿。");
+    for (const item of visible) {
+      const {key,entry,raw}=item,row=document.createElement("div"),label=document.createElement("label"),
+        check=document.createElement("input");
+      row.className="bar";check.type="checkbox";check.checked=selected.has(key);
+      label.className="inline";label.append(check,labelFor(item));
+      check.onchange=()=>{if(check.checked)selected.set(key,raw);else selected.delete(key);updateSelectionCount();};
       row.append(label);
       if(entry) row.append(
         control("恢复",()=>guard(async()=>{
           message.textContent="";
           try {
-            // 选择的是列表显示的时间点；不悄悄替换为其他页面更新的版本。
-            const current=recoveryDrafts().find(item=>item.key===key)?.entry;
-            if(!current || current.time!==entry.time) throw Error("草稿已更新、删除或损坏，请重新打开恢复列表。");
-            if(!confirmProjectReplacement("恢复草稿")) return;
-            const data=await request("project",current.data);
+            if(localStorage.getItem(key)!==raw)throw Error("草稿已更新或删除，请刷新列表并重新选择。");
+            if(!confirmProjectReplacement("恢复草稿"))return;
+            const data=await request("project",entry.data);
             restoreProject(data,true);
             $("workspaceInfo").close();
             status("已恢复本地草稿 · 请保存完整工程");
-          } catch(e) { message.textContent=e.message; }
+          }catch(e){message.textContent=e.message;}
         })),
-        control("导出工程",()=>download(entry.data,entry.data.lens.name+".optic"))
+        control("导出工程",notice(message,()=>{
+          if(localStorage.getItem(key)!==raw)throw Error("草稿已更新或删除，请刷新列表。");
+          download(entry.data,entry.data.lens.name+".optic");
+        }))
       );
-      row.append(control("删除草稿",()=>{
-        if(!confirm("删除所选的本地恢复草稿？不会删除任何已导出的工程文件。")) return;
-        try {
-          localStorage.removeItem(key);
-          if(key===recoveryKey){
-            cancelRecoveryWrite();
-            recoveryWritten=false;
-            // 当前数据保持不变；下一次修改或主动重试才重新生成草稿。
-            try { recoveryAttempt=projectSignature(); } catch { recoveryAttempt=null; }
-            recoveryState("当前草稿已删除","再次修改或主动重试后会自动保存。");
-          }
-          message.textContent="";
-          refreshRecoveryButton();
-          draw();
-        } catch(e) { message.textContent=e.message; }
-      }));
+      row.append(control("删除草稿",notice(message,()=>deleteRows([item]))));
       list.append(row);
     }
-  };
+    updateSelectionCount();
+  }
+  query.oninput=stateFilter.onchange=draw;
   draw();
 }
 

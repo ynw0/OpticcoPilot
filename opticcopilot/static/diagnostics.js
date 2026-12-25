@@ -233,8 +233,9 @@ function analysisOptions() {
   $("diagnostic").hidden = view === "quality";
   $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
   $("cutLabel").hidden = view!=="opd";
-  for(const label of ["spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotAiryLabel","spotCompareLabel"])
+  for(const label of ["spotWaveLabel","spotFieldLabel","spotColorLabel","spotSymbolsLabel","spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotRefWaveLabel","spotScaleLabel","spotAiryLabel","spotCompareLabel"])
     $(label).hidden=view!=="standard_spot";
+  if(view==="standard_spot") $("spotRefWave").disabled=$("spotWave").value!=="";
   $("matrixLabel").hidden=$("defocusLabel").hidden=$("configLabel").hidden=view!=="spot_matrix";
   if (view==="spot_matrix") {
     const picker=$("matrixConfig"), old=picker.value;
@@ -271,9 +272,12 @@ async function showAnalysis() {
     Object.assign(args, engineeringParams(view));
   } else if (view==="standard_spot") {
     name=view;
-    Object.assign(args,{reference:$("spotReference").value,distribution:$("spotDistribution").value,
-      sampling:$("spotSampling").valueAsNumber,airy_disk:$("spotAiry").checked,
-      compare_os:$("spotCompare").checked});
+    Object.assign(args,{line:$("spotWave").value===""?null:+$("spotWave").value,
+      field_deg:$("spotField").value===""?null:+$("spotField").value,
+      reference_line:+$("spotRefWave").value,reference:$("spotReference").value,
+      distribution:$("spotDistribution").value,sampling:$("spotSampling").valueAsNumber,
+      color_by:$("spotColor").value,symbols:$("spotSymbols").checked,plot_scale_um:$("spotScale").valueAsNumber,
+      airy_disk:$("spotAiry").checked,compare_os:$("spotCompare").checked});
   } else if (view==="spot_matrix") {
     name=view;
     const cfg=$("matrixConfig").value;
@@ -336,7 +340,7 @@ function finishAnalysis(current, name, args, view, result) {
   $("download").disabled = false;
   status(
     "Optiland · " +
-      ((view === "spot_matrix" || data.wavelengths_nm?.length) ? "全波长 · " : data.wavelength_nm + " nm · ") +
+      ((view === "spot_matrix" || data.wavelengths_nm?.length > 1) ? "多波长 · " : data.wavelength_nm + " nm · ") +
       $("view").selectedOptions[0].text,
   );
 }
@@ -346,10 +350,14 @@ function updateSelectors(current) {
     ["line", current.wavelengths, " nm"],
     ["angle", current.fields, "°"],
     ["footSurface", current.surfaces.map((_, i) => i + 1), ""],
+    ["spotWave", current.wavelengths, " nm"],
+    ["spotRefWave", current.wavelengths, " nm"],
+    ["spotField", current.fields, "°"],
   ]) {
     const previous = $(id).value;
     $(id).replaceChildren(
-      ...values.map((v, i) => new Option(v + unit, id === "line" ? i : v)),
+      ...(["spotWave","spotField"].includes(id)?[new Option("所有","")]:[]),
+      ...values.map((v, i) => new Option(v + unit, ["line","spotWave","spotRefWave"].includes(id) ? i : v)),
     );
     if ([...$(id).options].some((o) => o.value === previous))
       $(id).value = previous;

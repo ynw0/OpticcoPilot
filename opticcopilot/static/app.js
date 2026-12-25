@@ -430,14 +430,15 @@ $("line").onchange = () =>
     if (!$("analysis").hidden && $("view").value !== "quality") await showAnalysis();
   });
 $("view").onchange = () => openAnalysis($("view").value);
-for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotAiry","spotCompare"]) {
+for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotAiry","spotCompare","spotWave","spotField","spotColor","spotSymbols","spotRefWave","spotScale"]) {
   $(id).oninput=()=>{
     if(id==="spotDistribution"){
-      const uniform=$("spotDistribution").value==="uniform", input=$("spotSampling");
-      $("spotSamplingLabel").firstChild.textContent=uniform?"每轴点数 ":"环数 ";
-      input.min=uniform?3:2;input.max=uniform?63:64;input.step=uniform?2:1;
-      if(uniform && !(+input.value%2)) input.value=+input.value+1;
+      const distribution=$("spotDistribution").value, input=$("spotSampling");
+      $("spotSamplingLabel").firstChild.textContent={uniform:"每轴点数 ",hexapolar:"环数 ",random:"等效环数 "}[distribution];
+      input.min=distribution==="uniform"?3:2;input.max=64;input.step=1;
+      if(+input.value<+input.min) input.value=input.min;
     }
+    if(id==="spotWave") $("spotRefWave").disabled=$("spotWave").value!=="";
     activeAnalysis=null;
     $("download").disabled=true;
     $("diagnostic").replaceChildren("设置已更改，请重新计算。");

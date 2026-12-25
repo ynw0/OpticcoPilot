@@ -394,8 +394,8 @@ function archive(item) {
 function jobContext() {
   const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
   return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate,candidatePlan, conversation.length, requirementsRecord, [...savedPlans],
-    $("lockPlan").checked, $("args").value, $("view").value, $("spotAiry").checked, $("spotCompare").checked,
-    ...["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
+    $("lockPlan").checked, $("args").value, $("view").value, $("spotAiry").checked, $("spotCompare").checked,$("spotSymbols").checked,
+    ...["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotWave","spotField","spotColor","spotRefWave","spotScale","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
 
 async function queueCalculation(name, body, apply) {

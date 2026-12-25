@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from opticcopilot.api import app, double_gauss
-from opticcopilot.imaging import trace
+from opticcopilot.imaging import optic, trace
 from opticcopilot.tools import execute
 
 
@@ -80,3 +80,211 @@ def test_uniform_spot_and_unsupported_os_conditions():
     )
     assert "近轴瞄准" in other["comparison_error"]
     assert other["fields"]
+
+
+def _three_color_lens():
+    """Actual dispersive prescription, not precomputed spot coordinates."""
+    lens = double_gauss().model_dump()
+    lens["wavelengths"] = [480, 550, 650]
+    lens["wavelength_weights"] = [1, 3, 2]
+    for surface in lens["surfaces"]:
+        if isinstance(surface["n"], (int, float)) and surface["n"] != 1:
+            n = surface["n"]
+            surface["n"] = [n + 0.004, n, n - 0.004]
+    return type(double_gauss()).model_validate(lens)
+
+
+@pytest.mark.parametrize("reference", ["chief_ray", "centroid"])
+def test_polychromatic_standard_spot_keeps_common_image_reference(reference):
+    lens = _three_color_lens()
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/tool/standard_spot",
+            json={
+                "lens": lens.model_dump(),
+                "args": {
+                    "reference": reference,
+                    "reference_line": 1,
+                    "sampling": 8,
+                    "symbols": True,
+                    "airy_disk": True,
+                },
+            },
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["wavelengths_nm"] == lens.wavelengths
+    assert result["reference_nm"] == 550
+    assert result["launched_per_field"] == 3 * 217
+    assert result["color_by"] == "wavelength"
+    assert result["png"]
+    for row in result["fields"]:
+        series = row["wavelengths"]
+        assert [s["wavelength_nm"] for s in series] == lens.wavelengths
+        assert row["arrived"] == sum(s["arrived"] for s in series)
+        assert all(s["arrived"] > 0 for s in series)
+        points = np.concatenate([s["spots_mm"] for s in series])
+        weights = np.concatenate(
+            [np.full(s["arrived"], s["weight"] / s["launched"]) for s in series]
+        )
+        center = np.asarray(row["center_mm"])
+        if reference == "centroid":
+            np.testing.assert_allclose(
+                center, np.average(points, axis=0, weights=weights), atol=1e-10
+            )
+        else:
+            ref = execute(
+                "standard_spot",
+                {"line": 1, "field_deg": row["field_deg"], "sampling": 8},
+                lens,
+            )
+            np.testing.assert_allclose(
+                center, ref["fields"][0]["center_mm"], atol=1e-10
+            )
+        radii = np.linalg.norm(points - center, axis=1) * 1000
+        assert row["rms_um"] == pytest.approx(
+            np.sqrt(np.average(radii**2, weights=weights))
+        )
+        assert row["geo_um"] == pytest.approx(radii.max())
+        if row["field_deg"] > 0:
+            # Each color must retain its own absolute image height (lateral color),
+            # not be shifted independently into the center of its spot panel.
+            heights = [np.mean(s["spots_mm"], axis=0)[1] for s in series]
+            assert np.ptp(heights) > 1e-4
+        # Native polychromatic trace shares the primary entrance pupil; a
+        # separate monochromatic optic would change the pupil reference.
+        from optiland.analysis.spot_diagram import SpotDiagram
+
+        native = SpotDiagram(
+            optic(lens, 1, all_wavelengths=True),
+            fields=lens.fields.index(row["field_deg"]),
+            num_rings=8,
+            distribution="hexapolar",
+        )
+        for series_row, native_row in zip(series, native.data[0], strict=True):
+            np.testing.assert_allclose(
+                series_row["spots_mm"],
+                np.column_stack((native_row.x, native_row.y)),
+                atol=1e-10,
+            )
+
+
+def test_standard_spot_user_settings_even_square_and_manual_scale():
+    lens = _three_color_lens()
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/tool/standard_spot",
+            json={
+                "lens": lens.model_dump(),
+                "args": {
+                    "line": 2,
+                    "field_deg": 10,
+                    "distribution": "uniform",
+                    "sampling": 6,
+                    "color_by": "field",
+                    "symbols": False,
+                    "plot_scale_um": 100,
+                },
+            },
+        )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["wavelengths_nm"] == [650]
+    assert data["reference_nm"] == 650
+    assert data["plot_scale_um"] == 100
+    assert data["color_by"] == "field" and not data["symbols"]
+    assert [f["field_deg"] for f in data["fields"]] == [10]
+    assert data["launched_per_field"] == 16  # 6x6 grid, masked to circular pupil
+    assert data["fields"][0]["arrived"] == len(data["fields"][0]["spots_mm"])
+    random = execute(
+        "standard_spot",
+        {"line": 0, "field_deg": 10, "distribution": "random", "sampling": 4},
+        lens,
+    )
+    assert random["launched_per_field"] == 61
+    assert random["fields"][0]["arrived"] > 0
+
+
+def test_polychromatic_os_comparison_keeps_wavelength_identity():
+    lens = _three_color_lens()
+    result = execute(
+        "standard_spot",
+        {"sampling": 2, "field_deg": 10, "compare_os": True, "include_points": True},
+        lens,
+    )
+    assert "comparison_error" not in result, result.get("comparison_error")
+    assert [c["wavelength_nm"] for c in result["comparisons"]] == lens.wavelengths
+    for c in result["comparisons"]:
+        row = c["rows"][0]
+        assert row["field_deg"] == 10 and row["paired"] == 19
+        assert row["max_intersection_difference_um"] < 1e-7
+
+
+def test_optiland_cooke_triplet_native_sample_absolute_hits():
+    from pathlib import Path
+
+    from optiland.analysis.spot_diagram import SpotDiagram
+    from optiland.samples.objectives import CookeTriplet
+
+    lens = type(double_gauss()).model_validate_json(
+        (
+            Path(__file__).resolve().parents[1] / "examples/cooke_triplet_optiland.json"
+        ).read_text()
+    )
+    native = SpotDiagram(CookeTriplet(), num_rings=21, distribution="uniform")
+    actual = execute(
+        "standard_spot",
+        {
+            "reference_line": 1,
+            "sampling": 21,
+            "distribution": "uniform",
+            "include_points": True,
+        },
+        lens,
+    )
+    assert actual["wavelengths_nm"] == [480, 550, 650]
+    assert actual["launched_per_field"] == 939
+    for row, native_field, chief in zip(
+        actual["fields"],
+        native.data,
+        native.generate_chief_rays_centers(0.55),
+        strict=True,
+    ):
+        np.testing.assert_allclose(row["center_mm"], chief, atol=1e-10)
+        for series, source in zip(row["wavelengths"], native_field, strict=True):
+            assert series["arrived"] == 313
+            np.testing.assert_allclose(
+                series["spots_mm"], np.column_stack((source.x, source.y)), atol=1e-10
+            )
+
+
+def test_polychromatic_native_coating_and_wavelength_order():
+    data = _three_color_lens().model_dump()
+    # Deliberately nonascending spectral table; exact n/k are still tied to each line.
+    order = [2, 0, 1]
+    data["wavelengths"] = [data["wavelengths"][j] for j in order]
+    data["wavelength_weights"] = [data["wavelength_weights"][j] for j in order]
+    for surface in data["surfaces"]:
+        if isinstance(surface["n"], list):
+            surface["n"] = [surface["n"][j] for j in order]
+    data["polarization"] = "unpolarized"
+    data["surfaces"][0].update(
+        coating="film", layers=[{"n": 1.38, "thickness_nm": 95, "k": 0.0001}]
+    )
+    lens = type(double_gauss()).model_validate(data)
+    report = execute(
+        "standard_spot",
+        {"reference_line": 2, "field_deg": 0, "sampling": 4, "include_points": True},
+        lens,
+    )
+    assert report["wavelengths_nm"] == [650, 480, 550]
+    for w in report["fields"][0]["wavelengths"]:
+        separate = execute(
+            "standard_spot",
+            {"line": w["line"], "field_deg": 0, "sampling": 4, "include_points": True},
+            lens,
+        )["fields"][0]
+        np.testing.assert_allclose(w["spots_mm"], separate["spots_mm"], atol=1e-10)
+        np.testing.assert_allclose(
+            w["intensity"], separate["intensity"], rtol=1e-8, atol=1e-10
+        )

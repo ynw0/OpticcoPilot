@@ -88,14 +88,18 @@ def _brief(data):
                 report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
     if data.get("kind") == "standard_spot":
         report.update(engine=data["engine"], reference=data["reference"],
+                      reference_nm=data["reference_nm"], wavelengths_nm=data["wavelengths_nm"],
                       distribution=data["distribution"], sampling=data["sampling"],
-                      fields=[{k: v for k, v in f.items() if k not in ("spots_mm", "intensity")}
-                              for f in data["fields"]])
-        if "comparison" in data:
-            comparison = data["comparison"]
-            report["comparison"] = {**comparison, "rows": [
-                {k: v for k, v in row.items() if k not in ("paired_points_mm", "os_issues")}
-                | {"os_issue_count": len(row["os_issues"])} for row in comparison["rows"]]}
+                      fields=[{k: v for k, v in f.items() if k not in ("spots_mm", "intensity", "wavelengths")}
+                              | {"wavelengths": [{k: v for k, v in w.items() if k not in ("spots_mm", "intensity")}
+                                                  for w in f["wavelengths"]]} for f in data["fields"]])
+        for key in ("comparison", "comparisons"):
+            if key in data:
+                comparisons = data[key] if key == "comparisons" else [data[key]]
+                summaries = [{**c, "rows": [
+                    {k: v for k, v in row.items() if k not in ("paired_points_mm", "os_issues")}
+                    | {"os_issue_count": len(row["os_issues"])} for row in c["rows"]]} for c in comparisons]
+                report[key] = summaries if key == "comparisons" else summaries[0]
         if "comparison_error" in data:
             report["comparison_error"] = data["comparison_error"]
     if data.get("kind") in ("wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"):

@@ -136,7 +136,7 @@
             <select id="view" aria-label="分析类型">
               <option value="study" hidden>评价与公差结果</option>
               <option value="quality">追迹概览与 FFT MTF</option>
-              <option value="standard_spot">标准点列图 · Optiland 原生分析</option>
+              <option value="standard_spot">标准点列图 · 多波长叠加</option>
               <option value="spot_matrix">全视场、多波长点列图矩阵</option>
               <option value="energy">几何包围能量</option>
               <option value="through_focus">离焦 MTF 与 RMS</option>
@@ -151,9 +151,15 @@
               <option value="ray">逐面光线数据</option>
             </select>
             <select id="angle" aria-label="分析视场" hidden></select>
+            <label hidden id="spotWaveLabel">波长 <select id="spotWave"><option value="">所有</option></select></label>
+            <label hidden id="spotFieldLabel">视场 <select id="spotField"><option value="">所有</option></select></label>
+            <label hidden id="spotColorLabel">颜色 <select id="spotColor"><option value="wavelength">波长</option><option value="field">视场</option></select></label>
+            <label hidden id="spotSymbolsLabel"><input type="checkbox" id="spotSymbols" checked>区分符号</label>
             <label hidden id="spotReferenceLabel">参考 <select id="spotReference"><option value="chief_ray">主光线</option><option value="centroid">质心</option></select></label>
-            <label hidden id="spotDistributionLabel">瞳采样 <select id="spotDistribution"><option value="hexapolar">六角环</option><option value="uniform">均匀方格</option></select></label>
-            <label hidden id="spotSamplingLabel">环数 <input type="number" id="spotSampling" min="2" max="64" value="8" step="1"></label>
+            <label hidden id="spotDistributionLabel">瞳采样 <select id="spotDistribution"><option value="hexapolar">六角环</option><option value="uniform">均匀方格</option><option value="random">随机</option></select></label>
+            <label hidden id="spotSamplingLabel">环数 <input type="number" id="spotSampling" min="2" max="64" value="12" step="1"></label>
+            <label hidden id="spotRefWaveLabel">参考谱线 <select id="spotRefWave"></select></label>
+            <label hidden id="spotScaleLabel">图格宽 μm <input id="spotScale" type="number" min="0" step="any" value="0" title="0 自动缩放"></label>
             <label hidden id="spotAiryLabel"><input type="checkbox" id="spotAiry">Airy 圆</label>
             <label hidden id="spotCompareLabel"><input type="checkbox" id="spotCompare">OS Optics 同瞳复算</label>
             <label hidden id="matrixLabel">参考

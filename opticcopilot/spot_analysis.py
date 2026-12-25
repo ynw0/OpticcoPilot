@@ -3,7 +3,7 @@
 from typing import Literal
 
 import numpy as np
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from .engines import os_project
 from .imaging import chief_ray, normalized_field, optic
@@ -12,30 +12,36 @@ from .model import Lens, Model
 
 
 class StandardSpot(Model):
-    line: int = Field(default=0, ge=0)
+    line: int | None = Field(default=None, ge=0, description="null 表示全部波长")
+    reference_line: int = Field(default=0, ge=0, description="多波长主光线参考谱线")
+    field_deg: float | None = Field(default=None, ge=0, lt=90)
     reference: Literal["chief_ray", "centroid"] = "chief_ray"
-    distribution: Literal["hexapolar", "uniform"] = "hexapolar"
+    distribution: Literal["hexapolar", "uniform", "random"] = "hexapolar"
     sampling: int = Field(
-        default=8, ge=2, le=64, description="六角环数或方格每轴采样数"
+        default=12, ge=2, le=64, description="六角环数、方格每轴点数，或随机等效环数"
     )
+    color_by: Literal["wavelength", "field"] = "wavelength"
+    symbols: bool = True
+    plot_scale_um: float = Field(default=0, ge=0, description="图格总宽度 μm，0 自动")
     airy_disk: bool = False
     compare_os: bool = False
     include_points: bool = False
 
-    @model_validator(mode="after")
-    def valid_sampling(self):
-        if self.distribution == "uniform" and (
-            self.sampling < 3 or self.sampling % 2 == 0
-        ):
-            raise ValueError("方格采样使用 3–63 个奇数点，包含瞳中心。")
-        return self
+
+def _sample_count(spec):
+    # Random density uses the equivalent hexapolar count, not jittered ray positions.
+    return (
+        1 + 3 * spec.sampling * (spec.sampling + 1)
+        if spec.distribution == "random"
+        else spec.sampling
+    )
 
 
 def _coordinates(spec):
     from optiland.distribution import create_distribution
 
     distribution = create_distribution(spec.distribution)
-    distribution.generate_points(spec.sampling)
+    distribution.generate_points(_sample_count(spec))
     return np.column_stack((distribution.x, distribution.y))
 
 
@@ -64,7 +70,7 @@ def _sensor_hit(ray):
     return hits[0]
 
 
-def _os_comparison(lens, spec, system, coordinates, detail):
+def _os_comparison(lens, spec, system, coordinates, detail, angles):
     """Reuse OS Optics' declared-pupil trace, with exactly the same launch conditions."""
     import math
     from importlib.metadata import version
@@ -97,11 +103,11 @@ def _os_comparison(lens, spec, system, coordinates, detail):
             },
         }
     ]
-    if len(coordinates) * len(lens.fields) > 12000:
+    if len(coordinates) * len(angles) > 12000:
         raise ValueError("跨引擎逐光线对照一次最多 12000 条，请降低采样数量。")
     result = []
-    for number, angle in enumerate(lens.fields):
-        progress("OS Optics 同瞳逐光线对照", number, len(lens.fields))
+    for number, angle in enumerate(angles):
+        progress("OS Optics 同瞳逐光线对照", number, len(angles))
         system.trace(
             0,
             normalized_field(system, angle),
@@ -209,6 +215,7 @@ def _os_comparison(lens, spec, system, coordinates, detail):
         result.append(row)
     return {
         "engine": "OS Optics " + version("os-optics"),
+        "wavelength_nm": wave,
         "pupil_z_mm": pupil_z,
         "epd_mm": diameter,
         "rows": result,
@@ -216,91 +223,349 @@ def _os_comparison(lens, spec, system, coordinates, detail):
     }
 
 
+def _plot_spots(result, spec):
+    """Matplotlib presentation of native polychromatic SpotDiagram data per field."""
+    from base64 import b64encode
+    from io import BytesIO
+
+    from matplotlib import colormaps
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Ellipse
+
+    rows = result["fields"]
+    cols = min(3, len(rows))
+    fig = Figure(
+        figsize=(3.6 * cols, 3.6 * ((len(rows) + cols - 1) // cols) + 0.8),
+        dpi=150,
+        layout="constrained",
+    )
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(
+        (len(rows) + cols - 1) // cols, cols, squeeze=False, sharex=True, sharey=True
+    ).ravel()
+    scale = result["plot_scale_um"] / 2
+    markers = ("+", "s", "^", "o", "x", "D", "v", "P", "<", ">", "*", "h")
+    colors = (
+        "#1854db",
+        "#129437",
+        "#e02929",
+        "#8340b0",
+        "#d87b00",
+        "#008b9d",
+        "#ba397d",
+        "#67732b",
+        "#636363",
+        "#85282d",
+        "#0d7771",
+        "#7960aa",
+    )
+    handles = {}
+    for ax, row in zip(axes, rows):
+        for series in row["wavelengths"]:
+            points = np.asarray(series["spots_mm"]).reshape(-1, 2)
+            if row["center_mm"] is not None:
+                centered = (points - row["center_mm"]) * 1000
+            else:
+                centered = points[:0]
+            idx = (
+                series["line"] if spec.color_by == "wavelength" else row["field_index"]
+            )
+            color = (
+                colors[idx]
+                if spec.color_by == "wavelength"
+                else colormaps["tab20"](idx)
+            )
+            marker = markers[series["line"] % len(markers)] if spec.symbols else "."
+            label = (
+                f"{series['wavelength_nm']:g} nm"
+                if spec.color_by == "wavelength"
+                else f"{row['field_deg']:g}°"
+            )
+            ax.scatter(
+                centered[:, 0],
+                centered[:, 1],
+                s=8 if spec.symbols else 5,
+                color=color,
+                marker=marker,
+                linewidths=0.65,
+                alpha=0.85,
+                zorder=3,
+            )
+            handles.setdefault(
+                label,
+                Line2D(
+                    [],
+                    [],
+                    color=color,
+                    marker=marker if spec.color_by == "wavelength" else "o",
+                    linestyle="None",
+                    markersize=5,
+                    label=label,
+                ),
+            )
+        if row.get("airy_ellipse_um") is not None:
+            ellipse = row["airy_ellipse_um"]
+            ax.add_patch(
+                Ellipse(
+                    ellipse["center_um"],
+                    2 * ellipse["radii_um"][0],
+                    2 * ellipse["radii_um"][1],
+                    edgecolor="#333333",
+                    facecolor="none",
+                    linestyle="--",
+                    linewidth=0.8,
+                )
+            )
+        ax.set(
+            xlim=(-scale, scale),
+            ylim=(-scale, scale),
+            aspect="equal",
+            xlabel="X (µm)",
+            ylabel="Y (µm)",
+        )
+        ax.tick_params(labelleft=True, labelbottom=True, labelsize=8)
+        ax.grid(True, color="#d9dee5", linewidth=0.6)
+        ax.set_axisbelow(True)
+        metrics = (
+            f"RMS {row['rms_um']:.3f} µm  |  GEO {row['geo_um']:.3f} µm"
+            if row["rms_um"] is not None
+            else "No valid reference / rays"
+        )
+        height = (
+            f"Image Y {row['center_mm'][1]:.5f} mm"
+            if row["center_mm"] is not None
+            else "Image Y —"
+        )
+        ax.set_title(
+            f"Object field {row['field_deg']:g}°\n{metrics}\n{height}", fontsize=9
+        )
+    for ax in axes[len(rows) :]:
+        fig.delaxes(ax)
+    reference = (
+        f"{result['reference_nm']:g} nm chief ray"
+        if spec.reference == "chief_ray"
+        else "weighted centroid"
+    )
+    fig.suptitle(
+        f"Standard spot diagram · {reference} · scale {result['plot_scale_um']:.3g} µm"
+    )
+    if spec.color_by == "field" and spec.symbols:
+        for series in rows[0]["wavelengths"]:
+            label = f"{series['wavelength_nm']:g} nm"
+            handles[label] = Line2D(
+                [],
+                [],
+                color="#333333",
+                marker=markers[series["line"]],
+                linestyle="None",
+                markersize=5,
+                label=label,
+            )
+    if handles:
+        fig.legend(
+            handles=list(handles.values()),
+            loc="outside lower center",
+            ncols=min(len(handles), 6),
+            fontsize=9,
+        )
+    stream = BytesIO()
+    fig.savefig(stream, format="png")
+    fig.clear()
+    return b64encode(stream.getvalue()).decode("ascii")
+
+
 def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     from importlib.metadata import version
 
     from optiland.analysis.spot_diagram import SpotDiagram
 
-    if spec.line >= len(lens.wavelengths):
+    lines = list(range(len(lens.wavelengths))) if spec.line is None else [spec.line]
+    reference_line = spec.reference_line if spec.line is None else spec.line
+    if max(*lines, reference_line) >= len(lens.wavelengths):
         raise ValueError("谱线编号超出当前设计。")
-    wave = lens.wavelengths[spec.line]
-    system = optic(lens, spec.line)
-    coords = _coordinates(spec)
+    if spec.field_deg is not None and spec.field_deg not in lens.fields:
+        raise ValueError("请选择当前镜头定义的视场。")
+    if spec.distribution == "uniform" and spec.sampling < 3:
+        raise ValueError("方格每轴至少 3 点。")
+    indices = [
+        i
+        for i, f in enumerate(lens.fields)
+        if spec.field_deg is None or f == spec.field_deg
+    ]
+    angles = [lens.fields[i] for i in indices]
+    count = len(_coordinates(spec))
+    if count * len(lines) * len(angles) > 2_000_000:
+        raise ValueError("点列图超过 200 万条采样光线，请降低密度或选择单波长/视场。")
+
+    # Native polychromatic optic with exact per-line n/k and a single primary
+    # wavelength for aperture/pupil aiming. The entire field/wavelength matrix
+    # comes from one official SpotDiagram invocation, not independent re-centering.
+    progress("Optiland 原生多波长点列图", 0, 1)
+    system = optic(lens, reference_line, all_wavelengths=len(lines) > 1)
     spot = SpotDiagram(
         system,
-        num_rings=spec.sampling,
+        fields="all" if spec.field_deg is None else indices[0],
+        num_rings=_sample_count(spec),
         distribution=spec.distribution,
-        reference=spec.reference,
+        reference="chief_ray",
     )
-    # Optiland's built-in metrics and figure require a nonempty set and valid reference.
-    for angle, data in zip(lens.fields, spot.data, strict=True):
-        if not len(data[0].x):
-            raise ValueError(f"{angle:g}° 无有效像面落点；请用点列图矩阵查看缺失工况。")
-        if spec.reference == "chief_ray" and chief_ray(system, angle) is None:
-            raise ValueError(f"{angle:g}° 主光线被截光，请改用质心参考。")
-    native = spot.to_dict()["results"]
+    native = spot.data
+    centers = spot.generate_chief_rays_centers(system.primary_wavelength)
+    chiefs = [
+        np.asarray(c, dtype=float)
+        if chief_ray(system, a) is not None and np.isfinite(c).all()
+        else None
+        for c, a in zip(centers, angles, strict=True)
+    ]
+    airs = []
+    if spec.airy_disk:
+        rx, ry = spot.airy_disc_x_y(system.primary_wavelength)
+        airs = [(float(y) * 1000, float(x) * 1000) for x, y in zip(rx, ry, strict=True)]
+
+    weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     rows = []
-    for angle, center, samples in zip(
-        lens.fields, native["centers"], native["spots"], strict=True
-    ):
-        data = samples[0]
-        points = np.column_stack((data["x"], data["y"]))
+    extent = 0.0
+    for i, (index, angle) in enumerate(zip(indices, angles, strict=True)):
+        samples = []
+        for j, line in enumerate(lines):
+            data = native[i][j]
+            points = np.column_stack((data.x, data.y))
+            intensity = np.asarray(data.intensity)
+            valid = (
+                np.isfinite(points).all(axis=1)
+                & np.isfinite(intensity)
+                & (intensity > 0)
+            )
+            points, intensity = points[valid], intensity[valid]
+            # Normalize total launch weights per wavelength; blocked rays are
+            # excluded from both geometric RMS and centroid, not synthesized.
+            ray_weights = np.full(len(points), weights[line] / count)
+            if data.weight is not None:
+                ray_weights *= np.asarray(data.weight)[valid]
+            samples.append((line, points, intensity, ray_weights))
+        all_points = np.concatenate([p for _, p, _, _ in samples])
+        all_weights = np.concatenate([w for _, _, _, w in samples])
+        chief = chiefs[i]
+        center = (
+            chief
+            if spec.reference == "chief_ray"
+            else (
+                np.average(all_points, axis=0, weights=all_weights)
+                if len(all_points)
+                else None
+            )
+        )
         row = {
             "field_deg": angle,
-            "center_mm": center,
-            "rms_um": float(data["rms_radius"]) * 1000,
-            "geo_um": float(data["geometric_radius"]) * 1000,
-            "arrived": len(points),
-            "launched": len(coords),
+            "field_index": index,
+            "center_mm": center.tolist() if center is not None else None,
+            "launched": count * len(lines),
+            "arrived": len(all_points),
+            "wavelengths": [],
         }
-        if (
-            not np.isfinite(points).all()
-            or not np.isfinite([row["rms_um"], row["geo_um"], *center]).all()
-        ):
-            raise ValueError(f"{angle:g}° 原生点列数据含无效坐标。")
-        if detail or spec.include_points:
-            row["spots_mm"] = points.tolist()
-            row["intensity"] = data["intensity"]
+        if center is not None and len(all_points):
+            radii = np.linalg.norm(all_points - center, axis=1) * 1000
+            row.update(
+                rms_um=float(np.sqrt(np.average(radii**2, weights=all_weights))),
+                geo_um=float(radii.max()),
+            )
+            extent = max(extent, float(np.abs(all_points - center).max()) * 1000)
+        else:
+            row.update(
+                rms_um=None,
+                geo_um=None,
+                error="主光线被截光，请改用质心参考。"
+                if center is None and len(all_points)
+                else "无有效像面落点",
+            )
+        for line, points, intensity, ray_weights in samples:
+            rms, geo = _radii(points, center)
+            if rms is not None and len(ray_weights):
+                rms = float(
+                    np.sqrt(
+                        np.average(
+                            np.sum(((points - center) * 1000) ** 2, axis=1),
+                            weights=ray_weights,
+                        )
+                    )
+                )
+            series = {
+                "line": line,
+                "wavelength_nm": lens.wavelengths[line],
+                "weight": weights[line],
+                "arrived": len(points),
+                "launched": count,
+                "rms_um": rms,
+                "geo_um": geo,
+            }
+            if detail or spec.include_points:
+                series.update(spots_mm=points.tolist(), intensity=intensity.tolist())
+            row["wavelengths"].append(series)
+        # Preserve single-wavelength absolute point fields for existing clients.
+        if len(lines) == 1 and (detail or spec.include_points):
+            row.update(
+                spots_mm=row["wavelengths"][0]["spots_mm"],
+                intensity=row["wavelengths"][0]["intensity"],
+            )
+        if spec.airy_disk and chief is not None and center is not None:
+            radii = np.asarray(airs[i])
+            offset = (chief - center) * 1000
+            if np.isfinite(radii).all() and (radii > 0).all():
+                row["airy_ellipse_um"] = {
+                    "center_um": offset.tolist(),
+                    "radii_um": radii.tolist(),
+                }
+                extent = max(extent, float((np.abs(offset) + radii).max()))
         rows.append(row)
+
     result = {
         "kind": "standard_spot",
         "engine": "Optiland " + version("optiland") + " SpotDiagram",
-        "wavelength_nm": wave,
+        "wavelength_nm": lens.wavelengths[lines[0]] if len(lines) == 1 else None,
+        "wavelengths_nm": [lens.wavelengths[i] for i in lines],
+        "reference_nm": lens.wavelengths[reference_line],
         "reference": spec.reference,
         "distribution": spec.distribution,
         "sampling": spec.sampling,
-        "launched_per_field": len(coords),
+        "color_by": spec.color_by,
+        "symbols": spec.symbols,
+        "plot_scale_um": spec.plot_scale_um or max(2.1 * extent, 1e-6),
+        "launched_per_field": count * len(lines),
+        "launched_per_field_per_wavelength": count,
         "fields": rows,
-        "note": "原生 SpotDiagram 的像面局部坐标、RMS 和 GEO；图上 X/Y 为 mm、表格半径为 μm。",
+        "note": "Optiland 原生像面落点。每个视场共用主光线或全部选中色的加权质心参考；"
+        "RMS 按谱线权重及实际通过采样点计算，图轴与半径均为 μm。",
     }
     if spec.compare_os:
         try:
-            result["comparison"] = _os_comparison(
-                lens, spec, system, coords, detail or spec.include_points
-            )
+            if spec.distribution == "random" or (
+                spec.distribution == "uniform"
+                and spec.sampling % 2 == 0
+                and spec.reference == "chief_ray"
+            ):
+                raise ValueError(
+                    "OS 同瞳复算要求确定性采样；主光线参考时方格需含瞳中心（奇数每轴点数）。"
+                )
+            coords = _coordinates(spec)
+            if count * len(lines) * len(angles) > 12000:
+                raise ValueError("跨引擎逐光线对照一次最多 12000 条，请降低采样数量。")
+            result["comparisons"] = [
+                _os_comparison(
+                    lens,
+                    spec.model_copy(update={"line": line}),
+                    system,
+                    coords,
+                    detail or spec.include_points,
+                    angles,
+                )
+                for line in lines
+            ]
+            if len(lines) == 1:
+                result["comparison"] = result.pop("comparisons")[0]
         except (ValueError, ArithmeticError, RuntimeError) as exc:
             result["comparison_error"] = str(exc)
     if detail:
-        from base64 import b64encode
-        from io import BytesIO
-
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
-        from matplotlib.figure import Figure
-
-        fig = Figure(figsize=(12, 4.4 * ((len(rows) + 2) // 3)), dpi=120)
-        FigureCanvasAgg(fig)
-        # Reuse the upstream plotting implementation (shared axes, reference, optional Airy disk).
-        fig, axes = spot.view(
-            fig_to_plot_on=fig, add_airy_disk=spec.airy_disk, show=False
-        )
-        for axis, row in zip(axes, rows, strict=True):
-            axis.set_title(f"{row['field_deg']:g}°  |  RMS {row['rms_um']:.2f} µm")
-            axis.tick_params(labelleft=True, labelbottom=True)
-        fig.suptitle(
-            "Optiland SpotDiagram | " + spec.reference + " | " + spec.distribution
-        )
-        stream = BytesIO()
-        fig.savefig(stream, format="png", bbox_inches="tight")
-        result["png"] = b64encode(stream.getvalue()).decode("ascii")
-        fig.clear()
+        result["png"] = _plot_spots(result, spec)
     return result

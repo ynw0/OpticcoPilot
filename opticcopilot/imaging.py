@@ -38,32 +38,66 @@ def _set_aperture(o, lens):
         raise ValueError("当前孔径定义无法得到有限正入瞳直径。")
 
 
-def optic(lens: Lens, line: int, *, scatter=None):
+def spectral_material(lens, ns, ks):
+    """Use Optiland's owned dispersion data at the lens's declared wavelengths."""
+    from optiland.materials import DataMaterial, IdealMaterial
+
+    if len(set(ns)) == len(set(ks)) == 1:
+        return IdealMaterial(ns[0], ks[0])
+    order = sorted(range(len(lens.wavelengths)), key=lens.wavelengths.__getitem__)
+    waves = [lens.wavelengths[i] / 1000 for i in order]
+    return DataMaterial.from_samples(
+        waves, [ns[i] for i in order],
+        extinction={"kind": "tabulated_k", "wavelengths_um": waves,
+                    "values": [ks[i] for i in order]} if any(ks) else None,
+    )
+
+
+def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
     from optiland.materials.ideal import IdealMaterial
     from optiland.optic import Optic
     from optiland.physical_apertures.radial import RadialAperture
 
     o = Optic()
     o.surfaces.add(index=0, thickness=lens.object_distance_mm or np.inf)
+    before = IdealMaterial(1)
     for i, s in enumerate(lens.surfaces, 1):
-        k = 0
-        if lens.agf_absorption and isinstance(s.n, str) and s.n.startswith("agf:"):
-            from .catalogs import extinction
+        def extinction_at(j, s=s):
+            if lens.agf_absorption and isinstance(s.n, str) and s.n.startswith("agf:"):
+                from .catalogs import extinction
+                return extinction(s.n, lens.wavelengths[j])
+            return 0
 
-            k = extinction(s.n, lens.wavelengths[line])
+        if all_wavelengths:
+            material = spectral_material(lens, [s.index(j) for j in range(len(lens.wavelengths))],
+                                         [extinction_at(j) for j in range(len(lens.wavelengths))])
+        else:
+            material = IdealMaterial(s.index(line), extinction_at(line))
+        coating = "fresnel" if s.coating == "fresnel" else None
+        if s.coating == "film":
+            if all_wavelengths:
+                from optiland.coatings import ThinFilmCoating
+
+                layers = []
+                for layer in s.layers:
+                    ns, ks = zip(*(layer.index(wave) for wave in lens.wavelengths), strict=True)
+                    layers.append((spectral_material(lens, ns, ks), layer.thickness_nm, None))
+                coating = ThinFilmCoating(before, material, layers)
+            else:
+                coating = coating_for(lens, line, i-1)
         o.surfaces.add(
             index=i,
             **s.geometry(),
             bsdf=scatter[1] if scatter and i == scatter[0] else None,
-            coating=coating_for(lens, line, i-1) if s.coating == "film" else
-                    ("fresnel" if s.coating == "fresnel" else None),
+            coating=coating,
             radius=s.radius or np.inf,
             thickness=s.gap,
             conic=s.conic,
-            material=IdealMaterial(s.index(line), k),
+            material=material,
             is_stop=s.stop,
             aperture=RadialAperture(s.clear),
         )
+        before = material
     o.surfaces.add(index=len(lens.surfaces) + 1)
     distance = lens.object_distance_mm
     o.fields.set_type("angle" if distance is None else "object_height")
@@ -71,7 +105,9 @@ def optic(lens: Lens, line: int, *, scatter=None):
         # 有限物距按首面顶点定义角度，避免各色入瞳位置变化导致物点漂移。
         height = distance * np.tan(np.radians(field)) if distance else field
         o.fields.add(y=float(height))
-    o.wavelengths.add(value=lens.wavelengths[line] / 1000, is_primary=True)
+    weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
+    for j in range(len(lens.wavelengths)) if all_wavelengths else [line]:
+        o.wavelengths.add(value=lens.wavelengths[j] / 1000, is_primary=j == line, weight=weights[j] if all_wavelengths else 1.0)
     _set_aperture(o, lens)
     if lens.polarization != "ignore":
         from optiland.rays.polarization_state import create_polarization

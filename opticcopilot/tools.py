@@ -147,7 +147,7 @@ TOOLS = {
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
     "zernike": (Wavefront, "根据实光线波前拟合 OSA/ANSI 六阶 Zernike 系数，单位 λ。"),
-    "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram；逐视场主光线或质心参考，选六角环/均匀方格采样，可启用 OS Optics 同处方同瞳逐光线复算。include_points=true 返回实际落点与对照。"),
+    "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram；默认全视场、全波长共用参考叠加。line=null 全波长，field_deg=null 全视场，reference_line 指定多色主光线，颜色/符号/图格宽度/六角方格随机采样可选。include_points=true 返回各波长实际绝对落点；可选 OS 同瞳复算。"),
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
         Wavefront,

@@ -138,7 +138,7 @@ opticcopilot
 | 分析 | 数据与单位 |
 |---|---|
 | 点列图矩阵 | 基准及已保存的优化结构 × 离焦位置 × 波长 × 视场。共用 X/Y 比例尺，显示质心和参考 RMS、偏移、通光数与异常原因，可导出 CSV |
-| 标准点列图 | 分析 → 点列图，直接复用 Optiland 官方 SpotDiagram 数据和图表，选主光线或质心参考、六角环或均匀奇数方格，图轴 mm，RMS/GEO 表格 μm，可选 Airy 圆及 OS Optics 同瞳复算 |
+| 标准点列图 | 分析 → 点列图，默认每视场一格，叠加全部谱线的 Optiland 官方 SpotDiagram 实际落点；支持单波长/全波长、单视场/全视场、按谱线或视场着色、符号、密度、六角/方格/随机、主光线/加权质心参考、统一图格宽 μm、Airy 椭圆及 OS Optics 同瞳复算 |
 | 追迹概览、R80 | 以像面交点的质心为中心，R80 是累计到达光线强度达到 80% 的最小采样半径，单位 μm |
 | 光线像差 | 归一化光瞳的子午与弧矢扇形采样，横向误差相对该视场主光线，单位 μm。无有效主光线时该扇形数据不可用 |
 | 纵向像差、场曲 | 各瞳带轴上光线的交轴位置、子午及弧矢近主光线的交点位置，均以像面为零点，单位 mm |
@@ -149,7 +149,13 @@ opticcopilot
 
 **标准点列图独立核对**：勾选 OS Optics 同瞳复算，使用 OS Optics 公开 `trace_system_pupil` 接口追迹与 Optiland 相同的实际入瞳直径、瞳面位置、归一化瞳坐标、处方、谱线、物方场角与像面，不从另一个镜头的图形推断。逐视场返回两引擎 RMS/GEO、光线到达数、截光差异、配对最大绝对落点差；可导出逐光线 CSV/JSON。不支持的条件（例如有限物距、非近轴瞄准、不能转为 OS 原生处方的面型）单独报告，Optiland 原生图仍保留。此对照并非独立入瞳位置求解或能量/鬼像复算，也不等同于 Windows 上 Zemax 联调。双高斯 EPD 25 mm、546.074 nm、六角 8 环、质心参考时三场 RMS 为 16.405777、46.334995、83.907094 μm，217 条/场均到达，实际最大绝对落点差约 5.33×10⁻¹¹ μm（数值浮点误差范围）。改选主光线参考后两离轴 RMS 分别为 48.697550、85.123993 μm。不同处方、参考点、采样环数与像距所得点列图不可直接相比。内置样例来自专利缩放处方，并非任何软件所有同名双高斯样例的等价输入。
 
-HTTP/MCP/澄光共用 `standard_spot`，参数 `line`、`reference`（chief_ray/centroid）、`distribution`（hexapolar/uniform）、`sampling`（环数或奇数每轴点数）、`airy_disk`、`compare_os`、`include_points`。MCP/澄光用 include_points=true 获取绝对落点及配对坐标；HTTP 返回原生图和完整数据。
+HTTP/MCP/澄光共用 `standard_spot`。默认 `line=null`、`field_deg=null`，全部波长叠加在各自视场格中；选单波长时传谱线索引，选单视场时传已定义角度。多色主光线参考由 `reference_line` 指定；`reference=centroid` 使用全部所选波长、谱线权重和有效光线的综合质心。各色不能独立重置坐标，否则横向色差会被隐藏。综合色 RMS/GEO 和各色相对同参考 RMS/GEO 均保留。
+
+`distribution` 可选 hexapolar/uniform/random；`sampling` 为六角环数、方格每轴点数（允许偶数），或随机等效六角环密度。随机使用 Optiland 原生随机瞳点，不宣称等同 Zemax 的扰动算法。图格与 RMS/GEO 单位 μm，`color_by=wavelength/field`、`symbols`、`plot_scale_um`（0 自动，全宽）、`airy_disk` 可调。使用 Optiland 原生 DataMaterial 装载已有各谱线的 n/k，统一主谱线的孔径与入瞳；原生 SpotDiagram 一次产生全部视场与波长的真实像面局部落点及 Airy 数据，Matplotlib 只负责显示，未另写追迹算法。HTTP 返回图和明细；MCP/澄光用 `include_points=true` 获取各色绝对落点和配对坐标；界面支持 CSV/JSON、报告和副窗。
+
+`compare_os=true` 仍调用 OS Optics 公共同瞳追迹，按选中各谱线逐条对照独立参考的 RMS/GEO 和绝对落点。随机采样或偶数方格且主光线参考时，OS 同瞳复算不适用，不影响标准点列图。标准点列图目前是像面局部坐标，非完整 Zemax 所有设置及算法的等价实现。
+
+可导入 `examples/cooke_triplet_optiland.json` 复算 Optiland 0.7.0 自带 `optiland.samples.objectives.CookeTriplet`，原生曲率、厚度和 Hikari SK16 / SCHOTT F2 玻璃，EPD 10 mm，0/14/20°，480/550/650 nm。上游无实体通光半径，本文件按 64 环真实足迹向上取整补充无截光半径。参考谱线 550 nm、方格每轴 21 点、三色每场 939 条实际光线，工作台与 Optiland 原生样例 2817 个绝对像面落点逐点一致；实际主光线像高 0/12.41979467/18.13602593 mm。Zemax 的采样及渐晕/通光设置不一定相同，不宣称两个软件 RMS/GEO 已完全一致。
 
 **分析 → 点列图矩阵** 可选基准、基准加指定结构或全部结构。离焦以 mm 输入，多个位置用逗号隔开，例如 `-0.2,0,0.2`，正值远离末面。修改后点重新计算。各色参考分别使用自身质心或主光线。公共参考使用同结构、同离焦、同视场下工作谱线的质心或主光线。横向色移建议选工作谱线质心，查看 ΔY。质心 RMS 描述光斑自身大小，参考 RMS 同时包含相对参考点的偏移。无光线或参考点无效时保留缺失原因。一次图形请求最多返回 200 万条采样光线。
 

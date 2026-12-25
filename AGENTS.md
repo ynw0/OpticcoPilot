@@ -118,6 +118,7 @@ ruff format --check opticcopilot tests
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）
 - [x] 标准点列图复用 Optiland 0.7.0 官方 SpotDiagram 实际采样和绘图 API，主光线或质心参考、六角环或奇数方格采样，保留绝对落点与 RMS/GEO。通过 OS Optics 0.18.0 公开 trace_system_pupil 直接追迹同处方、同波长、同实际入瞳/像面的光线（无穷远、近轴瞄准、受支持单色几何），逐光线配对落点和截光差异并导出。双高斯 25 mm EPD、546.074 nm、8 环、0/10/15° 每场 217 条，质心 RMS 16.405777/46.334995/83.907094 μm；两引擎最大实光线绝对落点差 5.33e-11 μm（同一输入瞳平面，不是独立瞳位置求解）；4 项回归及 Chromium 原生图/对照/CSV/报告/副窗验证。Zemax 实机对照仍待完成。（spot_analysis.py · standard_spot）
+- [x] 按标准多色点列图重新布局：每个视场独立图格，默认全部真实谱线共享主光线参考或按谱线权重求综合质心，区分波长/视场颜色及符号，保留横向色差、综合色及单色同参考 RMS/GEO、绝对像面落点；Optiland 0.7.0 DataMaterial 保留实际谱线 n/k（含膜层），同一主谱线入瞳，单次原生多波长 SpotDiagram 数据，Matplotlib 组合绘图；支持全部/单选波长和视场、可调六角/偶数或奇数方格/随机密度、图格宽度 μm、Airy 椭圆、OS 同瞳逐谱线复算、CSV/JSON/报告/副窗和 HTTP/MCP/澄光。原生 CookeTriplet 样例（examples/cooke_triplet_optiland.json，480/550/650 nm、0/14/20°、550 nm 参考、方格每轴 21 点）2817 个绝对像面落点逐点一致，原生像高 0/12.41979467/18.13602593 mm；设置和 Chromium 工作台流程测试。随机采样不冒称 Zemax 扰动；用户未提供 Zemax 处方/渐晕，未验证 Zemax RMS/GEO 全等。
 - [x] 单色 FFT PSF 与 MTF、几何 MTF、多色衍射 MTF、惠更斯 PSF 与截面、离焦分析及二维视场 RMS、通光和 MTF。（imaging.py、engineering.py、aberrations.py）
 - [x] 当前结构、标称像面的全视场 × 全波长点列图矩阵，统一 X/Y 标尺，质心参考及逐格 RMS、到达/发射数。（imaging.py 现有 trace、static/plots.js、diagnostics.js；Python 3.12 下新增 API 回归 2 项通过；Chromium 实际工作台验证 1×3、2×3、改参失效、报告与副窗；全量 25 通过，2 项在原分支同样失败）
 - [x] 扩展点列矩阵到离焦、多重结构、独立或公共质心与主光线参考，显示横向色移并逐格报告缺失值。（aberrations.py · spot_matrix、static/plots.js，未运行测试）

@@ -117,6 +117,50 @@ function arrangeWindows(tile) {
     openWindow(win.id,win.tab.textContent);
   });
 }
+function snapshotConditions(record, analysisName) {
+  const a = record.args ?? {}, r = record.result ?? {}, l = record.lens ?? {};
+  const entries = values => [...new Set(values.filter(v=>v!=null))];
+  const asList = v => Array.isArray(v)?v:v==null?[]:[v];
+  const fields = entries([
+    ...asList(r.field_deg), ...asList(a.field_deg),
+    ...asList(r.fields).map(f=>typeof f==="number"?f:f?.field_deg),
+    ...asList(r.lines).flatMap(line=>asList(line.fields).map(f=>f?.field_deg)),
+  ]);
+  const waves = entries([
+    ...asList(r.wavelengths_nm), ...asList(r.wavelength_nm),
+    ...asList(r.lines).map(line=>line?.wavelength_nm),
+  ]);
+  if (!fields.length && a.field_deg===null) fields.push(...asList(l.fields));
+  if (!waves.length && a.line===null) waves.push(...asList(l.wavelengths));
+  if (!waves.length && Number.isInteger(a.line) && l.wavelengths?.[a.line]!=null)
+    waves.push(l.wavelengths[a.line]);
+  const show = v=>v==null||v===""?"未记录":typeof v==="object"?JSON.stringify(v):String(v);
+  const withUnit=(values,unit)=>values.length?values.join(" / ")+" "+unit:"未记录";
+  const sampling = [
+    ["rings","环数"],["sampling","采样密度"],["distribution","采样分布"],
+    ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
+    ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
+    ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
+    ["energy_bins","能量分箱"],["remove_tilt","去倾斜"],
+  ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
+  const reference = [
+    r.reference??a.reference??a.energy_reference,
+    r.reference_nm!=null?"参考波长 "+r.reference_nm+" nm":
+      Number.isInteger(a.reference_line)&&l.wavelengths?.[a.reference_line]!=null?
+        "参考波长 "+l.wavelengths[a.reference_line]+" nm":null,
+    r.reference_xy_mm!=null?"像面参考坐标 mm "+show(r.reference_xy_mm):null,
+  ].filter(v=>v!=null).map(show);
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "快照计算条件";
+  details.append(summary);
+  analysisTable(["条件","生成快照时的计算记录"],[
+    ["镜头",show(l.name)],["分析",analysisName+" · "+show(record.name)],
+    ["计算视场",withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
+    ["采样",sampling.join("；")||"未记录"],["参考基准",reference.join("；")||"未记录"],
+  ],details);
+  return details;
+}
 function keepAnalysis() {
   if (!activeAnalysis) throw Error("请先计算当前分析。");
   const source = $($("view").value === "quality" ? "standard":"diagnostic");
@@ -136,14 +180,15 @@ function keepAnalysis() {
   win.id = "snapshot"+(++snapshotNumber);
   win.className = "snapshot";
   win.dataset.plot = $("analysis").dataset.plot;
-  const src = activeAnalysis;
+  const src = structuredClone(activeAnalysis);
+  const analysisName = $("analysis").tab.textContent;
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),copy);
+  win.append(save,"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
   $("desktop").append(win);
   initWindow(win);
-  openWindow(win.id,"快照 "+snapshotNumber+" · "+$("analysis").tab.textContent);
+  openWindow(win.id,"快照 "+snapshotNumber+" · "+analysisName);
 }
 function openLayout(space) {
   $("layoutType").value = space ? "space" : "section";

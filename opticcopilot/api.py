@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
 from pydantic import Field, model_validator
 
 from . import jobs, zmx
@@ -111,6 +112,36 @@ def validate_project(project: Project):
             except ValueError as exc:
                 raise HTTPException(422, f"候选档案 {entry.name}：{exc}") from exc
     return project
+
+
+@app.post("/api/project-package/export")
+def export_project_package(project: Project):
+    from .project_package import build_package
+
+    try:
+        raw = build_package(validate_project(project).model_dump(mode="json"))
+        return Response(content=raw, media_type="application/zip")
+    except (ValueError, OSError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/project-package/import")
+def import_project_package(content: bytes = Body(media_type="application/octet-stream"),
+                           restore: bool = False, expected_package: str | None = None,
+                           expected_plan: str | None = None):
+    from .project_package import inspect_package
+
+    def validate(data):
+        try:
+            return validate_project(Project.model_validate(data))
+        except HTTPException as exc:
+            raise ValueError(str(exc.detail)) from exc
+
+    try:
+        return inspect_package(content, restore=restore, expected_package=expected_package,
+                               expected_plan=expected_plan, validate=validate)
+    except (ValueError, OSError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/plan/{name}")

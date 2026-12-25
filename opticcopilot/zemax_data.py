@@ -91,9 +91,13 @@ def read(source):
 
 @lru_cache(maxsize=2)
 def _coatings(source):
+    return parse_coatings(read(source))
+
+
+def parse_coatings(raw):
     materials, stacks = {}, {}
     section = None
-    for line in decode(read(source)).splitlines():
+    for line in decode(raw).splitlines():
         words = line.partition("!")[0].split()
         if not words:
             continue
@@ -141,11 +145,8 @@ def coatings(archive_id=None):
     return _coatings(next(iter(sources.values())))
 
 
-def film_index(material, wavelength_nm):
-    archive_id = None
-    if material.startswith("zar:"):
-        _, archive_id, material = material.split(":", 2)
-    rows = coatings(archive_id)[0].get(material.upper())
+def film_material_table(material, rows):
+    """The same optical-constant validation used for actual film traces and packaging."""
     if not rows:
         raise ValueError(f"缺少膜材 {material} 的光学常数表，或使用了不支持的定义。")
     try:
@@ -155,6 +156,15 @@ def film_index(material, wavelength_nm):
     if (table.ndim != 2 or table.shape[1] != 3 or not np.isfinite(table).all()
             or (table[:, 1] <= 0).any() or not (np.diff(table[:, 0]) > 0).all()):
         raise ValueError(f"膜材 {material} 需要按波长递增的 λ、n、k 数据。")
+    return table
+
+
+def film_index(material, wavelength_nm):
+    archive_id = None
+    if material.startswith("zar:"):
+        _, archive_id, material = material.split(":", 2)
+    rows = coatings(archive_id)[0].get(material.upper())
+    table = film_material_table(material, rows)
     # 手册的 MATE 规则：区间内线性插值，超出表格时保持最近端点。
     n, k = [float(np.interp(wavelength_nm/1000, table[:, 0], table[:, i])) for i in (1, 2)]
     return n, abs(k)

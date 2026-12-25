@@ -251,6 +251,18 @@ def catalog_validation(source):
 _import_lock = Lock()
 
 
+def agf_import_stem(filename: str):
+    if (not re.fullmatch(r'[^/\\:*?"<>|,，\x00-\x1f]+[.]agf', filename, re.IGNORECASE)
+            or not Path(filename).stem.strip() or filename.startswith(".")):
+        raise ValueError("请选择有效的 .agf 文件名，不能含路径或非法字符。")
+    stem = Path(filename).stem
+    if stem.casefold().startswith(BUILTIN_CATALOG_PREFIX):
+        raise ValueError("builtin- 为系统内置目录保留前缀；请选择其他目录名称。")
+    if len(stem) > 150:
+        raise ValueError("AGF 目录名太长。")
+    return stem
+
+
 def import_agf(filename: str, raw: bytes):
     """Validate actual dispersion via the existing evaluator and preserve the original bytes.
 
@@ -259,16 +271,9 @@ def import_agf(filename: str, raw: bytes):
     record is usable; all further calculations still validate the selected glass.
     Existing AGF names are never overwritten.
     """
-    if (not re.fullmatch(r'[^/\\:*?"<>|,，\x00-\x1f]+[.]agf', filename, re.IGNORECASE)
-            or not Path(filename).stem.strip() or filename.startswith(".")):
-        raise ValueError("请选择有效的 .agf 文件名，不能含路径或非法字符。")
+    stem = agf_import_stem(filename)
     if len(raw) > 64 * 1024 * 1024:
         raise ValueError("单个 AGF 文件不能超过 64 MiB。")
-    stem = Path(filename).stem
-    if stem.casefold().startswith(BUILTIN_CATALOG_PREFIX):
-        raise ValueError("builtin- 为系统内置目录保留前缀；请选择其他目录名称。")
-    if len(stem) > 150:
-        raise ValueError("AGF 目录名太长。")
     records = _parse_records(raw, filename)
     issues = _validation_issues(records, stem)
     usable = len(records) - len(issues)
@@ -298,7 +303,10 @@ def import_agf(filename: str, raw: bytes):
                     handle.write(raw)
                 if target.exists():
                     raise ValueError("目标 AGF 已存在，拒绝覆盖。")
-                temp.replace(target)
+                try:
+                    os.link(temp, target)
+                except FileExistsError as exc:
+                    raise ValueError("目标 AGF 已存在，拒绝覆盖。") from exc
             finally:
                 if temp is not None:
                     temp.unlink(missing_ok=True)

@@ -166,6 +166,12 @@ def _scoped_coating(z, members, header, rows):
             f"存档缺少原工程指定的膜系文件 {filename}；不能以其他膜系代替。"
         )
     raw = _read(z, members[key])
+    digest = persist_coating(raw)
+    return digest, {"file": key, "sha256": digest}
+
+
+def persist_coating(raw):
+    """Store exact coating bytes under their content digest without replacing an existing file."""
     digest = hashlib.sha256(raw).hexdigest()
     path = archive_coating_path(digest)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -186,11 +192,15 @@ def _scoped_coating(z, members, header, rows):
                 if path.read_bytes() != raw:
                     raise ValueError("存档膜系校验值与已保存的文件不一致。")
             else:
-                temp.replace(path)
+                try:
+                    os.link(temp, path)
+                except FileExistsError:
+                    if path.read_bytes() != raw:
+                        raise ValueError("存档膜系校验值与已保存的文件不一致。")
         finally:
             if temp is not None:
                 temp.unlink(missing_ok=True)
-    return digest, {"file": key, "sha256": digest}
+    return digest
 
 
 def convert_archive(raw, extension, entry=None):

@@ -843,6 +843,55 @@ function projectFiles() {
     });
 }
 
+async function exportProjectPackage() {
+  if(!confirm("导出可移植工程包将包含完整工程（含对话、候选档案）及所引用的原始外部 AGF、膜系文件。仅在本机下载，请按授权保管。继续？"))return;
+  const project=await captureProject();
+  const response=await fetch("/api/project-package/export",{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(project)
+  });
+  if(!response.ok){
+    const data=await response.json();
+    throw Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail));
+  }
+  saveBlob(await response.blob(),project.lens.name.replace(/[\\/:*?"<>|]/g,"_")+".optic.zip");
+  status("已导出工程及引用材料的可移植 ZIP");
+}
+
+function openProjectPackage() {
+  const picker=document.createElement("input");
+  picker.type="file";picker.accept=".zip,application/zip";
+  picker.onchange=()=>guard(async()=>{
+    const file=picker.files[0];
+    if(!file)return;
+    const review=await request("project-package/import",file);
+    const panel=info("可移植工程包 · 恢复核对");
+    panel.append("工程："+review.project_name+" · ZIP SHA-256："+review.package_sha256,
+      "本次预览仅读取并校验附件，不安装材料、不修改工程。内置 AGF/Optiland 必须匹配摘要与版本；不同的同名外部 AGF 拒绝覆盖。",
+      "未加存档前缀的原膜材若与此机当前 COATING.DAT 不同，将明确改为同一原始字节的独立存档引用。档案中的历史原始计算输入及结果仍按原文保留。");
+    panel.append(reportTable(["来源标识","引用材料","SHA-256","状态","说明"],review.dependencies.map(dep=>[
+      dep.key,dep.codes.join(" · "),dep.sha256,
+      {present:"已存在且匹配",restore:"需恢复原始附件",blocked:"阻塞"}[dep.status],
+      dep.error??(dep.scoped_alias?"使用内容寻址膜系存档":"")
+    ])));
+    if(review.rewrites.length)panel.append("需要显式转换的当前工程、待审与档案镜头膜材引用",
+      reportTable(["原引用","同字节存档引用"],review.rewrites.map(row=>[row.before,row.after])));
+    if(!review.ready)panel.append("存在阻塞项；不会修改工程或安装附件。");
+    const apply=control("确认恢复附件并在新标签打开",()=>guard(async()=>{
+      ensureProjectSwitchAllowed();
+      // Confirm the current editable project can be retained before installing dependencies.
+      await captureProject();
+      const result=await request("project-package/import?restore=true&expected_package="+
+        encodeURIComponent(review.package_sha256)+"&expected_plan="+encodeURIComponent(review.plan_sha256),file);
+      await openProjectInTab(result.project);
+      $("workspaceInfo").close();
+      status("已验证并载入工程包，恢复独立材料来源 "+result.restored.length+" 项");
+    }));
+    apply.disabled=!review.ready;
+    panel.append("恢复时重新核对清单与目标状态；若最终工程验证失败，当前工程不替换，已经独立恢复的附件保留且不覆盖其他数据。",bar(apply));
+  });
+  picker.click();
+}
+
 function installedAnalyses(file, suffix, ids) {
   const log = $("log");
   const search = document.createElement("input");

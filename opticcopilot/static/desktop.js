@@ -321,6 +321,7 @@ function selectedSurfaceRange() {
 function paintSurfaceRange() {
   for(const td of $("rows").querySelectorAll(".surfaceRangeCell"))td.classList.remove("surfaceRangeCell");
   const range=selectedSurfaceRange();
+  $("copySurfaceRange").disabled=$("copySurfaceHeaders").disabled=!range;
   if(!range){$("surfaceRangeStatus").textContent="";return;}
   for(let i=range.startRow;i<=range.endRow;i++)
     for(const k of range.columns)$("rows").rows[i].cells[k].classList.add("surfaceRangeCell");
@@ -341,6 +342,23 @@ function surfaceSelectionClick(e) {
     surfaceRange={anchor,end:cell};
   }else surfaceRange={anchor:cell,end:cell};
   paintSurfaceRange();
+}
+function surfaceRangeTsv(includeHeaders=false) {
+  const range=selectedSurfaceRange();
+  if(!range)throw Error("请先选择面数据区域。");
+  const rows=$("rows").rows, values=[];
+  const cellText=td=>{
+    const input=td.querySelector("[data-param]");
+    return input?surfaceParameterText(input):td.textContent.trim();
+  };
+  if(includeHeaders){
+    const header=$("lde").tHead.rows[0].cells;
+    values.push(range.columns.map(k=>header[k].textContent.trim()));
+  }
+  for(let i=range.startRow;i<=range.endRow;i++)
+    values.push(range.columns.map(k=>cellText(rows[i].cells[k])));
+  const quote=value=>/[\t\r\n"]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;
+  return values.map(row=>row.map(quote).join("\t")).join("\n");
 }
 let lastSurfaceParameter="radius";
 function surfaceParameterText(input) {
@@ -426,6 +444,17 @@ function setupDesktop() {
       e.preventDefault();
   },true);
   $("rows").addEventListener("click",surfaceSelectionClick,true);
+  $("copySurfaceRange").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(),"复制选区"));
+  $("copySurfaceHeaders").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(true),"带表头复制"));
+  $("rows").addEventListener("copy",e=>{
+    if(!selectedSurfaceRange())return;
+    const input=e.target;
+    if(input instanceof HTMLInputElement&&input.selectionStart!=null&&input.selectionStart!==input.selectionEnd)return;
+    if(!e.clipboardData)return;
+    e.preventDefault();
+    try{e.clipboardData.setData("text/plain",surfaceRangeTsv());}
+    catch{copyWorkbenchText(surfaceRangeTsv(),"复制选区");}
+  });
   $("rows").onpaste = pasteSurfaces;
   $("rows").onkeydown = e => {
     if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;

@@ -290,6 +290,85 @@ function analysisPresetLibrary() {
         }))));
     }
   }
+  function exportPresets() {
+    const presets=library().map(entry=>({name:entry.name,...parameters(entry)}));
+    download({format:"opticcopilot.analysis-presets/1",presets},"分析参数预设库");
+  }
+  const importPanel=document.createElement("div"), importFile=document.createElement("input");
+  importFile.type="file";importFile.accept=".json,application/json";importFile.hidden=true;
+  let importSerial=0;
+  importFile.onchange=notice(error,async()=>{
+    const file=importFile.files[0],version=++importSerial;
+    importFile.value="";importPanel.replaceChildren();
+    if(!file)return;
+    const data=JSON.parse(await file.text());
+    if(version!==importSerial||!panel.isConnected)return;
+    if(data?.format!=="opticcopilot.analysis-presets/1"||!Array.isArray(data.presets))
+      throw Error("不是本工作台导出的分析参数预设库。");
+    const baseline=JSON.stringify(library()),existing=new Map(library().map((entry,i)=>[entry.name.toLocaleLowerCase(),i]));
+    const inputNames=data.presets.map(entry=>typeof entry?.name==="string"?entry.name.trim().toLocaleLowerCase():"");
+    const counts=new Map();
+    for(const key of inputNames)counts.set(key,(counts.get(key)||0)+1);
+    const choices=[];
+    const describe=entry=>Object.entries(entry.sampling).map(([id,value])=>
+      analysisPresetLabel(id)+"："+(typeof value==="boolean"?(value?"是":"否"):value)).join("；");
+    importPanel.append(reportElement("h3","导入预览 · "+file.name),
+      reportElement("p","只写入预设库，不装入当前分析或执行计算。冲突条目默认跳过；可逐条选择替换同名预设，或另存为不重复的名称。"));
+    for(const [i,raw] of data.presets.entries()){
+      const box=document.createElement("fieldset");
+      try{
+        const name=typeof raw?.name==="string"?raw.name.trim():"";
+        if(!name||name.length>80)throw Error("预设名称须为 1 至 80 字。");
+        if(!raw.sampling||typeof raw.sampling!=="object"||Array.isArray(raw.sampling))
+          throw Error("缺少采样参数。");
+        const entry={name,...validateAnalysisPreset(parameters(raw))},key=inputNames[i],match=existing.get(key);
+        const conflict=match!==undefined,duplicate=counts.get(key)>1;
+        const choice=document.createElement("select"),rename=document.createElement("input");
+        choice.add(new Option("跳过（保留当前库）","skip"));
+        choice.add(new Option(conflict?"替换同名预设":"以原名新增",conflict?"replace":"add"));
+        choice.add(new Option("另存为新名称","rename"));
+        choice.value=conflict||duplicate?"skip":"add";
+        rename.placeholder="请输入新的预设名称";rename.maxLength=80;rename.hidden=true;
+        choice.onchange=()=>{rename.hidden=choice.value!=="rename";if(!rename.hidden)rename.focus();};
+        box.append(reportElement("legend",String(i+1)+" · "+name),
+          reportElement("p",titleOf(entry)+" · "+describe(entry)),
+          reportElement("p",(conflict?"本机已有同名预设。":"本机无同名预设。")+
+            (duplicate?" 本文件中也有多条同名记录，须明确选择目标名称。":"")));
+        if(conflict) {
+          const original=library()[match];
+          box.append(reportElement("p","当前同名预设："+titleOf(original)+" · "+describe(original)));
+        }
+        box.append(bar(choice,rename));
+        choices.push({entry,key,choice,rename});
+      }catch(e){
+        box.append(reportElement("legend","第 "+(i+1)+" 条 · 未通过校验"),
+          reportElement("p",e.message+"；此条不会导入。"));
+      }
+      importPanel.append(box);
+    }
+    if(!choices.length){importPanel.append("没有可导入的有效预设。");return;}
+    importPanel.append(control("导入已选预设",notice(error,()=>{
+      if(editorPanel.childElementCount)throw Error("请先保存或取消当前编辑中的预设。");
+      if(JSON.stringify(library())!==baseline)throw Error("预设库已变化，请重新导入预览。");
+      const next=[...library()],used=new Set(),selected=choices.filter(row=>row.choice.value!=="skip");
+      if(!selected.length)throw Error("请先选择至少一条导入方式。");
+      for(const {entry,key,choice,rename} of selected){
+        const name=choice.value==="rename"?rename.value.trim():entry.name;
+        if(!name||name.length>80)throw Error("预设名称须为 1 至 80 字："+entry.name);
+        const target=name.toLocaleLowerCase();
+        if(used.has(target))throw Error("多条导入记录的目标名称相同："+name);
+        used.add(target);
+        if(choice.value==="replace")next[existing.get(key)]={...entry,name};
+        else{
+          if(existing.has(target))throw Error("目标名称已存在，请另选名称或明确替换："+name);
+          next.push({...entry,name});
+        }
+      }
+      save(next);
+      importPanel.replaceChildren(reportElement("p","已导入 "+selected.length+" 条预设，其余条目保留原状。"));
+      draw();status("分析预设已导入，当前分析未改变");
+    })),control("取消导入",()=>importPanel.replaceChildren()));
+  });
   function edit(source,index=-1,name=source.name??"") {
     const entry=validateAnalysisPreset(parameters(source)), fields=new Map();
     editorPanel.replaceChildren();
@@ -340,8 +419,10 @@ function analysisPresetLibrary() {
   query.oninput=draw;
   panel.append("预设保存在本浏览器，可为同一种分析建立多套命名参数。保存不改变当前设置；应用仅装入参数并打开分析窗，需手动点击更新计算。不会覆盖镜头、谱线、视场、面号及结构选择。",
     bar(query,count,control("清除筛选",()=>{query.value="";draw();}),
-      control("从当前分析新建",notice(error,()=>edit(captureAnalysisPreset())))),
-    list,error,editorPanel);
+      control("从当前分析新建",notice(error,()=>edit(captureAnalysisPreset()))),
+      control("导出预设库 JSON",notice(error,exportPresets)),
+      control("导入预设库 JSON",()=>importFile.click())),
+    list,error,editorPanel,importFile,importPanel);
   draw();
 }
 

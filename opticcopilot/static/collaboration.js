@@ -27,7 +27,7 @@ function logTurn(task, response) {
     const pin = document.createElement("button");
     pin.textContent = "存入记忆";
     pin.onclick = () => settingsDialog("memory",message);
-    entry.append(pin);
+    entry.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
     $("chat").append(entry);
   }
   if (response.actions.length) {

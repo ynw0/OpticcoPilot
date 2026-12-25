@@ -210,6 +210,8 @@ ruff format --check opticcopilot tests
 
 ### 人机协作与工作台
 
+- [x] 工作台 01 分析快照重命名：标题栏铅笔，Enter 确认、Esc/失焦取消，空白保留原名，标题栏与任务栏同步，不改原镜头或计算数据。（static/desktop.js · renameSnapshot、initWindow，static/workbench.css；未运行测试）
+
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。
 - [ ] 窗口停靠、分拆、独立采样设置和更新策略，区分实时视图、过期结果和快照。

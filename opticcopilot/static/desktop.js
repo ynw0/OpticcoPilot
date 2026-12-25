@@ -32,6 +32,38 @@ function openWindow(id, title) {
   front(win);
   fitWindow(win);
 }
+function renameSnapshot(win, button) {
+  const title = win.querySelector(".windowTitle strong");
+  if (title.hidden) return;
+  const input = document.createElement("input");
+  input.className = "snapshotName";
+  input.setAttribute("aria-label","快照名称");
+  input.value = title.textContent;
+  title.hidden = true;
+  title.before(input);
+  const finish = (accept, focus) => {
+    const name = input.value.trim();
+    if (accept && name) {
+      title.textContent = win.tab.textContent = name;
+      title.title = win.tab.title = name;
+    }
+    input.onblur = null;
+    input.remove();
+    title.hidden = false;
+    if (focus) button.focus();
+  };
+  input.onpointerdown = input.ondblclick = e => e.stopPropagation();
+  input.onkeydown = e => {
+    if (!["Enter","Escape"].includes(e.key)) return;
+    e.stopPropagation();
+    if (e.isComposing) return;
+    e.preventDefault();
+    finish(e.key === "Enter",true);
+  };
+  input.onblur = () => { if (input.isConnected) finish(false,false); };
+  input.focus();
+  input.select();
+}
 function initWindow(win) {
   win.hidden = true;
   win.classList.add("floating");
@@ -42,6 +74,15 @@ function initWindow(win) {
   min.onclick = () => closeWindow(win,true);
   close.onclick = () => closeWindow(win);
   full.onclick = () => {win.classList.toggle("full"); fitWindow(win);};
+  if (win.classList.contains("snapshot")) {
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.textContent = "✎";
+    rename.title = "重命名快照";
+    rename.setAttribute("aria-label",rename.title);
+    rename.onclick = () => renameSnapshot(win,rename);
+    head.insertBefore(rename,min);
+  }
   const body = document.createElement("div");
   body.className = "windowBody";
   body.append(...win.childNodes);

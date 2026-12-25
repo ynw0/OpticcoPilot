@@ -61,6 +61,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .windowTitle{display:flex;align-items:center;flex:none;cursor:move;user-select:none;touch-action:none;background:#e4ebf1;min-height:34px;padding-left:12px}
 .front .windowTitle{background:#d4e5f2}
 .windowTitle strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.windowTitle .snapshotName{flex:1;min-width:0;width:0;user-select:text;cursor:text;font:inherit}
 .windowTitle button{background:none;border:none;border-radius:0;height:34px;width:36px;font-size:18px;color:#597388;padding:0}
 .windowTitle button:last-child:hover{background:#c54c46;color:white}
 .windowBody{padding:10px 12px;overflow:auto;min-height:0;flex:1}

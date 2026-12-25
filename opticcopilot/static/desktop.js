@@ -9,7 +9,7 @@ function front(win) {
   }
 }
 function fitWindow(win) {
-  if (win.classList.contains("full") || win.classList.contains("compareHalf")) return;
+  if (win.classList.contains("full") || win.classList.contains("compareHalf") || win.classList.contains("docked")) return;
   const box = $("desktop");
   win.style.left = Math.max(0,Math.min(win.offsetLeft,box.clientWidth-win.offsetWidth))+"px";
   win.style.top = Math.max(0,Math.min(win.offsetTop,box.clientHeight-win.offsetHeight))+"px";
@@ -26,6 +26,8 @@ function closeWindow(win, keep = false) {
 }
 function openWindow(id, title) {
   const win = $(id);
+  if(win.dataset.dockSide&&[...$("desktop").children].some(other=>other!==win&&other.tab?.isConnected&&other.dataset.dockSide===win.dataset.dockSide))
+    clearWindowDock(win,true);
   win.querySelector(".windowTitle strong").textContent = win.tab.textContent = title;
   win.hidden = false;
   if (!win.tab.isConnected) $("tray").append(win.tab);
@@ -70,6 +72,66 @@ function closeOtherWindows(win) {
     if (other!==win && other.tab?.isConnected) closeWindow(other);
   front(win);
 }
+const windowLayoutKey="optic.workbenchLayout";
+const windowGeometry=win=>Object.fromEntries(["left","top","width","height"].map(key=>[key,win.style[key]]));
+function clearWindowDock(win,restore=false) {
+  if(restore&&win.floatGeometry)Object.assign(win.style,win.floatGeometry);
+  delete win.floatGeometry;delete win.dataset.dockSide;
+  win.classList.remove("docked");
+}
+function setWindowDock(win,side) {
+  if(side==="float") {clearWindowDock(win,true);fitWindow(win);return;}
+  const occupied=[...$("desktop").children].some(w=>w!==win&&w.tab?.isConnected&&w.dataset.dockSide===side);
+  if(occupied)throw Error("此停靠位置已有窗口，请先取消其停靠。");
+  if(!win.classList.contains("docked")){
+    win.floatGeometry=win.classList.contains("compareHalf")?{
+      left:win.offsetLeft+"px",top:win.offsetTop+"px",width:win.offsetWidth+"px",height:win.offsetHeight+"px"
+    }:windowGeometry(win);
+  }
+  win.classList.remove("compareHalf","full");delete win.dataset.compareSide;
+  win.classList.add("docked");win.dataset.dockSide=side;
+  Object.assign(win.style,{left:"",top:"",width:"",height:""});front(win);
+}
+function saveWindowLayout() {
+  const windows=[...$("desktop").children].filter(w=>w.tab?.isConnected);
+  if(!windows.length)throw Error("请先打开需要保存布局的窗口。");
+  const layout=windows.map(w=>({
+    id:w.id,snapshot_created:w.snapshotCreated??null,geometry:windowGeometry(w),
+    dock:w.dataset.dockSide??null,compare:w.dataset.compareSide??null,float_geometry:w.floatGeometry??null,
+    full:w.classList.contains("full"),minimized:w.hidden,z:Number(w.style.zIndex)||0,
+  }));
+  localStorage.setItem(windowLayoutKey,JSON.stringify(layout));status("已保存当前窗口布局（不包含计算结果）");
+}
+function restoreWindowLayout() {
+  const raw=localStorage.getItem(windowLayoutKey);
+  if(!raw)throw Error("尚未保存窗口布局。");
+  const layout=JSON.parse(raw),restored=[];
+  for(const item of layout.sort((a,b)=>a.z-b.z)) {
+    const w=$(item.id);
+    // A snapshot ID may be recycled on a later page load. Match its original
+    // creation timestamp as well, never recreate a closed result.
+    if(!w?.tab||w.classList.contains("snapshot")&&(!w.tab.isConnected||item.snapshot_created!==w.snapshotCreated))continue;
+    const connected=w.tab.isConnected;
+    clearWindowDock(w);w.classList.remove("compareHalf","full");delete w.dataset.compareSide;
+    Object.assign(w.style,item.geometry);
+    if(item.dock){
+      if(![...$("desktop").children].some(other=>other!==w&&other.tab?.isConnected&&other.dataset.dockSide===item.dock&&!layout.some(entry=>entry.id===other.id))){
+        w.classList.add("docked");w.dataset.dockSide=item.dock;w.floatGeometry=item.float_geometry;
+      }
+    }else if(item.compare){w.classList.add("compareHalf");w.dataset.compareSide=item.compare;}
+    w.classList.toggle("full",item.full);
+    if(connected){
+      w.hidden=item.minimized;w.style.zIndex=++topLayer;
+      if(w.id==="assistant")$("toggleAgent").setAttribute("aria-expanded",String(!w.hidden));
+      if(!w.hidden)fitWindow(w);
+      restored.push(w);
+    }
+  }
+  const top=restored.filter(w=>!w.hidden).at(-1);
+  if(top)front(top);
+  else for(const w of restored){w.classList.remove("front");w.tab.classList.remove("active");}
+  status("已恢复窗口布局；已关闭窗口和历史结果未重新打开。");
+}
 function windowMenu(win, head, before) {
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -83,6 +145,11 @@ function windowMenu(win, head, before) {
   closeOthers.type = "button";
   closeOthers.textContent = "关闭其他窗口";
   menu.append(closeOthers);
+  for(const [side,title] of [["left","停靠左侧"],["right","停靠右侧"],["top","停靠上侧"],["bottom","停靠下侧"],["float","取消停靠"]]){
+    const btn=document.createElement("button");btn.type="button";btn.textContent=title;
+    btn.onclick=()=>{menu.hidePopover();guard(()=>setWindowDock(win,side));};
+    menu.append(btn);
+  }
   head.insertBefore(toggle,before);
   head.append(menu);
   toggle.popoverTargetElement = menu;
@@ -137,6 +204,7 @@ function initWindow(win) {
   let x,y;
   head.onpointerdown = e => {
     if (e.target.closest("button") || win.classList.contains("full")) return;
+    if(win.classList.contains("docked")){clearWindowDock(win,true);fitWindow(win);}
     if(win.classList.contains("compareHalf")){
       Object.assign(win.style,{left:win.offsetLeft+"px",top:win.offsetTop+"px",
         width:win.offsetWidth+"px",height:win.offsetHeight+"px"});
@@ -173,6 +241,7 @@ function arrangeWindows(tile) {
   const columns = Math.ceil(Math.sqrt(wins.length));
   const rows = Math.ceil(wins.length/columns);
   wins.forEach((win,i) => {
+    clearWindowDock(win);
     win.classList.remove("full","compareHalf");
     delete win.dataset.compareSide;
     Object.assign(win.style, tile ? {
@@ -202,6 +271,7 @@ function compareWindows() {
     const a=$(left.value),b=$(right.value);
     if(!a?.tab?.isConnected||!b?.tab?.isConnected)throw Error("所选窗口已关闭，请重新选择。");
     for(const [win,side] of [[a,"left"],[b,"right"]]){
+      clearWindowDock(win);
       win.classList.remove("full");
       win.classList.add("compareHalf");
       win.dataset.compareSide=side;
@@ -623,6 +693,8 @@ function setupDesktop() {
   $("restoreAll").onclick = restoreWindows;
   $("compareWindows").onclick = () => guard(compareWindows);
   $("exportSnapshots").onclick=()=>guard(exportSnapshotBatch);
+  $("saveWindowLayout").onclick=()=>guard(saveWindowLayout);
+  $("restoreWindowLayout").onclick=()=>guard(restoreWindowLayout);
   $("closeAll").onclick = () => { for (const w of [...$("desktop").children]) closeWindow(w); };
   window.addEventListener("resize",() => {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);

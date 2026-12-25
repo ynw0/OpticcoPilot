@@ -108,11 +108,135 @@ function notice(target,action) {
     finally { refreshProjectState(); }
   };
 }
+// 只迁移白名单中的本机操作偏好；不序列化整份 preferences。
+const workbenchBackupGroups={
+  appearance:"主题、表格密度与动效",
+  shortcuts:"工作台快捷键",
+  permissions:"澄光工具权限",
+  columns:"镜头表显示列",
+};
+function workbenchSettingsBackup() {
+  return {format:"opticcopilot.workbench-settings/1",settings:{
+    appearance:{accent:preferences.accent,density:preferences.density,motion:preferences.motion},
+    shortcuts:workbenchShortcuts(),
+    permissions:{disabled_tools:[...new Set(preferences.disabled_tools)].sort()},
+    columns:{hidden:[...hiddenSurfaceColumns].sort((a,b)=>a-b).map(index=>({index,title:$("lde").tHead.rows[0].cells[index-1].textContent}))},
+  }};
+}
+function validateBackupGroup(group,value,tools) {
+  if(!value||typeof value!=="object"||Array.isArray(value)) throw Error("设置组格式无效。");
+  if(group==="appearance"){
+    const {accent,density,motion}=value;
+    if(!["blue","jade","indigo"].includes(accent)||!["normal","compact","airy"].includes(density)||typeof motion!=="boolean")
+      throw Error("主题、表格密度或动效选项不受支持。");
+    return {accent,density,motion};
+  }
+  if(group==="shortcuts"){
+    const shortcuts={},used=new Set();
+    for(const [action,item] of Object.entries(shortcutActions)){
+      if(!Object.hasOwn(value,action)||!shortcutChoices.includes(value[action]))
+        throw Error(item.label+"的快捷键缺失或不受支持。");
+      const key=value[action];
+      if(key&&used.has(key)) throw Error(item.label+"的快捷键重复。");
+      if(key) used.add(key);
+      shortcuts[action]=key;
+    }
+    return shortcuts;
+  }
+  if(group==="columns"){
+    const headers=[...$("lde").tHead.rows[0].cells];
+    if(!Array.isArray(value.hidden)||value.hidden.some(item=>
+      !Number.isInteger(item?.index)||item.index<3||item.index>headers.length||
+      item.title!==headers[item.index-1].textContent))
+      throw Error("隐藏列与当前表头不匹配，不能迁移。");
+    return {hidden:[...new Map(value.hidden.map(item=>[item.index,{index:item.index,title:item.title}])).values()]
+      .sort((a,b)=>a.index-b.index)};
+  }
+  if(!tools) throw Error("当前工具目录不可用，不能核对权限。");
+  if(!Array.isArray(value.disabled_tools)||value.disabled_tools.some(name=>typeof name!=="string"))
+    throw Error("工具权限列表格式无效。");
+  const unknown=value.disabled_tools.filter(name=>!Object.hasOwn(tools,name));
+  if(unknown.length) throw Error("当前版本不存在这些工具："+unknown.join("、"));
+  return {disabled_tools:[...new Set([...preferences.disabled_tools.filter(name=>!Object.hasOwn(tools,name)),...value.disabled_tools])].sort()};
+}
+function settingsBackupPanel(form,error) {
+  const preview=document.createElement("div"),file=document.createElement("input");
+  file.type="file";file.accept=".json,application/json";
+  let serial=0;
+  form.append(reportElement("p","迁移范围：主题、表格密度、动效、快捷键、澄光工具权限和镜头表显示列。模型服务配置及密钥、回答偏好、全局或项目记忆、插件、收藏、窗口状态、镜头与工程、恢复草稿均不导出；命名分析预设不在此备份范围。工具权限迁移时不解除本机未识别的原有禁用项。备份不会自动改变当前浏览器设置。"),
+    control("导出工作台设置 JSON",notice(error,()=>download(workbenchSettingsBackup(),"工作台设置"))),
+    bar("选择设置备份",file),preview);
+  file.onchange=notice(error,async()=>{
+    const selected=file.files[0],version=++serial;
+    file.value="";preview.replaceChildren();
+    if(!selected)return;
+    const incoming=JSON.parse(await selected.text());
+    if(incoming?.format!=="opticcopilot.workbench-settings/1"||!incoming.settings||
+       typeof incoming.settings!=="object"||Array.isArray(incoming.settings))
+      throw Error("不是本工作台导出的设置备份。");
+    let tools=null;
+    if(Object.hasOwn(incoming.settings,"permissions")){
+      try {tools=await request("tools");} catch { /* 仍可迁移不依赖工具目录的设置组。 */ }
+    }
+    if(version!==serial||!form.isConnected)return;
+    const current=workbenchSettingsBackup().settings,choices=[];
+    preview.append(reportElement("h3","迁移预览 · "+selected.name),
+      reportElement("p","请核对当前值与导入值。默认保留本机设置；只有主动勾选的有效设置组才会写入。"));
+    for(const [group,label] of Object.entries(workbenchBackupGroups)){
+      if(!Object.hasOwn(incoming.settings,group))continue;
+      const block=document.createElement("fieldset");
+      block.append(reportElement("legend",label),reportElement("p","当前："+JSON.stringify(current[group])));
+      try {
+        const value=validateBackupGroup(group,incoming.settings[group],tools);
+        const check=document.createElement("input"),line=document.createElement("label");
+        check.type="checkbox";
+        const unchanged=JSON.stringify(value)===JSON.stringify(current[group]);
+        check.disabled=unchanged;
+        line.className="inline";line.append(check,unchanged?"与当前设置相同":"采用导入值（替换本组）");
+        block.append(reportElement("p","导入："+JSON.stringify(value)),line);
+        choices.push({group,value,check});
+      } catch(e){block.append(reportElement("p","未通过校验，保留本机设置："+e.message));}
+      preview.append(block);
+    }
+    const unknown=Object.keys(incoming.settings).filter(group=>!Object.hasOwn(workbenchBackupGroups,group));
+    if(unknown.length)preview.append(reportElement("p","文件含 "+unknown.length+" 个不支持的设置组，未读取或应用。"));
+    if(!choices.length) {preview.append(reportElement("p","没有可迁移的有效设置组。"));return;}
+    preview.append(control("应用已勾选的设置组",notice(error,()=>{
+      const selected=choices.filter(item=>item.check.checked);
+      if(!selected.length)throw Error("尚未勾选要迁移的设置组。");
+      const live=workbenchSettingsBackup().settings,changes={};
+      let columns=null;
+      for(const {group,value} of selected) {
+        if(JSON.stringify(live[group])!==JSON.stringify(current[group]))
+          throw Error("本机设置已变化，请重新选择备份核对。");
+        if(group==="appearance")Object.assign(changes,value);
+        else if(group==="shortcuts")changes.shortcuts=value;
+        else if(group==="permissions")changes.disabled_tools=value.disabled_tools;
+        else columns=value.hidden.map(item=>item.index);
+      }
+      const applied=selected.filter(item=>item.group!=="columns").map(item=>workbenchBackupGroups[item.group]);
+      if(Object.keys(changes).length)storePreferences(changes);
+      if(columns!==null){
+        try{
+          localStorage.setItem(surfaceColumnKey,JSON.stringify(columns));
+          hiddenSurfaceColumns=columns;applySurfaceColumns();
+          applied.push(workbenchBackupGroups.columns);
+        }catch(e){
+          preview.replaceChildren(reportElement("p","已迁移："+(applied.join("、")||"无")+"；镜头表显示列写入失败，原设置保留："+e.message));
+          return;
+        }
+      }
+      preview.replaceChildren(reportElement("p","已迁移："+applied.join("、")));
+      status("工作台设置已迁移，未覆盖其他设置");
+    })));
+  });
+}
+
 async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
   const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键"})) {
+  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
     const item=control(title,()=>settingsDialog(key));
     if (page===key) item.className="primary";
     tabs.append(item);
@@ -122,6 +246,7 @@ async function settingsDialog(page,initial="") {
   panel.append(tabs,form,error);
   const p=preferences;
   let save;
+  if(page==="backup") return settingsBackupPanel(form,error);
   if (page==="model") {
     form.innerHTML='<label>服务地址<input name="endpoint" type="url" placeholder="http://127.0.0.1:11434/v1"></label>'+
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+

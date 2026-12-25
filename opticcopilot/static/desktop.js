@@ -147,6 +147,21 @@ function initWindow(win) {
     fitWindow(win);
   };
 }
+function restoreWindows() {
+  // A connected taskbar button is the existing distinction between a
+  // minimized window and one that has been closed.
+  const wins=[...$("desktop").children].filter(w=>w.tab?.isConnected);
+  if(!wins.length)return;
+  for(const w of wins){
+    w.hidden=false;
+    if(w.id==="assistant")$("toggleAgent").setAttribute("aria-expanded","true");
+  }
+  const top=wins.reduce((a,b)=>(Number(a.style.zIndex)||0)>(Number(b.style.zIndex)||0)?a:b);
+  for(const w of $("desktop").children){
+    w.classList.toggle("front",w===top);
+    w.tab?.classList.toggle("active",w===top);
+  }
+}
 function arrangeWindows(tile) {
   const wins = Array.from($("desktop").children).filter(w => w.tab.isConnected);
   const columns = Math.ceil(Math.sqrt(wins.length));
@@ -254,7 +269,8 @@ function setupDesktop() {
   $("refreshLayout").onclick = () => $("run").click();
   $("arrange").onclick = () => arrangeWindows(true);
   $("cascade").onclick = () => arrangeWindows(false);
-  $("hideAll").onclick = () => { for (const w of $("desktop").children) closeWindow(w,true); };
+  $("hideAll").onclick = () => { for (const w of $("desktop").children) if(w.tab?.isConnected) closeWindow(w,true); };
+  $("restoreAll").onclick = restoreWindows;
   $("closeAll").onclick = () => { for (const w of [...$("desktop").children]) closeWindow(w); };
   window.addEventListener("resize",() => {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);

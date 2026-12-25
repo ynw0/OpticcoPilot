@@ -213,6 +213,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 01 分析快照重命名：标题栏铅笔，Enter 确认、Esc/失焦取消，空白保留原名，标题栏与任务栏同步，不改原镜头或计算数据。（static/desktop.js · renameSnapshot、initWindow，static/workbench.css；未运行测试）
 - [x] 工作台 02 快照计算条件：可收起栏从生成副窗时克隆的原计算记录展示镜头、分析、计算视场、谱线、采样和参考，不读取后续页面设置；缺失显示未记录。（static/desktop.js · snapshotConditions、keepAnalysis；未运行测试）
 - [x] 工作台 03 关闭其他窗口：标题栏窗口菜单通过既有关闭逻辑关闭任务栏中其他窗口，保留本窗并置前、恢复焦点；未改变对话或后台计算。（static/desktop.js · windowMenu、closeOtherWindows、closeWindow，static/workbench.css；未运行测试）
+- [x] 工作台 04 全部还原：窗口菜单只还原任务栏仍登记的窗口，保留原有位置、尺寸、最大化状态、层级，已关闭窗不出现；同步助手展开状态。（static/desktop.js · restoreWindows、setupDesktop，static/ribbon.js；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

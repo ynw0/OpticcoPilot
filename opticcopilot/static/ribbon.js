@@ -60,7 +60,7 @@ const ribbonPages = {
   照明:{照明:"光源探测:psf:~illuminate 鬼像路径:lens:~ghosts 前向散射:spot:/scatter 偏振光瞳:wave:/jones",原生追迹:"矩形探测器:grid:^detector 实光线:spot:^spot"},
   设计库:{镜头:"双高斯样例:lens:example Zemax样例:open:zemaxLibrary 搜索结构:search:~search OS项目:page:~reference",材料与膜系:"玻璃目录:glass:@chooseGlass 色散:graph:/glass_dispersion 内透射率:graph:/internal_transmission 镀膜光谱:wave:/coating_spectrum 镀膜角度:fan:/coating_angle"},
   工具:{扩展:"OpticStudio:lens:nativeSettings 原生目录:grid:^catalog 插件管理:plugin:!plugins 运行插件:run:pluginRun 工具权限:tune:!tools",计算:"计算记录:clock:@recordsBtn 多图报告:page:@reportLayout"},
-  窗口:{布局:"平铺:window:@arrange 层叠:glass:cascade 全部收起:export:hideAll 关闭全部:window:closeAll",显示:"系统参数:tune:systemPanel2 设计助手:model:@toggleAgent 全屏:focus:@fullScreen"},
+  窗口:{布局:"平铺:window:@arrange 层叠:glass:cascade 全部收起:export:hideAll 全部还原:window:restoreAll 关闭全部:window:closeAll",显示:"系统参数:tune:systemPanel2 设计助手:model:@toggleAgent 全屏:focus:@fullScreen"},
   帮助:{工作台:"使用指南:page:guide 接口文档:open:docs 快捷键:grid:keysHelp"}
 };
 function buildRibbon() {

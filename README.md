@@ -537,6 +537,20 @@ HTTP 文件导入使用 `POST /api/glass-catalog/import?filename=HIKARI.AGF`，�
 2. 查看表面、玻璃、膜系、主波长及未映射的记录。核对表使用 Optiland 六角 8 环实光线，逐谱线、逐视场列出到达数、RMS 半径和透过强度。可下载转换记录或保留为候选，采用后进入镜头数据编辑器。远程模型在调用样例工具后能看到样例路径、镜头数据与结果，请确认数据允许发送到所选服务。
 3. 打开 **设计库 → 色散** 或 **设计库 → 内透射率**，选择面后为 AGF 材料的面，查看镜头数据波长范围内的曲线和数值。单色镜头数据只输出该波长。锁定手工优化方案时，Agent 无法通过样例工具更换工作设计。
 
+**ZAR 工程存档独立导入**：在 **文件 → 导入ZMX/ZAR/ZIP** 选择 `.zar` 或由解包器转换的 `.zip`。ZAR 通过外部独立命令 [ZmxTools/unzar](https://github.com/tttom/zmxtools) 0.1.5 解包，不将 AGPL 解包器源码或二进制打包进本项目。需要自行安装并遵循其许可证；若已有已解包的标准 ZIP，直接导入时不需要任何 ZAR 解包库。
+
+```sh
+python -m pip install zmxtools==0.1.5
+```
+
+服务自动查找同一 Python 环境或 PATH 中的 `unzar`，也可设置 `OPTICCOPILOT_UNZAR` 为可执行文件路径。每个存档最多 64 MiB、展开后最多 256 MiB/5000 项；只在临时目录重打包并以内存 ZIP 读取内容，不执行宏/DLL/机械模型、不按存档路径写出文件。多个镜头处方先选择 ZMX；如仅含二进制 ZOS 则列出并明确提示需要原生转换。
+
+解析 GCAT 时，优先使用存档携带且匹配当前处方的原始 AGF；按存档校验值分隔目录名称，避免覆盖或混用本机同名目录。已引用的原始膜系 DAT 文件同样按内容 SHA-256 独立保存，支持现有 MATE/COAT 普通光学层格式，引用膜材仍按实际波长计算 n/k。加密 ZEC、缺失膜系数据、未支持非序列或求解均明确阻止错误转换。原始文件不修改，未使用的附件列在核对记录中。通过核对页可下载 SHA-256、附件来源、绝对材料代码及实光线结果，保留为候选后再由用户采用。
+
+存档引用的 AGF 位于 `OPTICCOPILOT_GLASSCAT_DIR`，实际使用的膜系原始文件位于 `OPTICCOPILOT_ARCHIVE_DIR`（默认 `~/.opticcopilot/Archives`）。保存工程后在本机可直接复算；换机时应复制相关数据目录或重新导入原始存档。暂不宣称独立解析专有 ZOS/ZPRJ/ZBD 的完整能力。
+
+API：`POST /api/zar?extension=zar` 原始字节；ZIP 使用 `extension=zip`；返回 `status=select` 时按 `archive.designs` 选择成员，以 `entry` 参数重新提交；`status=converted` 返回与 ZMX 相同候选和实际追迹结果附加存档记录。可用真实公开的 LA1116 ZAR 复验外部工具（`OPTICCOPILOT_TEST_ZAR` 指向具备使用权限的样例文件；本项目不重新分发该厂家存档）。
+ 
 **转换范围**　支持 mm 单配置、同轴顺序透射镜头数据。物面、像面须为空气中的平面，场点为从零递增的 Y 向无穷远角度或有限物距物高。转换标准面、圆锥面及可表示为 A₃ 至 A₁₀ 的 EVENASPH、ODDASPHE 项，读取光阑、正间隔、系统孔径、谱线与权重。玻璃按工程 GCAT 原始目录顺序精确匹配同名牌号：每个目录优先使用原始 AGF；该目录未提供 AGF 时查 Optiland 内置同名厂家目录。同名跨目录时使用 GLAS 记录的 nd/Vd 辅助识别（无有效记录时按 [OpticStudio 目录查找顺序](https://optics.synopsys.com/hc/en-us/articles/42661869576339-How-to-determine-which-material-catalog-is-being-used)），未找到则拒绝转换，不构造模型玻璃或替换近似牌号。导入核对页列出原始玻璃、实际材料代码、AGF/Optiland 来源和未提供的目录；内置色散可能与原工程 AGF 版本有差异。导入限于 20 ℃、1 atm 且关闭环境修正的工程。转换保留当前几何值和固定半口径，按本地模型重建瞄准，使用无偏振入射和裸界面 Fresnel 损耗。求解、变量、评价函数、公差、宏和多重结构不迁移。`.zos` 及超出上述范围的工程请使用原生复算。
 
 可直接导入 `examples/cooke_triplet_optiland.zmx`：由 Optiland 0.7.0 原生 Cooke Triplet 经公开 ZMX 导出器生成，补充与 JSON 算例相同的无截光半口径。无需外部 AGF 即可精确识别 Hikari SK16 与 SCHOTT F2；导入后主波长 550 nm 用于标准多色点列图参考。实际 2817 条光线的像面落点与原生样例一致。

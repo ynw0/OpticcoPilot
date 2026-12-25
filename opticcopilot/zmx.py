@@ -112,22 +112,27 @@ def _aperture(header):
     return {"aperture_type": types[int(subtype)], "aperture_value": _number(data)}
 
 
-def _glass_catalogs(declared):
+def _glass_catalogs(declared, catalog_aliases=None):
     """Resolve only the file's declared catalogs, preserving Zemax GCAT order."""
     from optiland.materials import MaterialRegistry
 
     order = list(dict.fromkeys(name.casefold() for name in declared))
+    aliases = catalog_aliases or {}
     external = catalogs()
     registry = MaterialRegistry.instance()
     native = {name.casefold(): name for name in registry.list_catalogs("glass")}
-    external_matches = {name: {} for name in order if name in external}
+    external_matches = {resolved: {} for name in order
+                        if (resolved := aliases.get(name, name)) in external}
     for code in search_agf("", set(external_matches)):
         _, vendor, glass = code.split(":")
         external_matches[vendor.casefold()].setdefault(glass.casefold(), []).append(code)
     sources = []
     for name in order:
-        if name in external_matches:
-            source, matches = "AGF", external_matches[name]
+        resolved = aliases.get(name, name)
+        if resolved in external_matches:
+            source, matches = "AGF", external_matches[resolved]
+        elif name in aliases:
+            source, matches = "archive-no-match", {}
         elif name in native:
             vendor = native[name]
             source, matches = "Optiland", {}
@@ -179,7 +184,7 @@ def _material(tokens, sources):
     return matches[0]
 
 
-def _surface(row, sources, primary, previous):
+def _surface(row, sources, primary, previous, archive_id=None):
     kind = row["TYPE"][0].upper()
     if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
         raise ValueError(f"不支持面型 {kind}。")
@@ -207,13 +212,13 @@ def _surface(row, sources, primary, previous):
         name = row["COAT"][0]
         if len(row["COAT"]) > 1:
             raise ValueError("无法转换自定义膜层参数。")
-        surface.update(coating="film", layers=film_stack(name, primary, previous != 1 and medium == 1))
+        surface.update(coating="film", layers=film_stack(name, primary, previous != 1 and medium == 1, archive_id=archive_id))
     else:
         surface["coating"] = "fresnel" if previous != medium else "ideal"
     return surface
 
 
-def _prescription(header, rows, slots, fallback):
+def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_id=None):
     if header["MODE"][0] != "SEQ" or header["UNIT"][0].upper() != "MM":
         raise ValueError("仅导入以 mm 为单位的顺序系统。")
     if int(header.get("MNUM", ["1"])[0]) != 1:
@@ -249,17 +254,17 @@ def _prescription(header, rows, slots, fallback):
     primary = int(header["PWAV"][0])-1
     if not 0 <= primary < nw:
         raise ValueError("主波长不在有效谱线范围内。")
-    sources = _glass_catalogs(header.get("GCAT", [])) if any(row.get("GLAS") for row in rows) else []
+    sources = _glass_catalogs(header.get("GCAT", []), catalog_aliases) if any(row.get("GLAS") for row in rows) else []
     aiming = {"0":"paraxial", "1":"paraxial", "2":"iterative"}.get(header.get("RAIM", ["0","0"])[1])
     if not aiming:
         raise ValueError("无法识别光线瞄准模式。")
     surfaces = []
     for i, row in enumerate(rows[1:-1], 1):
         try:
-            surfaces.append(_surface(row, sources, waves[primary], surfaces[-1]["n"] if surfaces else 1))
+            surfaces.append(_surface(row, sources, waves[primary], surfaces[-1]["n"] if surfaces else 1, archive_id))
         except (IndexError, KeyError, ValueError) as exc:
             raise ValueError(f"第 {i} 面转换失败，{exc}") from exc
-    if any(row.get("COAT") for row in rows) and "COFN" in header:
+    if not archive_id and any(row.get("COAT") for row in rows) and "COFN" in header:
         if header["COFN"][0].upper() != "COATING.DAT":
             raise ValueError("工程使用自定义膜系文件，仅能解析默认 COATING.DAT。")
     lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, fields=field,
@@ -269,12 +274,12 @@ def _prescription(header, rows, slots, fallback):
     return lens, primary, sources
 
 
-def convert(raw, fallback="ZMX"):
+def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     if len(raw) > 16*1024*1024:
         raise ValueError("只接受不超过 16 MiB 的 ZMX 镜头数据。")
     try:
         header, rows, slots, omitted = _parse(decode(raw))
-        lens, primary, sources = _prescription(header, rows, slots, fallback)
+        lens, primary, sources = _prescription(header, rows, slots, fallback, catalog_aliases, archive_id)
     except (KeyError, IndexError, OverflowError) as exc:
         raise ValueError(f"ZMX 记录缺失或格式错误，{exc}") from exc
     glass_sources = [
@@ -288,7 +293,7 @@ def convert(raw, fallback="ZMX"):
         "仅转入当前几何值，固定半口径与膜层物理厚度。求解、变量、评价函数、公差与宏均不迁移。",
         "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
         "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，同目录无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
-        "膜材按 COATING.DAT 查表。转换结果需与原工程核对。",
+        ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
     if any(s["source"] == "Optiland" for s in glass_sources):
         notes.append("使用了 Optiland 内置厂家色散，可能与原工程 AGF 版本不同；请核对材料牌号和折射率。")

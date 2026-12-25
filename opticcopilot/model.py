@@ -53,7 +53,7 @@ def _catalog_indices(code, wavelengths, temperature, pressure):
 
 
 class Layer(Model):
-    material: str | None = Field(default=None, min_length=1, max_length=100)
+    material: str | None = Field(default=None, min_length=1, max_length=192)
     n: Positive | None = None
     thickness_nm: Positive
     k: float = Field(default=0, ge=0)

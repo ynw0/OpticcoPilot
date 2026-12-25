@@ -1,6 +1,7 @@
 """读取用户在本机指定的 ZemaxData 或原始 ZIP。只开放数据目录中的登记项。"""
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
@@ -115,7 +116,25 @@ def _coatings(source):
     return materials, stacks
 
 
-def coatings():
+def archive_dir():
+    configured = os.environ.get("OPTICCOPILOT_ARCHIVE_DIR")
+    return (Path(configured).expanduser() if configured else
+            Path.home() / ".opticcopilot" / "Archives").resolve()
+
+
+def archive_coating_path(archive_id):
+    if not re.fullmatch(r"[a-f0-9]{64}", archive_id):
+        raise ValueError("存档标识无效。")
+    return archive_dir() / archive_id / "coating.dat"
+
+
+def coatings(archive_id=None):
+    if archive_id:
+        path = archive_coating_path(archive_id)
+        if not path.is_file():
+            raise ValueError(f"缺少存档 {archive_id[:12]} 的原始膜系数据，请重新导入存档。")
+        stat = path.stat()
+        return _coatings((path, stat.st_size, stat.st_mtime_ns, None))
     sources = files("Coatings")
     if len(sources) != 1:
         raise ValueError("需要在 ZemaxData/Coatings 中提供唯一的 COATING.DAT。")
@@ -123,7 +142,10 @@ def coatings():
 
 
 def film_index(material, wavelength_nm):
-    rows = coatings()[0].get(material.upper())
+    archive_id = None
+    if material.startswith("zar:"):
+        _, archive_id, material = material.split(":", 2)
+    rows = coatings(archive_id)[0].get(material.upper())
     if not rows:
         raise ValueError(f"缺少膜材 {material} 的光学常数表，或使用了不支持的定义。")
     try:
@@ -138,8 +160,8 @@ def film_index(material, wavelength_nm):
     return n, abs(k)
 
 
-def film_stack(name, wave_nm, reverse=False):
-    rows = coatings()[1].get(name.upper())
+def film_stack(name, wave_nm, reverse=False, archive_id=None):
+    rows = coatings(archive_id)[1].get(name.upper())
     if not rows:
         raise ValueError(f"膜系 {name} 不存在或未使用可读的材料层定义。")
     layers = []
@@ -147,6 +169,8 @@ def film_stack(name, wave_nm, reverse=False):
         if not 2 <= len(row) <= 4 or (len(row) == 4 and float(row[3]) != 0):
             raise ValueError(f"膜系 {name} 含循环、渐变或特殊层，无法转换。")
         material, thickness = row[0], float(row[1])
+        if archive_id:
+            material = f"zar:{archive_id}:{material}"
         n, _ = film_index(material, wave_nm)
         absolute = len(row) >= 3 and int(row[2]) != 0
         layers.append({"material": material, "thickness_nm": (

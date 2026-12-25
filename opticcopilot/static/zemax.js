@@ -2,12 +2,12 @@
 
 function reviewZmx(report, name) {
   lens = read();
-  const panel = info("ZMX 导入核对 · " + name);
+  const panel = info((report.archive?"存档导入核对 · ":"ZMX 导入核对 · ") + name);
   const next = report.candidate;
   const notes = document.createElement("p");
   notes.textContent = report.notes.join("\n") + "\n主波长 " + next.wavelengths[report.primary_line] +
     " nm · 半视场 " + next.fields.join(" / ") + "°" +
-    (report.catalog_sources?.length ? "\nGCAT: " + report.catalog_sources.map(c=>c.catalog+" ("+(c.source==="unavailable"?"未提供":c.source)+")").join(" → ") : "");
+    (report.catalog_sources?.length ? "\nGCAT: " + report.catalog_sources.map(c=>c.catalog+" ("+({unavailable:"未提供","archive-no-match":"存档内无对应牌号"}[c.source]??c.source)+")").join(" → ") : "");
   const table = document.createElement("table");
   table.innerHTML = "<thead><tr><th>面</th><th>半径</th><th>间隔</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径</th></tr></thead>";
   const body = table.createTBody();
@@ -52,7 +52,9 @@ function reviewZmx(report, name) {
   const save = document.createElement("button");
   save.textContent = "下载转换记录";
   save.onclick = () => download(report,next.name + ".conversion");
-  panel.append(notes,table,rays,skipped,accept,save);
+  panel.append(notes);
+  if(report.archive) panel.append(archiveInventory(report.archive));
+  panel.append(table,rays,skipped,accept,save);
 }
 
 function showZemaxLibrary() {
@@ -117,6 +119,42 @@ function showZemaxLibrary() {
   load(0);
 }
 
+function archiveInventory(data) {
+  const details=document.createElement("details"), title=document.createElement("summary");
+  title.textContent="存档内容与附件来源 · "+data.files.length+" 项 · SHA-256 "+data.sha256;
+  details.append(title);
+  if(data.selected)details.append("实际导入处方："+data.selected);
+  if(data.glass_attachments?.length)analysisTable(["原始 AGF","原目录","实际目录","状态","SHA-256"],
+    data.glass_attachments.map(a=>[a.file,a.catalog,a.resolved??"不用于当前玻璃",
+      ({imported:"已保存",already_present:"已存在",not_used:"未引用"})[a.status]??a.status,a.sha256]),details);
+  if(data.coating_attachment)details.append("原始膜系："+data.coating_attachment.file+" · "+data.coating_attachment.sha256);
+  analysisTable(["存档文件","大小（字节）"],data.files.map(f=>[f.name,f.bytes]),details);
+  return details;
+}
+
+async function importArchive(file, extension, entry=null) {
+  const query=new URLSearchParams({extension});
+  if(entry)query.set("entry",entry);
+  const report=await request("zar?"+query,file);
+  if(report.status==="converted") {
+    reviewZmx(report,file.name+" / "+report.archive.selected);
+    return;
+  }
+  const panel=info("工程存档 · "+file.name);
+  panel.append(archiveInventory(report.archive));
+  if(report.status==="unsupported"){
+    panel.append(report.message);
+    panel.append(control("下载存档核对记录",()=>download(report,file.name+".archive")));
+    return;
+  }
+  panel.append("检测到多个处方，请选择需要导入的文本 ZMX。");
+  for(const item of report.archive.designs) {
+    const button=control(item.name+(item.supported?"":"（二进制 ZOS，需原生转换）"),
+      ()=>guard(()=>importArchive(file,extension,item.name)));
+    button.disabled=!item.supported; panel.append(button);
+  }
+}
+
 function setupZemaxLibrary() {
   $("zemaxLibrary").onclick = () => guard(showZemaxLibrary);
   $("readZmx").onclick = () => $("zmxFile").click();
@@ -124,8 +162,10 @@ function setupZemaxLibrary() {
     const file = $("zmxFile").files[0];
     $("zmxFile").value = "";
     if (!file) return;
-    if (!/\.zmx$/i.test(file.name)) throw Error("请选择顺序 .zmx 文件。");
-    reviewZmx(await request("zmx", file),file.name);
+    const extension=file.name.split(".").at(-1).toLowerCase();
+    if(extension==="zmx") reviewZmx(await request("zmx",file),file.name);
+    else if(["zar","zip"].includes(extension)) await importArchive(file,extension);
+    else throw Error("请选择顺序 ZMX 或 ZAR/ZIP 存档。");
   });
 }
 

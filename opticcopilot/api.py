@@ -8,6 +8,7 @@ from pydantic import Field
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
+from .archive_import import convert_archive
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
@@ -91,6 +92,15 @@ def upload_glass_catalog(filename: str, content: bytes = Body(media_type="applic
     try:
         return import_agf(filename, content)
     except (ValueError, OSError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/zar")
+def import_archive(extension: Literal["zar", "zip"], entry: str | None = None,
+                   content: bytes = Body(media_type="application/octet-stream")):
+    try:
+        return convert_archive(content, extension, entry)
+    except (ValueError, OSError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

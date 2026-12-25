@@ -100,6 +100,7 @@ function resetViewport() {
   $("layout").setAttribute("viewBox", "0 0 720 340");
   $("position").textContent = "Z / Y · mm";
   drawLayoutMeasurements();
+  if(!lines.length)resetSpaceRayInspection();
 }
 
 function setupViewport() {

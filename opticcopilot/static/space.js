@@ -2,12 +2,76 @@
 
 // 绕光轴旋转截面生成曲面线框，投影只改变观察方向。
 const camera = { yaw: -0.54, pitch: 0.31, scale: 1 };
+const spaceInspection={active:false,line:null,selected:null,candidates:[],displayed:[]};
+
+function spaceRayCaption(ray) {
+  return "F"+(ray.fieldIndex+1)+" · "+ray.field.field_deg+"° · 光线记录 "+(ray.rayIndex+1);
+}
+function showSpaceRay() {
+  const state=spaceInspection, panel=$("spaceRayRows");
+  const chooser=$("spaceRayCandidates");
+  chooser.replaceChildren(...state.candidates.map((ray,i)=>new Option(spaceRayCaption(ray),String(i))));
+  chooser.hidden=state.candidates.length<2;
+  if(state.selected)chooser.value=String(state.candidates.indexOf(state.selected));
+  $("pickSpaceRay").textContent=state.active?"退出光线选取":"选取光线";
+  $("pickSpaceRay").setAttribute("aria-pressed",state.active);
+  $("spaceRayPrompt").textContent=state.active?"点击已显示的光线；拖动仍可旋转。":"";
+  panel.replaceChildren();
+  $("spaceRaySummary").textContent=state.selected?
+    state.line.wavelength_nm+" nm · "+spaceRayCaption(state.selected):"所选光线记录（未选择）";
+  if(!state.selected)return;
+  const selected=state.selected;
+  panel.append("当前记录仅为引擎返回的通过光线样本，首点可能按显示距离裁切；点序号不推断面号。");
+  const rows=selected.points.map(([x,y,z],i)=>[i+1,x,y,z,i===0?"显示起点":""]);
+  analysisTable(["记录点序号","X mm","Y mm","Z mm","备注"],rows,panel);
+  const wave=state.line.wavelength_nm, angle=selected.field.field_deg, ordinal=selected.rayIndex+1;
+  panel.append(control("导出该光线 CSV",()=>saveTableCsv("三维光线记录",
+    ["波长 nm","视场 °","光线记录序号","记录点序号","X mm","Y mm","Z mm","备注"],
+    rows.map(row=>[wave,angle,ordinal,...row]))));
+}
+function resetSpaceRayInspection(line=null) {
+  Object.assign(spaceInspection,{line,selected:null,candidates:[],displayed:[]});
+  showSpaceRay();
+}
+function syncSpaceRayInspection(line) {
+  const state=spaceInspection;
+  if(state.line!==line){resetSpaceRayInspection(line);return;}
+  const selectedBefore=state.selected, countBefore=state.candidates.length;
+  state.candidates=state.candidates.filter(ray=>!hiddenFields.has(ray.fieldIndex));
+  if(state.selected&&hiddenFields.has(state.selected.fieldIndex))state.selected=null;
+  if(selectedBefore!==state.selected||countBefore!==state.candidates.length)showSpaceRay();
+}
+function pickSpaceRay(event) {
+  const state=spaceInspection,canvas=$("space"),r=canvas.getBoundingClientRect();
+  if(!r.width||!r.height)return;
+  const px=event.clientX-r.left,py=event.clientY-r.top;
+  function distance(points){
+    let nearest=Infinity;
+    for(let i=0;i<points.length;i++){
+      const a=points[i],b=points[i+1]??a;
+      const x=a[0]*r.width/canvas.width,y=a[1]*r.height/canvas.height;
+      const dx=(b[0]-a[0])*r.width/canvas.width,dy=(b[1]-a[1])*r.height/canvas.height;
+      const d2=dx*dx+dy*dy;
+      const t=d2?Math.max(0,Math.min(1,((px-x)*dx+(py-y)*dy)/d2)):0;
+      nearest=Math.min(nearest,Math.hypot(px-x-t*dx,py-y-t*dy));
+    }
+    return nearest;
+  }
+  state.candidates=state.displayed.map(ray=>({ray,d:distance(ray.projected)}))
+    .filter(hit=>hit.d<=9).sort((a,b)=>a.d-b.d).map(hit=>hit.ray);
+  state.selected=state.candidates[0]??null;
+  showSpaceRay();drawSpace();
+  if(state.selected)$("spaceRayDetails").open=true;
+  else $("spaceRayPrompt").textContent="附近没有显示的光线；请放大或调整视角后再选。";
+}
 
 function drawSpace() {
   const canvas = $("space");
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const line = lines[Number($("line").value)];
+  const line = lines[Number($("line").value)]??null;
+  syncSpaceRayInspection(line);
+  spaceInspection.displayed=[];
   if (!line) return;
   const length = lens.surfaces.reduce((sum, s) => sum + s.gap, 0);
   const radius = Math.max(...lens.surfaces.map(s => s.clear),
@@ -47,7 +111,19 @@ function drawSpace() {
   });
   for (const [i, field] of line.fields.entries()) {
     if (hiddenFields.has(i)) continue;
-    for (const ray of field.rays_xyz_mm) path(ray, palette(i) + "85", 1.7);
+    for (const [rayIndex,ray] of field.rays_xyz_mm.entries()){
+      path(ray,palette(i)+"85",1.7);
+      spaceInspection.displayed.push({fieldIndex:i,field,rayIndex,points:ray,projected:ray.map(project)});
+    }
+  }
+  const ray=spaceInspection.selected;
+  if(ray){
+    path(ray.points,"#b8580a",4);
+    for(const p of ray.points){
+      const [x,y]=project(p);
+      ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);
+      ctx.fillStyle="#fff";ctx.fill();ctx.strokeStyle="#b8580a";ctx.lineWidth=2;ctx.stroke();
+    }
   }
   ctx.font = "22px Segoe UI, sans-serif";
   ctx.fillStyle = "#597389";
@@ -120,15 +196,40 @@ function setupSpace() {
     $("measureLayout").hidden=spatial;
     $("measurePrompt").hidden=spatial;
     $("layoutMeasurementDetails").hidden=spatial;
+    $("pickSpaceRay").hidden=!spatial;
+    $("spaceRayPrompt").hidden=!spatial;
+    $("spaceRayDetails").hidden=!spatial;
     if (spatial) drawSpace();
   };
-  canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);
+  $("pickSpaceRay").onclick=()=>{
+    if(!lines[Number($("line").value)]){status("请先执行追迹。",true);return;}
+    spaceInspection.active=!spaceInspection.active;
+    if(!spaceInspection.active)resetSpaceRayInspection(spaceInspection.line);
+    showSpaceRay();drawSpace();
+  };
+  $("spaceRayCandidates").onchange=()=>{
+    const selected=spaceInspection.candidates[+$("spaceRayCandidates").value];
+    if(selected){spaceInspection.selected=selected;showSpaceRay();drawSpace();}
+  };
+  let pointerStart=null,dragged=false;
+  canvas.onpointerdown = e => {
+    if(e.button!==0)return;
+    pointerStart=[e.clientX,e.clientY];dragged=false;
+    canvas.setPointerCapture(e.pointerId);
+  };
   canvas.onpointermove = e => {
-    if (!canvas.hasPointerCapture(e.pointerId)) return;
+    if (!canvas.hasPointerCapture(e.pointerId)||!pointerStart) return;
+    if(!dragged&&spaceInspection.active&&Math.hypot(e.clientX-pointerStart[0],e.clientY-pointerStart[1])<5)return;
+    dragged=true;
     camera.yaw += e.movementX * 0.009;
     camera.pitch += e.movementY * 0.009;
     drawSpace();
   };
+  canvas.onpointerup=e=>{
+    if(pointerStart&&!dragged&&spaceInspection.active)pickSpaceRay(e);
+    pointerStart=null;
+  };
+  canvas.onpointercancel=()=>{pointerStart=null;};
   canvas.onwheel = e => {
     e.preventDefault();
     camera.scale = Math.max(0.15, Math.min(12, camera.scale * Math.exp(-e.deltaY * 0.001)));

@@ -129,6 +129,7 @@
             <button id="exportLayoutSvg">导出 SVG</button>
             <button id="exportLayoutPng">导出 PNG</button>
             <button id="measureLayout" aria-pressed="false">尺寸测量</button>
+            <button id="pickSpaceRay" aria-pressed="false" hidden>选取光线</button>
           </h2>
           <div id="stats" class="metrics"></div>
           <div class="drawing">
@@ -142,6 +143,12 @@
             <p>吸附引擎返回的曲面样点和可见光线记录点；距离为 Z/Y 平面几何距离，不是光程。</p>
             <button id="clearLayoutMeasurements">清除全部尺寸</button>
             <div id="layoutMeasurementRows"></div>
+          </details>
+          <output id="spaceRayPrompt" aria-live="polite" hidden></output>
+          <details id="spaceRayDetails" hidden>
+            <summary id="spaceRaySummary">所选光线记录（未选择）</summary>
+            <select id="spaceRayCandidates" aria-label="邻近光线候选" hidden></select>
+            <div id="spaceRayRows"></div>
           </details>
         </section>
         <section class="card" id="analysis">

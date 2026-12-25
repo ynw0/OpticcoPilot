@@ -246,7 +246,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 32 快照批量导出：窗口功能区选择多个仍登记的快照，独立 JSON 包保留原计算记录、创建时条件、真实 PNG 图形及显示文字，重命名仅影响展示标题。（static/desktop.js · keepAnalysis、exportSnapshotBatch，static/ribbon.js；未运行测试）
 - [x] 工作台 33 镜头表键盘导航：可见参数格方向键、Tab、Enter/Shift+Enter、Home/End 与 Ctrl+Home/End 导航；文字光标未到边缘时保留原编辑操作，跳过隐藏/禁用列，光阑导航不意外切换。（static/desktop.js · navigateSurfaceTable；未运行测试）
 - [x] 工作台 34 镜头表列显示设置：面数据表可选择显示列与恢复全部显示，本机保存纯显示偏好；面号/面型固定，非球面开关照常，显示变化清除失效选区，不改变处方。（static/desktop.js · surfaceColumnDialog、applySurfaceColumns，static/index.html；未运行测试）
-- [ ] 工作台 35 撤销历史查看。
+- [x] 工作台 35 撤销历史查看：主界面撤销历史按钮从现有最多 50 步的真实撤销栈按最近至最早展示镜头、方案、锁定状态的变更前后差异；按面序号对应并标注增删，不修改镜头或撤销栈。（static/app.js · undoChanges、showUndoHistory、static/index.html；未运行测试）
 - [ ] 工作台 36 计算记录批量导出。
 - [ ] 工作台 37 历史计算重新执行。
 - [ ] 工作台 38 报告附件独立预览。

@@ -283,6 +283,56 @@ function remember(snapshot = lens) {
   if (previous.length > 50) previous.shift();
   $("undo").disabled = false;
 }
+function undoChanges(before, after) {
+  const rows=[];
+  const value=v=>v===undefined?"未记录":v===null?"null":typeof v==="object"?JSON.stringify(v):String(v);
+  function compare(path,a,b) {
+    if(a===b)return;
+    if(a!==null&&b!==null&&typeof a==="object"&&typeof b==="object"&&!Array.isArray(a)&&!Array.isArray(b)){
+      for(const key of new Set([...Object.keys(a),...Object.keys(b)]))
+        compare(path+" · "+key,a[key],b[key]);
+      return;
+    }
+    if(JSON.stringify(a)!==JSON.stringify(b))rows.push([path,value(a),value(b)]);
+  }
+  const {surfaces:a,...systemA}=before.design, {surfaces:b,...systemB}=after.design;
+  compare("系统",systemA,systemB);
+  for(let i=0;i<Math.max(a.length,b.length);i++){
+    if(i>=a.length)rows.push(["第 "+(i+1)+" 面 · 新增","未存在",value(b[i])]);
+    else if(i>=b.length)rows.push(["第 "+(i+1)+" 面 · 删除",value(a[i]),"未存在"]);
+    else compare("第 "+(i+1)+" 面",a[i],b[i]);
+  }
+  const parsePlans=entry=>Object.fromEntries([...entry.plans].map(([key,raw])=>{
+    try{return [key,JSON.parse(raw)];}catch{return [key,raw];}
+  }));
+  compare("方案",parsePlans(before),parsePlans(after));
+  compare("锁定方案",before.lock,after.lock);
+  return rows;
+}
+function showUndoHistory() {
+  const panel=info("撤销历史 · "+previous.length+" / 50 步");
+  panel.append("从最近一步到最早一步，只读查看每步修改前后的实际镜头、方案及锁定状态；镜面按面序号对应，增删时不推断镜组映射。");
+  if(!previous.length){panel.append("暂无可撤销的操作。");return;}
+  let current=null;
+  try{current=historyEntry(read());}catch{panel.append("当前输入不完整，最近一步仅能查看修改前的记录。");}
+  previous.slice().reverse().forEach((entry,index)=>{
+    const after=index===0?current:previous[previous.length-index];
+    const detail=document.createElement("details"),summary=document.createElement("summary");
+    const changes=after?undoChanges(entry,after):null;
+    summary.textContent="撤销 "+(index+1)+" 步 · "+entry.design.name+" · "+(changes?changes.length+" 项差异":"当前值未完成");
+    detail.append(summary);
+    if(changes?.length)analysisTable(["参数 / 面号","修改前","修改后"],changes,detail);
+    else if(changes)detail.append("已记录的镜头、方案和锁定状态无差异。");
+    else {
+      const pre=document.createElement("pre");
+      pre.textContent=JSON.stringify({lens:entry.design,plans:Object.fromEntries(entry.plans),lock:entry.lock},null,2);
+      detail.append(pre);
+    }
+    panel.append(detail);
+  });
+}
+$("undoHistory").onclick=showUndoHistory;
+
 function updateMode() {
   const last = lens.surfaces.length,
     gap = lens.surfaces.at(-1).gap;

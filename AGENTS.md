@@ -115,7 +115,8 @@ ruff format --check opticcopilot tests
 - [ ] 支持菲涅尔分区表面、衍射面和全息面，追迹指定级次并核算各级能量。
 - [ ] 支持矩形、椭圆、多边形、中心遮拦和组合孔径，逐面记录截光原因。
 - [ ] 自动计算通光半径、机械半径及安全余量，区分用户固定口径与自动口径。
-- [ ] 按视场求解渐晕因子和真实入瞳边界，输出边缘光线及瞄准残差。
+- [x] 按谱线和视场在归一化单位瞳内追迹圆形实体口径的有效入瞳边界。保留采样发现的多段通光、首截光面、边缘投影与瞄准残差，中心通光且单一外缘时报告四轴截距渐晕因子，支持快照、历史和 CSV。（pupil.py · pupil_boundary、engineering.py · engineering、static/engineering.js · drawPupilBoundary，未运行测试）
+- [ ] 对有效入瞳做自适应方位与径向加密，报告窄通光区间和面积收敛误差。扩展到非圆口径后再支持旋转和偏心瞳拟合。
 
 ### 像质、像差与波前
 
@@ -159,7 +160,8 @@ ruff format --check opticcopilot tests
 - [ ] 扩展操作数的行引用、组合运算、条件和结构选择。
 - [x] 逐面显示分段与累计光程、局部入射角、入射轴夹角，支持 OPL、AOI 和物像方远心偏差 TCOB、TCIM 操作数。（aberrations.py · single_ray、model.py · sag_slope、design.py · _operand_values、static/diagnostics.js，未运行测试）
 - [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
-- [ ] 增加瞳像差、渐晕及更多主光线操作数，复用对应分析计算。
+- [x] 复用有效入瞳和 Optiland 光瞳像差图计算 VCX、VCY、VDX、VDY、VIGN、PUPX、PUPY，工作台评价函数与澄光共用数值和失效条件。（pupil.py · pupil_aberrations、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
+- [ ] 增加主光线逐面偏离光轴的距离及光阑中心瞄准残差操作数，复用逐面光线与有效入瞳数据。
 - [ ] 增加材料、最小边厚、全口径间隙、装配包络、成本和公差灵敏度操作数。
 - [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · solverReport，未运行测试）
 - [x] 实现有界正交下降优化，按净位移旋转正交基，记录各方向区间、实测代价、接受步与原单位增量。（orthogonal.py · orthogonal_descent、design.py · _solve、static/studies.js · solverReport，未运行测试）
@@ -239,6 +241,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 用平面限光的圆盘面积、离轴截距和中心遮挡核对入瞳边界，检查三种瞄准、截光面、未收敛、257 点光瞳截面、操作数和 CSV。（tests/test_pupil.py，未运行）
 - [ ] 对照有限物距和无穷远轴上光程、球面 Snell 角、非球面离轴法线、截光和远心偏差，核对 ZERN 同环数分析与优化复核。
 - [ ] 核对本地 Hammer 固定种子重放、分层起点、约束不可行、合格未改善和多结构独立增量，核对候选采用、历史导出及任务取消。
 - [ ] 核对耦合二次目标的方向正交性、盒角可行步、失效试探、评价预算与实光线复核，核对工作台试步 CSV。

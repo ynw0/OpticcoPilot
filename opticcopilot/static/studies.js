@@ -3,6 +3,8 @@
 const metrics = {
   REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
+  VCX:"X 渐晕压缩", VCY:"Y 渐晕压缩", VDX:"X 渐晕偏移", VDY:"Y 渐晕偏移", VIGN:"瞳遮挡面积比例",
+  PUPX:"X 光瞳像差峰值 %", PUPY:"Y 光瞳像差峰值 %",
   ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",

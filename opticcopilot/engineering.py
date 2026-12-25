@@ -19,7 +19,7 @@ class Engineering(Diffraction):
     kind: Literal[
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
-        "pupil", "angle_height", "jones", "seidel", "yybar", "focus_spots",
+        "pupil", "vignetting", "angle_height", "jones", "seidel", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field", "field_map",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d",
@@ -27,6 +27,8 @@ class Engineering(Diffraction):
     ]
     surface: int = Field(default=1, ge=1)
     rings: int = Field(default=12, ge=2, le=64)
+    pupil_spokes: int = Field(default=48, ge=8, le=144, multiple_of=4, description="有效入瞳方位数")
+    pupil_tolerance: float = Field(default=1e-5, ge=1e-8, le=1e-3, description="归一化瞳半径求根容差")
     frequency: Positive = 50
     incidence_deg: float = Field(default=0, ge=0, lt=90)
     waist_mm: Positive = 1
@@ -248,7 +250,6 @@ def diagrams(o, spec, detail):
     from optiland.analysis.angle_vs_height import PupilIncidentAngleVsHeight
     from optiland.analysis.grid_distortion import GridDistortion
     from optiland.analysis.jones_pupil import JonesPupil
-    from optiland.analysis.pupil_aberration import PupilAberration
     from optiland.analysis.rms_vs_field import RmsWavefrontErrorVsField
     from optiland.analysis.seidel_diagram import SeidelDiagram
     from optiland.analysis.through_focus_spot_diagram import ThroughFocusSpotDiagram
@@ -257,19 +258,26 @@ def diagrams(o, spec, detail):
     field = (0, normalized_field(o, spec.field_deg))
     if spec.kind in {"grid_distortion", "mtf_field", "rms_field", "wave_field"} and not o.fields.max_field:
         raise ValueError("请先设置非零视场。")
-    instance = {
+    factories = {
         "seidel": lambda: SeidelDiagram(o),
         "yybar": lambda: YYbar(o),
         "angle_height": lambda: PupilIncidentAngleVsHeight(o, surface_idx=spec.surface, field=field),
         "grid_distortion": lambda: GridDistortion(o, num_points=15),
-        "pupil": lambda: PupilAberration(o),
         "jones": lambda: JonesPupil(o, field=field),
         "focus_spots": lambda: ThroughFocusSpotDiagram(
             o, delta_focus=spec.half_span_mm/2, num_steps=5, num_rings=spec.rings),
         "wave_field": lambda: RmsWavefrontErrorVsField(o, num_rays=spec.rings),
-    }[spec.kind]()
+    }
     result = {"note": {"seidel":"三级像差系数", "yybar":"近轴边缘光线与主光线高度",
                        "jones":"出瞳 Jones 矩阵，独立探测两正交输入态"}.get(spec.kind, "")}
+    if spec.kind == "pupil":
+        from .pupil import pupil_aberrations
+
+        instance, peaks = pupil_aberrations(o)
+        result.update(section_points=instance.num_points, pupil_peaks=peaks,
+                      note="光阑处相对近轴基准的光瞳像差 · 截面缺点时不报告该轴峰值。")
+    else:
+        instance = factories[spec.kind]()
     if spec.kind == "wave_field":
         result["rms_waves"] = _values(np.ravel(instance._series))
     if spec.kind == "focus_spots":
@@ -400,6 +408,13 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
         raise ValueError("离焦范围不得超过像距。")
     progress("工程分析 · " + spec.kind, 0, 1)
+    if spec.kind == "vignetting":
+        from .pupil import pupil_boundary
+
+        result = pupil_boundary(lens, spec.line, lens.fields, spokes=spec.pupil_spokes,
+                                rings=spec.rings, tolerance=spec.pupil_tolerance)
+        progress("完成", 1, 1)
+        return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)
     elif spec.kind in ENERGY_KINDS:
@@ -462,6 +477,9 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             result["curves"].append(curve(key+" / 波长 nm", axis, **series))
     else:
         result = diagrams(optic(lens, spec.line), spec, detail)
+        if spec.kind == "pupil":
+            for angle, row in zip(lens.fields, result["pupil_peaks"], strict=True):
+                row["field_deg"] = angle
     progress("完成", 1, 1)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)

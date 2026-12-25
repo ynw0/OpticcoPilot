@@ -110,6 +110,12 @@ function showRecords() {
       matrix.append(control("返回记录",showRecords));
       drawSpotMatrix(item.result,matrix);
     }));
+    if (item.name==="engineering" && item.result.kind==="vignetting")
+      row.append(control("查看有效入瞳",()=>{
+        const p=info("历史有效入瞳 · "+item.lens.name+" · "+time);
+        p.append(bar(control("返回记录",showRecords),item.result.note));
+        drawPupilBoundary(p,item.result);
+      }));
     if (item.name==="engineering" && item.result.kind==="field_map")
       row.append(control("查看视场图",()=>{
         const map=info("历史视场图 · "+item.lens.name+" · "+time);

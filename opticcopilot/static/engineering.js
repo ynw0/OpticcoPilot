@@ -2,7 +2,7 @@
 const engineeringGroups = {
   "光线与场": {
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
-    pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔三级像差",
+    vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔三级像差",
     spectrum:"RMS、MTF 与透过通量随波长", rms_field:"RMS 光斑随视场", wave_field:"RMS 波前随视场",
     wave_rms_spectrum:"波前 RMS 随波长", wave_rms_focus:"波前 RMS 离焦", wave_rms_map:"波前 RMS 二维场分布",
   },
@@ -21,6 +21,8 @@ const engineeringGroups = {
 const engineeringViews = new Set(Object.values(engineeringGroups).flatMap(group => Object.keys(group)));
 const energyViews = new Set(["diffraction_energy","geometric_energy"]);
 const engineeringInputs = {
+  pupil_spokes:["vignetting","方位数（4 的倍数）",48],
+  pupil_tolerance:["vignetting","归一化半径容差",0.00001],
   energy_radius_um:[[...energyViews],"圈半径 / 显示半宽 μm（0 自动）",0],
   energy_bins:[[...energyViews],"线扩散分箱数",401],
   source_width_um:[[...energyViews],"等效线源宽 μm（0 点源）",0],
@@ -78,6 +80,8 @@ function engineeringOptions(view) {
 }
 function engineeringParams(view) {
   const args = {kind:view, line:+$("line").value, rings:$("rings").valueAsNumber, grid:+$("grid").value};
+  if (view==="vignetting" || view==="pupil") delete args.grid;
+  if (view==="pupil") delete args.rings;
   if (!$("angle").hidden) args.field_deg = +$("angle").value;
   if (!$("footLabel").hidden) args.surface = +$("footSurface").value;
   if (!$("spanLabel").hidden) args.half_span_mm = $("span").valueAsNumber;
@@ -120,9 +124,16 @@ function drawEngineering(data) {
   const panel = $("diagnostic");
   panel.append(data.note || "");
   if (energyViews.has(data.kind)) return drawEnergy(panel,data);
+  if (data.kind==="vignetting") return drawPupilBoundary(panel,data);
   if (data.kind==="field_map") return drawFieldMap(panel,data);
   if (data.kind.startsWith("wave_rms_")) return drawWaveDistribution(panel,data);
   if (["poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(data.kind)) return drawTransferAnalysis(panel,data);
+  if (data.pupil_peaks) {
+    const valid=n=>n+" / "+data.section_points;
+    analysisTable(["视场 °","PUPX %","X 有效点","PUPY %","Y 有效点"],
+      data.pupil_peaks.map(p=>[p.field_deg,p.PUPX?.toPrecision(7)??"—",valid(p.x_valid),
+        p.PUPY?.toPrecision(7)??"—",valid(p.y_valid)]),panel);
+  }
   if (data.png) {
     const img = document.createElement("img");
     img.src = "data:image/png;base64," + data.png;
@@ -384,4 +395,79 @@ function drawEnergy(panel, data) {
   if(data.source_width_um) panel.append("等效线源条带内比例 S / T："+num(q.extended_strip_s_fraction)+" / "+num(q.extended_strip_t_fraction));
   if(q.common_window_circle_radius_um!=null) panel.append("共同 FFT 窗内完整圆半径："+num(q.common_window_circle_radius_um)+" μm。"+(data.radius_um>q.common_window_circle_radius_um?"计算圈超出至少一色窗口，圈入结果仅计入实际窗口内像素。":"仍不计采样窗口外衍射尾部。"));
   panel.append(bar(control("导出能量指标与通量 CSV",()=>saveTableCsv(data.kind+"-summary",headings,rows))));
+}
+
+function drawPupilBoundary(panel,data) {
+  const pick=document.createElement("select"), plot=document.createElement("figure");
+  const rays=document.createElement("details"), title=document.createElement("summary");
+  const num=v=>typeof v==="number"?Number(v.toPrecision(7)):v??"—";
+  const labels={inner:"内缘",outer:"外缘",nominal:"单位瞳边缘",center:"中心"};
+  const summary=["视场 °","通光面积比","VCX","VCY","VDX","VDY","中心残差 μm","边缘最大残差 μm","初采样数","初采样首截光面 / 条数","总追迹数","状态"];
+  const stats=f=>[f.field_deg,f.area_fraction,f.factors?.vcx,f.factors?.vcy,f.factors?.vdx,f.factors?.vdy,
+    f.center?.aim_error_um,f.max_edge_error_um,f.sampled,
+    Object.entries(f.first_clips??{}).map(([s,n])=>"S"+s+" × "+n).join("、")||"—",f.launched,
+    f.error??(f.simple?"单一外缘":f.edges.length?"中心遮挡或多段通光":"采样未发现通光")];
+  const header=["位置","方位 °","归一化半径","截光面","入瞳 X mm","入瞳 Y mm","残差 μm","Px","Py","半径区间宽",
+    "光阑 X mm","光阑 Y mm","目标 X mm","目标 Y mm","ΔX mm","ΔY mm","入射 L","入射 M","入射 N","像面 X mm","像面 Y mm"];
+  const row=r=>[labels[r.kind],r.azimuth_deg,r.radius,r.blocking_surface,...r.pupil_mm,r.aim_error_um,
+    r.px,r.py,r.bracket_width,...r.stop_mm,...r.target_mm,...r.residual_mm,...r.incoming_lmn,...r.image_mm];
+  const records=f=>f.center?[{...f.center,kind:"center",radius:0},...f.edges]:f.edges;
+  function exportAll() {
+    const meta=[data.wavelength_nm,data.aiming,data.stop,data.stop_scale_mm,data.epd_mm,data.pupil_z_mm,
+      data.spokes,data.rings,data.tolerance];
+    const rows=data.fields.flatMap(f=>{
+      const prefix=[...meta,...stats(f)], list=records(f);
+      return list.length?list.map(r=>[...prefix,...row(r)]):[[...prefix,...Array(header.length).fill(null)]];
+    });
+    saveTableCsv("有效入瞳-"+data.wavelength_nm+"nm",
+      ["波长 nm","瞄准","光阑面","目标半径 mm","EPD mm","入瞳 Z mm","方位数","径向分段","容差",...summary,...header],rows);
+  }
+  pick.setAttribute("aria-label","入瞳视场");
+  data.fields.forEach((f,i)=>pick.add(new Option(f.field_deg+"°",i)));
+  panel.append(bar(pick,data.wavelength_nm+" nm · "+data.aiming+" · 光阑 S"+data.stop+" · 目标半径 "+
+    num(data.stop_scale_mm)+" mm · 入瞳 Z "+num(data.pupil_z_mm)+" mm · "+data.spokes+" 方位 × "+data.rings+
+    " 环 · 容差 "+data.tolerance,control("全部光线 CSV",exportAll)));
+  analysisTable(summary,data.fields.map(f=>stats(f).map(num)),panel);
+  panel.append(plot,rays);
+
+  function draw() {
+    const f=data.fields[+pick.value], list=records(f);
+    plot.replaceChildren();
+    rays.hidden=!list.length;
+    if (!list.length) {plot.append(f.error??"此视场的采样光线全部被挡。");return;}
+    title.textContent="视场 "+f.field_deg+"° · 查看 "+list.length+" 条光线";
+    rays.replaceChildren(title);
+    analysisTable(header,list.map(r=>row(r).map(num)),rays);
+    const canvas=document.createElement("canvas"), caption=document.createElement("figcaption");
+    canvas.width=800; canvas.height=600; canvas.className="fieldMap";
+    caption.textContent="虚线为近轴入瞳（直径 "+num(data.epd_mm)+" mm）　蓝色为外缘　橙色为内缘　绿色为中心光线";
+    plot.append(caption,canvas);
+    const ctx=canvas.getContext("2d"), half=data.epd_mm/2;
+    const limit=list.reduce((max,r)=>Math.max(max,...r.pupil_mm.map(Math.abs)),half);
+    const scale=246/limit, x=r=>400+scale*r.pupil_mm[0], y=r=>284-scale*r.pupil_mm[1];
+    ctx.fillStyle="#fff";ctx.fillRect(0,0,800,600);
+    ctx.font="17px sans-serif";ctx.fillStyle="#354d64";
+    ctx.strokeStyle="#dce5ed";ctx.beginPath();
+    for (const t of [-1,-0.5,0,0.5,1]) {
+      const offset=t*246, tick=String(num(t*limit));
+      ctx.moveTo(400+offset,38);ctx.lineTo(400+offset,530);
+      ctx.moveTo(154,284-offset);ctx.lineTo(646,284-offset);
+      ctx.textAlign="center";ctx.fillText(tick,400+offset,554);
+      ctx.textAlign="right";ctx.fillText(tick,143,290-offset);
+    }
+    ctx.stroke();ctx.textAlign="center";ctx.fillText("X / mm",400,586);ctx.fillText("Y / mm",154,22);
+    if (f.simple) {
+      ctx.beginPath();
+      f.edges.forEach((r,i)=>i?ctx.lineTo(x(r),y(r)):ctx.moveTo(x(r),y(r)));
+      ctx.closePath();ctx.fillStyle="#d9effa";ctx.fill();ctx.strokeStyle="#1674ae";ctx.lineWidth=2;ctx.stroke();
+    }
+    ctx.strokeStyle="#687582";ctx.setLineDash([6,5]);ctx.beginPath();
+    ctx.arc(400,284,half*scale,0,2*Math.PI);ctx.stroke();ctx.setLineDash([]);
+    for (const r of list) {
+      ctx.fillStyle=r.kind==="center"?"#15835b":r.kind==="inner"?"#ce5c12":"#005d9c";
+      ctx.beginPath();ctx.arc(x(r),y(r),r.kind==="center"?5:3,0,2*Math.PI);ctx.fill();
+    }
+  }
+  pick.onchange=draw;
+  draw();
 }

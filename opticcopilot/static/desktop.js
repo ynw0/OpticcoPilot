@@ -235,12 +235,14 @@ function snapshotConditions(record, analysisName) {
   const sampling = [
     ["rings","环数"],["sampling","采样密度"],["distribution","采样分布"],
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
+    ["pupil_spokes","入瞳方位数"],["pupil_tolerance","归一化半径容差"],
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
     ["energy_bins","能量分箱"],["remove_tilt","去倾斜"],
   ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
   const reference = [
     r.reference??a.reference??a.energy_reference,
+    r.kind==="vignetting"?"光阑 S"+r.stop+" · "+r.aiming+" · 入瞳 Z "+r.pupil_z_mm+" mm":null,
     r.reference_nm!=null?"参考波长 "+r.reference_nm+" nm":
       Number.isInteger(a.reference_line)&&l.wavelengths?.[a.reference_line]!=null?
         "参考波长 "+l.wavelengths[a.reference_line]+" nm":null,

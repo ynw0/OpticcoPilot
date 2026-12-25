@@ -9,7 +9,7 @@ from scipy.optimize import differential_evolution, least_squares
 
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
-from .imaging import polychromatic, trace
+from .imaging import optic, polychromatic, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
 
@@ -221,6 +221,7 @@ class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
+        "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -258,7 +259,7 @@ class Operand(Model):
         return self
 
 
-def _operand_values(lens, rows, operand, combined, paths, fits, rings):
+def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
     from .aberrations import Diffraction, Wavefront, diffraction, wavefront, zernike
 
     key = operand.metric
@@ -325,14 +326,43 @@ def _operand_values(lens, rows, operand, combined, paths, fits, rings):
                     value = abs(value)
             elif key in ("CHIEF", "CRA"):
                 value = f["chief"] and f["chief"]["angle_deg" if key == "CRA" else "height_mm"]
+            elif key in ("VCX", "VCY", "VDX", "VDY", "VIGN"):
+                from .pupil import pupil_boundary
+
+                scope = ("vignetting", i, angle)
+                if scope not in analyses:
+                    analyses[scope] = pupil_boundary(lens, i, [angle], rings=rings)["fields"][0]
+                pupil = analyses[scope]
+                label += f" / 48 方位 × {rings} 环"
+                if "error" in pupil:
+                    raise ValueError(f"{label} · {key} 求解失败，{pupil['error']}")
+                if key == "VIGN":
+                    value = 1 - pupil["area_fraction"]
+                elif pupil["simple"]:
+                    value = pupil["factors"][key.lower()]
+                else:
+                    raise ValueError(f"{label} · {key} 要求中心通光且每个方位只有一个外边界。")
+            elif key in ("PUPX", "PUPY"):
+                from .pupil import pupil_aberrations
+
+                scope = ("pupil", i, angle)
+                if scope not in analyses:
+                    system = optic(lens, i)
+                    field = system.fields.get_field_coords()[lens.fields.index(angle)]
+                    _, peaks = pupil_aberrations(system, [field])
+                    analyses[scope] = peaks[0]
+                label += " / 257 点 / %"
+                value = analyses[scope][key]
+                if value is None:
+                    raise ValueError(f"{label} · {key} 光阑截面有光线被挡或无效。")
             elif key == "ZERN":
-                if (i, angle) not in fits:
+                if (i, angle) not in analyses:
                     spec = Wavefront(line=i, field_deg=angle, rings=rings, remove_tilt=False)
                     try:
-                        fits[i, angle] = zernike(lens, spec)["coefficients"]
+                        analyses[i, angle] = zernike(lens, spec)["coefficients"]
                     except ValueError as exc:
                         raise ValueError(f"{label} · ZERN {rings} 环拟合失败，{exc}") from exc
-                term = fits[i, angle][operand.zernike_j]
+                term = analyses[i, angle][operand.zernike_j]
                 label += f" / OSA j={term['j']} (n={term['n']}, m={term['m']}) / {rings} 环"
                 value = term["waves"]
             elif key == "WFE":
@@ -351,7 +381,7 @@ def _operand_values(lens, rows, operand, combined, paths, fits, rings):
 
 def _operand_report(lens, rows, operands, rings, grid=128):
     report = []
-    combined, paths, fits = {}, {}, {}
+    combined, paths, analyses = {}, {}, {}
     for op in operands:
         if op.metric in ("POLYT", "POLYS"):
             for angle in lens.fields:
@@ -359,7 +389,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                 if op.field_deg in (None, angle) and key not in combined:
                     combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
     for number, operand in enumerate(operands, 1):
-        values = list(_operand_values(lens, rows, operand, combined, paths, fits, rings))
+        values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         for label, value in values:

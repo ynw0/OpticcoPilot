@@ -99,6 +99,17 @@ def _brief(data):
         report.update(reference=data["reference"], reference_nm=data["reference_nm"],
                       cell_count=len(cells), missing=len(cells)-len(valid),
                       worst_reference_rms=max(valid, key=lambda f: f["reference_rms_um"], default=None))
+    if "pupil_peaks" in data:
+        report.update(section_points=data["section_points"], pupil_peaks=data["pupil_peaks"], note=data["note"])
+    if data.get("kind") == "vignetting":
+        report.update({k: data[k] for k in ("aiming", "stop", "stop_scale_mm", "epd_mm", "pupil_z_mm",
+                                            "spokes", "rings", "tolerance", "note")})
+        report["fields"] = [
+            dict({k: v for k, v in f.items() if k not in ("edges", "center")},
+                 center_error_um=(f.get("center") or {}).get("aim_error_um"),
+                 blocking_surfaces=sorted({r["blocking_surface"] for r in f["edges"] if r["blocking_surface"]}))
+            for f in data["fields"]
+        ]
     if data.get("kind") == "field_map":
         points = data["points"]
         report.update(frequency=data["frequency"], unit=data["unit"], point_count=len(points),
@@ -347,6 +358,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
                 "ZERN 取 OSA/ANSI 六阶波前拟合系数，单位 λ，必须指定 zernike_j（0 至 27），保留活塞和倾斜。"
+                "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+                "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
                 "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
                 "EFL/BFL/TTL/GAP/EDGE/CHIEF 为 mm，FNO 无量纲。hard=true 的不等式必须满足。"
                 "有操作数时，目标为每个样本加权归一残差的平方和。"

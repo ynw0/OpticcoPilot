@@ -575,8 +575,44 @@ function navigateSurfaceTable(event) {
   }
   next.scrollIntoView({block:"nearest",inline:"nearest"});
 }
+const surfaceColumnKey="opticcopilot.surface-columns";
+let hiddenSurfaceColumns=[];
+function applySurfaceColumns() {
+  let style=$("surfaceColumnRules");
+  if(!style){
+    style=document.createElement("style");style.id="surfaceColumnRules";document.head.append(style);
+  }
+  style.textContent=hiddenSurfaceColumns.map(col=>"#lde tr>:nth-child("+col+"){display:none}").join("\n");
+  clearSurfaceRange();
+}
+function surfaceColumnDialog() {
+  const panel=info("镜头表显示列"),list=document.createElement("div");
+  const headers=[...$("lde").tHead.rows[0].cells];
+  const choices=headers.slice(2).map((header,i)=>{
+    const col=i+3,label=document.createElement("label"),check=document.createElement("input");
+    check.type="checkbox";check.checked=!hiddenSurfaceColumns.includes(col);
+    label.append(check," "+header.textContent);
+    list.append(label,document.createElement("br"));
+    return {col,check};
+  });
+  const defaultColumns=control("全部显示",()=>choices.forEach(({check})=>check.checked=true));
+  const save=control("应用",()=>guard(()=>{
+    const hidden=choices.filter(({check})=>!check.checked).map(({col})=>col);
+    localStorage.setItem(surfaceColumnKey,JSON.stringify(hidden));
+    hiddenSurfaceColumns=hidden;applySurfaceColumns();
+    $("workspaceInfo").close();
+  }));
+  panel.append("面号、面型始终保留。非球面列还受原有「非球面系数」开关控制，隐藏仅影响显示，不改变任何处方数据。",
+    bar(defaultColumns,save),list);
+}
 function setupDesktop() {
   for (const w of $("desktop").children) initWindow(w);
+  try {
+    const stored=JSON.parse(localStorage.getItem(surfaceColumnKey)??"[]");
+    hiddenSurfaceColumns=Array.isArray(stored)?stored.filter(col=>Number.isInteger(col)&&col>=3&&col<=$("lde").tHead.rows[0].cells.length):[];
+  } catch { status("未能读取镜头表显示列设置。",true); }
+  applySurfaceColumns();
+  $("surfaceColumns").onclick=()=>guard(surfaceColumnDialog);
   $("freeze").onclick = () => guard(keepAnalysis);
   $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
   $("refreshLayout").onclick = () => $("run").click();

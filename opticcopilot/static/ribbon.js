@@ -48,7 +48,7 @@ const ribbonPages = {
     光路:"二维布局:lens:layout2 三维布局:cube:layout3 有效入瞳:spot:/vignetting",
     像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     像差:"光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
-    更多:"分析目录:search:analysisList 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
+    更多:"分析目录:search:analysisList 分析预设:save:analysisPresets 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
   优化:{
@@ -259,6 +259,92 @@ function showAnalysisDirectory(favoritesOnly=false) {
   query.focus();
 }
 
+function analysisPresetLibrary() {
+  const panel=info("分析参数预设库"), query=document.createElement("input"),
+    list=document.createElement("div"), editorPanel=document.createElement("div"),
+    count=document.createElement("output"), error=document.createElement("p");
+  error.className="error";query.placeholder="搜索预设或分析名称";
+  const library=()=>preferences.analysisPresets;
+  function save(items) {storePreferences({analysisPresets:items});}
+  const parameters=entry=>({view:entry.view,plot:entry.plot,sampling:entry.sampling});
+  function titleOf(entry) {return analysisPresetTitle(parameters(entry));}
+  function draw() {
+    list.replaceChildren();
+    const q=query.value.trim().toLocaleLowerCase();
+    const matches=library().map((entry,index)=>({entry,index})).filter(({entry})=>
+      (entry.name+" "+titleOf(entry)).toLocaleLowerCase().includes(q));
+    count.textContent="匹配 "+matches.length+" / "+library().length+" 条";
+    if(!matches.length) list.append("没有匹配的预设。");
+    for(const {entry,index} of matches) {
+      list.append(bar(reportElement("strong",entry.name),titleOf(entry),
+        control("应用",notice(error,()=>{
+          applyAnalysisPreset(parameters(entry));
+          $("workspaceInfo").close();
+        })),
+        control("编辑参数",notice(error,()=>edit(entry,index))),
+        control("另存副本",notice(error,()=>edit(entry,-1,entry.name+" 副本"))),
+        control("删除",notice(error,()=>{
+          if(!confirm("删除分析预设「"+entry.name+"」？")) return;
+          save(library().filter((_,i)=>i!==index));
+          editorPanel.replaceChildren();draw();
+        }))));
+    }
+  }
+  function edit(source,index=-1,name=source.name??"") {
+    const entry=validateAnalysisPreset(parameters(source)), fields=new Map();
+    editorPanel.replaceChildren();
+    const nameInput=document.createElement("input"), title=document.createElement("label");
+    nameInput.value=name;nameInput.maxLength=80;nameInput.placeholder="例如 高精度点列";
+    title.append("预设名称",nameInput);
+    editorPanel.append(reportElement("h3",index<0?"新建预设":"编辑预设"),title,
+      reportElement("p","分析类型："+titleOf(entry)+"；处方、谱线、场点、面号及多重结构由当前工程选择。"));
+    const plot=document.createElement("select");
+    for(const [value,text] of [["both","追迹概览与 FFT MTF"],["spots","快速点列预览"],["mtf","FFT MTF"]])
+      plot.add(new Option(text,value));
+    plot.value=entry.plot;
+    if(entry.view==="quality"){
+      const label=document.createElement("label");label.append("显示内容",plot);editorPanel.append(label);
+    }
+    const controls=document.createElement("div");controls.className="controls";
+    for(const id of analysisPresetControls(entry.view)){
+      const original=$(id), input=original.cloneNode(true), label=document.createElement("label");
+      input.removeAttribute("id");input.removeAttribute("hidden");input.disabled=false;
+      if(input.type==="checkbox") input.checked=entry.sampling[id];
+      else input.value=entry.sampling[id];
+      const text=analysisPresetLabel(id);
+      if(input.type==="checkbox") label.className="inline";
+      label.append(text,input);controls.append(label);fields.set(id,input);
+    }
+    if(fields.has("spotSampling") && fields.has("spotDistribution")){
+      const distribution=fields.get("spotDistribution"), sampling=fields.get("spotSampling");
+      function range(){sampling.min=distribution.value==="uniform"?"3":"2";}
+      distribution.onchange=range;range();
+    }
+    editorPanel.append(controls,bar(control("替换为当前分析设置",notice(error,()=>{
+      edit(captureAnalysisPreset(),index,nameInput.value);
+    })),control("取消编辑",()=>editorPanel.replaceChildren()),
+      control("保存预设",notice(error,()=>{
+        const name=nameInput.value.trim();
+        if(!name || name.length>80) throw Error("请输入 1 至 80 字的预设名称。");
+        if(library().some((item,i)=>i!==index && item.name.toLocaleLowerCase()===name.toLocaleLowerCase()))
+          throw Error("已存在同名预设。");
+        const sampling=Object.fromEntries([...fields].map(([id,input])=>
+          [id,input.type==="checkbox"?input.checked:input.value]));
+        const next={name,...validateAnalysisPreset({view:entry.view,plot:entry.view==="quality"?plot.value:entry.plot,sampling})};
+        const items=[...library()];
+        if(index<0) items.push(next);else items[index]=next;
+        save(items);editorPanel.replaceChildren();query.value="";draw();
+      }))));
+    nameInput.focus();
+  }
+  query.oninput=draw;
+  panel.append("预设保存在本浏览器，可为同一种分析建立多套命名参数。保存不改变当前设置；应用仅装入参数并打开分析窗，需手动点击更新计算。不会覆盖镜头、谱线、视场、面号及结构选择。",
+    bar(query,count,control("清除筛选",()=>{query.value="";draw();}),
+      control("从当前分析新建",notice(error,()=>edit(captureAnalysisPreset())))),
+    list,error,editorPanel);
+  draw();
+}
+
 function setupRibbon() {
   $("layout2").onclick = () => openLayout(false);
   $("layout3").onclick = () => openLayout(true);
@@ -267,6 +353,7 @@ function setupRibbon() {
   $("analysisList").onclick=()=>showAnalysisDirectory();
   $("favoriteAnalysisList").onclick=()=>showAnalysisDirectory(true);
   $("favoriteAnalysis").onclick=()=>guard(saveAnalysisFavorite);
+  $("analysisPresets").onclick = analysisPresetLibrary;
   $("history").onclick = versionDialog;
   $("agentSettings").onclick = $("preferences").onclick = () => settingsDialog("model");
   $("zoomSweep").onclick=()=>guard(zoomDialog);

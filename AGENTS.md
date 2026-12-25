@@ -261,7 +261,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 47 分析窗口独立采样：在现有实时分析浮窗按分析类型保留局部环数、FFT 网格及频率（仅实际使用的字段），支持跟随系统和显式更新；常用分析载入局部设置，不修改系统采样、普通追迹、优化或旧快照。（static/diagnostics.js · windowSamplingDialog、applyWindowSampling、showAnalysis，static/app.js、desktop.js、ribbon.js、index.html；未运行测试）
 - [x] 工作台 48 窗口停靠及布局保存恢复：标题栏菜单可停靠四侧、取消停靠或拖动退出，已有占用不覆盖；窗口功能区保存本机布局并恢复几何、停靠、最大化、最小化、层序，已关闭结果不重建，快照按创建时间匹配。（static/desktop.js · setWindowDock、saveWindowLayout、restoreWindowLayout，static/ribbon.js、workbench.css；未运行测试）
 - [x] 工作台 49 项目记忆与设计决定：独立编辑启用项、适用范围、决定依据及确切已保存版本关联，随工程与版本持久化，新建/打开其他镜头清空，旧工程缺省为空；全局记忆独立，合计启用额度沿用原规则，不写入密钥。（api.py · ProjectMemory、Project，static/settings.js · projectMemoryEditor、assistantOptions，static/project.js、collaboration.js、workspace.js；未运行测试）
-- [ ] 工作台 50 分析参数预设库。
+- [x] 工作台 50 分析参数预设库：多套命名参数可从当前分析新建，实际控件字段直接编辑、搜索、更名、另存、替换、删除及应用；复用分析收藏采样参数白名单、校验与无复算装载，保存不改当前设计，应用保留工程相关谱线/视场/面号/结构选择。（static/ribbon.js · analysisPresetLibrary、captureAnalysisPreset、validateAnalysisPreset、applyAnalysisPreset，static/settings.js；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

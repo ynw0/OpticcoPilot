@@ -5,6 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
+  analysisPresets:[],
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={

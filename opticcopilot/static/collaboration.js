@@ -16,6 +16,48 @@ function refreshConversationExports() {
   for (const id of ["exportChatMarkdown","exportChatJson"]) $(id).disabled=!conversation.length;
 }
 
+let refreshChatSearch=()=>{};
+function setupChatSearch() {
+  const input=$("chatSearch"), count=$("chatSearchCount"),
+    previous=$("chatSearchPrevious"), next=$("chatSearchNext");
+  let matches=[], current=-1;
+  function paint(scroll) {
+    for (const entry of $("chat").querySelectorAll(".chatSearchHit")) entry.classList.remove("chatSearchHit");
+    const active=matches[current];
+    if (active) {
+      active.classList.add("chatSearchHit");
+      if(scroll) active.scrollIntoView({block:"nearest"});
+    }
+    previous.disabled=next.disabled=!matches.length;
+    count.textContent=input.value.trim()?
+      (matches.length?(current+1)+" / "+matches.length+" 条消息":"没有匹配消息"):"";
+  }
+  refreshChatSearch=(scroll=false, reset=false)=>{
+    const active=reset?null:matches[current], q=input.value.trim().toLocaleLowerCase();
+    const articles=[...$("chat").querySelectorAll(":scope > article")];
+    matches=q?conversation.flatMap(({task,answer},i)=>
+      [task,answer].map((text,j)=>String(text).toLocaleLowerCase().includes(q)?articles[2*i+j]:null)
+    ).filter(Boolean):[];
+    current=matches.length?Math.max(0,matches.indexOf(active)):-1;
+    paint(scroll);
+  };
+  const move=delta=>{
+    if (!matches.length) return;
+    current=(current+delta+matches.length)%matches.length;
+    paint(true);
+  };
+  input.oninput=()=>refreshChatSearch(true,true);
+  input.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing&&!e.ctrlKey&&!e.metaKey){
+      e.preventDefault();e.stopPropagation();move(e.shiftKey?-1:1);
+    }
+  };
+  previous.onclick=()=>move(-1);
+  next.onclick=()=>move(1);
+  $("clearChatSearch").onclick=()=>{input.value="";refreshChatSearch();input.focus();};
+  refreshChatSearch();
+}
+
 function clearChat(clearProject=false) {
   if (clearProject === true) {
     requirementsRecord = null;
@@ -25,6 +67,7 @@ function clearChat(clearProject=false) {
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
   refreshConversationExports();
+  $("chatSearch").value="";refreshChatSearch();
   if (chatModes.includes($("mode").value)) $("args").value = "";
 }
 
@@ -71,6 +114,7 @@ function logTurn(task, response) {
   }
   $("chat").scrollTop = $("chat").scrollHeight;
   refreshConversationExports();
+  refreshChatSearch(!!$("chatSearch").value.trim());
   delete $("chat").dataset.draft;
   $("args").value = "";
 }
@@ -474,6 +518,7 @@ function setupRequirementsReview() {
   $("exportChatMarkdown").onclick=()=>exportConversation("markdown");
   $("exportChatJson").onclick=()=>exportConversation("json");
   refreshConversationExports();
+  setupChatSearch();
   const group = bar(
     control("整理设计需求",()=>guard(async ()=>{
       const input = $("args").value.trim();

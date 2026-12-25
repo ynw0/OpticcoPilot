@@ -251,7 +251,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 37 历史计算重新执行：查询服务端注册工具，按历史原镜头及参数调用真实工具，长任务沿用可取消队列且仅归档新结果，记录复算来源，不替换当前镜头、候选、分析或对话；不重放模型对话或原始文件缺失的导入。（static/workspace.js · rerunHistoricalCalculation、showRecords、queueCalculation；未运行测试）
 - [x] 工作台 38 报告附件独立预览：在多图报告附件行开启独立只读弹窗，展示原固定图文、展示标题与说明和原计算参数/镜头，可导出单附件记录；返回时保留报告布局、排序及草稿，不重新计算。（static/manual.js · previewReportAttachment、reportLayout；未运行测试）
 - [x] 工作台 39 澄光对话导出：Markdown/JSON 仅导出当前显示的已完成轮次正文，保留原换行，不包含独立的计算记录、模型配置或凭据字段。（static/collaboration.js · exportConversation、refreshConversationExports，static/index.html；未运行测试）
-- [ ] 工作台 40 澄光历史消息检索。
+- [x] 工作台 40 澄光历史消息检索：只查询已显示的对话正文，逐条计数、前后跳转和高亮，保留上下文；清除搜索或对话后恢复。（static/collaboration.js · setupChatSearch、logTurn、clearChat，static/index.html、workbench.css；未运行测试）
 - [ ] 工作台 41 收藏常用玻璃。
 - [ ] 工作台 42 常用分析收藏。
 - [ ] 工作台 43 快捷键设置与帮助。

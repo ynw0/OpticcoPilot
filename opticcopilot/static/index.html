@@ -259,6 +259,13 @@
             <label id="lockLabel" hidden
               ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
             >
+            <div class="bar">
+              <input id="chatSearch" type="search" placeholder="查找对话正文" aria-label="查找对话正文">
+              <button id="chatSearchPrevious" disabled>上一条</button>
+              <button id="chatSearchNext" disabled>下一条</button>
+              <button id="clearChatSearch">清除</button>
+              <output id="chatSearchCount" aria-live="polite"></output>
+            </div>
             <div id="chat" role="log" aria-label="设计对话"></div>
             <div class="bar">
               <button id="clearChat">清空本次对话</button>

@@ -9,7 +9,7 @@ function front(win) {
   }
 }
 function fitWindow(win) {
-  if (win.classList.contains("full")) return;
+  if (win.classList.contains("full") || win.classList.contains("compareHalf")) return;
   const box = $("desktop");
   win.style.left = Math.max(0,Math.min(win.offsetLeft,box.clientWidth-win.offsetWidth))+"px";
   win.style.top = Math.max(0,Math.min(win.offsetTop,box.clientHeight-win.offsetHeight))+"px";
@@ -137,6 +137,12 @@ function initWindow(win) {
   let x,y;
   head.onpointerdown = e => {
     if (e.target.closest("button") || win.classList.contains("full")) return;
+    if(win.classList.contains("compareHalf")){
+      Object.assign(win.style,{left:win.offsetLeft+"px",top:win.offsetTop+"px",
+        width:win.offsetWidth+"px",height:win.offsetHeight+"px"});
+      win.classList.remove("compareHalf");
+      delete win.dataset.compareSide;
+    }
     x = e.clientX-win.offsetLeft; y = e.clientY-win.offsetTop;
     head.setPointerCapture(e.pointerId);
   };
@@ -167,13 +173,45 @@ function arrangeWindows(tile) {
   const columns = Math.ceil(Math.sqrt(wins.length));
   const rows = Math.ceil(wins.length/columns);
   wins.forEach((win,i) => {
-    win.classList.remove("full");
+    win.classList.remove("full","compareHalf");
+    delete win.dataset.compareSide;
     Object.assign(win.style, tile ? {
       left: (i%columns)*100/columns+"%", top: Math.floor(i/columns)*100/rows+"%",
       width:100/columns+"%", height:100/rows+"%"
     } : {left:(i%7)*30+"px",top:(i%7)*25+"px",width:"",height:""});
     openWindow(win.id,win.tab.textContent);
   });
+}
+function compareWindows() {
+  const wins=[...$("desktop").children].filter(w=>w.tab?.isConnected);
+  if(wins.length<2)throw Error("请先打开两个不同的窗口。");
+  const panel=info("左右对照");
+  const left=document.createElement("select"), right=document.createElement("select");
+  for(const w of wins){
+    left.add(new Option(w.tab.textContent,w.id));
+    right.add(new Option(w.tab.textContent,w.id));
+  }
+  left.setAttribute("aria-label","左侧窗口");
+  right.setAttribute("aria-label","右侧窗口");
+  left.value=wins.find(w=>w.dataset.compareSide==="left")?.id??wins[0].id;
+  right.value=wins.find(w=>w.dataset.compareSide==="right"&&w.id!==left.value)?.id??
+    wins.find(w=>w.id!==left.value).id;
+  const swap=control("交换左右",()=>{[left.value,right.value]=[right.value,left.value];});
+  const apply=control("对照",()=>guard(()=>{
+    if(left.value===right.value)throw Error("请选择两个不同窗口。");
+    const a=$(left.value),b=$(right.value);
+    if(!a?.tab?.isConnected||!b?.tab?.isConnected)throw Error("所选窗口已关闭，请重新选择。");
+    for(const [win,side] of [[a,"left"],[b,"right"]]){
+      win.classList.remove("full");
+      win.classList.add("compareHalf");
+      win.dataset.compareSide=side;
+      Object.assign(win.style,{left:"",top:"",width:"",height:""});
+      openWindow(win.id,win.tab.textContent);
+    }
+    $("workspaceInfo").close();
+  }));
+  panel.append("选择两个任务栏窗口，其他窗口位置保持不变。拖动标题栏可退出该窗的对照布局。",
+    bar("左侧",left,"右侧",right,swap,apply));
 }
 function snapshotConditions(record, analysisName) {
   const a = record.args ?? {}, r = record.result ?? {}, l = record.lens ?? {};
@@ -271,6 +309,7 @@ function setupDesktop() {
   $("cascade").onclick = () => arrangeWindows(false);
   $("hideAll").onclick = () => { for (const w of $("desktop").children) if(w.tab?.isConnected) closeWindow(w,true); };
   $("restoreAll").onclick = restoreWindows;
+  $("compareWindows").onclick = () => guard(compareWindows);
   $("closeAll").onclick = () => { for (const w of [...$("desktop").children]) closeWindow(w); };
   window.addEventListener("resize",() => {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);

@@ -130,6 +130,19 @@
             <button id="exportLayoutPng">导出 PNG</button>
             <button id="measureLayout" aria-pressed="false">尺寸测量</button>
             <button id="pickSpaceRay" aria-pressed="false" hidden>选取光线</button>
+            <label id="spaceViewLabel" hidden>视角 <select id="spaceView">
+              <option value="default">默认斜视</option>
+              <option value="meridional">子午方向</option>
+              <option value="sagittal">弧矢方向</option>
+              <option value="axial">沿光轴</option>
+              <option value="isometric">等轴斜视</option>
+              <option value="free" disabled>自由旋转</option>
+            </select></label>
+            <label id="spaceCutLabel" hidden>线框 <select id="spaceCut" title="仅显示方位剖切，不改变真实光线路径">
+              <option value="full">全周</option>
+              <option value="half">半剖（保留 90°–270°）</option>
+              <option value="quarter">去四分之一（保留 45°–315°）</option>
+            </select></label>
           </h2>
           <div id="stats" class="metrics"></div>
           <div class="drawing">

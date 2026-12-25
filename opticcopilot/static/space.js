@@ -2,6 +2,13 @@
 
 // 绕光轴旋转截面生成曲面线框，投影只改变观察方向。
 const camera = { yaw: -0.54, pitch: 0.31, scale: 1 };
+const spaceViews={
+  default:{yaw:-0.54,pitch:0.31},
+  meridional:{yaw:0,pitch:0},         // 沿 X 方向观察 Z/Y 面
+  sagittal:{yaw:0,pitch:Math.PI/2},   // 沿 Y 方向观察 Z/X 面
+  axial:{yaw:-Math.PI/2,pitch:0},     // 沿 Z 方向观察 X/Y 面
+  isometric:{yaw:-Math.PI/4,pitch:Math.atan(1/Math.sqrt(2))},
+};
 const spaceInspection={active:false,line:null,selected:null,candidates:[],displayed:[]};
 
 function spaceRayCaption(ray) {
@@ -79,9 +86,13 @@ function drawSpace() {
   const launches = line.fields.flatMap(f => f.rays_xyz_mm.map(r => r[0]));
   const first = Math.min(0, ...launches.map(p => p[2]));
   const height = Math.max(radius, ...launches.map(p => Math.hypot(p[0],p[1])));
-  const scale = Math.min(1170 / (length-first), 280 / height) * camera.scale;
   const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
   const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+  // 按当前观察方向拟合原有轴向和径向显示范围；沿轴视图不受镜头长度压缩。
+  const depth=(length-first)/2;
+  const uBound=Math.abs(cy)*depth+Math.abs(sy)*height;
+  const vBound=Math.abs(sp*sy)*depth+Math.hypot(cp,sp*cy)*height;
+  const scale = Math.min(585/uBound,280/vBound)*camera.scale;
   function project([x, y, z]) {
     z -= (length + first) / 2;
     const u = cy * z - sy * x;
@@ -95,17 +106,30 @@ function drawSpace() {
     ctx.lineWidth = width;
     ctx.stroke();
   }
+  const cut=$("spaceCut").value;
+  // 圆周上只显示指定扇区；曲面半径/矢高取自返回的正半轴截面样点。
+  // 剖切不改变处方、光线、有效光瞳或物理遮挡。
+  const range=cut==="half"?[Math.PI/2,3*Math.PI/2]:
+    cut==="quarter"?[Math.PI/4,7*Math.PI/4]:[0,2*Math.PI];
   const ring = (z, r) => Array.from({length:97}, (_, i) => {
-    const a = 2 * Math.PI * i / 96;
+    const a=range[0]+(range[1]-range[0])*i/96;
     return [Math.cos(a) * r, Math.sin(a) * r, z];
   });
   path([[0,0,0],[0,0,length]], "#728899", 1.8);
   line.profiles_mm.forEach((profile, index) => {
     const stop = lens.surfaces[index].stop;
-    for (let j = 0; j < 8; j++) {
-      const a = Math.PI * j / 8;
-      path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]),
-        "#3b87b68f", 1);
+    if(cut==="full"){
+      for (let j = 0; j < 8; j++) {
+        const a = Math.PI * j / 8;
+        path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]),"#3b87b68f",1);
+      }
+    }else{
+      const half=profile.filter(([,h])=>h>=0), count=cut==="half"?8:12;
+      for(let j=0;j<=count;j++){
+        const a=range[0]+(range[1]-range[0])*j/count;
+        const boundary=j===0||j===count;
+        path(half.map(([z,h])=>[h*Math.cos(a),h*Math.sin(a),z]),boundary?"#42677e":"#3b87b68f",boundary?2.8:1);
+      }
     }
     path(ring(...profile.at(-1)), stop ? "#efb166" : "#267c9f", stop ? 5 : 2);
   });
@@ -127,6 +151,8 @@ function drawSpace() {
   }
   ctx.font = "22px Segoe UI, sans-serif";
   ctx.fillStyle = "#597389";
+  ctx.fillText(line.wavelength_nm+" nm · "+$("spaceView").selectedOptions[0].text+
+    " · "+$("spaceCut").selectedOptions[0].text+" · 仅线框显示",24,32);
   ctx.fillText("拖动旋转 · 滚轮缩放 · 双击复位", 24, 650);
 }
 
@@ -199,8 +225,16 @@ function setupSpace() {
     $("pickSpaceRay").hidden=!spatial;
     $("spaceRayPrompt").hidden=!spatial;
     $("spaceRayDetails").hidden=!spatial;
+    $("spaceViewLabel").hidden=!spatial;
+    $("spaceCutLabel").hidden=!spatial;
     if (spatial) drawSpace();
   };
+  $("spaceView").onchange=()=>{
+    const preset=spaceViews[$("spaceView").value];
+    if(!preset)return;
+    Object.assign(camera,preset);drawSpace();
+  };
+  $("spaceCut").onchange=drawSpace;
   $("pickSpaceRay").onclick=()=>{
     if(!lines[Number($("line").value)]){status("请先执行追迹。",true);return;}
     spaceInspection.active=!spaceInspection.active;
@@ -223,6 +257,7 @@ function setupSpace() {
     dragged=true;
     camera.yaw += e.movementX * 0.009;
     camera.pitch += e.movementY * 0.009;
+    $("spaceView").value="free";
     drawSpace();
   };
   canvas.onpointerup=e=>{
@@ -236,7 +271,8 @@ function setupSpace() {
     drawSpace();
   };
   canvas.ondblclick = () => {
-    Object.assign(camera, {yaw: -0.54, pitch: 0.31, scale: 1});
+    Object.assign(camera, {...spaceViews.default,scale:1});
+    $("spaceView").value="default";
     drawSpace();
   };
 }

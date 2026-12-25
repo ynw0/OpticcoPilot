@@ -12,6 +12,7 @@ from .design import Optimization, Tolerance, manufacturing_lens, tolerance_input
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
+from .zoom import ZoomSettings, ZoomSweep, prepare_path
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 
 root = Path(__file__).parent
@@ -29,6 +30,7 @@ class Task(Model):
     history: list[Exchange] = Field(default_factory=list)
     plan: Optimization | None = None
     working_plan: Optimization | None = None
+    zoom: ZoomSweep | None = None
     settings: AssistantSettings | None = None
 
 
@@ -39,6 +41,7 @@ class Project(Model):
     history: list[Exchange]
     optimize: Optimization | None
     candidate_plan: Optimization | None = None
+    zoom: ZoomSettings | None = None
     tolerance: Tolerance | None
     analysis: Analysis
     lock_plan: bool = False
@@ -61,12 +64,14 @@ def validate_project(project: Project):
 
 
 @app.post("/api/plan/{name}")
-def validate_plan(name: Literal["optimize", "tolerance"], body: Request):
+def validate_plan(name: Literal["optimize", "tolerance", "zoom_sweep"], body: Request):
     if body.lens is None:
         raise HTTPException(422, "缺少当前设计。")
     try:
         plan = TOOLS[name][0].model_validate(body.args)
-        if name == "optimize":
+        if name == "zoom_sweep":
+            prepare_path(body.lens, plan)
+        elif name == "optimize":
             plan.limits.check_configurations(body.lens)
             if plan.variables or plan.local_variables:
                 plan.bounds(body.lens)
@@ -159,7 +164,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan,
+        return run_agent(body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -174,7 +179,7 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
     try:
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
-                body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan,
+                body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key
             ))
         if name != "agent" and isinstance(body, Request) and body.lens is not None:

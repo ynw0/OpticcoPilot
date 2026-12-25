@@ -223,6 +223,10 @@ async function chat(mode, input) {
   if (!task) throw Error("请先输入设计或分析要求。");
   const body = { task, history: conversation.slice() };
   if (mode === "agent") body.lens = read();
+  if (mode!=="design" && savedPlans.has("zoom")) {
+    const limits=mode==="continue" && candidatePlan ? candidatePlan.limits : handLimits();
+    body.zoom={...JSON.parse(savedPlans.get("zoom")),limits};
+  }
   if (mode === "continue") body.lens = candidate;
   if (body.lens && $("lockPlan").checked)
     body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));

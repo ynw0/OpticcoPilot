@@ -93,8 +93,11 @@ ruff format --check opticcopilot tests
 - [x] 多重结构共用变量，支持增量、物距、孔径、温压、均匀热膨胀与独立焦距要求。（design.py、static/configurations.js）
 - [x] 多重结构编辑器支持结构增量独立变量、跨结构同参数增量拾取、刚性组间移动量和逐结构焦距、RMS、通光、畸变及 MTF 限值。（design.py · resolved_configurations、Configuration.build、Optimization.at_point、static/configurations.js，未运行测试）
 - [x] 结构独立变量优化候选随镜头保存、复核和采用，澄光可在新结构参数上继续工作。（design.py · _solve、agent.py · run_agent、static/collaboration.js、static/project.js，未运行测试）
-- [x] 相邻变焦位置间线性插值采样，检查近轴焦面偏差、共同通光口径内的空气间隙与干涉、逐色逐场通光、RMS 和 FFT MTF。（zoom.py · zoom_sweep、static/configurations.js · zoomReport，固定物距与温度，未运行测试）
-- [ ] 支持非线性凸轮与变焦补偿曲线、自适应行程加密、镜片外径及镜筒装配干涉检查。
+- [x] 相邻变焦位置间线性插值采样，检查近轴焦面偏差、共同通光口径内的空气间隙与干涉、逐色逐场通光、RMS 和 FFT MTF。（zoom.py · zoom_sweep、static/zoom.js · zoomReport，固定物距与温度，未运行测试）
+- [x] 支持非等距转角、保形三次与平滑启停凸轮曲线，按节点设置或用多色全视场实光线最小 RMS 求像面补偿，报告行程限位和复算值。（cam.py · CamPath、best_detector_shift，未运行测试）
+- [x] 支持运动临界位置采样和按焦差、间隙、逐色逐场像质与通光误差自适应加密，报告剩余区间和加密依据。（zoom.py · _refine、static/zoom.js · zoomReport，未运行测试）
+- [x] 支持登记镜片外径和固定同轴阶梯镜筒，检查等高边台、片间间隙、轴向禁入区与径向预留，随工程保存行程并导出运动坐标。（assembly.py · assembly_limits、assembly_check、static/zoom.js、static/project.js，未运行测试）
+- [ ] 扩展镜缘倒角、运动压圈、非轴对称装配体及实体遮光，核对接触位置与遮挡光线。
 
 ### 顺序光线追迹与面型引擎
 
@@ -213,6 +216,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 对照非等距节点、实光线像面平移、窄筒段穿越和加密预算耗尽场景，逐项核对曲线、限位、装配余量与未解决区间。
 - [ ] 用独立展开的相邻镜组位置核对共用间隔、增量拾取和结构限值，检查只改结构变量的候选往返、变焦扫描轴向漂移、截光和干涉。
 - [ ] 对照厚透镜公式与球面 Snell 折射，核对有限和无限物距焦点、像高、出射角、平面极限和公差时的名义几何。用工程往返核对变量边界、拾取依赖和求解报告。
 - [ ] 核对奇偶瞳环下两轴 OPD 端点和通光掩码，检查截面与全瞳相同位置的去项结果。

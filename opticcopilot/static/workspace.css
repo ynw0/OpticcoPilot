@@ -86,3 +86,10 @@ dialog pre{max-height:52vh;overflow:auto}
 .configOffset .bar{margin:0}
 .configOffset input{width:94px}
 .configOffset select{max-width:180px}
+.zoomSetup summary{cursor:pointer;color:var(--blue);font-weight:600}
+.zoomSetup table{width:100%}
+.zoomSetup td,.zoomSetup th{text-align:left;padding:4px 8px}
+.zoomSetup table input:disabled{opacity:.45}
+.zoomSetup [data-adaptive]{background:var(--pale);padding:2px 12px;margin-top:8px}
+.zoomSetup .error{color:#a93c30}
+.zoomSetup>.bar:last-child{justify-content:flex-end}

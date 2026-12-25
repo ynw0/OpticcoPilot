@@ -126,7 +126,7 @@ TOOLS = {
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"),
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
-    "zoom_sweep": (ZoomSweep, "冻结名义光学解，按指定结构顺序在空气间隔与镜组位置间插值，追迹焦面偏差、间隙、通光、RMS 及 FFT MTF。"),
+    "zoom_sweep": (ZoomSweep, "变焦行程。可传凸轮转角 angles_deg、保形插值 pchip、实光线像面补偿 rms 与行程 stroke_mm、adaptive 加密、blanks 镜片外径及 bores 镜筒段。逐点追迹并报告未收敛区间。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。用同一评价函数复算，只返回满足硬约束且改善的候选。"),

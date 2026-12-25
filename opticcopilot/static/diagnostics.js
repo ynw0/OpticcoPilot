@@ -16,10 +16,10 @@ function chart(title, x, series, target = $("diagnostic")) {
     box.replaceChildren(heading, "没有有效采样点");
     return;
   }
-  const lo = Math.min(0, ...values),
-    hi = Math.max(0, ...values);
-  const left = Math.min(...x),
-    right = Math.max(...x);
+  const lo = values.reduce((a,b)=>Math.min(a,b),0),
+    hi = values.reduce((a,b)=>Math.max(a,b),0);
+  const left = x.reduce((a,b)=>Math.min(a,b)),
+    right = x.reduce((a,b)=>Math.max(a,b));
   const X = (n) => 132 + (725 * (n - left)) / (right - left || 1);
   const Y = (n) => 305 - (275 * (n - lo)) / (hi - lo || 1);
   ctx.font = "21px Segoe UI, sans-serif";

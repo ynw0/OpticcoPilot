@@ -34,6 +34,7 @@ function captureProject() {
     history:conversation, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
+    zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
     tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
     line:+$("line").value
   });
@@ -48,7 +49,7 @@ function restoreProject(data) {
   $("frequency").value = data.analysis.frequency;
   $("grid").value = data.analysis.grid;
   $("rings").value = data.analysis.rings;
-  for (const key of ["optimize","tolerance"]) {
+  for (const key of ["optimize","tolerance","zoom"]) {
     if (data[key]) savedPlans.set(key, JSON.stringify(data[key],null,2));
   }
   editor();

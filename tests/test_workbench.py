@@ -456,3 +456,82 @@ def test_mechanical_sweep_keeps_focus_drift_and_invalid_positions():
     assert rows[-1]["state"] == "invalid"
     assert not result["all_sampled_pass"]
     assert base.surfaces[-1].gap == pytest.approx(2900/59)
+
+
+def test_nonuniform_cam_and_manual_detector():
+    from opticcopilot.cam import CamPath
+    from opticcopilot.zoom import ZoomSweep, prepare_path
+
+    args = dict(angles_deg=[0, 10, 40], interpolation="pchip", compensation="manual",
+                shifts_mm=[0, -0.5, -2], limits={"configurations": [
+                    dict(name="一", offsets=[dict(surface=2, parameter="gap", delta=1)]),
+                    dict(name="二", offsets=[dict(surface=2, parameter="gap", delta=4)]),
+                ]})
+    spec = ZoomSweep(**args)
+    base, path, _, _ = prepare_path(lens, spec)
+    cam = CamPath(base, path, spec)
+    # 两段斜率相同，保形三次应退化为直线。
+    assert cam.geometry(25, None).surfaces[-1].gap == pytest.approx(51.5, abs=1e-12)
+    assert float(cam.detector(25)) == pytest.approx(-1.25, abs=1e-12)
+    args["interpolation"] = "smoothstep"
+    cam = CamPath(base, path, ZoomSweep(**args))
+    # t=1/4，3t²−2t³=5/32，两端斜率为零。
+    assert cam.geometry(2.5, None).surfaces[-1].gap == pytest.approx(49+5/32)
+    assert float(cam.detector(10, 1)) == pytest.approx(0, abs=1e-12)
+    args["angles_deg"] = [0, 40, 10]
+    with pytest.raises(ValueError, match="严格递增"):
+        ZoomSweep(**args)
+
+
+def test_best_detector_shift_translation_and_stroke():
+    from opticcopilot.cam import best_detector_shift
+
+    shifted = lens.model_dump()
+    shifted["surfaces"][-1]["gap"] += 2
+    other = Lens.model_validate(shifted)
+    a = best_detector_shift(lens, 6, 100)
+    b = best_detector_shift(other, 6, 100)
+    # 同一出射光束在另一个截面计算，最佳像面的绝对位置不变。
+    assert b["optimum_mm"] == pytest.approx(a["optimum_mm"]-2, abs=1e-8)
+    far = other if abs(b["optimum_mm"]) >= 1 else lens
+    limited = best_detector_shift(far, 6, 0.1)
+    assert limited["clipped"] and abs(limited["shift_mm"]) == pytest.approx(0.1)
+
+
+def test_cam_finds_narrow_barrel_zone_between_uniform_samples():
+    from opticcopilot.assembly import assembly_check
+    from opticcopilot.cam import CamPath
+    from opticcopilot.zoom import ZoomSweep, prepare_path
+
+    # 第二片平板厚 1，前顶点从 15 到 25，筒段 17.9–18.1。
+    # 外径 24，内径 23。禁区为 [16.9, 18.1]，常规 0、0.5、1 位置均在区间外。
+    data = lens.model_dump()
+    data["surfaces"][1]["gap"] = 10
+    data["surfaces"].extend([dict(radius=None, gap=1, clear=10, n=1.5),
+                             dict(radius=None, gap=20, clear=10, n=1)])
+    spec = ZoomSweep(intervals=2, blanks=[dict(surface=3, diameter_mm=24)],
+                     bores=[dict(start_mm=17.9, end_mm=18.1, inner_diameter_mm=23)],
+                     limits=dict(configurations=[dict(name="右端", offsets=[
+                         dict(surface=3, group_end=4, parameter="gap", delta=10)])]))
+    base, path, _, assembly = prepare_path(Lens.model_validate(data), spec)
+    cam = CamPath(base, path, spec)
+    assert any(abs(x-0.25) < 1e-10 for x in cam.critical(assembly))
+    for t in [0, 0.25, 0.5, 1]:
+        sample = cam.geometry(t, None)
+        z = np.cumsum([0, *(s.gap for s in sample.surfaces)])
+        report = assembly_check(z, assembly, 0)
+        assert bool(report["violations"]) == (t == 0.25)
+        assert report["barrel"]["radial_gap_mm"] == -0.5
+
+
+def test_adaptive_sweep_reports_exhausted_budget():
+    args = dict(intervals=2, frequency_lp_mm=10, interpolation="smoothstep", rings=4,
+                adaptive=dict(depth=3, extra_samples=1, focus_mm=0.001),
+                limits=dict(configurations=[dict(name="右端", offsets=[
+                    dict(surface=2, parameter="gap", delta=1)])]))
+    report = execute("zoom_sweep", args, lens)
+    assert not report["refinement_complete"]
+    assert any("达到加点预算" in u["reasons"] for u in report["unresolved"])
+    mid = next(r for r in report["samples"] if r["source"] == "adaptive")
+    assert mid["drive"] == pytest.approx(0.25)
+    assert "近轴焦面" in mid["reasons"]

@@ -35,7 +35,11 @@ def _brief(data):
             report[key] = data[key]
     if "all_sampled_pass" in data:
         report.update(counts=data["counts"], positions=data["positions"], all_sampled_pass=data["all_sampled_pass"],
-                      problems=[{k: r[k] for k in ("position", "state", "error", "violations") if k in r}
+                      nodes=data["nodes"], interpolation=data["interpolation"], compensation=data["compensation"],
+                      extrema=data["extrema"], drive_unit=data["drive_unit"], frequency_lp_mm=data["frequency_lp_mm"],
+                      refinement_complete=data["refinement_complete"], unresolved=data["unresolved"][:10],
+                      assembly_surfaces=data["assembly_surfaces"], bore_count=data["bore_count"],
+                      problems=[{k: r[k] for k in ("position", "drive", "state", "error", "violations") if k in r}
                                 for r in data["samples"] if r["state"] != "pass"][:12])
     if "lens" in data and "rows" in data:
         report["rows"] = data["rows"][:20]
@@ -89,7 +93,7 @@ def _brief(data):
 
 
 def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
-              settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None):
+              settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None):
     options = settings or AssistantSettings()
     if options.endpoint:
         url = options.endpoint.strip().rstrip("/")
@@ -123,6 +127,10 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         if lens is not None
         else "从需求新建设计。当前没有镜头数据。"
     )
+    if zoom is not None:
+        functions["zoom_sweep"]["function"]["parameters"]["required"] = []
+        functions["zoom_sweep"]["function"]["description"] += " 传空对象复跑已保存的完整行程，另设行程时须提交完整参数。"
+        context += "\n已保存的变焦行程和结构表\n" + zoom.model_dump_json(exclude_none=True)
     if working_plan is not None and plan is None:
         context += "\n当前候选的多重结构方案，延续优化时保留结构与原有限值\n" + working_plan.model_dump_json()
     if plan is not None:
@@ -164,6 +172,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "用 solve_report 复核目标和残差。保留已有求解，受控单元格不得独立优化或偏移。公差分析先冻结四类光学解，再施加制造误差和显式补偿。"
                 "多重结构在 limits.configurations 中指定。variables 是共享变量，可为空。offsets 的 delta 为相对基准的增量，给出 lower 和 upper 即独立变量。"
                 "指定 group_end 时参数取 gap，从 surface 到 group_end 刚性平移。pickup 为另一结构名称，取该结构相同行增量乘 factor 加 delta。"
+                "变焦只判定已采样位置。区分未完成加密、超限、无效和未知。未提供外径或筒段时不得声称相应装配检查通过。"
                 "逐结构复核限值。采用含 candidate_plan 的候选后继续使用该方案及其结构参数。此时空参数的 merit 和 optimize 沿用该方案。"
                 "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，surface 留空指像面。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
@@ -228,6 +237,11 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                     if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "zoom_sweep" and zoom is not None and args == {}:
+                        args = zoom.model_dump()
+                        if active_plan:
+                            args["limits"] = active_plan.limits.model_dump()
                         raw = json.dumps(args, ensure_ascii=False)
                     if plan is not None and name in ("tolerance", "scan", "sensitivity", "zoom_sweep"):
                         args = {**args, "limits": plan.limits.model_dump()}

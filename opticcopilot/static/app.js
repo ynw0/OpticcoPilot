@@ -420,10 +420,11 @@ async function guard(fn) {
   document.querySelector("main").inert = true;
   document.querySelector("header").inert = true;
   $("commands").inert = true;
-  const prior = record;
+  $("projectTabsBar").inert=true;
+  const prior = record,owner=currentProjectTabId;
   try {
     await fn();
-    if (record && record !== prior) {
+    if (record && record !== prior && owner===currentProjectTabId) {
       archive(record);
     }
   } catch (e) {
@@ -433,6 +434,7 @@ async function guard(fn) {
     document.querySelector("main").inert = false;
     document.querySelector("header").inert = false;
     $("commands").inert = false;
+    $("projectTabsBar").inert=false;
     refreshProjectState();
   }
 }
@@ -599,43 +601,16 @@ for (const id of ["undo", "redo"])
       editor();
       updateMode();
     });
-$("new").onclick = () =>
-  guard(() => {
-    if (!confirmProjectReplacement("新建设计")) return;
-    rememberBeforeProjectReplacement();
-    clearChat(true);
-    clearPlans();
-    lens = structuredClone(blankDesign);
-    $("advanced").checked = false; $("advanced").onchange();
-    $("closeAll").click();
-    switchSheet("surfaces");
-    selected = 0;
-    resetResults();
-    editor();
-    $("mode").value="agent"; updateMode();
-    status("已新建空白设计");
-    markProjectSaved(undefined,true);
-    $("rows").querySelector("[data-param]").focus();
-  });
+$("new").onclick = () => guard(()=>openProjectInTab(initialTabData()));
 $("open").onclick = () => $("file").click();
-$("file").onchange = () =>
-  guard(async () => {
-    const f = $("file").files[0];
-    if (!f) return;
-    $("file").value = "";
-    const l = await request("validate", JSON.parse(await f.text()));
-    if (!confirmProjectReplacement("打开镜头")) return;
-    rememberBeforeProjectReplacement();
-    lens = l;
-    clearChat(true);
-    clearPlans();
-    selected = 0;
-    resetResults();
-    editor();
-    updateMode();
-    status("已打开镜头数据");
-    markProjectSaved(undefined,true);
-  });
+$("file").onchange = () => guard(async () => {
+  const f=$("file").files[0];
+  if(!f)return;
+  $("file").value="";
+  ensureProjectSwitchAllowed();
+  const l=await request("validate", JSON.parse(await f.text()));
+  await openProjectInTab(initialTabData(l));
+});
 for (const id of ["add", "remove","moveUp","moveDown"])
   $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
 $("solveReport").onclick=()=>guard(showSolveReport);
@@ -697,5 +672,6 @@ guard(async () => {
   editor();
   updateMode();
   markProjectSaved(undefined,true);
+  initializeProjectTabs();
   status("就绪");
 });

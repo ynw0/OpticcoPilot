@@ -587,19 +587,29 @@ async function runPlugin(plugin) {
 const versionFormat="opticcopilot.versions/2";
 function readVersionTree() {
   const raw=JSON.parse(localStorage.getItem("optic.versions") || "[]");
-  if(!Array.isArray(raw)) return raw;
-  const state={format:versionFormat,branches:[{name:"main",head:null}],active:"main",checkout:null,items:[]};
-  // 迁移旧快照（旧版倒序保存）并保留处方、方案、对话、时间和说明。
-  for(const item of [...raw].reverse()) {
-    const id=crypto.randomUUID();
-    state.items.unshift({...item,id,parent:state.branches[0].head,branch:"main"});
-    state.branches[0].head=state.checkout=id;
+  let state=raw;
+  if(Array.isArray(raw)){
+    state={format:versionFormat,branches:[{name:"main",head:null}],active:"main",checkout:null,items:[]};
+    // 迁移旧快照（旧版倒序保存）并保留处方、方案、对话、时间和说明。
+    for(const item of [...raw].reverse()) {
+      const id=crypto.randomUUID();
+      state.items.unshift({...item,id,parent:state.branches[0].head,branch:"main"});
+      state.branches[0].head=state.checkout=id;
+    }
+    localStorage.setItem("optic.versions",JSON.stringify(state));
   }
-  persistVersionTree(state);
+  const tab=projectTabs.get(currentProjectTabId);
+  if(tab){
+    // 版本条目与分支头仍为本浏览器共享库；仅检出状态属于当前工程标签。
+    state.active=state.branches.some(branch=>branch.name===tab.version.active)?tab.version.active:null;
+    state.checkout=state.items.some(item=>item.id===tab.version.checkout)?tab.version.checkout:null;
+  }
   return state;
 }
 function persistVersionTree(state) {
   localStorage.setItem("optic.versions",JSON.stringify(state));
+  const tab=projectTabs.get(currentProjectTabId);
+  if(tab)tab.version={active:state.active,checkout:state.checkout};
 }
 function versionContext(project) {
   const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
@@ -709,6 +719,13 @@ function versionDialog() {
       persistVersionTree(state);draw();
     }
   }));
+  const createEmpty=control("新建空分支用于当前工程",notice(error,()=>{
+    const name=branchName.value.trim();
+    if(!name||state.branches.some(b=>b.name===name))throw Error("填写尚未存在的分支名称。");
+    state.branches.push({name,head:null});state.active=name;state.checkout=null;
+    persistVersionTree(state);branchName.value="";draw();
+    status("已为当前工程创建独立空分支，尚未保存版本。");
+  }));
   const fork=async(item)=>{
     const name=branchName.value.trim();
     if(!name || state.branches.some(b=>b.name===name)) throw Error("填写尚未存在的分支名称。");
@@ -721,7 +738,7 @@ function versionDialog() {
   };
   const removeBranch=control("删除所选分支",notice(error,()=>{
     const name=branch.value;
-    if(name===state.active || state.branches.length===1) throw Error("不能删除当前分支或唯一分支。");
+    if(name===state.active || state.branches.length===1 || [...projectTabs.values()].some(tab=>tab.version.active===name)) throw Error("不能删除任何已打开工程检出的分支或唯一分支。");
     if(!confirm("删除分支引用？快照仍保留。")) return;
     state.branches=state.branches.filter(b=>b.name!==name);persistVersionTree(state);draw();
   }));
@@ -735,13 +752,15 @@ function versionDialog() {
     if(!confirm("导入版本树将替换本浏览器的现有版本列表。先导出旧版本树可备份。继续？")) return;
     // 当前编辑器未恢复导入版本，故检出状态设为独立工作副本。
     tree.checkout=null;tree.active=null;
-    persistVersionTree(tree);versionDialog();
+    persistVersionTree(tree);
+    for(const tab of projectTabs.values())tab.version={active:null,checkout:null};
+    versionDialog();
   });
   const versionSearch=document.createElement("input"), versionMatches=document.createElement("output");
   versionSearch.placeholder="搜索分支、镜头名、修改原因或版本 ID";
   versionSearch.oninput=drawList;
   panel.append(active,bar(branch,switchBranch,removeBranch),
-    bar(note,save),bar(branchName),bar("比较目标", target, "所选快照用作参考工况", constraints),
+    bar(note,save),bar(branchName,createEmpty),bar("比较目标", target, "所选快照用作参考工况", constraints),
     bar(control("导出版本树",()=>download(state,"opticcopilot-versions")),importTree,upload),error,
     bar(versionSearch,control("清除筛选",()=>{versionSearch.value="";drawList();}),versionMatches),list);
   function draw() {
@@ -752,7 +771,7 @@ function versionDialog() {
       new Option(v.branch+" / "+short(v.id)+" · "+v.note,v.id)));
     if([...target.options].some(o=>o.value===prior)) target.value=prior;
     active.textContent="当前分支："+(state.active ?? "历史检出")+
-      "　基于版本："+short(state.checkout)+"　版本仅保存在本浏览器，建议导出版本树。";
+      "　基于版本："+short(state.checkout)+"　版本库本浏览器共享；检出状态属于当前标签。建议导出版本树。";
     drawList();
   }
   function drawList(){
@@ -805,7 +824,7 @@ function versionDialog() {
       const restoreButton=control("恢复",notice(error,()=>restore(item,state.branches.find(b=>b.head===id&&b.name===state.active)?.name ??
         state.branches.find(b=>b.head===id)?.name ?? null)));
       const remove=control("删除",notice(error,()=>{
-        if(state.checkout===id || state.branches.some(b=>b.head===id) || state.items.some(v=>v.parent===id))
+        if(state.checkout===id || [...projectTabs.values()].some(tab=>tab.version.checkout===id) || state.branches.some(b=>b.head===id) || state.items.some(v=>v.parent===id))
           throw Error("快照被分支、当前检出或后续版本引用，不能删除。");
         if(confirm("删除此本地快照？")) {
           state.items=state.items.filter(v=>v.id!==id);persistVersionTree(state);draw();

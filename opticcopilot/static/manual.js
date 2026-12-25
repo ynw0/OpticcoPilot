@@ -1,7 +1,7 @@
 "use strict";
 
 let activeAnalysis;
-const reportPages = [];
+let reportPages = [];
 const handLimits = () => JSON.parse(savedPlans.get("optimize") || "{}").limits ?? {};
 
 function tuneSurface() {

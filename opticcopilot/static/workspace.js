@@ -2,7 +2,7 @@
 
 const viewport = {x: 0, y: 0, zoom: 1};
 const hiddenFields = new Set();
-const records = [];
+let records = [];
 
 // 测量使用引擎提供的离散 Z/Y 样点，不从屏幕像素估计物理点。
 const layoutMeasurement={active:false,line:null,start:null,items:[]};
@@ -218,7 +218,7 @@ async function rerunHistoricalCalculation(item,time) {
   showRecords();
 }
 // 离线导入记录与正常会话记录分开，不能触发复算或采用候选。
-const offlineCalculationRecords=[];
+let offlineCalculationRecords=[];
 async function readCalculationFile(file) {
   const data=JSON.parse(await file.text());
   const rows=data?.format==="opticcopilot.calculations/1"?data.records:[{time:null,item:data}];

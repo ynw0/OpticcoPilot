@@ -112,6 +112,11 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .spot-matrix td{min-width:172px}
 .spot-matrix td.matrixMissing{white-space:normal;max-width:220px;background:var(--wash);color:#93401e}
 #infoContent .spot-matrix canvas{width:160px;height:160px}
+#projectTabsBar{display:flex;align-items:center;gap:.35rem;padding:3px .5rem;border-bottom:1px solid #aebdca;min-width:0}
+#projectTabStrip{display:flex;gap:.3rem;overflow:auto;flex:1;min-width:0;white-space:nowrap}
+.projectTab{display:inline-flex;align-items:center;flex:none}.projectTab button[role=tab]{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.projectTab button[role=tab].active{font-weight:700;border-color:#116cb5;background:#dbeaf6;color:#1f465f}
+.projectTab button:last-child{margin-left:1px;padding-inline:.35rem}
 .independentParameters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:7px;padding:7px 0}
 .independentParameters label{display:flex;flex-direction:column;gap:3px;min-width:0}
 .independentParameters input,.independentParameters select,.independentParameters textarea{max-width:100%;box-sizing:border-box}

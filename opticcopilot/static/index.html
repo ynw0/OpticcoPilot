@@ -260,7 +260,11 @@
               ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
             >
             <div id="chat" role="log" aria-label="设计对话"></div>
-            <button id="clearChat">清空本次对话</button>
+            <div class="bar">
+              <button id="clearChat">清空本次对话</button>
+              <button id="exportChatMarkdown" disabled>导出 Markdown</button>
+              <button id="exportChatJson" disabled>导出 JSON</button>
+            </div>
           </div>
           <button id="editPlan" hidden>编辑变量与约束</button>
           <textarea

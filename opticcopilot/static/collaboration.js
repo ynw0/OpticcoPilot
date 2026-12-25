@@ -3,6 +3,19 @@
 const conversation = [];
 const chatModes = ["agent", "design", "continue"];
 
+// 只导出已显示的对话正文；不从计算记录、模型设置或请求对象取值。
+function exportConversation(format) {
+  const turns=conversation.map(({task,answer})=>({task,answer}));
+  if (!turns.length) return;
+  if (format==="json") return download({turns},"澄光对话");
+  const markdown=turns.map(({task,answer},i)=>
+    "## 第 "+(i+1)+" 轮 · 我\n\n"+task+"\n\n## 澄光\n\n"+answer).join("\n\n");
+  saveBlob(new Blob([markdown+"\n"],{type:"text/markdown;charset=utf-8"}),"澄光对话.md");
+}
+function refreshConversationExports() {
+  for (const id of ["exportChatMarkdown","exportChatJson"]) $(id).disabled=!conversation.length;
+}
+
 function clearChat(clearProject=false) {
   if (clearProject === true) {
     requirementsRecord = null;
@@ -11,6 +24,7 @@ function clearChat(clearProject=false) {
   conversation.length = 0;
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
+  refreshConversationExports();
   if (chatModes.includes($("mode").value)) $("args").value = "";
 }
 
@@ -56,6 +70,7 @@ function logTurn(task, response) {
     }
   }
   $("chat").scrollTop = $("chat").scrollHeight;
+  refreshConversationExports();
   delete $("chat").dataset.draft;
   $("args").value = "";
 }
@@ -456,6 +471,9 @@ function openRequirementsReview(initial) {
 }
 
 function setupRequirementsReview() {
+  $("exportChatMarkdown").onclick=()=>exportConversation("markdown");
+  $("exportChatJson").onclick=()=>exportConversation("json");
+  refreshConversationExports();
   const group = bar(
     control("整理设计需求",()=>guard(async ()=>{
       const input = $("args").value.trim();

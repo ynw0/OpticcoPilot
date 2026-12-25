@@ -93,6 +93,13 @@ def test_integrated_analysis_tools_stdio():
                 "glass_catalog", {"operation": "compare", "materials": ["schott:N-BK7"]}
             )
             assert glass["rows"][0]["nd"] > 1
+            bundled = await call("glass_catalog", {
+                "operation": "compare", "materials": ["agf:builtin-CDGM:H-K9L"],
+                "wavelengths": [480, 550, 650],
+            })
+            assert bundled["rows"][0]["provenance"]["origin"] == "builtin"
+            assert bundled["rows"][0]["indices"][1] == pytest.approx(1.518521291033449)
+
             tol = await call(
                 "tolerance",
                 {

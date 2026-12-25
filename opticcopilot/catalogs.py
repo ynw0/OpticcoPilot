@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+from zipfile import ZipFile
 
 import numpy as np
 
@@ -32,6 +33,32 @@ def imported_catalog_dir():
     configured = os.environ.get("OPTICCOPILOT_GLASSCAT_DIR")
     return (Path(configured).expanduser() if configured else
             Path.home() / ".opticcopilot" / "Glasscat").resolve()
+
+
+BUILTIN_CATALOG_PREFIX = "builtin-"
+BUILTIN_ARCHIVE = Path(__file__).with_name("builtin_glasscat.zip")
+
+
+def is_builtin(source):
+    return source[3] is not None and source[0] == BUILTIN_ARCHIVE
+
+
+def catalog_code(source):
+    """Stable, separate built-in code; local AGF references keep their identity."""
+    stem = Path(source[3] or source[0]).stem
+    return BUILTIN_CATALOG_PREFIX + stem if is_builtin(source) else stem
+
+
+@lru_cache(maxsize=1)
+def builtin_catalogs():
+    """Original AGF members only, without extracting or modifying vendor files."""
+    st = BUILTIN_ARCHIVE.stat()
+    with ZipFile(BUILTIN_ARCHIVE) as archive:
+        return {
+            (BUILTIN_CATALOG_PREFIX + Path(name).stem).casefold():
+                (BUILTIN_ARCHIVE, st.st_size, st.st_mtime_ns, name)
+            for name in archive.namelist()
+        }
 
 
 def catalogs():
@@ -58,6 +85,12 @@ def catalogs():
                 raise ValueError(f"存在同名 AGF 目录 {file.stem}，请保留一个来源。")
             st = file.stat()
             result[key] = (file, st.st_size, st.st_mtime_ns, None)
+    # Keep local and bundled data distinct, even where a manufacturer/name
+    # overlaps. Existing project codes are never redirected to another version.
+    for key, source in builtin_catalogs().items():
+        if key in result:
+            raise ValueError(f"AGF 目录 {key} 与保留的内置目录代码冲突。")
+        result[key] = source
     return result
 
 
@@ -83,6 +116,7 @@ def _parse_records(raw, filename):
             name = parts[1].casefold()
             if name in records:
                 records[name]["problem"] = "同一目录内牌号重复"
+                name = None  # Do not merge the duplicate record into the first entry.
             else:
                 records[name] = {"NM": parts[1:]}
         elif name and tag == "IT":
@@ -103,9 +137,8 @@ def search_agf(query, allowed=None):
     for key, source in catalogs().items():
         if allowed is not None and key not in allowed:
             continue
-        path = Path(source[3] or source[0])
         for record in _records(source).values():
-            code = f"agf:{path.stem}:{record['NM'][0]}"
+            code = f"agf:{catalog_code(source)}:{record['NM'][0]}"
             if query in code.casefold():
                 yield code
 
@@ -191,6 +224,30 @@ def _indices(record, code, wavelengths, temperature=None, pressure=1.0):
 
 
 
+
+def _validation_issues(records, stem):
+    issues = []
+    for record in records.values():
+        name = record["NM"][0]
+        code = f"agf:{stem}:{name}"
+        try:
+            if len(code) > 192 or re.search(r'[:/\\,，\s]', name):
+                raise ValueError("牌号不符合可引用的玻璃代码格式。")
+            material = _entry(record, code)
+            lo, hi = material.limits_um
+            wave = 587.5618 if lo*1000 <= 587.5618 <= hi*1000 else (lo+hi)*500
+            _indices(material, code, (wave,))
+        except (ValueError, ArithmeticError) as exc:
+            issues.append({"glass": name, "error": str(exc)})
+    return issues
+
+
+@lru_cache(maxsize=128)
+def catalog_validation(source):
+    records = _records(source)
+    issues = _validation_issues(records, catalog_code(source))
+    return {"usable_count": len(records) - len(issues), "unavailable_count": len(issues)}
+
 _import_lock = Lock()
 
 
@@ -208,22 +265,12 @@ def import_agf(filename: str, raw: bytes):
     if len(raw) > 64 * 1024 * 1024:
         raise ValueError("单个 AGF 文件不能超过 64 MiB。")
     stem = Path(filename).stem
+    if stem.casefold().startswith(BUILTIN_CATALOG_PREFIX):
+        raise ValueError("builtin- 为系统内置目录保留前缀；请选择其他目录名称。")
     if len(stem) > 150:
         raise ValueError("AGF 目录名太长。")
     records = _parse_records(raw, filename)
-    issues = []
-    for record in records.values():
-        name = record["NM"][0]
-        code = f"agf:{stem}:{name}"
-        try:
-            if len(code) > 192 or re.search(r'[:/\\,，\s]', name):
-                raise ValueError("牌号不符合可引用的玻璃代码格式。")
-            material = _entry(record, code)
-            lo, hi = material.limits_um
-            wave = 587.5618 if lo*1000 <= 587.5618 <= hi*1000 else (lo+hi)*500
-            _indices(material, code, (wave,))
-        except (ValueError, ArithmeticError) as exc:
-            issues.append({"glass": name, "error": str(exc)})
+    issues = _validation_issues(records, stem)
     usable = len(records) - len(issues)
     if not usable:
         sample = "；".join(f"{r['glass']}：{r['error']}" for r in issues[:3])

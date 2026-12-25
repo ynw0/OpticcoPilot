@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 
 from pydantic import Field
 
-from .catalogs import catalogs, search_agf
+from .catalogs import BUILTIN_CATALOG_PREFIX, catalogs, search_agf
 from .imaging import trace
 from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import Lens, Model, glass_indices
@@ -121,14 +121,19 @@ def _glass_catalogs(declared, catalog_aliases=None):
     external = catalogs()
     registry = MaterialRegistry.instance()
     native = {name.casefold(): name for name in registry.list_catalogs("glass")}
+    def resolved_name(name):
+        if name in aliases:
+            return aliases[name]
+        return name if name in external else BUILTIN_CATALOG_PREFIX + name
+
     external_matches = {resolved: {} for name in order
-                        if (resolved := aliases.get(name, name)) in external}
+                        if (resolved := resolved_name(name)) in external}
     for code in search_agf("", set(external_matches)):
         _, vendor, glass = code.split(":")
         external_matches[vendor.casefold()].setdefault(glass.casefold(), []).append(code)
     sources = []
     for name in order:
-        resolved = aliases.get(name, name)
+        resolved = resolved_name(name)
         if resolved in external_matches:
             source, matches = "AGF", external_matches[resolved]
         elif name in aliases:
@@ -140,7 +145,10 @@ def _glass_catalogs(declared, catalog_aliases=None):
                 matches.setdefault(glass.casefold(), []).append(f"{vendor}:{glass}")
         else:
             source, matches = "unavailable", {}
-        sources.append({"catalog": name, "source": source, "materials": matches})
+        record = {"catalog": name, "source": source, "materials": matches}
+        if source == "AGF" and resolved.startswith(BUILTIN_CATALOG_PREFIX):
+            record["origin"] = "builtin"
+        sources.append(record)
     return sources
 
 
@@ -285,16 +293,20 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     glass_sources = [
         {"surface": i, "requested": row.get("GLAS", ["AIR"])[0],
          "resolved": surface.n, "source": ("AGF" if surface.n.startswith("agf:") else "Optiland")
-         if isinstance(surface.n, str) else "air"}
+         if isinstance(surface.n, str) else "air",
+         **({"origin": "builtin"} if isinstance(surface.n, str) and
+            surface.n.startswith("agf:builtin-") else {})}
         for i, (row, surface) in enumerate(zip(rows[1:-1], lens.surfaces, strict=True), 1)
     ]
-    catalog_sources = [{"catalog": s["catalog"], "source": s["source"]} for s in sources]
+    catalog_sources = [{k: v for k, v in s.items() if k != "materials"} for s in sources]
     notes = [
         "仅转入当前几何值，固定半口径与膜层物理厚度。求解、变量、评价函数、公差与宏均不迁移。",
         "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
-        "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，同目录无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
+        "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，其次系统内置 AGF，同目录均无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
+    if any(s.get("origin") == "builtin" for s in glass_sources):
+        notes.append("使用系统内置 AGF 厂家版本，可能与原工程 AGF 版本不同；请核对材料折射率。")
     if any(s["source"] == "Optiland" for s in glass_sources):
         notes.append("使用了 Optiland 内置厂家色散，可能与原工程 AGF 版本不同；请核对材料牌号和折射率。")
     missing = [s["catalog"] for s in catalog_sources if s["source"] == "unavailable"]

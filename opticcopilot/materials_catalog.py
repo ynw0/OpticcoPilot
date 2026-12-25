@@ -61,7 +61,7 @@ def agf_provenance(source):
             header.append(words[1])
     return {
         "source": "AGF",
-        "origin": "imported" if source[3] is None and source[0].parent.resolve() == agf.imported_catalog_dir() else "configured",
+        "origin": "builtin" if agf.is_builtin(source) else ("imported" if source[3] is None and source[0].parent.resolve() == agf.imported_catalog_dir() else "configured"),
         "catalog": p.stem,
         "file": p.name,
         "catalog_version": "\n".join(header) or None,
@@ -122,6 +122,7 @@ def _builtin(code):
     meta = {
         "provenance": {
             "source": "Optiland refractiveindex.info",
+            "origin": "builtin",
             "catalog": vendor,
             "file": path.name,
             "package_version": version("optiland"),
@@ -300,6 +301,7 @@ def _inventory(include_codes=False):
                 "id": f"optiland:{vendor}",
                 "catalog": vendor,
                 "source": "Optiland",
+                "origin": "builtin",
                 "package_version": version("optiland"),
                 "count": len(codes),
                 **({"codes": codes} if include_codes else {}),
@@ -308,13 +310,14 @@ def _inventory(include_codes=False):
     for source in agf.catalogs().values():
         meta = agf_provenance(source)
         codes = [
-            f"agf:{meta['catalog']}:{r['NM'][0]}" for r in agf._records(source).values()
+            f"agf:{agf.catalog_code(source)}:{r['NM'][0]}" for r in agf._records(source).values()
         ]
         items.append(
             {
-                "id": f"agf:{meta['catalog']}",
+                "id": f"agf:{agf.catalog_code(source)}",
                 **meta,
                 "count": len(codes),
+                **agf.catalog_validation(source),
                 **({"codes": codes} if include_codes else {}),
             }
         )

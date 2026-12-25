@@ -197,6 +197,7 @@ ruff format --check opticcopilot tests
 ### 设计库、互操作与多物理场
 
 - [x] 本机 AGF 与膜系数据、离线镜头检索、受限单结构 ZMX 转换及外部原生工程复算入口。（catalogs.py、zmx.py、exchange.py，ZOS-API 未实机联调）
+- [x] 系统内置玻璃库统一分组：保留 Optiland 0.7.0 15 目录 1,752 条记录，将用户提供的原始 Glasscat 46 份 AGF（3,988 条材料记录，3,985 条代表波长色散通过；3 条原始异常不改造）按原字节打包为 `builtin_glasscat.zip`。内置 AGF 使用稳定 `agf:builtin-厂商:牌号`，与 Optiland 和既有自定义 AGF 不混用。ZMX 按原始目录优先、内置 AGF 次之、最后 Optiland 的顺序解析，同工作台/HTTP/MCP/澄光真实追迹、目录比较。BGF/GRIN 等非 AGF 不冒称支持。（catalogs.py · builtin_catalogs、catalog_code、catalog_validation，materials_catalog.py · _inventory，zmx.py · _glass_catalogs，static/workspace.js · chooseGlass；原始 46 份 AGF 字节一致，CDGM H-K9L 独立 Sellmeier 计算至 1e-12、真实落点至 1e-10 mm、无外源 ZMX、同名用户 AGF 隔离及旧回退验证；10 项相关测试通过，未运行全量、未构建、未进行浏览器或新 MCP 端到端测试。）
 - [x] 已配置的 AGF 与 Optiland 玻璃目录浏览、筛选、分页、刷新和选材管理，玻璃图、薄透镜热光焦度图、内部透射率与替代材料比较，保留厂商、目录原始说明及 SHA-256。（materials_catalog.py · glass_catalog、material_properties；真实目录、厚度吸收、缺失值、热色散 3 项回归，Chromium；不改写供应商目录文件，不把单材料热系数当作整镜无热化结果）
 - [ ] 管理膜系、散射、光源和设计模板库，导入时报告缺失材料及不支持的记录。
 - [ ] 库存镜头与样板匹配，按口径、面型、焦距和机械适配筛选并复算。

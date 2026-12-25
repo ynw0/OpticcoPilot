@@ -239,7 +239,7 @@ function chooseGlass() {
     drawSelected();
   }
   const sourceRows = [];
-  sourceTitle.textContent = "已配置数据源、目录版本与校验值";
+  sourceTitle.textContent = "系统内置及自定义目录 · 数据来源、版本与校验值";
   sources.append(sourceTitle);
   async function refreshCatalogs() {
     if (busy) return;
@@ -247,17 +247,28 @@ function chooseGlass() {
     try {
       const old = catalog.value;
       const r = await request("tool/glass_catalog",{args:{operation:"catalogs"}});
-      catalog.replaceChildren(new Option("所有目录（查询）",""), ...r.catalogs.map(c=>new Option(
-        c.id+" · "+c.count+" 项",c.id)));
+      catalog.replaceChildren(new Option("所有目录（查询）",""));
+      for (const [title, entries] of [
+        ["系统内置玻璃库",r.catalogs.filter(c=>c.origin==="builtin")],
+        ["自定义与外部玻璃目录",r.catalogs.filter(c=>c.origin!=="builtin")],
+      ]) {
+        if (!entries.length) continue;
+        const group=document.createElement("optgroup");
+        group.label=title;
+        for (const c of entries) group.append(new Option(
+          c.catalog+" · "+c.source+" · "+c.count+" 项",c.id));
+        catalog.append(group);
+      }
       const prefix=input?.value.startsWith("agf:")?input.value.split(":").slice(0,2).join(":"):
         input?.value.includes(":")?"optiland:"+input.value.split(":")[0]:"";
       catalog.value=[...catalog.options].some(o=>o.value===old)&&old?old:
         [...catalog.options].find(o=>o.value.toLowerCase()===prefix.toLowerCase())?.value??"";
       sources.replaceChildren(sourceTitle);
-      sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.origin==="imported"?"已导入":c.source,c.count,c.catalog_version??c.package_version??"未注明",
+      sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.origin==="builtin"?"系统内置 · "+c.source:c.origin==="imported"?"已导入 AGF":c.source,c.count,c.usable_count??"—",c.unavailable_count??"—",c.catalog_version??c.package_version??"未注明",
         c.sha256??"逐材料校验",c.modified_utc??"—"]));
-      analysisTable(["来源/厂商","类型","材料数","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
-      matches.textContent="目录已刷新；选择目录后可查看完整玻璃图。";
+      analysisTable(["来源/厂商","类型","材料数","代表波长通过","未通过","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
+      const builtins=r.catalogs.filter(c=>c.origin==="builtin");
+      matches.textContent="系统内置 "+builtins.length+" 个目录 / "+builtins.reduce((n,c)=>n+c.count,0)+" 条记录（不同来源可能同名）；选择目录可查看玻璃图。";
     } catch (error) { matches.textContent=error.message; }
     finally {busy=false;}
   }

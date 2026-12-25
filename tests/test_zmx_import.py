@@ -18,6 +18,8 @@ SAMPLE = Path(__file__).resolve().parents[1] / "examples/cooke_triplet_optiland.
 def empty_catalogs(tmp_path, monkeypatch):
     monkeypatch.setenv("OPTICCOPILOT_ZEMAX_DATA", str(tmp_path))
     monkeypatch.delenv("OPTILAND_AGF_PATH", raising=False)
+    # Isolate the legacy Optiland fallback path from packaged AGF availability.
+    monkeypatch.setattr("opticcopilot.catalogs.builtin_catalogs", lambda: {})
     return tmp_path
 
 

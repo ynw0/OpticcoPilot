@@ -140,7 +140,7 @@ def test_upload_invalid_and_mixed_catalogs_never_overwrite(paths):
         error = upload(client, "lab.agf", SK16.encode())
         assert error.status_code == 422 and "拒绝覆盖" in error.json()["detail"]
         assert (imports / "LAB.AGF").read_bytes() == mixed
-        assert set(catalogs()) == {"lab"}
+        assert {key for key in catalogs() if not key.startswith("builtin-")} == {"lab"}
         with pytest.raises(ValueError, match="Unknown AGF"):
             glass_indices("agf:LAB:BAD", (550,))
 

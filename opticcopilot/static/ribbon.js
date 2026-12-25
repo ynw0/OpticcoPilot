@@ -174,7 +174,6 @@ function captureAnalysisPreset() {
   return validateAnalysisPreset({view,plot,sampling});
 }
 function applyAnalysisPreset(entry) {
-  if(activeJob) throw Error("请先等待当前计算完成或取消任务。");
   const preset=validateAnalysisPreset(entry), current=read();
   invalidateLiveAnalysis("常用分析参数已载入");
   const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];

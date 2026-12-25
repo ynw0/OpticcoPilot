@@ -100,6 +100,7 @@ footer{justify-content:space-between;color:#526f85;gap:24px;background:#f8fafc;b
 #activity,#jobStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #jobBar{padding:4px 12px;gap:15px;background:#e0f1ff;flex:none}
 #jobBar progress{accent-color:var(--blue)}
+#jobPick{max-width:42vw;min-width:120px}
 #cancelJob{margin-left:auto}
 @media(max-width:1120px){#name{position:static;transform:none;flex:1}.quick{padding:0}.brandText,#engineTag{display:none}#tabs{padding:0 7px}#tabs button{padding:7px 11px}}
 @media(max-width:780px){header{padding:0 8px;gap:5px}header b,.quick button:nth-child(n+3),#toggleAgent>span+span,#modeTag{display:none}#toggleAgent{margin:0;padding:6px}.orb{width:34px}#strip{padding:3px;height:87px}#tabs button{font-size:14px;padding:6px 8px}footer{gap:15px;padding:4px 8px}.indicator{margin-right:-7px}}

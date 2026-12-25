@@ -38,7 +38,7 @@
     <input hidden type="file" id="zmxFile" accept=".zmx,.zar,.zip">
     <input hidden id="externalFile" type="file">
     <div id="jobBar" hidden>
-      <strong id="jobName"></strong><progress id="jobProgress"></progress>
+      <strong id="jobName"></strong><select id="jobPick" aria-label="后台任务队列"></select><progress id="jobProgress"></progress>
       <span id="jobStatus" role="status"></span>
       <button id="jobDetails">任务详情</button>
       <button id="cancelJob">取消计算</button>

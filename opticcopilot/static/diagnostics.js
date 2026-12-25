@@ -500,7 +500,6 @@ function windowSamplingDialog() {
     label.append(analysisPresetLabel(id)+" ",field);fields[id]=field;panel.append(bar(label));
   }
   const apply=values=>{
-    if(activeJob)throw Error("请先等待当前后台计算结束。");
     setWindowSampling(view,values);
     analysisConditionChanged("独立采样已改变");
     updateWindowSamplingStatus(null,true);$("workspaceInfo").close();

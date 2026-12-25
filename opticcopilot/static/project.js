@@ -95,7 +95,7 @@ function applyProjectControls(items) {
 function captureProjectWindows() {
   return fixedProjectWindows.map(id=>{
     const win=$(id);
-    return {id,attributes:projectTabAttributes(win),title:win.querySelector(".windowTitle strong").textContent,
+    return {id,jobGeneration:win.jobGeneration??0,attributes:projectTabAttributes(win),title:win.querySelector(".windowTitle strong").textContent,
       tabText:win.tab.textContent,tabAttributes:projectTabAttributes(win.tab),floatGeometry:win.floatGeometry?{...win.floatGeometry}:null,
       scroll:win.querySelector(".windowBody").scrollTop};
   });
@@ -103,6 +103,7 @@ function captureProjectWindows() {
 function applyProjectWindows(items) {
   for(const item of items){
     const win=$(item.id);
+    win.jobGeneration=item.jobGeneration??0;
     applyProjectTabAttributes(win,item.attributes);
     win.querySelector(".windowTitle strong").textContent=item.title;
     win.tab.textContent=item.tabText;applyProjectTabAttributes(win.tab,item.tabAttributes);
@@ -134,6 +135,7 @@ function renderProjectTabs() {
     close.title=close.getAttribute("aria-label");
     group.append(button,close);strip.append(group);
   }
+  refreshProjectJobs();
 }
 function updateProjectTabMeta(dirty) {
   const tab=projectTabs.get(currentProjectTabId);
@@ -142,13 +144,14 @@ function updateProjectTabMeta(dirty) {
   if(tab.name!==name||tab.dirty!==dirty){tab.name=name;tab.dirty=dirty;renderProjectTabs();}
 }
 function ensureProjectSwitchAllowed() {
-  if(activeJob)throw Error("请先等待当前后台任务结束或取消，再切换工程标签。");
+  if(jobDetails.some(detail=>detail.owner.project_id===currentProjectTabId&&!detail.id&&jobPending(detail)))
+    throw Error("当前任务提交尚未确认，请稍等再切换工程标签。");
 }
 function ensureProjectReplacementAllowed() {
-  if(activeJob)throw Error("当前工程仍有后台任务，请等待结束或取消后再替换。");
+  if(projectHasJobs(currentProjectTabId))throw Error("当前工程仍有未结束任务，请等待、取消或明确停止跟踪后再替换。");
 }
 function ensureProjectCloseAllowed(id) {
-  if(activeJob&&id===currentProjectTabId)throw Error("当前工程仍有后台任务，请等待结束或取消后再关闭。");
+  if(projectHasJobs(id))throw Error("此工程仍有未结束任务，请从任务队列查看、取消或明确停止跟踪后再关闭。");
 }
 function initializeProjectTabs() {
   initialProjectInput=structuredClone(projectInput());
@@ -197,7 +200,7 @@ async function suspendProjectTab() {
   tab.name=input.lens.name;tab.dirty=dirty;
   tab.state={project:data,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
     lens,lines,selected,candidate,candidatePlan,candidateArchive,candidateProvenance,projectMemory,requirementsRecord,
-    record,activeAnalysis,staleLiveAnalysis,previous,future,records,offlineCalculationRecords,reportPages,latestJobDetail,
+    record,activeAnalysis,staleLiveAnalysis,liveAnalysisSequence,previous,future,records,offlineCalculationRecords,reportPages,latestJobDetail,
     recordFilters:{...recordFilters},plans:[...savedPlans],sampling:[...windowSampling],
     viewport:{...viewport},camera:{...camera},layoutMeasurement:{...layoutMeasurement},spaceInspection:{...spaceInspection},
     hiddenFields:[...hiddenFields],surfaceRange:surfaceRange?structuredClone(surfaceRange):null,lastSurfaceParameter,
@@ -253,7 +256,7 @@ function restoreProjectTabState(tab) {
   windowSampling.clear();for(const [key,value] of state.sampling)windowSampling.set(key,value);
   lens=state.lens;lines=state.lines;selected=state.selected;
   candidate=state.candidate;candidatePlan=state.candidatePlan;candidateArchive=state.candidateArchive;candidateProvenance=state.candidateProvenance;
-  projectMemory=state.projectMemory;requirementsRecord=state.requirementsRecord;record=state.record;activeAnalysis=state.activeAnalysis;staleLiveAnalysis=state.staleLiveAnalysis;
+  projectMemory=state.projectMemory;requirementsRecord=state.requirementsRecord;record=state.record;activeAnalysis=state.activeAnalysis;staleLiveAnalysis=state.staleLiveAnalysis;liveAnalysisSequence=state.liveAnalysisSequence;
   Object.assign(viewport,state.viewport);Object.assign(camera,state.camera);
   Object.assign(layoutMeasurement,state.layoutMeasurement);Object.assign(spaceInspection,state.spaceInspection);
   hiddenFields.clear();for(const field of state.hiddenFields)hiddenFields.add(field);

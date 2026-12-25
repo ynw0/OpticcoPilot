@@ -302,7 +302,7 @@ function candidateCompareDialog() {
     return {entry,check};
   });
   const execute=control("复算选中候选",()=>guard(async()=>{
-    if(activeJob)throw Error("已有后台任务，请先等待完成或取消。");
+    if(anyPendingJobs())throw Error("同步对比前请先等待后台任务队列结束。");
     error.textContent="";
     const entries=structuredClone(selected.filter(item=>item.check.checked).map(item=>item.entry));
     if(entries.length<2){error.textContent="请选择至少两个候选。";return;}

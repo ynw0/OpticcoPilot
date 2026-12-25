@@ -205,13 +205,13 @@ function showHistoricalInput(item,time) {
 }
 // 仅重放服务端注册的数值工具，不重放对话、原生文件导入或旧记录里的模型设置。
 async function rerunHistoricalCalculation(item,time) {
-  if(activeJob)throw Error("已有后台任务，请等待完成或取消后再复算。");
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
+  const background=["optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
-  if(["optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name))
-    return queueCalculation(item.name,body,null,replay);
+  if(background)return queueCalculation(item.name,body,null,replay);
   const result=await request("tool/"+item.name,body);
   archive({name:item.name,...body,result,replay_of:replay});
   status("历史计算完成；当前镜头和候选未改变。");
@@ -475,6 +475,8 @@ function setupWorkspace() {
   $("chooseGlass").onclick = () => guard(chooseGlass);
   $("quickSave").onclick = () => $("saveProject").click();
   $("jobDetails").onclick=showJobDetails;
+  $("jobPick").onchange=()=>{selectedJobKey=$("jobPick").value;refreshProjectJobs();};
+  $("cancelJob").onclick=()=>cancelJobDetail(selectVisibleJob());
   $("closeInfo").onclick = () => $("workspaceInfo").close();
   const splitter = $("split");
   const setWidth = width => {
@@ -852,9 +854,9 @@ function drawGlassCatalogScatter(target, rows, xKey, yKey, xLabel, yLabel) {
 }
 
 let activeJob;
-function archive(item) {
-  records.unshift({time:new Date().toLocaleTimeString(), item});
-  if (records.length > 12) records.pop();
+function archive(item,target=records) {
+  target.unshift({time:new Date().toLocaleTimeString(), item});
+  if (target.length > 12) target.pop();
 }
 
 function jobContext() {
@@ -869,7 +871,10 @@ const jobNames={standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点�
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",engineering:"工程分析",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
 const jobStateLabels={queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
-let latestJobDetail=null, jobDetailView=null;
+// 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。
+const jobDetails=[];
+const latestWorkspaceJob=new Map();
+let jobSequence=0,latestJobDetail=null,jobDetailView=null,selectedJobKey="";
 function jobText(value, secret=""){
   let text=String(value??"");
   if(secret)text=text.replaceAll(secret,"[已隐藏]");
@@ -877,149 +882,281 @@ function jobText(value, secret=""){
     .replace(/([?&](?:api[_-]?key|token|password|secret)=)[^&#\s]+/gi,"$1[已隐藏]")
     .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g,"[已隐藏]");
 }
-function refreshJobDetails(detail){
-  const view=jobDetailView;
-  if(!view||view.detail!==detail||!view.root.isConnected||!$("workspaceInfo").open)return;
-  const progress=detail.progress;
-  const elapsed=((detail.endedAt??performance.now())-detail.startedAt)/1000;
-  const values={
-    id:detail.id??"尚未取得",kind:(jobNames[detail.name]??detail.name)+" · "+detail.name+(detail.destination?" · "+detail.destination:""),
-    started:detail.submittedAt,state:detail.state==null?"尚未取得":jobStateLabels[detail.state]??detail.state,
-    stage:progress?.stage??"服务端未报告",
-    counts:progress?.count==null?"服务端未报告":String(progress.count)+(progress.total==null?" / 总量未报告":" / "+progress.total),
-    elapsed:elapsed.toFixed(1)+" s（浏览器提交起计，含排队和通信；非服务端计算耗时）",
-    observed:detail.observedAt??"尚未读取",
-    failure:[detail.error,detail.clientError].filter(Boolean).join("；")||"—",
-    cancel:detail.cancelError||"—"
-  };
-  for(const [key,value] of Object.entries(values))view.cells[key].textContent=value;
+function jobPending(detail){
+  return !detail.terminal&&!detail.trackingStopped;
 }
-function showJobDetails(){
-  const panel=info("后台任务详情");
-  const detail=latestJobDetail;
-  if(!detail){panel.append("本次会话还没有提交后台任务。");return;}
-  panel.append("显示正在执行或最近一次任务的实际提交输入与服务端已报告的状态。查看不触发计算，也不改变当前设计。");
-  const table=document.createElement("table"), cells={};
+function anyPendingJobs(){return jobDetails.some(jobPending);}
+function projectHasJobs(id){
+  return jobDetails.some(detail=>detail.owner.project_id===id&&jobPending(detail));
+}
+function jobLabel(detail){
+  return (jobNames[detail.name]??detail.name)+" · 工程 "+detail.owner.project_id+" "+detail.owner.project_name+" · "+detail.owner.destination_title;
+}
+function jobStateText(detail){
+  const observed=detail.state==null?(detail.terminal?"提交未成功":"提交中"):jobStateLabels[detail.state]??detail.state;
+  if(detail.trackingStopped)return "停止跟踪（最后状态："+observed+"）";
+  if(!detail.terminal&&detail.clientError)return "状态读取失败（最后状态："+observed+"）";
+  return observed;
+}
+function jobProgressText(detail){
+  const p=detail.progress;
+  return p?(p.stage??"服务端未报告阶段")+" "+(p.count??"—")+(p.total==null?" / 总量未报告":" / "+p.total):"服务端未报告";
+}
+function jobElapsed(detail){
+  return (((detail.endedAt??performance.now())-detail.startedAt)/1000).toFixed(1)+" s";
+}
+function jobCanCancel(detail){
+  return !!detail?.id&&jobPending(detail)&&!detail.cancelPending&&detail.state!=="cancelling";
+}
+function selectVisibleJob(){
+  return jobDetails.find(detail=>String(detail.key)===$("jobPick").value&&jobPending(detail));
+}
+function refreshProjectJobs(){
+  const pending=jobDetails.filter(jobPending), ownerJobs=pending.filter(d=>d.owner.project_id===currentProjectTabId);
+  activeJob=ownerJobs[0]?(ownerJobs[0].id??"submitting"):null;
+  latestJobDetail=jobDetails.find(d=>d.owner.project_id===currentProjectTabId)??null;
+  agentBusy(ownerJobs.some(d=>d.modelTask));
+  $("jobBar").hidden=!pending.length;
+  const picker=$("jobPick");
+  const values=pending.map(d=>String(d.key));
+  if(values.join(",")!==[...picker.options].map(o=>o.value).join(",")){
+    picker.replaceChildren(...pending.map(d=>new Option(jobLabel(d),String(d.key))));
+  }
+  if(values.includes(selectedJobKey))picker.value=selectedJobKey;
+  else if(pending.length)picker.value=String((ownerJobs[0]??pending[0]).key);
+  selectedJobKey=picker.value;
+  $("jobName").textContent="本页待结束 "+pending.length+" 项";
+  const detail=selectVisibleJob(), progress=$("jobProgress");
+  if(detail){
+    const p=detail.progress;
+    $("jobStatus").textContent=jobStateText(detail)+" · "+jobProgressText(detail)+(detail.cancelError?" · "+detail.cancelError:"");
+    if(!detail.terminal&&!detail.clientError&&p?.total>0&&Number.isFinite(p.count)){
+      progress.max=p.total;progress.value=p.count;
+    }else progress.removeAttribute("value");
+  }else {
+    $("jobStatus").textContent="";
+    progress.removeAttribute("value");
+  }
+  $("cancelJob").disabled=!jobCanCancel(detail);
+  refreshJobDetails();
+}
+async function cancelJobDetail(detail){
+  if(!jobCanCancel(detail))return;
+  detail.cancelPending=true;refreshProjectJobs();
+  try{
+    const res=await fetch("/api/jobs/"+encodeURIComponent(detail.id),{method:"DELETE"});
+    if(!res.ok)throw Error("取消请求失败（HTTP "+res.status+"）");
+    detail.cancelError="";
+    // DELETE 与轮询可能交错；最终以随后的 GET 真实返回状态为准。
+    detail.poll();
+  }catch(err){
+    detail.cancelError=detail.redact(err.message);
+  }finally{
+    detail.cancelPending=false;refreshProjectJobs();
+  }
+}
+function stopJobTracking(detail){
+  if(!jobPending(detail)||detail.polling||!detail.clientError)return;
+  if(!confirm("停止本页跟踪，不会取消服务端计算。当前任务的最终结果可能无法取得。继续？"))return;
+  clearTimeout(detail.timer);
+  detail.trackingStopped=true;detail.noApply=true;detail.endedAt=performance.now();
+  detail.ownerArchiveOnly=true;
+  detail.settle?.();
+  refreshProjectJobs();
+}
+function retryJobTracking(detail){
+  if(detail.terminal||!detail.id||detail.polling)return;
+  if(detail.trackingStopped){
+    detail.trackingStopped=false;detail.endedAt=null;
+  }
+  detail.poll();
+  refreshProjectJobs();
+}
+function pruneJobDetails(){
+  // 不清理未结束或已明确停止跟踪、可能仍需恢复查询的任务。
+  let completed=0;
+  for(let i=0;i<jobDetails.length;i++){
+    if(jobDetails[i].terminal&&++completed>32){jobDetails.splice(i,1);i--;}
+  }
+}
+function showJobDetails(selection=null){
+  const panel=info("后台任务队列与详情");
+  if(!jobDetails.length){panel.append("本次页面会话尚未提交后台任务。");return;}
+  const heading=document.createElement("p");
+  heading.textContent="服务端最多接收 8 个未完成任务，现有计算线程串行执行。这里展示本页真实已提交任务、工程与窗口归属，不代表多线程数值并行。";
+  const table=document.createElement("table"), head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const title of ["任务 / 工程及目标","状态","阶段 / 计数","用时","操作"]){
+    const cell=document.createElement("th");cell.textContent=title;head.append(cell);
+  }
+  const detailPanel=document.createElement("div");
+  const choose=detail=>{
+    jobDetailView.selected=detail;
+    renderSelectedJobDetail(detail);
+    refreshJobDetails();
+  };
+  panel.append(heading,table,detailPanel);
+  jobDetailView={root:panel,table,body,detailPanel,rows:new Map(),selected:null,cells:null,choose};
+  const detail=jobDetails.includes(selection)?selection:(selectVisibleJob()??latestJobDetail??jobDetails[0]);
+  choose(detail);
+}
+function renderSelectedJobDetail(detail){
+  const view=jobDetailView;
+  if(!view)return;
+  const table=document.createElement("table"),cells={};
   for(const [key,label] of [
-    ["id","任务 ID"],["kind","工具"],["started","提交时间"],["state","服务端状态"],["stage","最近计算阶段"],
-    ["counts","阶段计数 / 总量"],["elapsed","已用时间"],["observed","最近读取状态"],["failure","失败或读取/显示异常"],["cancel","取消请求错误"]
+    ["id","服务端任务 ID"],["kind","工具"],["owner","提交工程"],["destination","结果目标"],["started","提交时间"],
+    ["state","服务端状态"],["stage","最近计算阶段"],["counts","阶段计数 / 总量"],["elapsed","已用时间"],
+    ["observed","最后读取时间"],["failure","失败或读取/显示异常"],["cancel","取消请求错误"],["archive","结果归属"]
   ]){
     const row=table.insertRow();
-    row.insertCell().textContent=label;
-    cells[key]=row.insertCell();
+    row.insertCell().textContent=label;cells[key]=row.insertCell();
   }
-  jobDetailView={detail,root:table,cells};
-  panel.append(table);
   const heading=document.createElement("h3"),pre=document.createElement("pre");
-  heading.textContent="提交输入（只读）";
-  pre.textContent=detail.input;
-  panel.append(heading,detail.modelTask?
-    "模型服务配置、启用的私人记忆及凭据不在本视图展示，其余为发送时的输入快照。":
-    "保留发送时镜头与参数；不读取当前编辑器，凭据字段已隐藏。",
-    control("复制输入 JSON",()=>copyWorkbenchText(detail.input,"复制任务输入")),pre);
-  refreshJobDetails(detail);
+  heading.textContent="所选任务 · 原提交输入（只读）";pre.textContent=detail.input;
+  const exportButton=control("导出此任务真实结果 JSON",()=>download(detail.resultRecord,detail.name+"-job"));
+  view.detailPanel.replaceChildren(heading,table,detail.modelTask?
+    "模型服务配置、启用的私人记忆及凭据不展示。":"保存发送时的镜头及参数，凭据字段已隐藏。",
+    bar(control("复制提交输入",()=>copyWorkbenchText(detail.input,"复制任务输入")),exportButton),pre);
+  view.cells=cells;view.exportButton=exportButton;
 }
-async function queueCalculation(name, body, apply, replay=null,destination=null) {
-  if (activeJob) throw Error("已有后台任务，请先等待完成或取消。");
-  const context = replay||destination ? null : jobContext();
-  const prior = record;
+function refreshJobDetails(){
+  const view=jobDetailView;
+  if(!view||!view.table.isConnected||!$("workspaceInfo").open)return;
+  const present=new Set(jobDetails);
+  for(const [detail,row] of view.rows)if(!present.has(detail)){row.node.remove();view.rows.delete(detail);}
+  for(const detail of [...jobDetails].reverse()){
+    let row=view.rows.get(detail);
+    if(!row){
+      const node=document.createElement("tr"),label=node.insertCell(),state=node.insertCell(),progress=node.insertCell(),elapsed=node.insertCell(),actions=node.insertCell();
+      const inspect=control("详情",()=>view.choose(detail)),
+        cancel=control("取消",()=>cancelJobDetail(detail)),
+        retry=control("重试状态",()=>retryJobTracking(detail)),
+        stop=control("停止跟踪",()=>stopJobTracking(detail));
+      actions.append(inspect,cancel,retry,stop);
+      row={node,label,state,progress,elapsed,cancel,retry,stop};view.rows.set(detail,row);
+      view.body.insertBefore(node,view.body.firstChild);
+    }
+    row.label.textContent=jobLabel(detail);
+    row.state.textContent=jobStateText(detail);
+    row.progress.textContent=jobProgressText(detail);
+    row.elapsed.textContent=jobElapsed(detail);
+    row.cancel.disabled=!jobCanCancel(detail);
+    row.retry.hidden=detail.terminal||!detail.id||(!detail.clientError&&!detail.trackingStopped);
+    row.retry.disabled=detail.polling;
+    row.stop.hidden=!jobPending(detail)||!detail.clientError;
+    row.stop.disabled=detail.polling;
+  }
+  if(!present.has(view.selected)){view.selected=jobDetails[0];renderSelectedJobDetail(view.selected);}
+  const detail=view.selected,progress=detail.progress;
+  const values={
+    id:detail.id??"尚未取得",kind:jobNames[detail.name]??detail.name,
+    owner:detail.owner.project_name+"（工程 ID "+detail.owner.project_id+"）",
+    destination:detail.owner.destination_title+(detail.owner.window_id?"（窗口 "+detail.owner.window_id+"）":""),
+    started:detail.submittedAt,state:jobStateText(detail),stage:progress?.stage??"服务端未报告",
+    counts:progress?.count==null?"服务端未报告":String(progress.count)+(progress.total==null?" / 总量未报告":" / "+progress.total),
+    elapsed:jobElapsed(detail)+"（从浏览器提交计，含排队及通信）",observed:detail.observedAt??"尚未读取",
+    failure:[detail.error,detail.clientError].filter(Boolean).join("；")||"—",
+    cancel:detail.cancelError||"—",archive:detail.archiveStatus??"尚未取得完成结果"
+  };
+  for(const [key,value] of Object.entries(values))view.cells[key].textContent=value;
+  view.exportButton.disabled=!detail.resultRecord;
+}
+async function queueCalculation(name, body, apply, replay=null, destination=null) {
+  const projectId=currentProjectTabId, ownerRecords=projectRecordsFor(projectId);
+  const context=replay||destination?null:jobContext(), prior=record;
   const submitted=structuredClone(body),modelTask=["agent","requirements"].includes(name);
   const secret=modelTask?modelKey:"";
-  // 模型配置及私人记忆只用于发起请求，不进入用户可复制的任务记录。
+  const baseWindow=!replay&&!destination?(modelTask?$("assistant"):
+    ["standard_spot","spot_matrix","through_focus","engineering"].includes(name)?$("analysis"):null):null;
+  const targetWindow=baseWindow?.tab?.isConnected?baseWindow:null,windowGeneration=targetWindow?.jobGeneration??0;
+  const owner={project_id:projectId,project_name:projectTabs.get(projectId)?.name??submitted.lens?.name??$("name").value??"未命名",
+    window_id:destination?.metadata?.id??targetWindow?.id??null,
+    destination_title:destination?.title??targetWindow?.tab?.textContent??(replay?"历史复算":(jobNames[name]??name))};
   const {settings:ignoredSettings,...visibleInput}=submitted;
   const input=JSON.stringify(JSON.parse(historyToolArgs(visibleInput)),(key,value)=>typeof value==="string"?jobText(value,secret):value,2);
-  const detail={name,modelTask,input,destination:destination?.title??null,startedAt:performance.now(),
-    submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null};
-  latestJobDetail=detail;
+  const detail={key:++jobSequence,name,owner,modelTask,input,redact:value=>jobText(value,secret),startedAt:performance.now(),
+    submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null,terminal:false};
+  jobDetails.unshift(detail);selectedJobKey=String(detail.key);latestJobDetail=detail;
+  refreshProjectJobs();
   let job;
   try{
     job=await request("jobs/"+name,modelTask?{...submitted,settings:assistantOptions()}:submitted);
   }catch(err){
     detail.clientError="提交失败："+jobText(err.message,secret);
-    detail.endedAt=performance.now();
-    refreshJobDetails(detail);
+    detail.terminal=true;detail.endedAt=performance.now();
+    pruneJobDetails();refreshProjectJobs();
     throw Error(detail.clientError);
   }
   detail.id=job.id;
-  if (modelTask) agentBusy(true);
-  activeJob = job.id;
-  $("jobBar").hidden = false;
-  $("jobName").textContent = (jobNames[name]??name)+(destination?.title?" · "+destination.title:"");
-  $("jobProgress").removeAttribute("value");
-  $("jobStatus").textContent = "已提交，等待服务端状态…";
-  $("cancelJob").disabled = false;
-  $("cancelJob").onclick = async () => {
-    $("cancelJob").disabled = true;
-    try {
-      const res = await fetch("/api/jobs/" + job.id, {method:"DELETE"});
-      if (!res.ok) throw Error("取消请求失败（HTTP "+res.status+"）");
-      detail.cancelError="";
-    } catch (err) {
-      $("cancelJob").disabled = false;
-      detail.cancelError=jobText(err.message,secret);
-      status(destination?destination.title+"：取消请求失败":detail.cancelError, !destination);
+  if(!replay&&!destination)latestWorkspaceJob.set(projectId,detail.key);
+  const ownerStillPresent=()=>ownerRecords!=null&&projectRecordsFor(projectId)===ownerRecords;
+  const ownerActive=()=>ownerStillPresent()&&currentProjectTabId===projectId;
+  detail.settle=()=>{
+    if(detail.destinationSettled)return;
+    detail.destinationSettled=true;
+    try{destination?.settled?.(detail);}catch(error){
+      detail.clientError=[detail.clientError,"窗口状态更新失败："+jobText(error.message,secret)].filter(Boolean).join("；");
     }
-    refreshJobDetails(detail);
   };
-  async function poll() {
-    try {
-      const state = await request("jobs/" + job.id);
-      detail.state=state.state;
-      detail.observedAt=new Date().toLocaleString();
-      const p = state.progress;
-      detail.progress=p?{...p,stage:jobText(p.stage,secret)}:null;
-      if (["done","failed","cancelled"].includes(state.state))detail.endedAt=performance.now();
-      detail.error=state.error?jobText(state.error,secret):"";
-      refreshJobDetails(detail);
-      $("jobStatus").textContent=jobStateLabels[state.state]??state.state;
-      if (p) {
-        $("jobStatus").textContent = detail.progress.stage + " " + p.count + (p.total!=null ? " / " + p.total : "");
-        if (p.total>0) {
-          $("jobProgress").max = p.total;
-          $("jobProgress").value = p.count;
-        } else $("jobProgress").removeAttribute("value");
-      }
-      if (state.state === "cancelling") $("jobStatus").textContent = "等待当前计算步结束…";
-      if (["running","queued","cancelling"].includes(state.state)) {
-        setTimeout(poll, 850);
-        return;
-      }
-      if (state.state === "cancelled") status("任务已取消");
-      else if (state.state === "failed") status(destination?destination.title+"：更新失败":detail.error, !destination);
-      else if(destination) {
-        const entry={name,...submitted,result:state.result,analysis_window:destination.metadata};
-        archive(entry);
-        destination.complete(entry);
-      }
-      else if(replay) {
-        archive({name,...submitted,result:state.result,replay_of:replay});
-        status("历史计算完成，可从「计算记录」查看；当前镜头和候选未改变。");
-      }
-      else {
-        let unchanged = false;
-        try { unchanged = !busy && record === prior && context === jobContext(); }
-        catch { /* 正在输入不完整的参数时，结果仅归档。 */ }
-        if (unchanged) {
-          apply(state.result);
-          archive(record);
-        } else {
-          archive({name,...submitted,result:state.result});
-          status("工作区已变化，计算完成。可在「记录」下载数据或查看候选。");
+  function finishResult(result){
+    const provenance={...owner,task_id:detail.id,submitted_at:detail.submittedAt};
+    const raw={name,...submitted,result,job_owner:provenance,
+      ...(replay?{replay_of:replay}:{}),...(destination?{analysis_window:destination.metadata}:{})};
+    let entry=raw,applied=false;
+    try{
+      if(!detail.noApply&&ownerActive()&&!busy&&!replay){
+        if(destination){
+          if(destination.canApply?.()!==false){
+            destination.complete(raw);applied=true;
+          }
+        }else if(latestWorkspaceJob.get(projectId)===detail.key&&record===prior&&context===jobContext()&&
+          (!targetWindow||targetWindow.tab?.isConnected&&(targetWindow.jobGeneration??0)===windowGeneration)){
+          apply(result);
+          if(record&&record!==prior){record.job_owner=provenance;entry=record;}
+          applied=true;
         }
       }
-    } catch (err) {
-      detail.clientError=(detail.endedAt!=null?"服务端状态已知，结果处理异常：":"读取后台状态失败，是否继续执行未知：")+jobText(err.message,secret);
-      detail.endedAt??=performance.now();
-      status(destination?destination.title+"：读取或处理任务结果失败":detail.clientError + " · 后台任务 " + job.id, !destination);
-    }
-    refreshJobDetails(detail);
-    if (modelTask) agentBusy(false);
-    activeJob = null;
-    $("jobBar").hidden = true;
-    if(destination)destination.settled(detail);
-    refreshProjectState();
+    }catch(error){detail.clientError="结果已完成，显示或上下文检查失败："+jobText(error.message,secret);}
+    detail.resultRecord=entry;
+    detail.ownerArchiveOnly=!applied;
+    if(ownerStillPresent()){
+      archive(entry,ownerRecords);
+      detail.archiveStatus=applied?"已更新所属实时结果并归档":"仅保存到所属工程记录，未更改当前设计或窗口";
+      if(ownerActive()&&!applied&&!busy)status("后台任务完成，仅归档到所属工程记录。");
+    }else detail.archiveStatus="原工程已关闭或替换；仅在任务详情中保留可下载结果";
   }
-  setTimeout(poll, 350);
+  async function poll(){
+    if(detail.terminal||detail.trackingStopped||detail.polling)return;
+    clearTimeout(detail.timer);detail.polling=true;
+    try{
+      const state=await request("jobs/"+encodeURIComponent(job.id));
+      detail.state=state.state;detail.observedAt=new Date().toLocaleString();
+      const p=state.progress;
+      detail.progress=p?{...p,stage:jobText(p.stage,secret)}:null;
+      detail.error=state.error?jobText(state.error,secret):"";detail.clientError="";
+      if(["running","queued","cancelling"].includes(state.state)){
+        detail.timer=setTimeout(poll,850);return;
+      }
+      if(!["done","failed","cancelled"].includes(state.state))throw Error("服务端返回未知任务状态："+String(state.state));
+      detail.terminal=true;detail.endedAt=performance.now();
+      if(state.state==="done")finishResult(state.result);
+      else {
+        detail.ownerArchiveOnly=!ownerActive();
+        if(ownerActive()&&!busy)status(state.state==="failed"?"后台任务失败，请查看任务详情。":"后台任务已取消。");
+      }
+      detail.settle();
+      if(ownerActive())refreshProjectState();
+      pruneJobDetails();
+    }catch(err){
+      detail.clientError=(detail.terminal?"服务端状态已知，结果处理异常：":"读取后台状态失败，是否继续执行未知：")+jobText(err.message,secret);
+      if(detail.terminal)detail.settle();
+    }finally{
+      detail.polling=false;refreshProjectJobs();
+    }
+  }
+  detail.poll=poll;
+  detail.timer=setTimeout(poll,350);
+  refreshProjectJobs();
 }
 
 function surfaceProperties() {

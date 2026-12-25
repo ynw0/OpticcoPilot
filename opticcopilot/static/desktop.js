@@ -18,6 +18,7 @@ function closeWindow(win, keep = false) {
   win.querySelector(".windowMenu:popover-open")?.hidePopover();
   win.hidden = true;
   if (!keep) {
+    win.jobGeneration=(win.jobGeneration??0)+1;
     if(win.id==="analysis")discardLiveAnalysisState();
     win.tab.remove();
     if(win.independentAnalysis)win.independentAnalysis.closed=true;
@@ -830,7 +831,9 @@ function refreshIndependentAnalyses() {
 async function updateIndependentAnalysis(win) {
   const state=win.independentAnalysis;
   if(state.pending)return;
-  if(activeJob){state.error="已有后台任务。请等待完成或取消后再更新本窗口。";refreshIndependentAnalyses();return;}
+  if(!independentBackgroundTools.has(state.name)&&anyPendingJobs()){
+    state.error="此工具为同步计算，请等待后台队列结束后再更新。";refreshIndependentAnalyses();return;
+  }
   state.error="";
   let raw,args,display,sourceSignature,argsSignature;
   try{
@@ -993,7 +996,7 @@ function surfaceRangeTsv(includeHeaders=false) {
 function surfaceBatchVariables() {
   const range=selectedSurfaceRange();
   if(!range)throw Error("请先选择镜头参数格。");
-  if(activeJob)throw Error("请先等待正在运行的后台任务完成。");
+  if(anyPendingJobs())throw Error("请先等待后台任务队列结束。");
   const original=read(),rawPlan=savedPlans.get("optimize");
   const saved=JSON.parse(rawPlan??'{"variables":[]}');
   const names=new Map(surfaceParams),chosen=[],skipped=[];

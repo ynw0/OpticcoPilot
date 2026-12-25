@@ -82,75 +82,99 @@ async function copyWorkbenchText(value, label="复制文本") {
     box.focus();box.select();
   }
 }
+const recordFilters={tool:"",lens:"",query:""};
 function showRecords() {
   const panel = info("本次会话 · 最近 12 次计算");
-  if (!records.length) panel.append("本次会话还没有计算结果。");
-  for (const {time, item} of records) {
-    const row = document.createElement("div");
-    row.className = "bar";
-    const save = document.createElement("button");
-    save.textContent = "导出 JSON";
-    save.onclick = () => download(item, item.name);
-    row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务"), save);
-    if (item.name === "requirements" && item.result?.record)
-      row.append(control("审阅需求",()=>openRequirementsReview(item.result.record)));
-    if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan","zoom_sweep"].includes(item.name))
-      row.append(control("查看结果",()=>{
-        $("workspaceInfo").close();
-        studyResult(item.name,item.result,item);
+  const tool=document.createElement("select"), lensName=document.createElement("input"),
+    keyword=document.createElement("input"), count=document.createElement("output"),list=document.createElement("div");
+  tool.add(new Option("所有工具",""));
+  for(const name of [...new Set(records.map(r=>r.item.name))])tool.add(new Option(name,name));
+  tool.setAttribute("aria-label","筛选工具");
+  tool.value=recordFilters.tool;
+  if(!tool.value)recordFilters.tool="";
+  lensName.placeholder="镜头名称";lensName.value=recordFilters.lens;
+  keyword.placeholder="关键词（工具、参数、说明）";keyword.value=recordFilters.query;
+  const lower=v=>String(v??"").toLocaleLowerCase();
+  function draw(){
+    recordFilters.tool=tool.value;recordFilters.lens=lensName.value;recordFilters.query=keyword.value;
+    const matches=records.filter(({time,item})=>
+      (!tool.value||item.name===tool.value)&&lower(item.lens?.name??"独立任务").includes(lower(lensName.value.trim()))&&
+      lower([time,item.name,item.lens?.name,JSON.stringify(item.args??{}),item.result?.note,item.result?.error,item.result?.reason].join(" ")).includes(lower(keyword.value.trim())));
+    count.textContent="匹配 "+matches.length+" / "+records.length+" 条";
+    list.replaceChildren();
+    if(!matches.length)list.append(records.length?"没有匹配记录。":"本次会话还没有计算结果。");
+    for (const {time, item} of matches) {
+      const row = document.createElement("div");
+      row.className = "bar";
+      const save = document.createElement("button");
+      save.textContent = "导出 JSON";
+      save.onclick = () => download(item, item.name);
+      row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务"), save);
+      if (item.name === "requirements" && item.result?.record)
+        row.append(control("审阅需求",()=>openRequirementsReview(item.result.record)));
+      if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan","zoom_sweep"].includes(item.name))
+        row.append(control("查看结果",()=>{
+          $("workspaceInfo").close();
+          studyResult(item.name,item.result,item);
+        }));
+      if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
+      if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
+      if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
+        const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
+        drawStandardSpot(item.result,p);
       }));
-    if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
-    if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
-    if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
-      const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
-      drawStandardSpot(item.result,p);
-    }));
-    if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
-      const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
-      matrix.append(control("返回记录",showRecords));
-      drawSpotMatrix(item.result,matrix);
-    }));
-    if (item.name==="engineering" && item.result.kind==="vignetting")
-      row.append(control("查看有效入瞳",()=>{
-        const p=info("历史有效入瞳 · "+item.lens.name+" · "+time);
-        p.append(bar(control("返回记录",showRecords),item.result.note));
-        drawPupilBoundary(p,item.result);
+      if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
+        const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
+        matrix.append(control("返回记录",showRecords));
+        drawSpotMatrix(item.result,matrix);
       }));
-    if (item.name==="engineering" && item.result.kind==="field_map")
-      row.append(control("查看视场图",()=>{
-        const map=info("历史视场图 · "+item.lens.name+" · "+time);
-        map.append(bar(control("返回记录",showRecords),item.result.note));
-        drawFieldMap(map,item.result);
-      }));
-    if (item.result?.candidate && item.result.improved !== false) {
-      const review = document.createElement("button");
-      review.textContent = "查看计算候选";
-      review.onclick = () => {
-        $("workspaceInfo").close();
-        guard(() => {
-          lens = read();
-          setCandidate(item.result.candidate,item.result.candidate_plan);
-          showSide(true);
-        });
-      };
-      row.append(review);
+      if (item.name==="engineering" && item.result.kind==="vignetting")
+        row.append(control("查看有效入瞳",()=>{
+          const p=info("历史有效入瞳 · "+item.lens.name+" · "+time);
+          p.append(bar(control("返回记录",showRecords),item.result.note));
+          drawPupilBoundary(p,item.result);
+        }));
+      if (item.name==="engineering" && item.result.kind==="field_map")
+        row.append(control("查看视场图",()=>{
+          const map=info("历史视场图 · "+item.lens.name+" · "+time);
+          map.append(bar(control("返回记录",showRecords),item.result.note));
+          drawFieldMap(map,item.result);
+        }));
+      if (item.result?.candidate && item.result.improved !== false) {
+        const review = document.createElement("button");
+        review.textContent = "查看计算候选";
+        review.onclick = () => {
+          $("workspaceInfo").close();
+          guard(() => {
+            lens = read();
+            setCandidate(item.result.candidate,item.result.candidate_plan);
+            showSide(true);
+          });
+        };
+        row.append(review);
+      }
+      if (item.lens) {
+        const load = document.createElement("button");
+        load.textContent = "复核输入镜头数据";
+        load.onclick = () => {
+          $("workspaceInfo").close();
+          guard(() => {
+            lens = read();
+            setCandidate(item.lens);
+            showSide(true);
+            status("已将历史输入作为候选，请检查差异。");
+          });
+        };
+        row.append(load);
+      }
+      list.append(row);
     }
-    if (item.lens) {
-      const load = document.createElement("button");
-      load.textContent = "复核输入镜头数据";
-      load.onclick = () => {
-        $("workspaceInfo").close();
-        guard(() => {
-          lens = read();
-          setCandidate(item.lens);
-          showSide(true);
-          status("已将历史输入作为候选，请检查差异。");
-        });
-      };
-      row.append(load);
-    }
-    panel.append(row);
   }
+  tool.onchange=lensName.oninput=keyword.oninput=draw;
+  panel.append(bar(tool,lensName,keyword,control("清除筛选",()=>{
+    tool.value=lensName.value=keyword.value="";draw();
+  }),count),list);
+  draw();
 }
 
 function setupWorkspace() {

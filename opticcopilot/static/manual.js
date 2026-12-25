@@ -224,6 +224,9 @@ function pinReport() {
   detail.append(summary,pre);
   block.append(title,copy,detail);
   block.reportRecord=structuredClone(activeAnalysis);
+  block.reportGraphs=analysisGraphImages(source);
+  block.reportText=source.innerText;
+  block.reportVisualsRecorded=true;
   reportPages.push(block);
   status("已固定第 " + reportPages.length + " 项 · 文件菜单可导出多图报告");
 }
@@ -322,7 +325,11 @@ function reportAttachment(page) {
     title:page.querySelector("h3")?.textContent ?? "固定分析",
     description:page.querySelector(".reportDescription")?.textContent ?? "",
     calculation:page.reportRecord ?? null,
-    data_available:!!page.reportRecord
+    data_available:!!page.reportRecord,
+    graphs:page.reportGraphs??[],
+    visible_text:page.reportText??null,
+    visuals_recorded:page.reportVisualsRecorded??false,
+    imported_from:page.reportImportedFrom
   };
 }
 function previewReportAttachment(page) {
@@ -349,14 +356,121 @@ function previewReportAttachment(page) {
       tool:calculation.name,args:calculation.args??null,lens:calculation.lens??null
     },null,2));
     details.append(summary,pre);
-    panel.append(details,control("导出本附件 JSON",()=>download(attachment,"OpticcoPilot-固定分析附件")));
+    panel.append(details);
+    if(!attachment.visuals_recorded){
+      const heading=reportElement("h3","原始计算数据");panel.append(heading);
+      archivedResultBrowser(calculation,panel);
+    }
   } else panel.append("此附件未记录原始计算条件。");
+  panel.append(control("导出本附件 JSON",()=>download(attachment,"OpticcoPilot-固定分析附件")));
   dialog.append(header,panel);
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
   document.body.append(dialog);
   dialog.showModal();
 }
 
+// 新附件同时保留固定像素图、可见文字和原始计算对象；旧版 JSON 只有计算对象。
+function reportAttachmentPackage() {
+  return {format:"opticcopilot.analysis-attachments/1",attachments:reportPages.map(reportAttachment)};
+}
+async function readReportAttachmentFile(file) {
+  const data=JSON.parse(await file.text());
+  const entries=["opticcopilot.engineering-report/1","opticcopilot.analysis-attachments/1"].includes(data?.format)?
+    data.attachments:[data];
+  if(!Array.isArray(entries)||!entries.length)throw Error("文件没有可复用的固定分析附件。");
+  const imported=[];
+  for(const [i,entry] of entries.entries()){
+    const label="附件 "+(i+1);
+    if(!entry||typeof entry.title!=="string"||!entry.title.trim()||typeof entry.description!=="string"||
+      !Object.hasOwn(entry,"calculation")||
+      (entry.calculation!==null&&!validArchivedCalculation(entry.calculation))||
+      (entry.visible_text!=null&&typeof entry.visible_text!=="string")||
+      (entry.visuals_recorded!=null&&typeof entry.visuals_recorded!=="boolean")||
+      (entry.imported_from!=null&&typeof entry.imported_from!=="string"))
+      throw Error(label+"：不是工作台固定分析附件。");
+    const visualsRecorded=entry.visuals_recorded??(Array.isArray(entry.graphs)&&typeof entry.visible_text==="string");
+    const graphs=entry.graphs??[];
+    await validateArchivedGraphs(graphs,label);
+    // 旧 JSON 未保存画布像素。若后端结果自身带原生 PNG，只取这份真实图形；
+    // 不把缺失的显示内容当作已保存，也不调用引擎补齐。
+    if(!visualsRecorded&&!graphs.length&&typeof entry.calculation?.result?.png==="string"){
+      const png="data:image/png;base64,"+entry.calculation.result.png;
+      if(archivedPng(png)){
+        const graph={label:"原计算记录内 PNG",caption:"旧版文件未记录固定窗图文，此图来自计算结果本身。",legend:[],png};
+        await validateArchivedGraphs([graph],label);
+        graphs.push(graph);
+      }
+    }
+    imported.push({...entry,graphs,visible_text:entry.visible_text??null,
+      visuals_recorded:visualsRecorded,imported_from:entry.imported_from??file.name,file_name:file.name});
+  }
+  return imported;
+}
+function restoreImportedReportAttachment(entry) {
+  const page=document.createElement("article"), title=reportElement("h3",entry.title);
+  page.append(title);
+  if(entry.description){
+    const note=reportElement("p",entry.description);note.className="reportDescription";page.append(note);
+  }
+  page.append(reportElement("p","离线导入 · "+entry.file_name+
+    (entry.imported_from!==entry.file_name?" · 记录来源 "+entry.imported_from:"")));
+  if(!entry.visuals_recorded)page.append(reportElement("p","旧版报告没有保存完整固定窗图文；仅恢复文件中实际存在的图像及原始计算数据。"));
+  renderArchivedGraphs(entry.graphs,page);
+  if(entry.visible_text!==null){
+    const visible=reportElement("pre",entry.visible_text);
+    visible.style.whiteSpace="pre-wrap";visible.style.wordBreak="break-word";
+    page.append(visible);
+  }
+  if(entry.calculation){
+    const details=document.createElement("details"), pre=reportElement("pre",JSON.stringify({
+      args:entry.calculation.args??null,lens:entry.calculation.lens??null
+    },null,2));
+    details.append(reportElement("summary","采样、参数和镜头数据"),pre);page.append(details);
+  }else page.append(reportElement("p","文件未记录原始计算对象。"));
+  page.reportRecord=entry.calculation;
+  page.reportGraphs=entry.graphs;
+  page.reportText=entry.visible_text;
+  page.reportVisualsRecorded=entry.visuals_recorded;
+  page.reportImportedFrom=entry.imported_from;
+  return page;
+}
+function reportImportControl(refresh) {
+  const root=document.createElement("div"),file=document.createElement("input"),message=document.createElement("p"),list=document.createElement("div");
+  file.type="file";file.accept=".json,application/json";
+  message.setAttribute("role","status");
+  let entries=[],revision=0;
+  const add=control("加入选中附件",()=>guard(()=>{
+    const picked=[...list.querySelectorAll("input:checked")].map(input=>entries[+input.value]);
+    if(!picked.length)throw Error("请至少选择一项附件。");
+    if(reportPages.length+picked.length>9)throw Error("最多保留九项固定附件；当前剩余 "+(9-reportPages.length)+" 个位置。");
+    reportPages.push(...picked.map(restoreImportedReportAttachment));
+    entries=[];list.replaceChildren();add.disabled=true;file.value="";
+    message.textContent="已添加 "+picked.length+" 项，原有附件顺序不变。";
+    refresh();
+  }));
+  add.disabled=true;
+  file.onchange=async()=>{
+    const current=++revision,source=file.files[0];
+    entries=[];list.replaceChildren();add.disabled=true;
+    if(!source){message.textContent="";return;}
+    message.textContent="正在读取 "+source.name+"…";
+    try{
+      const result=await readReportAttachmentFile(source);
+      if(current!==revision||!root.isConnected)return;
+      entries=result;
+      result.forEach((entry,i)=>{
+        const label=document.createElement("label"),check=document.createElement("input");
+        check.type="checkbox";check.value=i;check.checked=i<Math.max(0,9-reportPages.length);
+        label.append(check," "+entry.title+" · "+entry.graphs.length+" 张图"+(entry.visuals_recorded?"":" · 缺少原固定窗完整图文"));
+        list.append(label,document.createElement("br"));
+      });
+      message.textContent="已读取 "+result.length+" 项，按文件顺序添加所选附件。";
+      add.disabled=false;
+    }catch(error){if(current===revision)message.textContent=error.message;}
+  };
+  root.append(bar("导入附件 JSON",file,add),message,list);
+  return root;
+}
 function reportData(data) {
   return {...data,attachments:reportPages.map(reportAttachment)};
 }
@@ -391,6 +505,7 @@ function reportLayout(data=null) {
   }));
   generate.className="primary";
   const downloadReport = control("导出独立 HTML 报告",()=>{});
+  const exportAttachments=control("导出附件 JSON",()=>download(reportAttachmentPackage(),"OpticcoPilot-固定分析附件包"));
   const list = document.createElement("div");
   function refresh() {
     list.replaceChildren();
@@ -425,13 +540,13 @@ function reportLayout(data=null) {
       list.append(row);
     });
     downloadReport.disabled = !data && !reportPages.length;
+    exportAttachments.disabled=!reportPages.length;
   }
   refresh();
   downloadReport.onclick = () => {
     const count = +size.value;
     const pages = [];
-    const payload=data ? reportData(data) : {format:"opticcopilot.analysis-attachments/1",
-      attachments:reportPages.map(reportAttachment)};
+    const payload=data ? reportData(data) : reportAttachmentPackage();
     if(data) pages.push('<div class="mainReport">'+renderEngineeringReport(data).outerHTML+'</div>');
     for (let i = 0; i < reportPages.length; i+=count)
       pages.push("<section>" + reportPages.slice(i,i+count).map(block => block.outerHTML).join("") + "</section>");
@@ -451,7 +566,7 @@ function reportLayout(data=null) {
     saveBlob(new Blob([html],{type:"text/html;charset=utf-8"}),"OpticcoPilot-report.html");
   };
   panel.append("以当前镜头和采样复算基准及所选方案的全部结构。固定分析可作为图文和原始数据附件加入报告。",
-    bar(source,generate),list,bar(size,downloadReport));
+    bar(source,generate),reportImportControl(refresh),list,bar(size,downloadReport,exportAttachments));
   if(data) {
     panel.append(bar(control("导出完整 JSON",()=>download(reportData(data),data.input.lens.name+"-engineering")),
       control("导出工况 CSV",()=>reportCsv(data))),renderEngineeringReport(data));

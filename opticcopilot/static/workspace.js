@@ -630,6 +630,9 @@ function chooseGlass() {
     clone.querySelectorAll("button,input,select").forEach(e=>e.remove());
     block.append(title,clone);
     block.reportRecord={name:"glass_catalog",args:structuredClone(data.settings),lens:null,result:structuredClone(data)};
+    block.reportGraphs=analysisGraphImages(charts);
+    block.reportText=charts.innerText;
+    block.reportVisualsRecorded=true;
     reportPages.push(block);
     status("已加入材料报告 "+reportPages.length+" 项");
   }

@@ -220,7 +220,108 @@ function candidateArchiveDialog(addCurrent=false) {
     if(!candidateArchive.length){error.textContent="没有可导出的候选档案。";return;}
     download({format:"opticcopilot.candidate-archive/1",entries:candidateArchive},"工程候选档案");
   })),list);
+  panel.append(bar(control("多候选同工况复算",()=>candidateCompareDialog())));
   refresh();
+}
+
+// Compare only actual archived base prescriptions; version_compare enforces
+// the reference system conditions without altering either stored lens.
+function candidateComparisonPanel(bundle) {
+  const panel=info("多候选同工况复算结果");
+  const sampling=bundle.report;
+  panel.append("参考镜头："+bundle.baseline.name+" · "+sampling.rings+" 环 · FFT "+sampling.grid+
+    " · "+sampling.frequency_lp_mm+" lp/mm","所有结果来自相同参考镜头的系统工况。仅比较各候选的基准结构；不应用各自优化方案的多重结构增量、不做约束合格或优劣排名。");
+  const csvRows=[];
+  for(const entry of bundle.entries){
+    const title=document.createElement("h3");
+    title.textContent=entry.name+" · "+entry.id;
+    panel.append(title);
+    if(entry.error){
+      panel.append("未完成复算："+entry.error);
+      csvRows.push([entry.id,entry.name,null,null,null,null,null,null,null,"失败",entry.error]);
+      continue;
+    }
+    const data=entry.result;
+    panel.append("参考 SHA-256："+data.original_hashes.before+" · 比较 SHA-256："+data.original_hashes.after,
+      "复算状态："+(data.complete?"完成":"部分工况未获得结果"));
+    const metrics=Object.keys(data.conditions[0]?.metrics??{});
+    const number=value=>value==null?"—":String(value);
+    if(data.conditions.length){
+      panel.append(reportTable(["结构","波长 nm","视场 °",...metrics.map(key=>reportMetrics[key]??key)],
+        data.conditions.map(row=>[
+          row.configuration,row.wavelength_nm,row.field_deg,...metrics.map(key=>{
+            const metric=row.metrics[key];
+            return number(metric.before)+" → "+number(metric.after)+"；Δ "+number(metric.delta);
+          })
+        ])));
+      for(const row of data.conditions)
+        for(const [key,metric] of Object.entries(row.metrics))
+          csvRows.push([entry.id,entry.name,row.configuration,row.wavelength_nm,row.field_deg,key,
+            metric.before,metric.after,metric.delta,data.complete?"完成":"部分工况缺失",null]);
+    }else panel.append("引擎没有返回可配对的工况指标。");
+    for(const [side,report] of [["参考",data.before],["候选",data.after]])
+      for(const state of report.states.filter(state=>state.error)){
+        panel.append(side+" · "+state.name+"："+state.error);
+        csvRows.push([entry.id,entry.name,state.name,null,null,null,null,null,null,side+"未复算",state.error]);
+      }
+    if(!data.conditions.length&&!data.before.states.some(s=>s.error)&&!data.after.states.some(s=>s.error))
+      csvRows.push([entry.id,entry.name,null,null,null,null,null,null,null,"无配对工况",null]);
+    const detail=document.createElement("details"),summary=document.createElement("summary");
+    summary.textContent="原始共同工况及版本差异";
+    const pre=document.createElement("pre");
+    pre.textContent=JSON.stringify({common_conditions:data.common_conditions,differences:data.differences},null,2);
+    detail.append(summary,pre);panel.append(detail);
+  }
+  panel.append(bar(
+    control("导出完整复算 JSON",()=>download(bundle,"候选同工况复算")),
+    control("导出指标 CSV",()=>saveTableCsv("候选同工况复算",[
+      "档案 ID","名称","结构","波长 nm","视场 °","指标","参考","候选","差异","状态","失败原因"
+    ],csvRows)),
+    control("返回工程候选档案",()=>candidateArchiveDialog())));
+}
+
+function candidateCompareDialog() {
+  const panel=info("多候选同工况复算"),error=document.createElement("p"),message=document.createElement("p");
+  error.className="error";
+  if(candidateArchive.length<2){
+    panel.append("请先在工程候选档案收藏至少两个候选。",bar(control("返回候选档案",()=>candidateArchiveDialog())));
+    return;
+  }
+  const baseline=structuredClone(read()),sampling=currentAnalysis(),
+    report={rings:sampling.rings,grid:sampling.grid,frequency_lp_mm:sampling.frequency,limits:null};
+  panel.append("参考当前镜头："+baseline.name+" · "+report.rings+" 环 · FFT "+report.grid+
+    " · "+report.frequency_lp_mm+" lp/mm。",
+    "按当前镜头的波长、视场、物距、孔径、环境、偏振等系统工况，逐项调用既有 version_compare，保留各候选自身曲面、光阑位置和求解规则。若工况不能转换，显示原错误。仅复算基准结构，不套用各候选的多重结构增量或优化约束，也不采用任一方案。");
+  const selected=candidateArchive.map(entry=>{
+    const check=document.createElement("input"),label=document.createElement("label");
+    check.type="checkbox";check.checked=true;
+    label.append(check," "+entry.name+" · "+entry.lens.surfaces.length+" 面");
+    panel.append(bar(label));
+    return {entry,check};
+  });
+  const execute=control("复算选中候选",()=>guard(async()=>{
+    if(activeJob)throw Error("已有后台任务，请先等待完成或取消。");
+    error.textContent="";
+    const entries=structuredClone(selected.filter(item=>item.check.checked).map(item=>item.entry));
+    if(entries.length<2){error.textContent="请选择至少两个候选。";return;}
+    const bundle={format:"opticcopilot.candidate-comparison/1",baseline,report,
+      generated_at:new Date().toISOString(),entries:[]};
+    execute.disabled=true;selected.forEach(item=>item.check.disabled=true);
+    for(const [i,entry] of entries.entries()){
+      message.textContent="复算 "+(i+1)+"/"+entries.length+" · "+entry.name;
+      status(message.textContent);
+      const output={id:entry.id,name:entry.name,lens:entry.lens};
+      try{
+        output.result=await request("tool/version_compare",{lens:baseline,args:{other:entry.lens,report}});
+      }catch(err){output.error=err.message||String(err);}
+      bundle.entries.push(output);
+    }
+    archive({name:"candidate_comparison",lens:baseline,args:report,result:bundle});
+    message.textContent="复算结束；原镜头与所有候选保持不变。";
+    status(message.textContent);
+    if(panel.isConnected&&$("workspaceInfo").open&&message.isConnected)candidateComparisonPanel(bundle);
+  }));
+  panel.append(bar(execute,control("返回候选档案",()=>candidateArchiveDialog())),message,error);
 }
 
 function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {

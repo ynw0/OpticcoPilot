@@ -302,6 +302,8 @@ function showRecords() {
         }));
       if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
       if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
+      if (item.name==="candidate_comparison" && item.result?.format==="opticcopilot.candidate-comparison/1")
+        row.append(control("查看多候选复算",()=>candidateComparisonPanel(item.result)));
       if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
         const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
         drawStandardSpot(item.result,p);

@@ -365,7 +365,15 @@ function reportLayout(data=null) {
       const remove = document.createElement("button");
       remove.textContent = "移除";
       remove.onclick = () => { reportPages.splice(i,1); refresh(); };
-      row.append(i+1 + " · " + item.querySelector("h3").textContent, remove);
+      const move=to=>{
+        if(to===i||to<0||to>=reportPages.length)return;
+        const [page]=reportPages.splice(i,1);
+        reportPages.splice(to,0,page);
+        refresh();
+      };
+      const up=control("上移",()=>move(i-1)),down=control("下移",()=>move(i+1)),first=control("移至首位",()=>move(0));
+      up.disabled=first.disabled=i===0;down.disabled=i===reportPages.length-1;
+      row.append(i+1 + " · " + item.querySelector("h3").textContent, up,down,first,remove);
       list.append(row);
     });
     downloadReport.disabled = !data && !reportPages.length;

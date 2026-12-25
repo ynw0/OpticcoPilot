@@ -401,6 +401,20 @@ HTTP 可用 `POST /api/plan/zoom_sweep` 校验输入表，再通过 `POST /api/j
 - **复核**　原设计与候选统一使用 12 环。对每个起点复核求解器末点和搜索中表现较好的可行点，必要时向原设计回退。优先满足约束，再比较评价函数。`converged` 表示选中起点的求解器状态（未选中候选时取第一个起点），`feasible` 表示符合要求，`improved` 表示找到可采用的改善方案。`runs` 记录每个起点，`selected_start` 从 1 计数。没有改善时保留原设计，`selected_start` 为空。
 - **约束**　`limits` 可指定 `max_rms_um` 和 `min_ray_fraction`，后者默认为 1。焦距目标 `efl_mm` 与允许偏差 `efl_tolerance_mm` 配对使用。`min_mtf` 和 `frequency_lp_mm` 配对使用，所有谱线、视场和两个方向均须满足下限。
 
+#### 阻尼最小二乘 DLS
+
+在优化面板选择 **阻尼最小二乘 DLS**，设置初始阻尼和差分比例。HTTP、MCP 和澄光共用 `optimize`。例如载入 `examples/singlet.json` 后，可用以下参数按多视场 RMS 优化像距。
+
+```json
+{"method":"dls","variables":[{"surface":2,"parameter":"gap","lower":47,"upper":51}],
+ "initial_damping":0.01,"difference_step":0.00001,"max_evaluations":40}
+```
+
+- 将共享变量和结构独立增量各按上下界宽度归一化，在区间内单侧差分。差分无效时尝试另一侧。每起点预算包含初值、差分、无效评价和拒步，至少为变量总数加 2。12 环复核另计。
+- 令 r 为 6 环搜索的加权残差向量（含约束惩罚），J 为其雅可比，D 的对角元为 J 各列二范数，零列取 1。在变量界内最小化 ‖r + JΔ‖² + λ‖DΔ‖²。采用 Marquardt 列尺度（[Marquardt 1963](https://doi.org/10.1137/0111030)），增广线性子问题调用 [SciPy BVLS](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.lsq_linear.html)。
+- 实际残差平方和下降量除以线性预测下降量得到增益比。超过 0.0001 接受，低于 0.25 或无效时 λ 乘 4，高于 0.75 时除以 3。阻尼范围 10⁻¹² 至 10¹²。拒步复用原雅可比。初值和接受步中的合格点参与候选筛选，差分探针和拒步不参与排名。
+- 优化复核窗口可切换起点、查看搜索曲线、导出全部试步 CSV。每个 `runs[].dls.steps` 给出归一化步长、原单位变化量 `delta`、触界变量序号（按 `variable_order` 从 1 起）、增益比、接受状态与无效原因。停止原因在 `runs[].solver_status`。搜索残差平方和包含惩罚，最终采用依据为 12 环硬约束和评价函数。
+
 **评价函数** 在 `limits.operands` 中逐行定义。不设置操作数时使用各色各场 RMS 半径平方的加权均值。自定义操作数按每个匹配样本计算 `weight × (误差 / scale)²`，单侧限制只计超限部分。硬限制须设为不等式。每行可限定视场或波长，结构尺寸与多色量按适用条件填写。
 
 | 指标 | 含义 |

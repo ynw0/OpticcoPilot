@@ -7,6 +7,7 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
+from .dls import damped_least_squares
 from .imaging import polychromatic, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
@@ -423,7 +424,9 @@ class Limits(Model):
 
 
 class Optimization(Model):
-    method: Literal["least_squares", "differential_evolution"] = "least_squares"
+    method: Literal["least_squares", "dls", "differential_evolution"] = "least_squares"
+    initial_damping: float = Field(default=0.01, ge=1e-12, le=1e12, description="DLS 初始无量纲阻尼")
+    difference_step: float = Field(default=1e-5, ge=1e-10, le=0.1, description="DLS 差分步长占变量区间的比例")
     variables: list[Variable] = Field(default_factory=list, max_length=30)
     limits: Limits = Field(default_factory=Limits)
     starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前设计")
@@ -467,6 +470,8 @@ class Optimization(Model):
         count = len(self.variables) + len(self.local_variables)
         if count > 30:
             raise ValueError("共享变量与结构独立变量合计最多 30 个。")
+        if self.method == "dls" and count and self.max_evaluations < count + 2:
+            raise ValueError(f"DLS 每个起点至少需要 {count+2} 次评价，包含初值、差分和试步。")
         if self.method == "differential_evolution" and self.max_evaluations < 10 * count:
             raise ValueError("差分进化每个起点的计算预算至少为变量数的 10 倍。")
         return self
@@ -653,6 +658,7 @@ def optimize(lens: Lens, plan: Optimization):
         runs.append(
             {
                 "initial": start.tolist(),
+                "solver_status": result["solver_status"],
                 "evaluations": result["evaluations"],
                 "invalid": result["invalid"],
                 "verification_evaluations": result["verification_evaluations"],
@@ -664,6 +670,8 @@ def optimize(lens: Lens, plan: Optimization):
                 else None,
             }
         )
+        if plan.method == "dls":
+            runs[-1]["dls"] = result.pop("dls")
         if i == 0:
             best = result
         if result["improved"] and result["after"]["merit"] < best_merit:
@@ -735,21 +743,32 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
 
     feasible_points = {}
 
-    def objective(y):
+    def evaluate(y):
         progress(f"起点 {run_number}/{plan.starts} · 已评价", counts["evaluations"])
         counts["evaluations"] += 1
         try:
             candidate, settings = plan.at_point(lens, y)
             report = summary(candidate, settings, 6)
             values = residual(report)
-            if not report["violations"]:
-                feasible_points[tuple(y)] = report["merit"]
-            return values
-        except (ValueError, FloatingPointError, ArithmeticError):
+            if not np.isfinite(values).all():
+                raise ValueError("优化残差非有限值。")
+            return values, None if report["violations"] else report["merit"]
+        except (ValueError, ArithmeticError):
             counts["invalid"] += 1
-            return np.full(size, 1e8)
+            raise
 
-    if plan.method == "differential_evolution":
+    def objective(y):
+        try:
+            values, merit = evaluate(y)
+        except (ValueError, ArithmeticError):
+            return np.full(size, 1e8)
+        if merit is not None:
+            feasible_points[tuple(y)] = merit
+        return values
+
+    if plan.method == "dls":
+        solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points)
+    elif plan.method == "differential_evolution":
 
         def merit(y):
             errors = objective(y)
@@ -817,6 +836,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         **counts,
         "converged": bool(solution.success)
         and counts["invalid"] < counts["evaluations"],
+        **({"dls": solution.dls} if plan.method == "dls" else {}),
         "solver_status": solution.status
         if plan.method == "least_squares"
         else solution.message,

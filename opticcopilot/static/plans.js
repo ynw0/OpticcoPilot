@@ -59,7 +59,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     container.append(el);
     return el;
   };
-  let method, starts, budget, scale, trials;
+  let method, starts, budget, scale, trials, damping, difference;
   if (optimizing) {
     const label = document.createElement("label");
     label.textContent = "优化方法";
@@ -68,6 +68,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       label,
       [
         ["least_squares", "有界最小二乘"],
+        ["dls", "阻尼最小二乘 DLS"],
         ["differential_evolution", "差分进化"],
       ],
       globalSearch
@@ -84,6 +85,19 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       true,
     );
     scale = number(controls, "RMS 归一尺度 μm", plan.rms_scale_um ?? 10, true);
+    const options = document.createElement("div");
+    options.style.gridColumn = "1 / -1";
+    const fields = document.createElement("div");
+    fields.className = "controls";
+    damping = number(fields, "初始阻尼 λ", plan.initial_damping ?? 0.01, true);
+    difference = number(fields, "差分步长 / 变量区间", plan.difference_step ?? 1e-5, true);
+    options.append(fields, "每起点预算包含初值、差分和所有试步，至少为变量总数加 2。12 环复核单独计数。");
+    controls.append(options);
+    method.onchange = () => {
+      options.hidden = method.value !== "dls";
+      for (const input of fields.querySelectorAll("input")) input.disabled = options.hidden;
+    };
+    method.onchange();
   } else {
     trials = number(controls, "抽样次数", plan.trials, true, true);
   }
@@ -238,6 +252,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     if (optimizing)
       Object.assign(next, {
         method: method.value,
+        ...(method.value === "dls" ? {initial_damping:damping(), difference_step:difference()} : {}),
         starts: starts(),
         max_evaluations: budget(),
         rms_scale_um: scale(),

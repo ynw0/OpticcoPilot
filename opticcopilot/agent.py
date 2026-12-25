@@ -34,6 +34,15 @@ def _brief(data):
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
+    if data.get("method") == "dls" and "runs" in data:
+        report.update(evaluations=data["evaluations"], verification_evaluations=data["verification_evaluations"],
+                      solver_status=data["solver_status"], solver_violations=data["solver_violations"][:5])
+        report["runs"] = [
+            dict(start=i, stop=run["solver_status"], evaluations=run["evaluations"],
+                 invalid=run["invalid"], accepted=run["dls"]["accepted_steps"],
+                 damping=run["dls"]["final_damping"], candidate_merit=run["candidate_merit"])
+            for i, run in enumerate(data["runs"], 1)
+        ]
     if "all_sampled_pass" in data:
         report.update(counts=data["counts"], positions=data["positions"], all_sampled_pass=data["all_sampled_pass"],
                       nodes=data["nodes"], interpolation=data["interpolation"], compensation=data["compensation"],
@@ -159,7 +168,10 @@ def _brief(data):
                            for j, value in enumerate(row) if value is not None]
             report["error_statistics"]["max_sample_correlation_difference"] = max(differences, default=None)
     if "reference_optimization" in data:
-        report.update(reoptimized=data["reoptimized"], reference_optimization=data["reference_optimization"],
+        reference = data["reference_optimization"]
+        if reference and any("dls" in run for run in reference["runs"]):
+            reference = {k: v for k, v in reference.items() if k != "runs"}
+        report.update(reoptimized=data["reoptimized"], reference_optimization=reference,
                       reference_material=data["reference_material"], selected_glass=data.get("selected_glass"),
                       improvement_reason=data.get("improvement_reason"),
                       candidates=[{k: row[k] for k in

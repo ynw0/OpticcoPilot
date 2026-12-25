@@ -379,9 +379,13 @@ function versionDialog() {
     tree.checkout=null;tree.active=null;
     persistVersionTree(tree);versionDialog();
   });
+  const versionSearch=document.createElement("input"), versionMatches=document.createElement("output");
+  versionSearch.placeholder="搜索分支、镜头名、修改原因或版本 ID";
+  versionSearch.oninput=drawList;
   panel.append(active,bar(branch,switchBranch,removeBranch),
     bar(note,save),bar(branchName),bar("比较目标", target, "所选快照用作参考工况", constraints),
-    bar(control("导出版本树",()=>download(state,"opticcopilot-versions")),importTree,upload),error,list);
+    bar(control("导出版本树",()=>download(state,"opticcopilot-versions")),importTree,upload),error,
+    bar(versionSearch,control("清除筛选",()=>{versionSearch.value="";drawList();}),versionMatches),list);
   function draw() {
     const prior=target.value;
     branch.replaceChildren(...state.branches.map(b=>new Option(b.name+" · "+short(b.head),b.name)));
@@ -391,9 +395,16 @@ function versionDialog() {
     if([...target.options].some(o=>o.value===prior)) target.value=prior;
     active.textContent="当前分支："+(state.active ?? "历史检出")+
       "　基于版本："+short(state.checkout)+"　版本仅保存在本浏览器，建议导出版本树。";
+    drawList();
+  }
+  function drawList(){
+    const q=versionSearch.value.trim().toLocaleLowerCase();
+    const matching=state.items.filter(v=>[v.branch,v.data.lens.name,v.note,v.id,
+      ...state.branches.filter(b=>b.head===v.id).map(b=>b.name)].join(" ").toLocaleLowerCase().includes(q));
+    versionMatches.textContent="匹配 "+matching.length+" / "+state.items.length+" 个版本";
     list.replaceChildren();
-    if (!state.items.length) list.append("尚未保存版本。");
-    for (const item of state.items) {
+    if(!matching.length)list.append(state.items.length?"没有匹配的版本。":"尚未保存版本。");
+    for (const item of matching) {
       const {data,time,note,id,parent}=item;
       const block=document.createElement("section"), diff=document.createElement("div");
       block.className="version";

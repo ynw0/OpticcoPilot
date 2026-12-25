@@ -288,7 +288,43 @@ function chooseGlass() {
   importFile.type="file"; importFile.accept=".agf"; importFile.multiple=true; importFile.hidden=true;
   const current = read(), env = current.environment;
   const chosen = new Set(input?.value.includes(":") ? [input.value] : []);
+  const favoritesKey="optic.glassFavorites";
+  let favorites=JSON.parse(localStorage.getItem(favoritesKey)||"[]");
+  const favoriteRows=[];
+  const favoritePanel=document.createElement("details"), favoriteTitle=document.createElement("summary"),
+    favoriteList=document.createElement("div");
+  favoritePanel.append(favoriteTitle,favoriteList);
   let offset = 0, total = 0, busy = false;
+  const sameFavorite=(a,b)=>a.code===b.code && a.sha256===b.sha256;
+  function saveFavorites(next) {
+    try {
+      localStorage.setItem(favoritesKey,JSON.stringify(next));
+      favorites=next;
+      drawFavorites();
+    } catch(error) {status("收藏保存失败："+error.message,true);}
+  }
+  function drawFavorites() {
+    favoriteTitle.textContent="常用玻璃 · "+favorites.length+" 项";
+    favoriteList.replaceChildren();
+    if (!favorites.length) favoriteList.append("尚无收藏。可在材料结果行收藏。");
+    for (const f of favorites) {
+      const source=document.createElement("small");
+      source.textContent=[f.source,f.catalog,f.version,"SHA-256 "+f.sha256].filter(Boolean).join(" · ");
+      favoriteList.append(bar(f.code,control("查看材料",()=>{
+        if(busy)return;
+        catalog.value="";
+        query.value=f.code;offset=0;
+        runCatalog("browse");
+      }),control("移除收藏",()=>saveFavorites(favorites.filter(item=>!sameFavorite(item,f))))),source);
+    }
+    for (const {material,button,notice} of favoriteRows) {
+      const saved=favorites.some(f=>sameFavorite(f,material));
+      button.textContent=saved?"取消收藏":"收藏";
+      button.setAttribute("aria-pressed",saved);
+      notice.textContent=!saved&&favorites.some(f=>f.code===material.code)?"收藏的目录版本与本次结果不同":"";
+    }
+  }
+  drawFavorites();
   query.placeholder = "筛选牌号、厂商或目录";
   waves.value = current.wavelengths.join(", ");
   waves.size = 21;
@@ -488,9 +524,10 @@ function chooseGlass() {
     }
     const notes=document.createElement("p");notes.textContent=data.notes.join(" ");body.append(notes);
     const {headers,rows}=tableRows(data);
-    analysisTable(["选择","应用","复制牌号","复制行",...headers],rows.map(row=>["","","","",...row]),body);
+    analysisTable(["选择","应用","复制牌号","复制行","收藏",...headers],rows.map(row=>["","","","","",...row]),body);
     const table=body.querySelector("table");
     const tbody=table.tBodies[0];
+    favoriteRows.length=0;
     data.rows.forEach((r,i)=>{
       const check=document.createElement("input");check.type="checkbox";check.checked=chosen.has(r.code);
       check.onchange=()=>{try{toggle(r.code,check.checked);}catch(e){check.checked=false;status(e.message,true);}};
@@ -506,7 +543,19 @@ function chooseGlass() {
         };
         copyWorkbenchText(rows[i].map(cell).join("\t"),"复制可见材料行");
       }));
+      const provenance=r.provenance??{}, material={code:r.code,source:provenance.source,
+        catalog:provenance.catalog,version:provenance.catalog_version??provenance.package_version,
+        sha256:provenance.sha256};
+      const favorite=control("收藏",()=>{
+        const saved=favorites.some(f=>sameFavorite(f,material));
+        saveFavorites(saved?favorites.filter(f=>!sameFavorite(f,material)):[...favorites,material]);
+      }), notice=document.createElement("small");
+      favorite.disabled=!material.sha256;
+      if(favorite.disabled) favorite.title="未返回数据来源校验值，无法记录确切版本";
+      tbody.rows[i].cells[4].append(favorite,notice);
+      favoriteRows.push({material,button:favorite,notice});
     });
+    drawFavorites();
     matches.append(body);
   }
   form.append(bar(labeled("目录",catalog),query,control("刷新目录",refreshCatalogs),importButton,importFile),
@@ -515,7 +564,7 @@ function chooseGlass() {
     bar(control("查询目录",()=>{offset=0;runCatalog("browse");}),
       control("玻璃图 / 无热化图",()=>runCatalog("diagram")),
       control("比较选中材料",()=>runCatalog("compare"))));
-  panel.append(form,importResults,sources,selectedPanel,matches);
+  panel.append(form,importResults,sources,favoritePanel,selectedPanel,matches);
   refreshCatalogs();
 }
 

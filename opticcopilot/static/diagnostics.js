@@ -406,6 +406,11 @@ function surveyPlots(view, data, args={}) {
   }
   if (view === "through_focus") {
     const axis = data.samples.map(v => v.dz_mm);
+    panel.append(bar(control("导出离焦扫描 CSV",()=>saveTableCsv("离焦扫描",
+      ["波长 nm","视场 °","频率 lp/mm","环数","FFT 网格","单侧步数","单侧范围 mm",
+       "离焦 mm","RMS μm","MTF T","MTF S","到达数","发射数","错误原因"],
+      data.samples.map(v=>[data.wavelength_nm,data.field_deg,data.frequency,args.rings,args.grid,args.steps,args.half_span_mm,
+        v.dz_mm,v.rms_um,v.T,v.S,v.arrived,v.launched,v.error??""])))));
     chart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
       ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));
     chart("RMS μm / 离焦 mm", axis,

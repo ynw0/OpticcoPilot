@@ -65,6 +65,23 @@ function info(title) {
   return $("infoContent");
 }
 
+async function copyWorkbenchText(value, label="复制文本") {
+  try {
+    await navigator.clipboard.writeText(String(value));
+    status(label+"成功");
+  } catch {
+    const dialog=$("workspaceInfo");
+    const panel=dialog.open?$("infoContent"):info(label);
+    const box=document.createElement("textarea");
+    box.readOnly=true;
+    box.rows=6;
+    box.style.width="100%";
+    box.setAttribute("aria-label",label+"（手动复制）");
+    box.value=String(value);
+    panel.append("剪贴板不可用，请手动复制以下文本。",box);
+    box.focus();box.select();
+  }
+}
 function showRecords() {
   const panel = info("本次会话 · 最近 12 次计算");
   if (!records.length) panel.append("本次会话还没有计算结果。");

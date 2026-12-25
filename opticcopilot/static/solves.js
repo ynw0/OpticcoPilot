@@ -78,7 +78,7 @@ function refreshSolves() {
   },180);
 }
 
-function solveDialog(index,initial="gap") {
+function solveDialog(index,initial="gap",initialMode=null) {
   const original=read(), surface=index+1;
   const saved=JSON.parse(savedPlans.get("optimize")??'{"variables":[]}');
   const panel=info("S"+surface+" · 参数拾取与光学求解");
@@ -210,6 +210,9 @@ function solveDialog(index,initial="gap") {
   f.param.onchange=load;
   f.methodType.onchange=f.sourceParam.onchange=changed;
   load();
+  if(initialMode&&[...f.methodType.options].some(o=>o.value===initialMode&&!o.disabled)){
+    f.methodType.value=initialMode;changed();
+  }
   const preview=document.createElement("output");
   form.lastElementChild.prepend(control("预览",notice(error,()=>resolve(false))),preview);
   form.oninput=()=>{preview.textContent="";};

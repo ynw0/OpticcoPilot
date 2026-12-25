@@ -166,9 +166,9 @@ function editor() {
     for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
       el.dataset.param = key;
-      if (key!=="stop") el.oncontextmenu=e=>{
+      el.oncontextmenu=e=>{
         e.preventDefault();
-        guard(()=>solveDialog(i,key));
+        guard(()=>parameterContextMenu(el,i));
       };
       el.size = 1;
       if (key === "radius") el.placeholder = "∞";

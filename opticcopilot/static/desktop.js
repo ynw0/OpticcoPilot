@@ -302,6 +302,29 @@ function openAnalysis(view, plot="both") {
   guard(showAnalysis);
 }
 let lastSurfaceParameter="radius";
+function surfaceParameterText(input) {
+  if(input.dataset.param==="stop")return String(input.checked);
+  if(input.dataset.param==="radius"&&!input.value.trim())return "∞";
+  return input.value;
+}
+function parameterContextMenu(input,index) {
+  const key=input.dataset.param;
+  selected=index;lastSurfaceParameter=key;highlight();
+  const label="S"+(index+1)+"."+key, original=surfaceParameterText(input);
+  const panel=info("参数菜单 · "+label);
+  panel.append("当前原值："+original);
+  const copyValue=control("复制原值",()=>copyWorkbenchText(original,"复制原值"));
+  const copyName=control("复制面号与参数名",()=>copyWorkbenchText(label,"复制参数名"));
+  const solve=control("拾取 / 求解",()=>guard(()=>solveDialog(index,key)));
+  const variable=control("优化变量",()=>guard(()=>solveDialog(index,key,"variable")));
+  const properties=control("查看面属性",()=>guard(()=>{
+    selected=index;highlight();surfaceProperties();
+  }));
+  solve.disabled=key==="stop";
+  variable.disabled=key==="stop"||key==="n"||input.readOnly||
+    !input.value.trim()||!Number.isFinite(Number(input.value));
+  panel.append(bar(copyValue,copyName,solve,variable,properties));
+}
 function locateSurface(number) {
   const rows=$("rows").rows;
   if(!Number.isInteger(number)||number<1||number>rows.length)

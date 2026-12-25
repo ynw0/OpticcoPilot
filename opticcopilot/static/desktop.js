@@ -259,6 +259,82 @@ function snapshotConditions(record, analysisName) {
   ],details);
   return details;
 }
+// Export the actual rendered pixels, not a second optical calculation.
+function displayedAnalysis() {
+  return $($("view").value==="quality"?"standard":"diagnostic");
+}
+function analysisGraphImages(source) {
+  return [...source.querySelectorAll("canvas,img")].filter(node=>node.getClientRects().length).map((node,i)=>{
+    const group=node.closest("figure")??node.closest(".plots > div");
+    const cell=node.closest("td");
+    const row=cell?.parentElement;
+    const table=cell?.closest("table");
+    const matrixLabel=table?.classList.contains("spot-matrix")?
+      [row.cells[0].innerText,table.tHead.rows[0].cells[cell.cellIndex]?.innerText].filter(Boolean).join(" · "):"";
+    const label=group?.querySelector("figcaption,h3")?.innerText||matrixLabel||node.getAttribute("aria-label")||
+      node.alt||"图 "+(i+1);
+    const legend=[...(group?.querySelectorAll(".legend span,.legend label")??[])].map(item=>({
+      text:item.innerText,color:getComputedStyle(item).color
+    }));
+    const caption=matrixLabel?[source.querySelector("p")?.innerText,cell.innerText].filter(Boolean).join("\n"):
+      node.parentElement===source?source.querySelector("p")?.innerText:"";
+    return {label,legend,caption:caption??"",png:node instanceof HTMLCanvasElement?node.toDataURL("image/png"):node.src};
+  });
+}
+function graphConditionRows(record,title) {
+  return [...snapshotConditions(record,title).querySelectorAll("tbody tr")].map(row=>[...row.cells].map(cell=>cell.textContent));
+}
+async function graphPng(graph,title,conditions) {
+  const image=new Image();
+  image.src=graph.png;
+  await image.decode();
+  const canvas=document.createElement("canvas"), ctx=canvas.getContext("2d");
+  const width=Math.max(680,image.naturalWidth+32);
+  const lines=[];
+  function addText(value,color="#223e52") {
+    ctx.font="18px sans-serif";
+    let line="";
+    for(const char of String(value)) {
+      if(char==="\n"||ctx.measureText(line+char).width>width-32) {
+        lines.push({line,color});line="";
+        if(char==="\n")continue;
+      }
+      line+=char;
+    }
+    if(line)lines.push({line,color});
+  }
+  addText(title);
+  addText(graph.label);
+  for(const [key,value] of conditions) addText(key+"："+value);
+  if(graph.caption)addText(graph.caption);
+  for(const item of graph.legend)addText(item.text,item.color);
+  const top=24+lines.length*25;
+  canvas.width=width;canvas.height=top+image.naturalHeight+16;
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.font="18px sans-serif";
+  lines.forEach(({line,color},i)=>{ctx.fillStyle=color;ctx.fillText(line,16,24+i*25);});
+  ctx.drawImage(image,(width-image.naturalWidth)/2,top);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+  if(!blob)throw Error("图像编码失败。");
+  return blob;
+}
+function analysisPngDialog() {
+  if(!activeAnalysis)throw Error("请先计算当前分析。");
+  const title=$("analysis").tab.textContent, record=activeAnalysis;
+  const images=analysisGraphImages(displayedAnalysis());
+  if(!images.length)throw Error("当前结果没有显示图形，请使用数据导出。");
+  const conditions=graphConditionRows(record,title),panel=info("导出分析图 PNG"), select=document.createElement("select");
+  images.forEach((graph,i)=>select.add(new Option(graph.label,i)));
+  const preview=document.createElement("img");
+  preview.style.maxWidth="100%";
+  const update=()=>{const graph=images[+select.value];preview.src=graph.png;preview.alt=graph.label;};
+  select.onchange=update;update();
+  panel.append("仅导出当前显示的原始图形及计算条件，不重新追迹。",
+    bar(select,control("保存选中图 PNG",()=>guard(async()=>{
+      const graph=images[+select.value],blob=await graphPng(graph,title,conditions);
+      saveBlob(blob,((record.lens?.name??"分析")+"-"+graph.label).replace(/[\\/:*?"<>|]/g,"_")+".png");
+    }))),preview);
+}
 function keepAnalysis() {
   if (!activeAnalysis) throw Error("请先计算当前分析。");
   const source = $($("view").value === "quality" ? "standard":"diagnostic");
@@ -433,6 +509,7 @@ function locateSurface(number) {
 function setupDesktop() {
   for (const w of $("desktop").children) initWindow(w);
   $("freeze").onclick = () => guard(keepAnalysis);
+  $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
   $("refreshLayout").onclick = () => $("run").click();
   $("arrange").onclick = () => arrangeWindows(true);
   $("cascade").onclick = () => arrangeWindows(false);

@@ -503,8 +503,10 @@ $("apply").onclick = () =>
     updateMode();
     await run();
     openWindow("optics",$("layoutType").selectedOptions[0].text);
-    if (primary) {
+    if (importing) {
       $("line").value = primary;
+      $("spotRefWave").value = primary;
+      $("spotWave").value = $("spotField").value = "";
       render();
     }
   });

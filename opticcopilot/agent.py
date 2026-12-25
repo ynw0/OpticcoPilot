@@ -69,7 +69,8 @@ def _brief(data):
         report["working_lens"] = data["candidate"]
         if "omitted_records" in data:
             report.update(notes=data["notes"], omitted_records=data["omitted_records"],
-                          primary_line=data["primary_line"])
+                          primary_line=data["primary_line"],
+                          glass_sources=data.get("glass_sources", []), catalog_sources=data.get("catalog_sources", []))
     if "extent_um" in data and "lines" in data:
         cells = [dict(f, configuration=l["configuration"], dz_mm=l["dz_mm"], wavelength_nm=l["wavelength_nm"])
                  for l in data["lines"] for f in l["fields"]]

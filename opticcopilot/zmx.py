@@ -7,7 +7,8 @@ from pydantic import Field
 
 from .catalogs import catalogs, search_agf
 from .imaging import trace
-from .model import Lens, Model
+from .materials_catalog import C_LINE, D_LINE, F_LINE
+from .model import Lens, Model, glass_indices
 from .zemax_data import decode, files, film_stack, read
 
 
@@ -111,7 +112,34 @@ def _aperture(header):
     return {"aperture_type": types[int(subtype)], "aperture_value": _number(data)}
 
 
-def _material(tokens, allowed):
+def _glass_catalogs(declared):
+    """Resolve only the file's declared catalogs, preserving Zemax GCAT order."""
+    from optiland.materials import MaterialRegistry
+
+    order = list(dict.fromkeys(name.casefold() for name in declared))
+    external = catalogs()
+    registry = MaterialRegistry.instance()
+    native = {name.casefold(): name for name in registry.list_catalogs("glass")}
+    external_matches = {name: {} for name in order if name in external}
+    for code in search_agf("", set(external_matches)):
+        _, vendor, glass = code.split(":")
+        external_matches[vendor.casefold()].setdefault(glass.casefold(), []).append(code)
+    sources = []
+    for name in order:
+        if name in external_matches:
+            source, matches = "AGF", external_matches[name]
+        elif name in native:
+            vendor = native[name]
+            source, matches = "Optiland", {}
+            for glass in registry.list_materials(vendor):
+                matches.setdefault(glass.casefold(), []).append(f"{vendor}:{glass}")
+        else:
+            source, matches = "unavailable", {}
+        sources.append({"catalog": name, "source": source, "materials": matches})
+    return sources
+
+
+def _material(tokens, sources):
     if not tokens:
         return 1
     name = tokens[0]
@@ -121,14 +149,37 @@ def _material(tokens, allowed):
         return 1
     if name.upper() == "MIRROR":
         raise ValueError("不支持反射面。")
-    matches = [code for code in search_agf(":"+name.casefold(), allowed)
-               if code.rsplit(":",1)[1].casefold() == name.casefold()]
-    if len(matches) != 1:
-        raise ValueError(f"{name} 在 GCAT 指定的 AGF 中匹配到 {len(matches)} 项，需唯一匹配。")
+    matches = []
+    for source in sources:
+        codes = source["materials"].get(name.casefold(), [])
+        if len(codes) > 1:
+            raise ValueError(f"{name} 在 {source['catalog']} 目录中有重复定义。")
+        matches.extend(codes)
+    if not matches:
+        declared = ", ".join(s["catalog"] for s in sources) or "未指定"
+        unavailable = ", ".join(s["catalog"] for s in sources if s["source"] == "unavailable")
+        extra = f"；缺少目录 {unavailable}" if unavailable else ""
+        raise ValueError(f"{name} 在 GCAT ({declared}) 的 AGF/Optiland 厂家库中没有同名牌号{extra}。"
+                         "请通过 OPTILAND_AGF_PATH 或 OPTICCOPILOT_ZEMAX_DATA 配置原始 AGF；不会替换成近似或模型玻璃。")
+    # Zemax searches catalogs in the declared order. The native Optiland
+    # reader additionally uses the GLAS line's nd/Vd to distinguish the
+    # same name in different catalogs (for example F2 in Schott and Hikari).
+    # Never search different glass names or construct a model glass.
+    if len(matches) > 1 and len(tokens) >= 5:
+        nd, vd = _number(tokens, 3), _number(tokens, 4)
+        if nd > 1 and vd > 0:
+            def distance(code):
+                try:
+                    n, nf, nc = glass_indices(code, (D_LINE, F_LINE, C_LINE))
+                    v = (n - 1) / (nf - nc)
+                    return (n - nd)**2 + ((v - vd)/100)**2
+                except (ValueError, ArithmeticError):
+                    return math.inf
+            return min(matches, key=distance)
     return matches[0]
 
 
-def _surface(row, allowed, primary, previous):
+def _surface(row, sources, primary, previous):
     kind = row["TYPE"][0].upper()
     if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
         raise ValueError(f"不支持面型 {kind}。")
@@ -141,7 +192,7 @@ def _surface(row, allowed, primary, previous):
             if _number(row[key]) != 0:
                 raise ValueError("不支持环形遮拦。")
             clear = _number(row[key], 1)
-    medium = _material(row.get("GLAS"), allowed)
+    medium = _material(row.get("GLAS"), sources)
     surface = dict(radius=1/curvature if curvature else None, gap=_number(row["DISZ"]),
                    stop="STOP" in row, clear=clear, n=medium, conic=_number(row.get("CONI", [0])))
     for record in row.get("parameters", []):
@@ -198,14 +249,14 @@ def _prescription(header, rows, slots, fallback):
     primary = int(header["PWAV"][0])-1
     if not 0 <= primary < nw:
         raise ValueError("主波长不在有效谱线范围内。")
-    allowed = {v.casefold() for v in header.get("GCAT", [])}
+    sources = _glass_catalogs(header.get("GCAT", [])) if any(row.get("GLAS") for row in rows) else []
     aiming = {"0":"paraxial", "1":"paraxial", "2":"iterative"}.get(header.get("RAIM", ["0","0"])[1])
     if not aiming:
         raise ValueError("无法识别光线瞄准模式。")
     surfaces = []
     for i, row in enumerate(rows[1:-1], 1):
         try:
-            surfaces.append(_surface(row, allowed, waves[primary], surfaces[-1]["n"] if surfaces else 1))
+            surfaces.append(_surface(row, sources, waves[primary], surfaces[-1]["n"] if surfaces else 1))
         except (IndexError, KeyError, ValueError) as exc:
             raise ValueError(f"第 {i} 面转换失败，{exc}") from exc
     if any(row.get("COAT") for row in rows) and "COFN" in header:
@@ -215,7 +266,7 @@ def _prescription(header, rows, slots, fallback):
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
                 wavelengths=waves, wavelength_weights=weights, surfaces=surfaces,
                 polarization="unpolarized", aiming=aiming, **_aperture(header))
-    return lens, primary
+    return lens, primary, sources
 
 
 def convert(raw, fallback="ZMX"):
@@ -223,17 +274,32 @@ def convert(raw, fallback="ZMX"):
         raise ValueError("只接受不超过 16 MiB 的 ZMX 镜头数据。")
     try:
         header, rows, slots, omitted = _parse(decode(raw))
-        lens, primary = _prescription(header, rows, slots, fallback)
+        lens, primary, sources = _prescription(header, rows, slots, fallback)
     except (KeyError, IndexError, OverflowError) as exc:
         raise ValueError(f"ZMX 记录缺失或格式错误，{exc}") from exc
+    glass_sources = [
+        {"surface": i, "requested": row.get("GLAS", ["AIR"])[0],
+         "resolved": surface.n, "source": ("AGF" if surface.n.startswith("agf:") else "Optiland")
+         if isinstance(surface.n, str) else "air"}
+        for i, (row, surface) in enumerate(zip(rows[1:-1], lens.surfaces, strict=True), 1)
+    ]
+    catalog_sources = [{"catalog": s["catalog"], "source": s["source"]} for s in sources]
+    notes = [
+        "仅转入当前几何值，固定半口径与膜层物理厚度。求解、变量、评价函数、公差与宏均不迁移。",
+        "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
+        "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，同目录无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
+        "膜材按 COATING.DAT 查表。转换结果需与原工程核对。",
+    ]
+    if any(s["source"] == "Optiland" for s in glass_sources):
+        notes.append("使用了 Optiland 内置厂家色散，可能与原工程 AGF 版本不同；请核对材料牌号和折射率。")
+    missing = [s["catalog"] for s in catalog_sources if s["source"] == "unavailable"]
+    if missing:
+        notes.append("未提供 GCAT 目录：" + "、".join(missing) + "。可能影响同名材料的优先顺序，请核对原工程目录。")
     return {
         "candidate": lens.model_dump(), "primary_line": primary,
+        "glass_sources": glass_sources, "catalog_sources": catalog_sources,
         "lines": trace(lens, rings=8), "rings": 8,
         "source_coatings": [r.get("COAT", [None])[0] for r in rows[1:-1]],
         "omitted_records": omitted,
-        "notes": [
-            "仅转入当前几何值，固定半口径与膜层物理厚度。求解、变量、评价函数、公差与宏均不迁移。",
-            "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
-            "玻璃使用 AGF 参考条件，膜材按 COATING.DAT 查表。转换结果需与原工程核对。"
-        ],
+        "notes": notes,
     }

@@ -6,14 +6,15 @@ function reviewZmx(report, name) {
   const next = report.candidate;
   const notes = document.createElement("p");
   notes.textContent = report.notes.join("\n") + "\n主波长 " + next.wavelengths[report.primary_line] +
-    " nm · 半视场 " + next.fields.join(" / ") + "°";
+    " nm · 半视场 " + next.fields.join(" / ") + "°" +
+    (report.catalog_sources?.length ? "\nGCAT: " + report.catalog_sources.map(c=>c.catalog+" ("+(c.source==="unavailable"?"未提供":c.source)+")").join(" → ") : "");
   const table = document.createElement("table");
-  table.innerHTML = "<thead><tr><th>面</th><th>半径</th><th>间隔</th><th>介质</th><th>膜系</th><th>半口径</th></tr></thead>";
+  table.innerHTML = "<thead><tr><th>面</th><th>半径</th><th>间隔</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径</th></tr></thead>";
   const body = table.createTBody();
   next.surfaces.forEach((s,i) => {
     const row = body.insertRow();
     for (const value of [String(i+1)+(s.stop?" 光阑":""),s.radius == null?"∞":fmt(s.radius,5),
-      fmt(s.gap,5),s.n,report.source_coatings[i] || s.coating,fmt(s.clear,5)])
+      fmt(s.gap,5),report.glass_sources?.[i]?.requested??"—",s.n,report.glass_sources?.[i]?.source??"—",report.source_coatings[i] || s.coating,fmt(s.clear,5)])
       row.insertCell().textContent = value;
   });
   const rays = document.createElement("details");

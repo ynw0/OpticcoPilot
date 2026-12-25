@@ -293,6 +293,20 @@ function versionComparisonPanel(data) {
     reportElement("h3","系统输入差异"),
     reportTable(["项目","参考","比较"],data.differences.system.map(r=>[r.parameter,r.before,r.after])),
     reportElement("h3","逐面差异（按面序号对应；增删面后请核对实际对应关系）"),
+    bar(control("导出逐面差异 CSV",()=>{
+      const before=data.before.input?.args?.version??{},after=data.after.input?.args?.version??{};
+      const value=v=>v==null?null:typeof v==="object"?JSON.stringify(v):v;
+      const unit=k=>["radius","gap","clear"].includes(k)?"mm":
+        /^a(?:[3-9]|10)$/.test(k)?"mm^"+(1-Number(k.slice(1))):
+        ["n","conic"].includes(k)?"无量纲":k==="layers"?"厚度 nm（层数据）":"";
+      saveTableCsv("版本逐面差异",[
+        "参考版本 ID","参考分支","参考状态","参考镜头 SHA-256","比较版本 ID","比较分支","比较状态","比较镜头 SHA-256",
+        "面对应方式","面号","变更","参数","单位","原值","比较值",
+      ],data.differences.surfaces.flatMap(s=>(s.changes.length?s.changes:[{}]).map(r=>[
+        before.id,before.branch,before.state,data.original_hashes.before,after.id,after.branch,after.state,data.original_hashes.after,
+        data.differences.surface_match,s.surface,s.kind,r.parameter,unit(r.parameter??""),value(r.before),value(r.after),
+      ])));
+    })),
     reportTable(["面号","变更","参数","参考","比较"],data.differences.surfaces.flatMap(s=>
       s.changes.map(r=>[s.surface,s.kind,r.parameter,r.before,r.after]))),
     reportElement("h3","同一工况下的指标变化（参考 → 比较；Δ）"));

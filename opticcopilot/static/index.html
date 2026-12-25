@@ -135,7 +135,8 @@
             <button id="freeze">保留副窗</button>
             <select id="view" aria-label="分析类型">
               <option value="study" hidden>评价与公差结果</option>
-              <option value="quality">点列图与 FFT MTF</option>
+              <option value="quality">追迹概览与 FFT MTF</option>
+              <option value="standard_spot">标准点列图 · Optiland 原生分析</option>
               <option value="spot_matrix">全视场、多波长点列图矩阵</option>
               <option value="energy">几何包围能量</option>
               <option value="through_focus">离焦 MTF 与 RMS</option>
@@ -150,6 +151,11 @@
               <option value="ray">逐面光线数据</option>
             </select>
             <select id="angle" aria-label="分析视场" hidden></select>
+            <label hidden id="spotReferenceLabel">参考 <select id="spotReference"><option value="chief_ray">主光线</option><option value="centroid">质心</option></select></label>
+            <label hidden id="spotDistributionLabel">瞳采样 <select id="spotDistribution"><option value="hexapolar">六角环</option><option value="uniform">均匀方格</option></select></label>
+            <label hidden id="spotSamplingLabel">环数 <input type="number" id="spotSampling" min="2" max="64" value="8" step="1"></label>
+            <label hidden id="spotAiryLabel"><input type="checkbox" id="spotAiry">Airy 圆</label>
+            <label hidden id="spotCompareLabel"><input type="checkbox" id="spotCompare">OS Optics 同瞳复算</label>
             <label hidden id="matrixLabel">参考
               <select id="matrixReference">
                 <option value="centroid">各色质心</option><option value="chief">各色主光线</option>
@@ -196,7 +202,7 @@
             <h2>像质分析 <small id="mtftitle"></small></h2>
             <div class="plots">
               <div>
-                <h3>点列图 · 相同标尺</h3>
+                <h3>快速追迹预览 · 正式点列分析请使用分析 → 点列图</h3>
                 <canvas width="560" height="300" id="spots"></canvas>
               </div>
               <div>

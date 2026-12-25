@@ -37,6 +37,7 @@ from .engines import (
 )
 from .illumination import Illumination, illuminate
 from .imaging import trace
+from .spot_analysis import StandardSpot, standard_spot
 from .zoom import ZoomSweep, zoom_sweep
 from .zmx import LibraryQuery, Sample, library, sample
 from .engineering import Engineering, engineering
@@ -146,6 +147,7 @@ TOOLS = {
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
     "zernike": (Wavefront, "根据实光线波前拟合 OSA/ANSI 六阶 Zernike 系数，单位 λ。"),
+    "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram；逐视场主光线或质心参考，选六角环/均匀方格采样，可启用 OS Optics 同处方同瞳逐光线复算。include_points=true 返回实际落点与对照。"),
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
         Wavefront,
@@ -245,6 +247,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return zernike(lens, params)
     if name == "aberrations":
         return aberrations(lens, params)
+    if name == "standard_spot":
+        return standard_spot(lens, params, detail)
     if name == "spot_matrix":
         return spot_matrix(lens, params, detail)
     if name == "wavefront":

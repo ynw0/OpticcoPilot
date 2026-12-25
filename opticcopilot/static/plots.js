@@ -220,3 +220,44 @@ function drawSpotMatrix(data, panel) {
   });
   panel.append(description,csv,table);
 }
+
+// Draw the upstream engine's scientific diagram and retain the full numerical record.
+function drawStandardSpot(data, panel) {
+  const description=document.createElement("p");
+  description.textContent=data.engine+" · "+data.wavelength_nm+" nm · "+
+    (data.reference==="chief_ray"?"主光线参考":"质心参考")+" · "+
+    (data.distribution==="hexapolar"?data.sampling+" 环六角采样":data.sampling+" 点/轴均匀方格")+
+    " · 每视场发射 "+data.launched_per_field+" 条。图轴为 mm，表格半径为 μm。";
+  panel.append(description);
+  if(data.png){
+    const img=document.createElement("img");
+    img.src="data:image/png;base64,"+data.png;
+    img.alt="Optiland 原生标准点列图";
+    img.style.display="block";img.style.width="100%";
+    panel.append(img);
+  }
+  analysisTable(["视场 °","RMS μm","GEO μm","到达/发射","参考 X mm","参考 Y mm"],
+    data.fields.map(f=>[f.field_deg,fmt(f.rms_um,6),fmt(f.geo_um,6),
+      f.arrived+"/"+f.launched,fmt(f.center_mm[0],6),fmt(f.center_mm[1],6)]),panel);
+  panel.append(bar(control("导出点列数据 CSV",()=>saveTableCsv("标准点列图",
+    ["波长 nm","视场 °","像面 X mm","像面 Y mm","相对强度"],
+    data.fields.flatMap(f=>(f.spots_mm??[]).map(([x,y],i)=>[data.wavelength_nm,f.field_deg,x,y,f.intensity[i]]))))));
+  if(data.comparison_error) panel.append("OS Optics 未复算："+data.comparison_error);
+  if(!data.comparison)return;
+  const c=data.comparison;
+  const info=document.createElement("p");
+  info.textContent=c.engine+" · 入瞳直径 "+fmt(c.epd_mm,6)+" mm · 入瞳距首面 "+fmt(c.pupil_z_mm,6)+" mm。"+c.note;
+  panel.append(info);
+  const sci=n=>n==null?"—":n.toExponential(3);
+  analysisTable(["视场 °","Optiland RMS μm","OS RMS μm","Optiland GEO μm","OS GEO μm","配对/发射","截光差异","最大落点差 μm"],
+    c.rows.map(f=>[f.field_deg,fmt(f.optiland_rms_um,6),fmt(f.os_rms_um,6),
+      fmt(f.optiland_geo_um,6),fmt(f.os_geo_um,6),f.paired+"/"+f.launched,
+      f.clipping_mismatches,sci(f.max_intersection_difference_um)]),panel);
+  for(const f of c.rows) if(f.os_issues?.length){
+    const p=document.createElement("p");p.textContent=f.field_deg+"°：OS Optics 报告 "+f.os_issues.length+" 项问题，详见 JSON。";panel.append(p);
+  }
+  panel.append(bar(control("导出逐光线对照 CSV",()=>saveTableCsv("同瞳落点对照",
+    ["波长 nm","视场 °","Px","Py","Optiland X mm","Optiland Y mm","OS X mm","OS Y mm"],
+    c.rows.flatMap(f=>(f.paired_points_mm??[]).map(p=>[data.wavelength_nm,f.field_deg,...p.pupil,
+      ...(p.optiland_xy??[null,null]),...(p.os_xy??[null,null])]))))));
+}

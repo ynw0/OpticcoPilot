@@ -86,6 +86,18 @@ def _brief(data):
             if values:
                 worst = (max if metric == "rms_um" else min)(values, key=lambda p: p[metric])
                 report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
+    if data.get("kind") == "standard_spot":
+        report.update(engine=data["engine"], reference=data["reference"],
+                      distribution=data["distribution"], sampling=data["sampling"],
+                      fields=[{k: v for k, v in f.items() if k not in ("spots_mm", "intensity")}
+                              for f in data["fields"]])
+        if "comparison" in data:
+            comparison = data["comparison"]
+            report["comparison"] = {**comparison, "rows": [
+                {k: v for k, v in row.items() if k not in ("paired_points_mm", "os_issues")}
+                | {"os_issue_count": len(row["os_issues"])} for row in comparison["rows"]]}
+        if "comparison_error" in data:
+            report["comparison_error"] = data["comparison_error"]
     if data.get("kind") in ("wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"):
         points = data["points"]
         valid = [p for p in points if p.get("rms_waves") is not None]

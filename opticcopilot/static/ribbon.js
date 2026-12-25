@@ -113,7 +113,7 @@ function buildRibbon() {
 function setupRibbon() {
   $("layout2").onclick = () => openLayout(false);
   $("layout3").onclick = () => openLayout(true);
-  $("spotsView").onclick = () => openAnalysis("quality","spots");
+  $("spotsView").onclick = () => openAnalysis("standard_spot");
   $("mtfView").onclick = () => openAnalysis("quality","mtf");
   $("analysisList").onclick = () => {
     const panel = info("分析目录");

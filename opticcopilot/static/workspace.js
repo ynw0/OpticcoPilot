@@ -84,6 +84,10 @@ function showRecords() {
       }));
     if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
     if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
+    if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
+      const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
+      drawStandardSpot(item.result,p);
+    }));
     if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
       const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
       matrix.append(control("返回记录",showRecords));
@@ -390,8 +394,8 @@ function archive(item) {
 function jobContext() {
   const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
   return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate,candidatePlan, conversation.length, requirementsRecord, [...savedPlans],
-    $("lockPlan").checked, $("args").value, $("view").value,
-    ...["matrixReference","matrixConfig","matrixDz","cutPoints","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
+    $("lockPlan").checked, $("args").value, $("view").value, $("spotAiry").checked, $("spotCompare").checked,
+    ...["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
 
 async function queueCalculation(name, body, apply) {
@@ -402,7 +406,7 @@ async function queueCalculation(name, body, apply) {
   if (["agent","requirements"].includes(name)) agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
-  $("jobName").textContent = {spot_matrix:"点列图矩阵",optimize:"优化", tolerance:"公差", agent:"设计对话", requirements:"需求整理", tolerance_replay:"公差复算",
+  $("jobName").textContent = {standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化", tolerance:"公差", agent:"设计对话", requirements:"需求整理", tolerance_replay:"公差复算",
     zoom_sweep:"变焦行程", sensitivity:"灵敏度", scan:"变量扫描", merit:"评价函数", through_focus:"离焦扫描", engineering:"工程分析", substitute:"玻璃替换",
     professional_report:"专业工程报告",version_compare:"同条件版本复算"}[name];
   $("jobProgress").removeAttribute("value");

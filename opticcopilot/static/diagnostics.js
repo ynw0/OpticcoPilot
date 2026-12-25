@@ -84,6 +84,7 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
 function drawDiagnostic(view, data) {
   const panel = $("diagnostic");
   panel.replaceChildren();
+  if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data);
   surveyPlots(view, data);
@@ -232,6 +233,8 @@ function analysisOptions() {
   $("diagnostic").hidden = view === "quality";
   $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
   $("cutLabel").hidden = view!=="opd";
+  for(const label of ["spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotAiryLabel","spotCompareLabel"])
+    $(label).hidden=view!=="standard_spot";
   $("matrixLabel").hidden=$("defocusLabel").hidden=$("configLabel").hidden=view!=="spot_matrix";
   if (view==="spot_matrix") {
     const picker=$("matrixConfig"), old=picker.value;
@@ -266,6 +269,11 @@ async function showAnalysis() {
   if (engineeringViews.has(view)) {
     name = "engineering";
     Object.assign(args, engineeringParams(view));
+  } else if (view==="standard_spot") {
+    name=view;
+    Object.assign(args,{reference:$("spotReference").value,distribution:$("spotDistribution").value,
+      sampling:$("spotSampling").valueAsNumber,airy_disk:$("spotAiry").checked,
+      compare_os:$("spotCompare").checked});
   } else if (view==="spot_matrix") {
     name=view;
     const cfg=$("matrixConfig").value;
@@ -313,7 +321,7 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
-  if (view === "through_focus" || name === "engineering" || view==="spot_matrix")
+  if (view === "through_focus" || name === "engineering" || ["spot_matrix","standard_spot"].includes(view))
     return queueCalculation(name, {lens:current, args}, result =>
       finishAnalysis(current, name, args, view, result));
   finishAnalysis(current, name, args, view, await request("tool/" + name, { lens: current, args }));

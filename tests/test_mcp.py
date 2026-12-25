@@ -63,6 +63,11 @@ def test_integrated_analysis_tools_stdio():
                 assert not response.isError, response.content
                 return response.structuredContent
 
+            spot = await call(
+                "standard_spot", {"sampling": 2, "include_points": True}, lens
+            )
+            assert spot["fields"][0]["arrived"] == len(spot["fields"][0]["spots_mm"])
+            assert spot["engine"].endswith("SpotDiagram")
             wave = await call(
                 "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
             )

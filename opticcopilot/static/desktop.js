@@ -423,8 +423,12 @@ function locateSurface(number) {
     row.querySelector('[data-param="radius"]');
   highlight();
   $("goSurface").value=number;
-  input.focus({preventScroll:true});
-  input.scrollIntoView({block:"nearest",inline:"nearest"});
+  // guard temporarily makes the editor inert; focus after it releases the UI.
+  requestAnimationFrame(()=>{
+    if(!input.isConnected||selected!==number-1)return;
+    input.focus({preventScroll:true});
+    input.scrollIntoView({block:"nearest",inline:"nearest"});
+  });
 }
 function setupDesktop() {
   for (const w of $("desktop").children) initWindow(w);

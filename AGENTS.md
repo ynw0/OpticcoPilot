@@ -217,7 +217,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 03 关闭其他窗口：标题栏窗口菜单通过既有关闭逻辑关闭任务栏中其他窗口，保留本窗并置前、恢复焦点；未改变对话或后台计算。（static/desktop.js · windowMenu、closeOtherWindows、closeWindow，static/workbench.css；未运行测试）
 - [x] 工作台 04 全部还原：窗口菜单只还原任务栏仍登记的窗口，保留原有位置、尺寸、最大化状态、层级，已关闭窗不出现；同步助手展开状态。（static/desktop.js · restoreWindows、setupDesktop，static/ribbon.js；未运行测试）
 - [x] 工作台 05 左右对照：窗口功能区选择两个不同任务栏窗口并左右等分，支持交换；其他窗口不移动，按桌面比例随窗口宽度调整，拖动标题退出对照。（static/desktop.js · compareWindows、fitWindow、arrangeWindows，static/ribbon.js、workbench.css；未运行测试）
-- [x] 工作台 06 按面号定位：面数据工具栏输入 1 起算面号、快捷光阑/末面，校验范围后滚动并高亮，保留最近参数列，无效定位不改变选中面。（static/desktop.js · locateSurface、setupDesktop，static/index.html、workbench.css；未运行测试）
+- [x] 工作台 06 按面号定位：面数据工具栏输入 1 起算面号、快捷光阑/末面，校验范围后滚动并高亮，保留最近参数列，等待操作锁解除后恢复该格焦点；无效定位不改变选中面。（static/desktop.js · locateSurface、setupDesktop，static/index.html、workbench.css；未运行测试）
 - [x] 工作台 07 参数右键菜单：点击面参数即定位该面，按类型启用原值、面号/参数名复制、面属性、拾取/求解与优化变量入口；复制失败提供手动文本。（static/app.js · editor，desktop.js · parameterContextMenu，solves.js · solveDialog，workspace.js · copyWorkbenchText；未运行测试）
 - [x] 工作台 08 面数据矩形选区：单击参数单元格设起点、Shift 单击另一参数格扩展可见矩形并显示行列数，Esc 清除；普通输入文本选择保留，切换表页、非球面可见性、面表重建时清除失效选区。（static/desktop.js · selectedSurfaceRange、surfaceSelectionClick、clearSurfaceRange，app.js、index.html、workbench.css；未运行测试）
 - [x] 工作台 09 复制面数据选区：工具栏复制选区/带表头、表内 Ctrl+C（保留输入框文字选择），按可见行列序输出 TSV，原值完整精度、平面 ∞、逐谱线材料原字符串；剪贴板失败提供可复制文本。（static/desktop.js · surfaceRangeTsv、setupDesktop，static/index.html；未运行测试）

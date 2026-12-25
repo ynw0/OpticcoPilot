@@ -70,7 +70,17 @@ function reviewZmx(report, name) {
   save.onclick = () => download(report,next.name + ".conversion");
   panel.append(notes);
   if(report.archive) panel.append(archiveInventory(report.archive));
-  panel.append(table,rays,skipped,accept,save);
+  const surfaceCsv=control("导出导入逐面 CSV",()=>saveTableCsv(next.name+"-转换逐面",
+    ["面号","光阑","原始玻璃","解析后的介质","目录","材料来源",
+     "转换后曲率半径 mm","转换后间隔 mm","转换后半口径 mm","原始膜系记录","实际界面模型","实际膜层 JSON"],
+    next.surfaces.map((s,i)=>{
+      const origin=report.glass_sources?.[i],code=origin?.resolved??s.n;
+      const catalog=typeof code==="string"&&code.includes(":")?code.split(":").slice(0,-1).join(":"):"";
+      return [i+1,s.stop,origin?.requested,s.n,catalog,origin?.origin==="builtin"?"内置 AGF":origin?.source,
+        s.radius==null?"∞":s.radius,s.gap,s.clear,report.source_coatings?.[i],s.coating,
+        s.layers==null?null:JSON.stringify(s.layers)];
+    })));
+  panel.append(table,surfaceCsv,rays,skipped,accept,save);
 }
 
 function showZemaxLibrary() {

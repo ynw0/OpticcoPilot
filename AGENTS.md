@@ -233,6 +233,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 19 报告附件标题与说明：编辑展示标题和纯文本说明，HTML/JSON 使用相同元数据；旧附件说明为空，计算记录不变。（static/manual.js · reportLayout、reportAttachment、reportData；未运行测试）
 - [x] 工作台 20 评价函数逐行 CSV：评价与复核可导出单结构或全部结构的实际展开操作数，按原行号、指标与条件匹配参考，不合并重复样本，保留残差、贡献与硬约束判定。（static/configurations.js · operandReport、operandPairs、configurationReport；未运行测试）
 - [x] 工作台 21 未映射记录检索：ZMX/存档导入核对的未映射记录支持搜索、命中数、复制命中或全部；保留返回顺序和重复项，不推断原文件行号。（static/zemax.js · reviewZmx、drawOmitted；未运行测试）
+- [x] 工作台 22 导入逐面差异 CSV：导出面号、光阑、原始玻璃、解析介质、目录来源、转换后几何，以及原始膜系与实际界面/膜层两组字段；不将未导入内容标为已导入。（static/zemax.js · reviewZmx；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

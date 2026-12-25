@@ -189,53 +189,57 @@ function showResultDataInspector(entry=activeAnalysis) {
   enter([]);
 }
 
-function drawDiagnostic(view, data, args={}) {
-  const panel = $("diagnostic");
+function drawDiagnostic(view, data, args={}, display=null) {
+  const panel = display?.target ?? $("diagnostic");
+  const currentLens=display?.lens ?? lens;
+  const fieldAngle=display?.field ?? +$("angle").value;
+  const drawChart=(title,x,series,target=panel)=>chart(title,x,series,target);
+  const drawTable=(columns,rows,target=panel)=>analysisTable(columns,rows,target);
   panel.replaceChildren();
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
-  if (engineeringViews.has(view)) return drawEngineering(data);
-  surveyPlots(view, data, args);
+  if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
+  surveyPlots(view, data, args, panel);
   if (view === "energy") {
-    const field = data.fields.find(f => f.field_deg === +$("angle").value);
-    chart("几何包围能量比例 / 质心半径 μm", field.energy.radius_um,
+    const field = data.fields.find(f => f.field_deg === fieldAngle);
+    drawChart("几何包围能量比例 / 质心半径 μm", field.energy.radius_um,
       [{name:field.field_deg + "°", y:field.energy.fraction}]);
     panel.append("R80 " + fmt(field.ee80_um) + " μm · 最大半径 " + fmt(field.geo_um) +
       " μm · 通光 " + field.arrived + " / " + field.launched);
-    analysisTable(["面", "面后介质", "折射率"],
-      data.indices.map((n,i) => [i+1, lens.surfaces[i].n, fmt(n, 7)]));
+    drawTable(["面", "面后介质", "折射率"],
+      data.indices.map((n,i) => [i+1, currentLens.surfaces[i].n, fmt(n, 7)]));
   } else if (view === "fans") {
     for (const [axis, title] of [
       ["tangential_um", "子午 ΔY / Py"],
       ["sagittal_um", "弧矢 ΔX / Px"],
     ]) {
-      chart(
+      drawChart(
         title + " · 相对主光线 / μm",
         data.pupil,
         data.fans.map((f) => ({ name: f.field_deg + "°", y: f[axis] })),
       );
     }
   } else if (view === "longitudinal") {
-    chart("纵向像差 · 相对像面的轴向偏移 mm / 归一化瞳高", data.zones, [
+    drawChart("纵向像差 · 相对像面的轴向偏移 mm / 归一化瞳高", data.zones, [
       { name: data.wavelength_nm + " nm", y: data.longitudinal_mm },
     ]);
   } else if (view === "field") {
     const c = data.curvature;
-    chart("场曲 · 焦面偏移 mm / 半视场 °", c.field_deg, [
+    drawChart("场曲 · 焦面偏移 mm / 半视场 °", c.field_deg, [
       { name: "子午", y: c.tangential_mm },
       { name: "弧矢", y: c.sagittal_mm },
     ]);
     const d = data.distortion;
     if (d.length) {
-      chart(
+      drawChart(
         "畸变 · % / 半视场 °",
         d.map((v) => v.field_deg),
         [{ name: data.projection, y: d.map((v) => v.percent) }],
       );
-      analysisTable(
+      drawTable(
         ["半视场 °", "主光线像高 mm", "参考像高 mm", "畸变 %"],
         d
-          .filter((v) => lens.fields.includes(v.field_deg))
+          .filter((v) => currentLens.fields.includes(v.field_deg))
           .map((v) => [
             v.field_deg,
             fmt(v.chief_mm, 5),
@@ -263,7 +267,7 @@ function drawDiagnostic(view, data, args={}) {
         v.error??(v.passed===false?"未提供中止原因":""),
       ]));
     })));
-    analysisTable(
+    drawTable(
       ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "入射角 °", "入射轴夹角 °", "面前 n",
        "分段光程 mm", "累计光程 mm", "相对强度", "状态"],
       data.path.map((v) => [
@@ -306,7 +310,7 @@ function drawDiagnostic(view, data, args={}) {
       ["子午 Py（Px=0）", data.sections.tangential],
       ["弧矢 Px（Py=0）", data.sections.sagittal],
     ];
-    chart("光瞳 OPD 截面 · λ / 归一化瞳坐标", [-1, 1],
+    drawChart("光瞳 OPD 截面 · λ / 归一化瞳坐标", [-1, 1],
       sections.map(([label, part]) => ({
         name: label + " · 到达/发射 " + part.arrived + "/" + part.launched,
         x: part.pupil, y: part.opd_waves,
@@ -319,7 +323,7 @@ function drawDiagnostic(view, data, args={}) {
     const summary = document.createElement("summary");
     summary.textContent = "截面采样数据";
     detail.append(summary);
-    analysisTable(["方向", "归一化瞳坐标", "OPD λ", "状态"],
+    drawTable(["方向", "归一化瞳坐标", "OPD λ", "状态"],
       sections.flatMap(([label, part]) => part.pupil.map((p, i) => [
         label, fmt(p, 6), fmt(part.opd_waves[i], 6),
         part.opd_waves[i] == null ? "未通光" : "通过",
@@ -399,6 +403,7 @@ function showStaleAnalysis(reason) {
   return true;
 }
 function invalidateLiveAnalysis(reason,retain=true) {
+  refreshIndependentAnalyses();
   liveAnalysisSequence++;
   const connected=$("analysis").tab?.isConnected;
   if(!retain||$("analysisRetention").value!=="retain"||!connected){
@@ -542,17 +547,11 @@ function analysisOptions() {
   if(staleLiveAnalysis){$("standard").hidden=true;$("diagnostic").hidden=true;}
 }
 
-async function showAnalysis() {
-  invalidateLiveAnalysis("正在更新，请等待新结果");
-  analysisOptions();
-  const view = $("view").value;
-  if (view === "quality") return run("analyze",{},true);
-  if (view === "study") return;
-  activeAnalysis = null;
-  $("diagnostic").replaceChildren();
-  const current = read();
-  if (!lines.length) updateSelectors(current);
-  const line = Number($("line").value),sequence=liveAnalysisSequence;
+// Shared by the primary analysis and independently updated live windows.
+function analysisRequest(view) {
+  if(view==="quality")return {name:"analyze",args:applyWindowSampling(view,currentAnalysis()),line:+$("line").value};
+  if(view==="study")throw Error("评价与公差结果不是独立实时分析类型。");
+  const line = Number($("line").value);
   const angle = Number($("angle").value);
   let args = { line };
   let name = "aberrations";
@@ -612,25 +611,38 @@ async function showAnalysis() {
     });
   } else args.projection = $("projection").value;
   args=applyWindowSampling(view,args);
+  return {name,args,line,angle};
+}
+async function showAnalysis() {
+  invalidateLiveAnalysis("正在更新，请等待新结果");
+  analysisOptions();
+  const view = $("view").value;
+  if (view === "quality") return run("analyze",{},true);
+  if (view === "study") return;
+  activeAnalysis = null;
+  $("diagnostic").replaceChildren();
+  const current = read();
+  if (!lines.length) updateSelectors(current);
+  const {name,args,line,angle}=analysisRequest(view),sequence=liveAnalysisSequence;
   if(!staleLiveAnalysis)$("analysisValidity").textContent="正在计算";
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
   if (view === "through_focus" || name === "engineering" || ["spot_matrix","standard_spot"].includes(view))
     return queueCalculation(name, {lens:current, args}, result =>
-      finishAnalysis(current,name,args,view,result,line,sequence));
-  finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args}),line,sequence);
+      finishAnalysis(current,name,args,view,result,line,sequence,angle));
+  finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args}),line,sequence,angle);
 }
-function finishAnalysis(current,name,args,view,result,submittedLine,sequence) {
+function finishAnalysis(current,name,args,view,result,submittedLine,sequence,submittedField) {
   if(sequence!==liveAnalysisSequence){
-    archive({name,lens:current,args,result,display_line:submittedLine});
+    archive({name,lens:current,args,result,display_line:view==="energy"?submittedLine:null,display_field:view==="energy"?submittedField:null});
     status("计算完成，但输入或目标已变化，结果仅保留在计算记录。");return;
   }
   const line=submittedLine;
   const data = view === "energy" ? result.lines[line] : result;
   lens = current;
-  drawDiagnostic(view, data, args);
-  record = { name, lens, args, result, display_line:line };
+  drawDiagnostic(view,data,args,{target:$("diagnostic"),lens:current,field:submittedField,title:$("view").selectedOptions[0].text});
+  record = { name, lens, args, result, display_line:view==="energy"?line:null, display_field:view==="energy"?submittedField:null };
   markLiveAnalysisCurrent(record);
   updateWindowSamplingStatus(args);
   $("download").disabled = false;
@@ -660,15 +672,16 @@ function updateSelectors(current) {
   }
 }
 
-function surveyPlots(view, data, args={}) {
-  const panel = $("diagnostic");
+function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
+  const drawChart=(title,x,series,target=panel)=>chart(title,x,series,target);
+  const drawTable=(columns,rows,target=panel)=>analysisTable(columns,rows,target);
   if (view === "field_survey") {
     for (const [key, label] of [
       ["illumination_pct", "相对照度 % · 各谱线以全场峰值归一"],
       ["cra_deg", "像面主光线角 °"],
       ["lateral_um", "横向色差 μm · 参考 " + data.wavelength_nm + " nm"],
     ])
-      chart(label + " / 半视场 °", data.field_deg,
+      drawChart(label + " / 半视场 °", data.field_deg,
         data.lines.map(line => ({name:line.wavelength_nm + " nm", y:line[key]})));
     if (data.lines.some(line => line.illumination_pct.includes(null)))
       panel.append("存在方向映射折叠或无有效照度的谱线，其归一化照度不可用。");
@@ -680,11 +693,11 @@ function surveyPlots(view, data, args={}) {
        "离焦 mm","RMS μm","MTF T","MTF S","到达数","发射数","错误原因"],
       data.samples.map(v=>[data.wavelength_nm,data.field_deg,data.frequency,args.rings,args.grid,args.steps,args.half_span_mm,
         v.dz_mm,v.rms_um,v.T,v.S,v.arrived,v.launched,v.error??""])))));
-    chart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
+    drawChart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
       ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));
-    chart("RMS μm / 离焦 mm", axis,
+    drawChart("RMS μm / 离焦 mm", axis,
       [{name:data.field_deg + "°", y:data.samples.map(v => v.rms_um ?? null)}]);
-    analysisTable(["离焦 mm", "通过 / 发射", "RMS μm", "MTF T", "MTF S"],
+    drawTable(["离焦 mm", "通过 / 发射", "RMS μm", "MTF T", "MTF S"],
       data.samples.map(v => [fmt(v.dz_mm, 5), v.error || v.arrived + " / " + v.launched,
         fmt(v.rms_um), fmt(v.T, 5), fmt(v.S, 5)]));
   }
@@ -717,7 +730,7 @@ function surveyPlots(view, data, args={}) {
     points.disabled=!data.fields.some(f=>Array.isArray(f.xy_mm));
     panel.append(bar(control("导出逐视场足迹 CSV",()=>saveTableCsv("光线足迹-逐视场",header,data.fields.map(row))),points));
     if(data.fields.some(f=>!Array.isArray(f.xy_mm)))panel.append("部分视场未返回逐点明细，未补造落点。");
-    analysisTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
+    drawTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
       data.fields.map(f => [f.field_deg, f.passed + " / " + f.launched, fmt(f.radius_mm, 5), fmt(f.margin_mm, 5)]));
     panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));
   }
@@ -728,9 +741,9 @@ function surveyPlots(view, data, args={}) {
       ["编号标准","波长 nm","视场 °","环数","去除倾斜与活塞","参考基准","拟合残差 λ RMS","条件数","j","n","m","系数 λ"],
       data.coefficients.map(t=>[data.convention,data.wavelength_nm,data.field_deg,data.rings,
         data.remove_tilt,data.reference,data.residual_waves,data.condition,t.j,t.n,t.m,t.waves])))));
-    chart("Zernike 系数 λ / 序号", data.coefficients.map(t => t.j),
+    drawChart("Zernike 系数 λ / 序号", data.coefficients.map(t => t.j),
       [{name:data.field_deg + "°", y:data.coefficients.map(t => t.waves)}]);
-    analysisTable(["j", "径向阶 n", "方位阶 m", "系数 λ"],
+    drawTable(["j", "径向阶 n", "方位阶 m", "系数 λ"],
       data.coefficients.map(t => [t.j, t.n, t.m, fmt(t.waves, 7)]));
   }
 }

@@ -112,6 +112,15 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .spot-matrix td{min-width:172px}
 .spot-matrix td.matrixMissing{white-space:normal;max-width:220px;background:var(--wash);color:#93401e}
 #infoContent .spot-matrix canvas{width:160px;height:160px}
+.independentParameters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:7px;padding:7px 0}
+.independentParameters label{display:flex;flex-direction:column;gap:3px;min-width:0}
+.independentParameters input,.independentParameters select,.independentParameters textarea{max-width:100%;box-sizing:border-box}
+.independentResult canvas,.independentResult img{display:block;width:100%;height:auto}
+.independentResult .psf{max-width:460px;margin:12px auto}
+.independentResult .spot-matrix canvas{width:160px;height:160px;margin:auto}
+.independentResult figure{margin:12px 0}
+.independentResult table{font-size:.9em;margin:10px 0}
+.independentAnalysis.analysisOutdated .windowTitle{background:#fff2df;color:#894d17}
 #matrixDz{width:130px}
 #cutPoints{width:65px}
 

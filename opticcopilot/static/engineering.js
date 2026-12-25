@@ -92,7 +92,7 @@ function engineeringParams(view) {
   return args;
 }
 
-function densityMap(title, values, logarithmic, peak = 1) {
+function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic")) {
   const figure = document.createElement("figure");
   const caption = document.createElement("figcaption");
   caption.textContent = title;
@@ -116,10 +116,9 @@ function densityMap(title, values, logarithmic, peak = 1) {
     readout.textContent = " X " + x + "　Y " + y + "　" + (values[y]?.[x]?.toPrecision(7) ?? "");
   };
   figure.append(caption,canvas,readout);
-  $("diagnostic").append(figure);
+  panel.append(figure);
 }
-function drawEngineering(data) {
-  const panel = $("diagnostic");
+function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text) {
   panel.append(data.note || "");
   if (energyViews.has(data.kind)) return drawEnergy(panel,data);
   if (data.kind==="vignetting") return drawPupilBoundary(panel,data);
@@ -135,7 +134,7 @@ function drawEngineering(data) {
   if (data.png) {
     const img = document.createElement("img");
     img.src = "data:image/png;base64," + data.png;
-    img.alt = $("view").selectedOptions[0].text;
+    img.alt = title??$("view").selectedOptions[0].text;
     const link = document.createElement("a");
     link.href = img.src;
     link.download = data.kind + ".png";
@@ -147,9 +146,9 @@ function drawEngineering(data) {
     panel.append("　到达 " + data.arrived + " / " + data.launched +
       "　通量 " + fmt(data.flux*100,3) + "%　加权 RMS " + fmt(data.rms_um,4) + " μm");
   if (data.image) {
-    densityMap("PSF · 对数显示 · 像素 " + data.pixel_um.map(v => fmt(v,5)).join(" × ") + " μm", data.image,true);
+    densityMap("PSF · 对数显示 · 像素 " + data.pixel_um.map(v => fmt(v,5)).join(" × ") + " μm", data.image,true,1,panel);
     densityMap("二维 MTF · 线性 0–1 · 中心为零频 · 采样间隔 " +
-      data.frequency_pitch.map(v => fmt(v,3)).join(" × ") + " lp/mm", data.mtf2d,false);
+      data.frequency_pitch.map(v => fmt(v,3)).join(" × ") + " lp/mm", data.mtf2d,false,1,panel);
   }
   if (data.spots_um) {
     const canvas = document.createElement("canvas");
@@ -162,8 +161,8 @@ function drawEngineering(data) {
     for (const [x,y] of data.spots_um) ctx.fillRect(339+x*scale,339-y*scale,2,2);
     panel.append(canvas,"相对质心 · 半径 " + fmt(radius,4) + " μm");
   }
-  for (const c of data.curves ?? []) chart(c.title,c.x,c.series);
-  if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))));
+  for (const c of data.curves ?? []) chart(c.title,c.x,c.series,panel);
+  if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))),panel);
 }
 
 function drawFieldMap(panel,data) {

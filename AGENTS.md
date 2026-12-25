@@ -278,7 +278,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 64 三维光线选取：投影线段邻近命中实际已返回的 rays_xyz_mm，重叠候选可选择；高亮原记录光线与记录点，列明谱线、视场、记录序号、X/Y/Z 毫米坐标与 CSV，不推断缺失瞳编号或面号。（static/space.js · pickSpaceRay、drawSpace、showSpaceRay，static/index.html、workspace.js；未运行测试）
 - [x] 工作台 65 三维视角及剖切：提供默认斜视、子午、弧矢、沿光轴和等轴斜视等正交投影视角；依据引擎已返回曲面剖面样点保留全周、半周或去除四分之一方位的线框与弧边，标出切边，保留实际光线路径，PNG 记录显示方式。（static/space.js · drawSpace、setupSpace，static/index.html；未运行测试）
 - [x] 工作台 66 计算结果过期状态及更新策略：处方和分析条件改变时，可清除或保留原图表、原计算条件和原记录为明确标注的只读过期结果，手动更新或沿用原条件自动更新；用提交时序号与原显示谱线避免迟到结果覆盖，失败不冒充当前结果，历史查看区分原镜头，新建/打开工程不继承旧实时结果。（static/diagnostics.js · invalidateLiveAnalysis、markLiveAnalysisCurrent、analysisConditionChanged，static/app.js、desktop.js、engineering.js、studies.js、ribbon.js、collaboration.js、index.html、workbench.css；未运行测试）
-- [ ] 工作台 67 多个独立实时分析窗口。
+- [x] 工作台 67 独立实时分析窗：从当前分析入口复制真实工具参数，每窗独立编辑计算谱线、视场、采样、参考和工程参数；显式更新使用同一 lens 验证及 /api/tool 或后台任务，真实结果独立呈现、检查及导出 JSON/PNG/报告。复用目标化像质、像差及工程图表，改变镜头或本窗参数标记旧结果；任务返回输入已变时仅归档、不替换旧图，关闭窗不改变原任务归属。窗口停靠、最小化、项目替换清理保持原语义；当前后台任务仍串行。评价、公差历史查看器不冒充实时分析。（static/desktop.js · openIndependentAnalysis、updateIndependentAnalysis、refreshIndependentAnalyses，static/diagnostics.js、engineering.js、plots.js、workspace.js、manual.js、project.js、collaboration.js、index.html、workbench.css；未运行测试）
 - [ ] 工作台 68 多工程标签页。
 - [ ] 工作台 69 工程及外部材料依赖可移植打包。
 - [ ] 工作台 70 并行任务管理与结果归属。

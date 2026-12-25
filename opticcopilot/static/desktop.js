@@ -20,7 +20,8 @@ function closeWindow(win, keep = false) {
   if (!keep) {
     if(win.id==="analysis")discardLiveAnalysisState();
     win.tab.remove();
-    if (win.classList.contains("snapshot")) win.remove();
+    if(win.independentAnalysis)win.independentAnalysis.closed=true;
+    if (win.classList.contains("snapshot")||win.independentAnalysis) win.remove();
   }
   win.tab.classList.remove("active");
   refreshDockLayout();
@@ -108,7 +109,7 @@ function saveWindowLayout() {
   const windows=[...$("desktop").children].filter(w=>w.tab?.isConnected);
   if(!windows.length)throw Error("请先打开需要保存布局的窗口。");
   const layout=windows.map(w=>({
-    id:w.id,snapshot_created:w.snapshotCreated??null,geometry:windowGeometry(w),
+    id:w.id,snapshot_created:w.snapshotCreated??w.windowCreated??null,geometry:windowGeometry(w),
     dock:w.dataset.dockSide??null,compare:w.dataset.compareSide??null,float_geometry:w.floatGeometry??null,
     full:w.classList.contains("full"),minimized:w.hidden,z:Number(w.style.zIndex)||0,
   }));
@@ -122,7 +123,7 @@ function restoreWindowLayout() {
     const w=$(item.id);
     // A snapshot ID may be recycled on a later page load. Match its original
     // creation timestamp as well, never recreate a closed result.
-    if(!w?.tab||w.classList.contains("snapshot")&&(!w.tab.isConnected||item.snapshot_created!==w.snapshotCreated))continue;
+    if(!w?.tab||(w.classList.contains("snapshot")||w.independentAnalysis)&&(!w.tab.isConnected||item.snapshot_created!==(w.snapshotCreated??w.windowCreated)))continue;
     const connected=w.tab.isConnected;
     clearWindowDock(w);w.classList.remove("compareHalf","full");delete w.dataset.compareSide;
     Object.assign(w.style,item.geometry);
@@ -338,7 +339,8 @@ function snapshotConditions(record, analysisName) {
   analysisTable(["条件","生成快照时的计算记录"],[
     ["镜头",show(l.name)],["分析",analysisName+" · "+show(record.name)],
     ["计算视场",withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
-    ["显示谱线",Number.isInteger(record.display_line)&&l.wavelengths?.[record.display_line]!=null?l.wavelengths[record.display_line]+" nm":"未记录"],
+    ["显示谱线",Number.isInteger(record.display_line??record.analysis_window?.display_line)&&l.wavelengths?.[record.display_line??record.analysis_window?.display_line]!=null?l.wavelengths[record.display_line??record.analysis_window?.display_line]+" nm":"未记录"],
+    ["显示视场",Number.isFinite(record.display_field??record.analysis_window?.display_field)?(record.display_field??record.analysis_window?.display_field)+"°":"未记录"],
     ["采样",sampling.join("；")||"未记录"],["参考基准",reference.join("；")||"未记录"],
   ],details);
   return details;
@@ -347,7 +349,7 @@ function snapshotConditions(record, analysisName) {
 function displayedAnalysis() {
   return $($("view").value==="quality"?"standard":"diagnostic");
 }
-function analysisGraphImages(source) {
+function analysisGraphImages(source,view=$("view").value,title=$("view").selectedOptions[0]?.text) {
   return [...source.querySelectorAll("canvas,img")].filter(node=>node.getClientRects().length).map((node,i)=>{
     const group=node.closest("figure")??node.closest(".plots > div");
     const cell=node.closest("td");
@@ -356,11 +358,11 @@ function analysisGraphImages(source) {
     const matrixLabel=table?.classList.contains("spot-matrix")?
       [row.cells[0].innerText,table.tHead.rows[0].cells[cell.cellIndex]?.innerText].filter(Boolean).join(" · "):"";
     const label=group?.querySelector("figcaption,h3")?.innerText||matrixLabel||node.getAttribute("aria-label")||
-      node.alt||$("view").selectedOptions[0]?.text||"图 "+(i+1);
+      node.alt||title||"图 "+(i+1);
     const legend=[...(group?.querySelectorAll(".legend span,.legend label")??[])].map(item=>({
       text:item.innerText,color:getComputedStyle(item).color
     }));
-    if(!group&&$("view").value==="footprint"){
+    if(!group&&view==="footprint"){
       for(const tr of source.querySelectorAll("tbody tr"))
         if(tr.style.color&&tr.cells[0])legend.push({text:tr.cells[0].innerText,color:getComputedStyle(tr).color});
     }
@@ -410,10 +412,9 @@ async function graphPng(graph,title,conditions) {
   if(!blob)throw Error("图像编码失败。");
   return blob;
 }
-function analysisPngDialog() {
-  if(!activeAnalysis)throw Error("请先计算当前分析。");
-  const title=$("analysis").tab.textContent, record=activeAnalysis;
-  const images=analysisGraphImages(displayedAnalysis());
+function analysisPngDialog(record=activeAnalysis,source=displayedAnalysis(),title=$("analysis").tab.textContent,view=$("view").value) {
+  if(!record)throw Error("请先计算当前分析。");
+  const images=analysisGraphImages(source,view,title);
   if(!images.length)throw Error("当前结果没有显示图形，请使用数据导出。");
   const conditions=graphConditionRows(record,title),panel=info("导出分析图 PNG"), select=document.createElement("select");
   images.forEach((graph,i)=>select.add(new Option(graph.label,i)));
@@ -614,6 +615,318 @@ function openAnalysis(view, plot="both") {
   const title = plot === "spots" ? "标准点列图" : plot === "mtf" ? "FFT MTF" : $("view").selectedOptions[0].text;
   openWindow("analysis",title);
   guard(showAnalysis);
+}
+// Each added live window owns its tool request, displayed result and input controls.
+// Only the current engineering lens is read on an explicit update. No result is
+// redirected through the primary analysis element or inferred from a snapshot.
+let independentNumber=0;
+const independentBackgroundTools=new Set(["through_focus","engineering","spot_matrix","standard_spot"]);
+function independentWindows() {
+  return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
+}
+function closeIndependentAnalyses() {
+  for(const win of independentWindows())closeWindow(win);
+}
+const independentParameterControls={
+  rings:"rings",grid:"grid",frequency:"frequency",distribution:"spotDistribution",sampling:"spotSampling",
+  color_by:"spotColor",symbols:"spotSymbols",plot_scale_um:"spotScale",airy_disk:"spotAiry",compare_os:"spotCompare",
+  half_span_mm:"span",steps:"steps",section_points:"cutPoints",remove_tilt:"removeTilt",projection:"projection",
+  px:"px",py:"py",energy_reference:"energy_reference"
+};
+function independentParameterLabel(key,view) {
+  const labels={
+    kind:"工程分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
+    surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",
+    selected_configuration:"结构名（空白为所有已选结构）",defocus_mm:"离焦 mm 列表 JSON",
+    reference:"参考基准"
+  };
+  const id=independentParameterControls[key]??key;
+  return labels[key]??analysisPresetLabel(id);
+}
+
+function fillIndependentChoice(select,items,value,nullable=false) {
+  select.replaceChildren();
+  if(nullable)select.add(new Option("全部",""));
+  for(const [key,label] of items)select.add(new Option(label,String(key)));
+  const wanted=value==null?"":String(value);
+  if(![...select.options].some(option=>option.value===wanted)){
+    const option=new Option("原选择 "+wanted+" 不再可用，请重新选择",wanted);
+    option.dataset.unavailable="true";
+    select.add(option);
+  }
+  select.value=wanted;
+}
+function readIndependentChoice(select,nullable=false) {
+  if(select.selectedOptions[0]?.dataset.unavailable==="true"||!select.selectedOptions.length)
+    throw Error("当前镜头中没有所选视场或谱线，请重新选择。");
+  if(select.value===""&&nullable)return null;
+  if(select.value===""||!Number.isFinite(Number(select.value)))throw Error("请选择有效的谱线或视场。");
+  return Number(select.value);
+}
+
+function addIndependentParameter(state,key,value) {
+  const row=document.createElement("label");
+  row.textContent=independentParameterLabel(key,state.view)+" ";
+  const choices=key==="line"||key==="reference_line"?"waves":key==="field_deg"?"fields":null;
+  let input, readValue;
+  if(choices){
+    input=document.createElement("select");
+    const nullable=state.view==="standard_spot"&&["line","field_deg"].includes(key);
+    state.selectors.push({input,choices,nullable,initial:value});
+    readValue=()=>readIndependentChoice(input,nullable);
+  }else if(key==="kind"){
+    input=document.createElement("output");input.textContent=value;
+    readValue=()=>value;
+  }else if(key==="selected_configuration"){
+    input=document.createElement("input");input.value=value??"";
+    readValue=()=>input.value.trim()||null;
+  }else if(Array.isArray(value)||value!==null&&typeof value==="object"||value===null){
+    input=document.createElement("textarea");input.rows=Array.isArray(value)&&value.length>4?5:2;
+    input.value=JSON.stringify(value,null,2);input.spellcheck=false;
+    readValue=()=>{
+      let parsed;
+      try{parsed=JSON.parse(input.value);}catch{throw Error(key+" 不是有效 JSON。");}
+      if(Array.isArray(value)&&!Array.isArray(parsed))throw Error(key+" 必须是 JSON 数组。");
+      return parsed;
+    };
+  }else{
+    const id=key==="reference"?(state.view==="standard_spot"?"spotReference":"matrixReference"):
+      independentParameterControls[key]??key;
+    const source=$(id);
+    input=source&&source.matches("input,select")?source.cloneNode(true):document.createElement("input");
+    input.removeAttribute("id");input.removeAttribute("name");input.disabled=false;input.hidden=false;
+    if(typeof value==="boolean"){
+      input.type="checkbox";input.checked=value;
+      readValue=()=>input.checked;
+    }else if(typeof value==="number"){
+      if(input.tagName==="INPUT"){
+        input.type="number";
+        if(!source||!source.matches("input[type=number]"))input.step="any";
+        input.required=true;
+        if(key==="surface"){input.min=1;input.step=1;}
+      }
+      input.value=String(value);
+      readValue=()=>{
+        if(!input.value||!input.checkValidity()||!Number.isFinite(Number(input.value)))
+          throw Error(independentParameterLabel(key,state.view)+" 无效。");
+        return Number(input.value);
+      };
+    }else{
+      input.value=String(value);
+      readValue=()=>{
+        if(!input.value||!input.checkValidity())throw Error(independentParameterLabel(key,state.view)+" 无效。");
+        return input.value;
+      };
+    }
+  }
+  input.setAttribute("aria-label",independentParameterLabel(key,state.view));
+  row.append(input);state.form.append(row);
+  state.readers.push([key,readValue]);
+}
+
+function independentArgs(state) {
+  return Object.fromEntries(state.readers.map(([key,get])=>[key,get()]));
+}
+function independentDisplay(state) {
+  return {
+    line:state.displayLine?readIndependentChoice(state.displayLine):null,
+    field:state.displayField?readIndependentChoice(state.displayField):null
+  };
+}
+function refreshIndependentChoices(state,current) {
+  if(!current)return;
+  const axes=JSON.stringify([current.wavelengths,current.fields]);
+  if(state.axes===axes)return;
+  for(const selector of state.selectors){
+    const {input,choices,nullable,initial}=selector;
+    const value=state.axes==null?initial:input.value===""?null:input.value;
+    const items=choices==="waves"?current.wavelengths.map((wave,i)=>[i,wave+" nm · "+i]):
+      current.fields.map(field=>[field,field+"°"]);
+    fillIndependentChoice(input,items,value,nullable);
+  }
+  state.axes=axes;
+}
+
+function independentDisplayedRecord(state) {
+  if(!state.entry)throw Error("本窗口还没有真实计算结果。");
+  return {...state.entry,analysis_window:{
+    ...state.entry.analysis_window,
+    display_line:state.displayed?.line??null,
+    display_field:state.displayed?.field??null,
+    display_state:state.win.classList.contains("analysisOutdated")?"stale":"current"
+  }};
+}
+function renderIndependentResult(state,entry,display) {
+  state.displayed=display;
+  const content=document.createElement("div");content.className="independentResult";
+  if(state.view==="quality"){
+    const data=entry.result.lines[display.line];
+    if(!data)throw Error("该结果未返回所选谱线。");
+    const standard=$("standard").cloneNode(true);
+    const table=standard.querySelector("#quality"),title=standard.querySelector("#mtftitle"),
+      spot=standard.querySelector("#spots"),mtf=standard.querySelector("#mtf");
+    standard.removeAttribute("id");standard.hidden=false;
+    standard.querySelectorAll("[id]").forEach(el=>el.removeAttribute("id"));
+    // The shared renderer repopulates the clone from this window's actual
+    // analyze result; no copied bitmap or global line data are used.
+    drawQualityAnalysis(data,table,title,spot,mtf);
+    content.append(standard);
+  }else{
+    const data=state.view==="energy"?entry.result.lines[display.line]:entry.result;
+    if(!data)throw Error("该结果未返回所选谱线。");
+    drawDiagnostic(state.view,data,entry.args,{
+      target:content,lens:entry.lens,field:display.field,title:state.title
+    });
+  }
+  state.body.replaceChildren(...content.childNodes);
+  const displayed=independentDisplayedRecord(state);
+  const conditions=snapshotConditions(displayed,state.title);
+  conditions.querySelector("summary").textContent="显示结果的实际计算条件";
+  conditions.querySelector("thead th:last-child").textContent="本次独立计算记录";
+  conditions.open=true;
+  const details=document.createElement("details"),summary=document.createElement("summary"),pre=document.createElement("pre");
+  summary.textContent="完整原始镜头与工具参数";
+  pre.textContent=JSON.stringify({lens:entry.lens,args:entry.args,display:display},null,2);
+  details.append(summary,pre);
+  state.conditions.replaceChildren(conditions,details);
+}
+function refreshIndependentState(win,current) {
+  const state=win.independentAnalysis;
+  if(!state||state.closed||!win.tab?.isConnected)return;
+  refreshIndependentChoices(state,current);
+  let inputMatches=false,lensMatches=false,display=null;
+  try {
+    lensMatches=!!current&&JSON.stringify(current)===state.sourceSignature;
+    inputMatches=JSON.stringify(independentArgs(state))===state.argsSignature;
+    display=independentDisplay(state);
+  }catch{/* invalid draft is stale, never substitutes a default */}
+  const same=!!state.entry&&lensMatches&&inputMatches;
+  if(same&&display&&!state.pending&&!state.renderFailed&&JSON.stringify(display)!==JSON.stringify(state.displayed)){
+    try {renderIndependentResult(state,state.entry,display);}
+    catch(error){state.renderFailed=true;state.error="显示失败："+error.message;state.body.replaceChildren(state.error);}
+  }
+  const stale=!!state.entry&&(!same||!display);
+  state.win.classList.toggle("analysisOutdated",stale);
+  state.status.textContent=state.pending?"正在按本窗口的已提交输入更新…"+
+      (stale?"　保留旧结果，镜头或参数已经改变。":""):
+    !state.entry?"本窗口尚无计算结果；请设置参数并点击更新。":
+    stale?"旧结果 · 当前镜头或本窗口计算参数已改变，请核对设置后更新。":
+    "结果对应本窗口的已提交镜头与计算参数。";
+  state.message.textContent=state.error||"";
+  state.update.disabled=state.pending;
+  state.export.disabled=!state.entry;
+  state.inspect.disabled=!state.entry;
+  state.png.disabled=!state.entry||state.renderFailed;
+  state.report.disabled=!state.entry||state.renderFailed;
+}
+function refreshIndependentAnalyses() {
+  const wins=independentWindows();
+  if(!wins.length)return;
+  let current=null;
+  try{current=read();}catch{/* editor currently contains incomplete values */}
+  for(const win of wins)refreshIndependentState(win,current);
+}
+
+async function updateIndependentAnalysis(win) {
+  const state=win.independentAnalysis;
+  if(state.pending)return;
+  if(activeJob){state.error="已有后台任务。请等待完成或取消后再更新本窗口。";refreshIndependentAnalyses();return;}
+  state.error="";
+  let raw,args,display,sourceSignature,argsSignature;
+  try{
+    raw=read();refreshIndependentChoices(state,raw);
+    args=independentArgs(state);display=independentDisplay(state);
+    sourceSignature=JSON.stringify(raw);argsSignature=JSON.stringify(args);
+  }catch(error){state.error=error.message;refreshIndependentAnalyses();return;}
+  state.pending=true;refreshIndependentAnalyses();
+  const metadata={id:win.id,created:win.windowCreated,title:state.title,view:state.view,plot:win.dataset.plot,
+    display_line:display.line,display_field:display.field};
+  const canApply=()=>{
+    if(state.closed||!win.tab?.isConnected)return false;
+    try{return JSON.stringify(read())===sourceSignature&&JSON.stringify(independentArgs(state))===argsSignature;}
+    catch{return false;}
+  };
+  const complete=entry=>{
+    // A changed lens or draft is not replaced by a late background result.
+    // Its actual input/result has already been archived under the owner.
+    if(state.closed)return;
+    if(!canApply()){
+      state.error="更新期间镜头或本窗口参数已改变，本次结果仅存入所属工程的计算记录。";
+      return;
+    }
+    state.entry=entry;state.sourceSignature=sourceSignature;state.argsSignature=argsSignature;
+    state.renderFailed=false;state.error="";
+    try {renderIndependentResult(state,entry,display);}
+    catch(error){
+      state.renderFailed=true;state.error="实际计算成功，但显示失败："+error.message;
+      state.body.replaceChildren(state.error);state.conditions.replaceChildren();
+    }
+  };
+  const settled=detail=>{
+    if(state.closed)return;
+    state.pending=false;
+    if(detail?.clientError||detail?.error)state.error=detail.clientError||detail.error;
+    else if(detail?.state==="cancelled")state.error="本窗口的更新任务已取消。";
+    else if(detail?.ownerArchiveOnly)state.error="任务已完成，结果仅存入所属工程的计算记录。";
+    refreshIndependentAnalyses();
+  };
+  try{
+    // Use the same lens validation endpoint, including server-side solves,
+    // without overwriting the editor or changing the primary analysis.
+    const current=await request("validate",raw);
+    const body={lens:current,args};
+    if(independentBackgroundTools.has(state.name)){
+      await queueCalculation(state.name,body,null,null,{title:state.title,metadata,canApply,complete,settled});
+      return;
+    }
+    const result=await request("tool/"+state.name,body);
+    const entry={name:state.name,...body,result,analysis_window:metadata};
+    archive(entry);complete(entry);settled(null);
+  }catch(error){state.error=error.message;settled(null);}
+}
+
+function openIndependentAnalysis() {
+  const current=read(),view=$("view").value;
+  const {name,args,line:initialLine,angle:initialField}=analysisRequest(view);
+  const plot=$("analysis").dataset.plot??"both";
+  const title=$("analysis").tab.textContent||$("view").selectedOptions[0].text;
+  const win=document.createElement("section");
+  win.id="independentAnalysis"+(++independentNumber);win.className="independentAnalysis";
+  win.dataset.plot=plot;win.windowCreated=new Date().toISOString();
+  const fullTitle="实时分析 "+independentNumber+" · "+title;
+  const state={win,view,name,title:fullTitle,readers:[],selectors:[],axes:null,pending:false,entry:null,error:"",
+    status:document.createElement("p"),message:document.createElement("p"),form:document.createElement("div"),
+    body:document.createElement("div"),conditions:document.createElement("div"),displayLine:null,displayField:null};
+  win.independentAnalysis=state;
+  state.status.className="hint";state.status.setAttribute("aria-live","polite");
+  state.message.className="error";state.message.setAttribute("role","alert");
+  state.body.className="independentResult";state.form.className="independentParameters";
+  const details=document.createElement("details"),summary=document.createElement("summary");
+  summary.textContent="本窗口独立计算参数";details.open=true;
+  details.append(summary,"参数来自创建时当前分析入口；仅本窗口使用。修改主镜头后保留旧结果并提示更新。",state.form);
+  for(const [key,value] of Object.entries(args))addIndependentParameter(state,key,value);
+  if(view==="quality"||view==="energy"){
+    const line=document.createElement("select"),label=document.createElement("label");
+    line.setAttribute("aria-label","结果显示谱线");label.append("显示谱线 ",line);state.form.append(label);
+    state.displayLine=line;state.selectors.push({input:line,choices:"waves",nullable:false,initial:initialLine});
+    if(view==="energy"){
+      const field=document.createElement("select"),fieldLabel=document.createElement("label");
+      field.setAttribute("aria-label","结果显示视场");fieldLabel.append("显示视场 ",field);state.form.append(fieldLabel);
+      state.displayField=field;state.selectors.push({input:field,choices:"fields",nullable:false,initial:initialField});
+    }
+  }
+  state.update=control("更新计算",()=>guard(()=>updateIndependentAnalysis(win)));
+  state.export=control("导出显示结果 JSON",()=>guard(()=>download(independentDisplayedRecord(state),state.name)));
+  state.inspect=control("数据查看",()=>guard(()=>showResultDataInspector(independentDisplayedRecord(state))));
+  state.png=control("保存图 PNG",()=>guard(()=>analysisPngDialog(independentDisplayedRecord(state),state.body,state.title,state.view)));
+  state.report=control("加入报告",()=>guard(()=>{
+    const entry=independentDisplayedRecord(state);
+    pinAnalysisReport(state.body,entry,entry.lens.name+" · "+state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);
+  }));
+  state.form.oninput=state.form.onchange=refreshIndependentAnalyses;
+  win.append(bar(state.update,state.export,state.inspect,state.png,state.report),state.status,state.message,details,state.conditions,state.body);
+  $("desktop").append(win);initWindow(win);openWindow(win.id,fullTitle);
+  refreshIndependentChoices(state,current);refreshIndependentAnalyses();
 }
 let surfaceRange=null;
 function surfaceCellAt(target) {
@@ -916,6 +1229,7 @@ function setupDesktop() {
   applySurfaceColumns();
   $("surfaceColumns").onclick=()=>guard(surfaceColumnDialog);
   $("freeze").onclick = () => guard(keepAnalysis);
+  $("newIndependentAnalysis").onclick=()=>guard(openIndependentAnalysis);
   $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
   setupAnalysisPolicies();
   $("inspectAnalysisData").onclick=()=>guard(()=>showResultDataInspector());

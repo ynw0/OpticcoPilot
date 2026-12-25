@@ -61,6 +61,7 @@ function setupChatSearch() {
 function clearChat(clearProject=false) {
   if (clearProject === true) {
     discardLiveAnalysisState();
+    closeIndependentAnalyses();
     windowSampling.clear();
     projectMemory = emptyProjectMemory();
     candidateArchive = [];

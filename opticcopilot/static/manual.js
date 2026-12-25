@@ -199,9 +199,15 @@ function replaceGlass() {
 function pinReport() {
   if (!activeAnalysis || !$("diagnostic").hidden && !$("diagnostic").querySelector("table,figure,canvas,img"))
     throw Error("请先完成一次图表分析。");
-  if (reportPages.length === 9) throw Error("已加入九项，请打开多图报告移除旧项。");
   const view = $("view").value;
   const source = $(view === "quality" ? "standard" : "diagnostic");
+  const title=activeAnalysis.lens.name+" · "+$("view").selectedOptions[0].text+" · "+
+    (view === "spot_matrix" ? "全波长" : (view === "standard_spot" || energyViews.has(view)) ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
+  return pinAnalysisReport(source,activeAnalysis,title,view);
+}
+function pinAnalysisReport(source,entry,heading,view) {
+  if(!entry||!source.querySelector("table,figure,canvas,img"))throw Error("没有可固定的实际图表结果。");
+  if (reportPages.length === 9) throw Error("已加入九项，请打开多图报告移除旧项。");
   const copy = source.cloneNode(true);
   const originals = source.querySelectorAll("canvas");
   copy.querySelectorAll("canvas").forEach((el,i) => {
@@ -214,17 +220,16 @@ function pinReport() {
   copy.removeAttribute("id");
   const block = document.createElement("article");
   const title = document.createElement("h3");
-  title.textContent = lens.name + " · " + $("view").selectedOptions[0].text + " · " +
-    (view === "spot_matrix" ? "全波长" : (view === "standard_spot" || energyViews.has(view)) ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
+  title.textContent = heading;
   const detail = document.createElement("details");
   const summary = document.createElement("summary");
   summary.textContent = "采样、参数和镜头数据";
   const pre = document.createElement("pre");
-  pre.textContent = JSON.stringify({args:activeAnalysis.args,lens:activeAnalysis.lens},null,2);
+  pre.textContent = JSON.stringify({args:entry.args,lens:entry.lens,analysis_window:entry.analysis_window??null},null,2);
   detail.append(summary,pre);
   block.append(title,copy,detail);
-  block.reportRecord=structuredClone(activeAnalysis);
-  block.reportGraphs=analysisGraphImages(source);
+  block.reportRecord=structuredClone(entry);
+  block.reportGraphs=analysisGraphImages(source,view,heading);
   block.reportText=source.innerText;
   block.reportVisualsRecorded=true;
   reportPages.push(block);

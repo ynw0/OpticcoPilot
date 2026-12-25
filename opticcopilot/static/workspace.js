@@ -883,7 +883,7 @@ function refreshJobDetails(detail){
   const progress=detail.progress;
   const elapsed=((detail.endedAt??performance.now())-detail.startedAt)/1000;
   const values={
-    id:detail.id??"尚未取得",kind:(jobNames[detail.name]??detail.name)+" · "+detail.name,
+    id:detail.id??"尚未取得",kind:(jobNames[detail.name]??detail.name)+" · "+detail.name+(detail.destination?" · "+detail.destination:""),
     started:detail.submittedAt,state:detail.state==null?"尚未取得":jobStateLabels[detail.state]??detail.state,
     stage:progress?.stage??"服务端未报告",
     counts:progress?.count==null?"服务端未报告":String(progress.count)+(progress.total==null?" / 总量未报告":" / "+progress.total),
@@ -919,16 +919,16 @@ function showJobDetails(){
     control("复制输入 JSON",()=>copyWorkbenchText(detail.input,"复制任务输入")),pre);
   refreshJobDetails(detail);
 }
-async function queueCalculation(name, body, apply, replay=null) {
+async function queueCalculation(name, body, apply, replay=null,destination=null) {
   if (activeJob) throw Error("已有后台任务，请先等待完成或取消。");
-  const context = replay ? null : jobContext();
+  const context = replay||destination ? null : jobContext();
   const prior = record;
   const submitted=structuredClone(body),modelTask=["agent","requirements"].includes(name);
   const secret=modelTask?modelKey:"";
   // 模型配置及私人记忆只用于发起请求，不进入用户可复制的任务记录。
   const {settings:ignoredSettings,...visibleInput}=submitted;
   const input=JSON.stringify(JSON.parse(historyToolArgs(visibleInput)),(key,value)=>typeof value==="string"?jobText(value,secret):value,2);
-  const detail={name,modelTask,input,startedAt:performance.now(),
+  const detail={name,modelTask,input,destination:destination?.title??null,startedAt:performance.now(),
     submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null};
   latestJobDetail=detail;
   let job;
@@ -944,7 +944,7 @@ async function queueCalculation(name, body, apply, replay=null) {
   if (modelTask) agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
-  $("jobName").textContent = jobNames[name]??name;
+  $("jobName").textContent = (jobNames[name]??name)+(destination?.title?" · "+destination.title:"");
   $("jobProgress").removeAttribute("value");
   $("jobStatus").textContent = "已提交，等待服务端状态…";
   $("cancelJob").disabled = false;
@@ -957,7 +957,7 @@ async function queueCalculation(name, body, apply, replay=null) {
     } catch (err) {
       $("cancelJob").disabled = false;
       detail.cancelError=jobText(err.message,secret);
-      status(detail.cancelError, true);
+      status(destination?destination.title+"：取消请求失败":detail.cancelError, !destination);
     }
     refreshJobDetails(detail);
   };
@@ -985,7 +985,12 @@ async function queueCalculation(name, body, apply, replay=null) {
         return;
       }
       if (state.state === "cancelled") status("任务已取消");
-      else if (state.state === "failed") status(detail.error, true);
+      else if (state.state === "failed") status(destination?destination.title+"：更新失败":detail.error, !destination);
+      else if(destination) {
+        const entry={name,...submitted,result:state.result,analysis_window:destination.metadata};
+        archive(entry);
+        destination.complete(entry);
+      }
       else if(replay) {
         archive({name,...submitted,result:state.result,replay_of:replay});
         status("历史计算完成，可从「计算记录」查看；当前镜头和候选未改变。");
@@ -1005,12 +1010,13 @@ async function queueCalculation(name, body, apply, replay=null) {
     } catch (err) {
       detail.clientError=(detail.endedAt!=null?"服务端状态已知，结果处理异常：":"读取后台状态失败，是否继续执行未知：")+jobText(err.message,secret);
       detail.endedAt??=performance.now();
-      status(detail.clientError + " · 后台任务 " + job.id, true);
+      status(destination?destination.title+"：读取或处理任务结果失败":detail.clientError + " · 后台任务 " + job.id, !destination);
     }
     refreshJobDetails(detail);
     if (modelTask) agentBusy(false);
     activeJob = null;
     $("jobBar").hidden = true;
+    if(destination)destination.settled(detail);
     refreshProjectState();
   }
   setTimeout(poll, 350);

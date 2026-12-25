@@ -82,10 +82,14 @@ function render() {
     label.append(input, " F" + (j+1) + " · " + f.field_deg + "°");
     return label;
   }));
-  $("quality").replaceChildren();
-  $("mtftitle").textContent = fs[0].mtf.T.at_lp_mm + " lp/mm";
+  drawQualityAnalysis(L);
+}
+function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("spots"),mtf=$("mtf")) {
+  const fs=L.fields;
+  table.replaceChildren();
+  title.textContent = fs[0].mtf.T.at_lp_mm + " lp/mm";
   fs.forEach((f, j) => {
-    const tr = $("quality").insertRow();
+    const tr = table.insertRow();
     for (const v of [
       f.field_deg + "°",
       f.arrived + " / " + f.launched,
@@ -99,11 +103,11 @@ function render() {
       tr.insertCell().textContent = v;
     tr.cells[0].style.color = palette(j);
   });
-  plots(fs);
+  plots(fs,spots,mtf);
 }
-function plots(fs) {
-  const a = $("spots").getContext("2d"),
-    b = $("mtf").getContext("2d");
+function plots(fs,spots=$("spots"),mtf=$("mtf")) {
+  const a = spots.getContext("2d"),
+    b = mtf.getContext("2d");
   for (const c of [a, b]) {
     c.clearRect(0, 0, 560, 300);
     c.font = "21px sans-serif";

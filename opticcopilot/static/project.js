@@ -74,6 +74,7 @@ function refreshProjectState() {
   indicator.title=dirty?"工程存在未保存的参数、方案或对话":"工程自载入或保存后没有修改";
   indicator.classList.toggle("error",dirty);
   scheduleProjectRecovery(signature,dirty);
+  refreshIndependentAnalyses();
 }
 
 function markProjectSaved(signature,replaced=false) {

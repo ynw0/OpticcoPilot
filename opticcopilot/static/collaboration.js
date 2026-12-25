@@ -56,7 +56,9 @@ function logTurn(task, response) {
   $("args").value = "";
 }
 
-function setCandidate(next) {
+let candidatePlan=null;
+function setCandidate(next,plan=null) {
+  candidatePlan=next?plan:null;
   candidate = next;
   $("comparison").replaceChildren();
   $("candidate").hidden = !next;
@@ -109,6 +111,19 @@ function setCandidate(next) {
       b = next.surfaces[i];
     for (const [key, label] of Object.entries(names))
       change("面 " + (i + 1) + " · " + label, a?.[key], b?.[key]);
+  }
+  if(candidatePlan) {
+    summary.append(" · 采用时同步更新优化方案及结构增量");
+    for(const c of candidatePlan.limits.configurations) {
+      for(const o of c.offsets.filter(o=>o.lower!=null)) {
+        const line=document.createElement("div");
+        line.textContent=c.name+" · S"+o.surface+(o.group_end?"–S"+o.group_end:"."+o.parameter)+
+          " · 增量 "+o.delta+" ["+o.lower+", "+o.upper+"]";
+        details.append(line);
+      }
+    }
+    details.append(control("导出候选方案",()=>download(candidatePlan,"候选结构方案")));
+    details.open=true;
   }
   $("changes").append(summary, details);
 }
@@ -182,9 +197,17 @@ async function reviewCandidate() {
         );
     });
   });
+  let structureReport=null;
+  if(candidatePlan){
+    structureReport=await request("tool/merit",{lens:candidate,args:candidatePlan.limits});
+    rows.push("候选多重结构 · 12 环复核");
+    for(const c of structureReport.configurations)
+      rows.push(c.name+" · 加权 RMS "+fmt(c.weighted_rms_um,5)+" μm · "+(c.violations.join("，")||"通过"));
+  }
   panel.textContent = rows.join("\n");
   record = {
     name: "comparison",
+    candidate_plan:candidatePlan, structureReport,
     lens: baseline,
     candidate,
     args,
@@ -202,7 +225,8 @@ async function chat(mode, input) {
   if (mode === "agent") body.lens = read();
   if (mode === "continue") body.lens = candidate;
   if (body.lens && $("lockPlan").checked)
-    body.plan = JSON.parse(savedPlans.get("optimize"));
+    body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));
+  else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;
   status("澄光正在处理…");
   return queueCalculation("agent", body, response => finishChat(mode, body, response));
 }
@@ -213,7 +237,7 @@ function finishChat(mode, body, response) {
   logTurn(task, response);
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
-    setCandidate(response.candidate);
+    setCandidate(response.candidate,response.candidate_plan);
     $("mode").value = "continue";
     updateMode();
   }

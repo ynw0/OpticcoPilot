@@ -385,3 +385,74 @@ def test_linked_material_and_cross_column_pickup():
     data["solves"][-1] = dict(kind="material", surface=1, source=2)
     with pytest.raises(ValueError, match="循环依赖"):
         Lens.model_validate(data)
+
+
+def test_configuration_motion_and_forward_pickup():
+    from opticcopilot.design import resolved_configurations
+
+    data = lens.model_dump()
+    data["surfaces"][-1]["gap"] = 10
+    data["surfaces"].extend(lens.model_dump()["surfaces"])
+    data["surfaces"][2]["stop"] = False
+    base = Lens.model_validate(data)
+    group = dict(surface=3, group_end=4, parameter="gap")
+    plan = Optimization(limits={"configurations": [
+        dict(name="远端", offsets=[dict(**group, pickup="中间", factor=-2, delta=1)]),
+        dict(name="中间", offsets=[dict(**group, delta=1, lower=-3, upper=3)]),
+    ]})
+    x, bounds = plan.bounds(base)
+    assert x.tolist() == [1] and bounds == ([-3], [3])
+    _, limits = plan.at_point(base, [2])
+    far, middle = resolved_configurations(limits.configurations)
+    # 坐标正向朝像面。S3–S4 右移 2 mm 或左移 3 mm，首末顶点总长不变。
+    assert [s.gap for s in middle.build(base).surfaces] == [5, 12, 5, 47]
+    assert [s.gap for s in far.build(base).surfaces] == [5, 7, 5, 52]
+    assert [s.gap for s in base.surfaces] == [5, 10, 5, 49]
+    assert plan.limits.configurations[1].offsets[0].delta == 1
+    with pytest.raises(ValueError, match="循环依赖"):
+        Limits(configurations=[
+            dict(name="A", offsets=[dict(**group, pickup="B", delta=0)]),
+            dict(name="B", offsets=[dict(**group, pickup="A", delta=0)]),
+        ])
+
+
+def test_independent_configuration_candidate_and_local_limits():
+    plan = Optimization(limits={
+        "operands": [dict(metric="GAP", surface=2, target=50)],
+        "configurations": [dict(name="位置一", offsets=[
+            dict(surface=2, parameter="gap", delta=0, lower=-2, upper=2)
+        ])],
+    })
+    result = optimize(lens, plan)
+    # 基准间隔 49 mm 固定。两结构权重相同，局部变量使第二项残差归零。
+    assert result["candidate"] == lens.model_dump()
+    assert result["improved"]
+    assert result["after"]["merit"] == pytest.approx(0.5, abs=1e-8)
+    chosen = Optimization.model_validate(result["candidate_plan"])
+    assert chosen.local_variables[0][1].delta == pytest.approx(1, abs=1e-6)
+    assert plan.local_variables[0][1].delta == 0
+    report = execute("merit", dict(max_rms_um=10000, configurations=[
+        dict(name="高分辨率", max_rms_um=1e-6)
+    ]), lens)
+    assert not report["configurations"][0]["violations"]
+    assert report["configurations"][1]["violations"]
+
+
+def test_mechanical_sweep_keeps_focus_drift_and_invalid_positions():
+    data = lens.model_dump()
+    data["solves"] = [dict(kind="paraxial_focus", surface=2, wavelength_nm=546)]
+    base = Lens.model_validate(data)
+    args = dict(intervals=2, frequency_lp_mm=10, max_focus_error_mm=0.3, limits={
+        "configurations": [
+            dict(name="移动像面", offsets=[dict(surface=2, parameter="gap", delta=1)]),
+            dict(name="越界", offsets=[dict(surface=2, parameter="gap", delta=-60)]),
+        ]
+    })
+    result = execute("zoom_sweep", args, base)
+    rows = result["samples"]
+    assert len(rows) == 5
+    assert [r["focus_error_mm"][0] for r in rows[:3]] == pytest.approx([0, -0.5, -1], abs=1e-9)
+    assert rows[1]["state"] == "fail"
+    assert rows[-1]["state"] == "invalid"
+    assert not result["all_sampled_pass"]
+    assert base.surfaces[-1].gap == pytest.approx(2900/59)

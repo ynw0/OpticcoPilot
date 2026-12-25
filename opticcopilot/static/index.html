@@ -344,7 +344,7 @@
           <div id="compensation" hidden></div>
           <details id="configSection">
             <summary>多重结构与热工况</summary>
-            <p>当前镜头为基准，权重 1。各结构共享设计变量。留空沿用基准值，物距 0 表示无穷远。焦距要求与容差需成对填写。压力或热膨胀需要指定温度。</p>
+            <p>基准权重 1。上表变量由全部结构共享。各结构可独立优化增量，或拾取另一结构相同参数的增量 × 倍率 + 偏移。镜组正向移向像方，两端须为空气。物距 0 表示无穷远。限值留空继承基准，焦距与容差、MTF 与频率成对填写。</p>
             <div id="configs"></div>
             <button type="button" id="addConfig">＋ 添加结构</button>
           </details>

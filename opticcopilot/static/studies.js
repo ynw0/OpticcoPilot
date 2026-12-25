@@ -87,13 +87,14 @@ function studyResult(name, data, entry=record) {
   analysisOptions();
   panel.replaceChildren();
   const title = document.createElement("h3");
-  title.textContent = {tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
+  title.textContent = {zoom_sweep:"变焦行程",tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
   if (name === "tolerance") title.textContent = "蒙特卡洛良率与评价函数分布";
   if(entry!==record) {
     title.textContent="历史结果 · "+entry.lens.name+" · "+title.textContent;
     panel.append(bar("按当时的镜头和参数计算",control("导出此记录",()=>download(entry,entry.name))));
   }
   panel.append(title);
+  if(name==="zoom_sweep") return zoomReport(data,entry);
   if (name === "tolerance_replay") return replayReport(data,entry);
   if (name === "tolerance") {
     panel.append("合格 " + data.passed + " · 不合格 " + data.failed + "（含几何无效 " +
@@ -119,7 +120,7 @@ function studyResult(name, data, entry=record) {
     return;
   }
   if (name === "substitute") {
-    title.textContent = "第 " + data.surface + " 面 · 固定几何玻璃替换";
+    title.textContent = "第 " + data.surface + " 面 · 玻璃替换复核";
     panel.append("原评价函数 " + fmt(data.before.merit,6) + " · 12 环复算");
     analysisTable(["材料","逐色焦距 mm","加权 RMS μm","评价函数","状态"],
       data.samples.map(r => [r.glass, r.efl_mm?.map(n => fmt(n,4)).join(" / ") ?? "—",

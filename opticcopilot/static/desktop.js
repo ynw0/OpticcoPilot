@@ -170,7 +170,11 @@ function variableDialog(index) {
 function variableLabels() {
   const raw = savedPlans.get("optimize");
   let vars;
-  try { vars = raw ? JSON.parse(raw).variables ?? [] : []; } catch { vars = []; }
+  try {
+    const plan=raw?JSON.parse(raw):null;
+    vars=plan?.variables??[];
+    $("lockLabel").hidden=$("mode").value==="design" || !hasDesignVariables(plan);
+  } catch { return; }
   if (!Array.isArray(vars)) return;
   for (const row of $("rows").rows) {
     const names = vars.filter(v => typeof v?.parameter === "string" && v.surface === row.sectionRowIndex+1).map(v =>

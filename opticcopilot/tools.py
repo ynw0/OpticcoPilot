@@ -37,6 +37,7 @@ from .engines import (
 )
 from .illumination import Illumination, illuminate
 from .imaging import trace
+from .zoom import ZoomSweep, zoom_sweep
 from .zmx import LibraryQuery, Sample, library, sample
 from .engineering import Engineering, engineering
 from .optical_solves import solve_report
@@ -125,9 +126,10 @@ TOOLS = {
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"),
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
+    "zoom_sweep": (ZoomSweep, "冻结名义光学解，按指定结构顺序在空气间隔与镜组位置间插值，追迹焦面偏差、间隙、通光、RMS 及 FFT MTF。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
-    "substitute": (Substitution, "逐项替换指定面后的目录材料，保持几何不变。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
+    "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
     "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
@@ -164,7 +166,7 @@ TOOLS = {
     ),
     "optimize": (
         Optimization,
-        "在给定边界内优化并加密复算。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
+        "在给定边界内优化并加密复算。variables 设置共享变量，结构 offsets 指定 lower 与 upper 后作为独立变量。采用时同时保存 candidate 和 candidate_plan。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
     ),
     "tolerance": (
         Tolerance,
@@ -204,6 +206,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return glasses(params)
     if name == "merit":
         return summary(lens, params)
+    if name == "zoom_sweep":
+        return zoom_sweep(lens, params)
     if name == "scan":
         return scan(lens, params)
     if name == "sensitivity":

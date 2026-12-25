@@ -2,13 +2,14 @@
 function result(name, r) {
   const log = $("log");
   log.replaceChildren();
+  if (name === "zoom_sweep") return studyResult(name,r);
   if (name === "substitute") {
     setCandidate(r.improved ? r.candidate : null);
     studyResult(name,r);
     log.textContent = r.improved ? "已找到满足约束且改善的玻璃替换方案，尚未采用。" : "没有找到满足约束且改善的替换方案。";
     return;
   }
-  if (name === "optimize") setCandidate(r.improved ? r.candidate : null);
+  if (name === "optimize") setCandidate(r.improved ? r.candidate : null,r.candidate_plan);
   let s = "";
   if (["merit", "sensitivity", "scan", "tolerance"].includes(name) || (name === "optimize" && (r.after.operands.length || r.after.configurations)))
     studyResult(name, r);

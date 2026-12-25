@@ -8,7 +8,7 @@ function savePlanDraft() {
   if (["optimize", "tolerance"].includes(mode))
     savedPlans.set(mode, $("args").value);
   variableLabels();
-  if (!$("rows").querySelector(".variableCell")) $("lockPlan").checked=false;
+  if (mode==="optimize" && $("lockLabel").hidden) $("lockPlan").checked=false;
 }
 
 function clearPlans() {
@@ -30,7 +30,7 @@ function currentAnalysis() {
 
 function captureProject() {
   return request("project", {
-    format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null,
+    format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
     history:conversation, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
@@ -53,9 +53,9 @@ function restoreProject(data) {
   }
   editor();
   $("line").value = data.line;
-  $("lockPlan").checked = data.lock_plan && !!data.optimize?.variables.length;
+  $("lockPlan").checked = data.lock_plan && hasDesignVariables(data.optimize);
   for (const {task,answer} of data.history) logTurn(task,{answer,actions:[]});
-  setCandidate(data.candidate);
+  setCandidate(data.candidate,data.candidate_plan);
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
   status("已载入工程 · "+lens.name);

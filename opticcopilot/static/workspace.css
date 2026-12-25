@@ -81,3 +81,8 @@ dialog pre{max-height:52vh;overflow:auto}
 #rows input.solved.pending{background:#fff3dc;color:#945d17;box-shadow:inset 3px 0 #c88b31}
 #infoContent fieldset.bar{border:1px solid var(--line);min-width:0;padding:12px}
 #infoContent fieldset.bar input{width:110px}
+
+.configuration .configOffset{border-top:1px solid var(--line);padding:8px 0;margin:0}
+.configOffset .bar{margin:0}
+.configOffset input{width:94px}
+.configOffset select{max-width:180px}

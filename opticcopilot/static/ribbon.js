@@ -53,7 +53,7 @@ const ribbonPages = {
   },
   优化:{
     手动调整:"联合调焦:focus:focus 滑块调整:tune:tune 玻璃替换:glass:replaceGlass",
-    自动优化:"多重结构:glass:+configurations 评价函数:grid:+merit 变量编辑:tune:+optimize 执行优化:run:doOptimize 参数扫描:graph:+scan 全局搜索:search:+global",
+    自动优化:"多重结构:glass:+configurations 评价函数:grid:+merit 变量编辑:tune:+optimize 执行优化:run:doOptimize 参数扫描:graph:+scan 变焦行程:graph:zoomSweep 全局搜索:search:+global",
     OpticStudio:"局部优化:focus:^optimize Hammer:run:^hammer 全局优化:model:^global"
   },
   公差:{公差分析:"公差编辑:grid:+tolerance 装调补偿:tune:+compensator 复制约束:page:@transferLimits 灵敏度:graph:+sensitivity 蒙特卡洛:hist:doTolerance",数据:"计算记录:clock:recordsBtn 多图报告:grid:@reportLayout"},
@@ -136,6 +136,7 @@ function setupRibbon() {
   };
   $("history").onclick = versionDialog;
   $("agentSettings").onclick = $("preferences").onclick = () => settingsDialog("model");
+  $("zoomSweep").onclick=()=>guard(zoomDialog);
   $("recordsBtn").onclick = showRecords;
   $("pluginRun").onclick = () => settingsDialog("plugins");
   $("systemPanel").onclick = $("systemPanel2").onclick = $("expandTable").onclick = () => {
@@ -154,7 +155,7 @@ function setupRibbon() {
     $(mode === "optimize" ? "doOptimize":"doTolerance").onclick = () => guard(() => {
       if (!savedPlans.has(mode)) return openPlan(mode);
       const plan=JSON.parse(savedPlans.get(mode));
-      if(mode==="optimize" && !plan.variables.length) return openPlan(mode);
+      if(mode==="optimize" && !hasDesignVariables(plan)) return openPlan(mode);
       return run(mode,plan);
     });
   }

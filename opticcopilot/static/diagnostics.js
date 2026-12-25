@@ -272,7 +272,8 @@ async function showAnalysis() {
     const dz=list($("matrixDz").value);
     if(!dz.every(Number.isFinite)) throw Error("请输入用逗号分隔的离焦位置，单位 mm。");
     Object.assign(args,{rings:$("rings").valueAsNumber,reference:$("matrixReference").value,
-      defocus_mm:dz,configurations:(handLimits().configurations??[]).filter(c=>cfg==="*" || "cfg/"+c.name===cfg)});
+      defocus_mm:dz,configurations:cfg?(handLimits().configurations??[]):[],
+      selected_configuration:cfg.startsWith("cfg/")?cfg.slice(4):null});
   } else if (view === "energy") {
     name = "analyze";
     delete args.line;

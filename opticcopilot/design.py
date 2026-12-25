@@ -33,7 +33,31 @@ class Variable(Parameter):
 
 
 class Offset(Parameter):
-    delta: float
+    delta: float = Field(description="相对基准的增量，拾取时为附加偏移")
+    group_end: int | None = Field(default=None, ge=2, description="刚性镜组末面，surface 为首面，正向移向像方")
+    lower: float | None = None
+    upper: float | None = None
+    pickup: str | None = Field(default=None, min_length=1, max_length=60, description="拾取另一结构相同参数或镜组的增量")
+    factor: float = 1
+
+    @property
+    def key(self):
+        return self.surface, self.parameter, self.group_end
+
+    @model_validator(mode="after")
+    def check_offset(self):
+        if self.group_end is not None and (self.parameter != "gap" or not 2 <= self.surface <= self.group_end):
+            raise ValueError("镜组平移须选择间隔，首面从 S2 起，末面不早于首面。")
+        if (self.lower is None) != (self.upper is None):
+            raise ValueError("独立增量变量须同时指定上下界。")
+        if self.lower is not None:
+            if self.pickup is not None:
+                raise ValueError("跨结构拾取的增量不能再设为独立变量。")
+            if self.lower >= self.upper or not self.lower <= self.delta <= self.upper:
+                raise ValueError(f"S{self.surface} 增量初值须在有效上下界内。")
+        if self.pickup is None and self.factor != 1:
+            raise ValueError("倍率只适用于跨结构拾取。")
+        return self
 
 
 class Configuration(Model):
@@ -46,6 +70,11 @@ class Configuration(Model):
     expansion_ppm_k: float = 0
     efl_mm: float | None = None
     efl_tolerance_mm: Positive | None = None
+    max_rms_um: Positive | None = None
+    max_distortion_pct: Positive | None = None
+    min_ray_fraction: float | None = Field(default=None, gt=0, le=1)
+    min_mtf: float | None = Field(default=None, ge=0, le=1)
+    frequency_lp_mm: Positive | None = None
     offsets: list[Offset] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
@@ -54,24 +83,54 @@ class Configuration(Model):
             raise ValueError("单独设定结构焦距时，须同时给出容差。")
         if self.temperature_c is None and (self.expansion_ppm_k or self.pressure_atm is not None):
             raise ValueError("温压与热膨胀工况需要明确指定温度。")
-        if len({(p.surface, p.parameter) for p in self.offsets}) != len(self.offsets):
-            raise ValueError("同一结构内单个参数只能设置一个增量。")
+        if (self.min_mtf is None) != (self.frequency_lp_mm is None):
+            raise ValueError(f"结构 {self.name} 的 MTF 下限与频率须成对填写。")
+        if len({p.key for p in self.offsets}) != len(self.offsets):
+            raise ValueError(f"结构 {self.name} 内同一参数或镜组只能设置一个增量。")
+        groups = sorted((o.surface, o.group_end) for o in self.offsets if o.group_end is not None)
+        for (_, last), (first, _) in zip(groups, groups[1:]):
+            if first <= last:
+                raise ValueError(f"结构 {self.name} 的平移镜组重叠。")
+        for o in self.offsets:
+            if o.group_end is None and o.parameter == "gap" and any(a-1 <= o.surface <= b for a, b in groups):
+                raise ValueError(f"结构 {self.name} 的 S{o.surface} 间隔与镜组平移冲突。")
         return self
+
+    def local_limits(self, limits):
+        fields = ("efl_mm", "efl_tolerance_mm", "max_rms_um", "max_distortion_pct",
+                  "min_ray_fraction", "min_mtf", "frequency_lp_mm")
+        return limits.model_copy(update={k: getattr(self, k) for k in fields if getattr(self, k) is not None})
 
     def build(self, lens):
         data = lens.model_dump()
+        scale = 1.0
         if self.object_distance_mm is not None:
             data["object_distance_mm"] = self.object_distance_mm or None
         if self.aperture is not None:
             if lens.aperture_type == "float_by_stop_size":
                 raise ValueError("随光阑浮动时请设置光阑面的 clear 增量。")
             data["epd" if lens.aperture_type == "EPD" else "aperture_value"] = self.aperture
+        # 相邻镜组共享的空气间隔取两个位移之差，合并后才判定间隔是否有效。
+        motion = {}
         for offset in self.offsets:
+            if offset.pickup is not None:
+                raise ValueError("请先在完整结构表中解析跨结构拾取。")
+            if offset.group_end is not None:
+                for face, sign in ((offset.surface-1, 1), (offset.group_end, -1)):
+                    Parameter(surface=face, parameter="gap").read(lens)
+                    if any(lens.surfaces[face-1].index(i) != 1 for i in range(len(lens.wavelengths))):
+                        raise ValueError(f"S{face} 后不是空气，不能作为平移镜组的分界。")
+                    motion[face] = motion.get(face, 0.0) + sign*offset.delta
+                continue
             start = offset.read(lens)
             value = start + offset.delta
             if offset.parameter == "radius" and start*value <= 0:
                 raise ValueError(f"面 {offset.surface} 的曲率半径增量跨越零。")
             data["surfaces"][offset.surface-1][offset.parameter] = value
+        for face, delta in motion.items():
+            data["surfaces"][face-1]["gap"] += delta
+            if data["surfaces"][face-1]["gap"] <= 0:
+                raise ValueError(f"镜组移动后 S{face} 的空气间隔非正。")
         if self.temperature_c is not None:
             reference = lens.environment.temperature_c if lens.environment else 20
             pressure = lens.environment.pressure_atm if lens.environment else 1
@@ -99,7 +158,43 @@ class Configuration(Model):
                         surface[key] *= scale
                 for order in range(3, 11):
                     surface[f"a{order}"] *= scale**(1-order)
-        return Lens.model_validate(data)
+        result = Lens.model_validate(data)
+        for o in self.offsets:
+            if o.group_end is not None:
+                for j in range(o.surface-1, o.group_end-1):
+                    if not math.isclose(result.surfaces[j].gap, lens.surfaces[j].gap*scale, abs_tol=1e-10):
+                        raise ValueError(f"S{j+1} 间隔求解改变了镜组内部间距。")
+        return result
+
+
+def resolved_configurations(configs):
+    """按单个增量解析跨结构依赖，保留用户录入顺序，不修改原方案。"""
+    from graphlib import CycleError, TopologicalSorter
+
+    names = [c.name.strip() for c in configs]
+    if "基准" in names or len(set(names)) != len(names):
+        raise ValueError("各结构名称必须唯一，基准为保留名。")
+    rows = {(c.name.strip(), o.key): o for c in configs for o in c.offsets}
+    graph = TopologicalSorter()
+    for key, row in rows.items():
+        if row.pickup is None:
+            graph.add(key)
+            continue
+        source = (row.pickup.strip(), row.key)
+        if source not in rows:
+            raise ValueError(f"结构 {key[0]} 在 {row.pickup} 找不到 S{row.surface} 对应的参数增量或镜组。")
+        graph.add(key, source)
+    try:
+        for key in graph.static_order():
+            row = rows[key]
+            if row.pickup is not None:
+                delta = row.delta + row.factor*rows[row.pickup.strip(), row.key].delta
+                if not math.isfinite(delta):
+                    raise ValueError(f"结构 {key[0]} 的拾取增量非有限值。")
+                rows[key] = row.model_copy(update=dict(delta=delta, pickup=None, factor=1))
+    except CycleError as exc:
+        raise ValueError("跨结构拾取循环依赖，" + " → ".join(k[0] for k in exc.args[1])) from exc
+    return [c.model_copy(update={"offsets": [rows[c.name.strip(), o.key] for o in c.offsets]}) for c in configs]
 
 
 class Deviation(Parameter):
@@ -282,9 +377,7 @@ class Limits(Model):
 
     @model_validator(mode="after")
     def validate_limits(self):
-        names = ["基准", *(c.name.strip() for c in self.configurations)]
-        if len(set(names)) != len(names):
-            raise ValueError("各结构名称必须唯一，基准为保留名。")
+        resolved_configurations(self.configurations)
         if len({item.field_deg for item in self.field_rms}) != len(self.field_rms):
             raise ValueError("同一视场不能重复指定 RMS 上限。")
         if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
@@ -292,6 +385,14 @@ class Limits(Model):
         if (self.min_mtf is None) != (self.frequency_lp_mm is None):
             raise ValueError("请同时指定 MTF 下限和空间频率。")
         return self
+
+    def check_configurations(self, lens):
+        self.check_fields(lens)
+        for cfg in resolved_configurations(self.configurations):
+            try:
+                cfg.local_limits(self).check_fields(cfg.build(lens))
+            except ValueError as exc:
+                raise ValueError(f"结构 {cfg.name} 无效，{exc}") from exc
 
     def check_fields(self, lens: Lens):
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
@@ -323,28 +424,50 @@ class Limits(Model):
 
 class Optimization(Model):
     method: Literal["least_squares", "differential_evolution"] = "least_squares"
-    variables: list[Variable] = Field(min_length=1, max_length=30)
+    variables: list[Variable] = Field(default_factory=list, max_length=30)
     limits: Limits = Field(default_factory=Limits)
     starts: int = Field(default=1, ge=1, le=32, description="起点总数，包含当前设计")
     seed: int = Field(default=42, ge=0, description="生成额外起点的随机种子")
     max_evaluations: int = Field(default=40, ge=2, le=500)
     rms_scale_um: Positive = 10
 
+    @property
+    def local_variables(self):
+        return [(c, o) for c in self.limits.configurations for o in c.offsets if o.lower is not None]
+
     def bounds(self, lens):
-        x = initial(lens, self.variables)
-        for p, x0 in zip(self.variables, x, strict=True):
+        shared = initial(lens, self.variables)
+        for p, x0 in zip(self.variables, shared, strict=True):
             if not p.lower <= x0 <= p.upper or p.lower >= p.upper:
                 raise ValueError(f"第 {p.surface} 面 {p.parameter} 初值须在有效的上下界内。")
             if p.parameter == "radius" and p.lower <= 0 <= p.upper:
                 raise ValueError("曲率半径的区间不能跨越零。")
-        return x, ([p.lower for p in self.variables], [p.upper for p in self.variables])
+        local = [o for _, o in self.local_variables]
+        params = [*self.variables, *local]
+        if not params:
+            raise ValueError("请设置共享变量或结构独立变量。")
+        x = np.array([*shared, *(o.delta for o in local)])
+        return x, ([p.lower for p in params], [p.upper for p in params])
+
+    def at_point(self, lens, point):
+        n = len(self.variables)
+        candidate = modified(lens, self.variables, point[:n]) if n else lens
+        if len(point) == n:
+            return candidate, self.limits
+        # 只修改副本中的独立增量，拾取行在展开结构时计算。
+        limits = self.limits.model_copy(deep=True)
+        rows = (o for c in limits.configurations for o in c.offsets if o.lower is not None)
+        for offset, value in zip(rows, point[n:], strict=True):
+            offset.delta = float(value)
+        return candidate, limits
 
     @model_validator(mode="after")
     def check_population(self):
         # 差分进化必须有初始种群和至少一代试验向量。
-        if self.method == "differential_evolution" and self.max_evaluations < 10 * len(
-            self.variables
-        ):
+        count = len(self.variables) + len(self.local_variables)
+        if count > 30:
+            raise ValueError("共享变量与结构独立变量合计最多 30 个。")
+        if self.method == "differential_evolution" and self.max_evaluations < 10 * count:
             raise ValueError("差分进化每个起点的计算预算至少为变量数的 10 倍。")
         return self
 
@@ -380,12 +503,14 @@ class TrialReplay(Model):
     sample: int = Field(ge=1)
 
 
-def _evaluate(lens, limits, rings):
+def _evaluate(lens, limits, rings, observation=None):
     ops = limits.operands
     freqs = sorted({o.frequency_lp_mm for o in ops if o.metric in ("MTFT", "MTFS")})
+    if observation is not None and observation not in freqs:
+        freqs.append(observation)
     return trace(
         lens, rings=rings,
-        frequency=limits.frequency_lp_mm or (freqs[0] if freqs else None),
+        frequency=limits.frequency_lp_mm or observation or (freqs[0] if freqs else None),
         extra_frequencies=freqs,
         with_chief=any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
         with_distortion=limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
@@ -460,11 +585,9 @@ def summary(lens, limits, rings=12):
         return base
     states = [dict(base, name="基准", weight=1, lens=lens.model_dump(),
                    efl_target=limits.efl_mm, efl_tolerance=limits.efl_tolerance_mm)]
-    for i, cfg in enumerate(limits.configurations, 1):
+    for i, cfg in enumerate(resolved_configurations(limits.configurations), 1):
         progress("追迹结构 · " + cfg.name, i, len(limits.configurations))
-        local = limits if cfg.efl_mm is None else limits.model_copy(update={
-            "efl_mm": cfg.efl_mm, "efl_tolerance_mm": cfg.efl_tolerance_mm,
-        })
+        local = cfg.local_limits(limits)
         try:
             variant = cfg.build(lens)
         except ValueError as exc:
@@ -474,6 +597,7 @@ def summary(lens, limits, rings=12):
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"结构 {cfg.name} 无法评价，{exc}") from exc
         states.append(dict(report, name=cfg.name, weight=cfg.weight, lens=variant.model_dump(),
+                           offsets=[o.model_dump(exclude_none=True) for o in cfg.offsets],
                            efl_target=local.efl_mm, efl_tolerance=local.efl_tolerance_mm))
     weights = [r["weight"] for r in states]
     return dict(base, configurations=states,
@@ -483,9 +607,9 @@ def summary(lens, limits, rings=12):
                 violations=[r["name"]+" · "+v for r in states for v in r["violations"]])
 
 
-def _single_summary(lens, limits, rings):
+def _single_summary(lens, limits, rings, observation=None):
     limits.check_fields(lens)
-    values = _evaluate(lens, limits, rings)
+    values = _evaluate(lens, limits, rings, observation)
     operands = _operand_report(lens, values, limits.operands, rings)
     rms = [f["rms_um"] for v in values for f in v["fields"]]
     weights = np.outer(lens.wavelength_weights or [1]*len(values),
@@ -494,6 +618,7 @@ def _single_summary(lens, limits, rings):
     return {
         "lines": values,
         "rings": rings,
+        "requirements": limits.model_dump(exclude={"configurations", "operands"}, exclude_none=True),
         "violations": assess(values, limits, operands),
         "operands": operands,
         "merit": (sum(row["contribution"] for row in operands)
@@ -542,52 +667,57 @@ def optimize(lens: Lens, plan: Optimization):
         "seed": plan.seed,
         "runs": runs,
         "selected_start": selected,
+        "variable_order": [
+            *[dict(configuration="基准", **v.model_dump()) for v in plan.variables],
+            *[dict(configuration=c.name, **o.model_dump(exclude_none=True)) for c, o in plan.local_variables],
+        ],
     }
 
 
 def _solve(lens, plan, x, start, bounds, before, rng, run_number):
-    params = plan.variables
     limits = plan.limits
     counts = {"evaluations": 0, "invalid": 0}
+    requirements = [limits, *(c.local_limits(limits) for c in limits.configurations)]
 
     def residual(report):
         states = report.get("configurations")
         if not states:
-            return single_residual(report, limits.efl_mm, limits.efl_tolerance_mm, 1)
+            return single_residual(report, limits, 1)
         total = sum(s["weight"] for s in states)
-        return np.concatenate([single_residual(s, s["efl_target"], s["efl_tolerance"],
-                                               math.sqrt(s["weight"]/total)) for s in states])
+        return np.concatenate([single_residual(s, local, math.sqrt(s["weight"]/total))
+                               for s, local in zip(states, requirements, strict=True)])
 
-    def single_residual(report, target, tolerance, factor):
+    def single_residual(report, local, factor):
+        target, tolerance = local.efl_mm, local.efl_tolerance_mm
         values = report["lines"]
         result = [r["residual"] * (100 if r["hard"] else factor) for r in report["operands"]]
         for line_no, v in enumerate(values):
             if target is not None:
                 deviation = (v["efl_mm"] - target) / tolerance
-                result.append(100 * max(0, abs(deviation) - 1) if limits.operands else deviation)
+                result.append(100 * max(0, abs(deviation) - 1) if local.operands else deviation)
             for field_no, f in enumerate(v["fields"]):
                 weight = ((lens.wavelength_weights[line_no] if lens.wavelength_weights else 1)
                           * (lens.field_weights[field_no] if lens.field_weights else 1))
                 result.extend(
                     [
-                        *([] if limits.operands else [factor * math.sqrt(weight) * f["rms_um"] / plan.rms_scale_um]),
+                        *([] if local.operands else [factor * math.sqrt(weight) * f["rms_um"] / plan.rms_scale_um]),
                         1e3
                         * max(
-                            0.0, limits.min_ray_fraction - f["arrived"] / f["launched"]
+                            0.0, local.min_ray_fraction - f["arrived"] / f["launched"]
                         ),
                     ]
                 )
-                limit = limits.rms_limit(f["field_deg"])
+                limit = local.rms_limit(f["field_deg"])
                 if limit is not None:
                     result.append(100 * max(0.0, f["rms_um"] / limit - 1))
-                ratio = _distortion_ratio(f, limits)
+                ratio = _distortion_ratio(f, local)
                 if ratio is not None:
                     result.append(100 * max(0.0, ratio - 1))
-                if limits.min_mtf is not None:
+                if local.min_mtf is not None:
                     for item in f["mtf"].values():
                         if item["value"] is None:
                             raise ValueError("缺少目标频率。")
-                        result.append(100 * max(0.0, limits.min_mtf - item["value"]))
+                        result.append(100 * max(0.0, local.min_mtf - item["value"]))
         return np.array(result)
 
     size = len(residual(before))
@@ -598,8 +728,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         progress(f"起点 {run_number}/{plan.starts} · 已评价", counts["evaluations"])
         counts["evaluations"] += 1
         try:
-            candidate = modified(lens, params, y)
-            report = summary(candidate, limits, 6)
+            candidate, settings = plan.at_point(lens, y)
+            report = summary(candidate, settings, 6)
             values = residual(report)
             if not report["violations"]:
                 feasible_points[tuple(y)] = report["merit"]
@@ -620,7 +750,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             x0=start,
             rng=rng,
             popsize=5,
-            maxiter=plan.max_evaluations // (5 * len(params)) - 1,
+            maxiter=plan.max_evaluations // (5 * len(x)) - 1,
             polish=False,
         )
     else:
@@ -635,24 +765,24 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         )
         solution.x = lower + width * solution.x
     # 参数在边界内也可能违反光学要求。复核末点和粗采样下表现最好的可行点。
-    candidate, after = lens, before
+    candidate, after, chosen = lens, before, limits
     checked = set()
 
     def consider(point):
-        nonlocal candidate, after
+        nonlocal candidate, after, chosen
         if tuple(point) in checked:
             return None
         progress(f"起点 {run_number}/{plan.starts} · 复核", len(checked))
         checked.add(tuple(point))
         try:
-            design = modified(lens, params, point)
-            report = summary(design, limits)
+            design, settings = plan.at_point(lens, point)
+            report = summary(design, settings)
         except (ValueError, ArithmeticError):
             return None
         if not report["violations"] and (
             after["violations"] or report["merit"] < after["merit"]
         ):
-            candidate, after = design, report
+            candidate, after, chosen = design, report, settings
         return report
 
     final = consider(solution.x)
@@ -670,6 +800,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
                 hi = step
     return {
         "candidate": candidate.model_dump(),
+        "candidate_plan": plan.model_copy(update={"limits": chosen}).model_dump() if plan.local_variables else None,
         "before": before,
         "after": after,
         **counts,
@@ -789,11 +920,9 @@ def manufacturing_lens(lens):
 
 
 def tolerance_inputs(lens, plan):
-    plan.limits.check_fields(lens)
+    plan.limits.check_configurations(lens)
     if plan.compensator:
         plan.compensator.read(lens)
-    for cfg in plan.limits.configurations:
-        cfg.build(lens)
     return initial(lens, plan.deviations)
 
 

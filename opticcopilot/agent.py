@@ -33,6 +33,10 @@ def _brief(data):
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
+    if "all_sampled_pass" in data:
+        report.update(counts=data["counts"], positions=data["positions"], all_sampled_pass=data["all_sampled_pass"],
+                      problems=[{k: r[k] for k in ("position", "state", "error", "violations") if k in r}
+                                for r in data["samples"] if r["state"] != "pass"][:12])
     if "lens" in data and "rows" in data:
         report["rows"] = data["rows"][:20]
     for key in ("possible_range", "wilson95"):
@@ -55,6 +59,8 @@ def _brief(data):
                 {"violations": c["violations"][:5]} for c in block["configurations"]
             ]
     if data.get("adopted"):
+        if data.get("candidate_plan"):
+            report["candidate_plan"] = data["candidate_plan"]
         report["working_lens"] = data["candidate"]
         if "omitted_records" in data:
             report.update(notes=data["notes"], omitted_records=data["omitted_records"],
@@ -83,7 +89,7 @@ def _brief(data):
 
 
 def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
-              settings: AssistantSettings | None = None, api_key=None, transport=None):
+              settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None):
     options = settings or AssistantSettings()
     if options.endpoint:
         url = options.endpoint.strip().rstrip("/")
@@ -117,6 +123,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         if lens is not None
         else "从需求新建设计。当前没有镜头数据。"
     )
+    if working_plan is not None and plan is None:
+        context += "\n当前候选的多重结构方案，延续优化时保留结构与原有限值\n" + working_plan.model_dump_json()
     if plan is not None:
         if lens is None:
             raise ValueError("锁定优化方案时需要指定镜头数据。")
@@ -154,7 +162,9 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 "镜头 solves 中 pickup 从同量纲 source_parameter 拾取，省略则同名，乘 factor 加 offset。material 联动材料，edge 指定边厚，length 指定面间总长。"
                 "paraxial_focus 和 ray_height 控制最后像距，power 和 ray_angle 控制半径，均指定 wavelength_nm。实光线指定已有视场和归一化光瞳，角度是 YZ 平面有符号出射角。"
                 "用 solve_report 复核目标和残差。保留已有求解，受控单元格不得独立优化或偏移。公差分析先冻结四类光学解，再施加制造误差和显式补偿。"
-                "多重结构在 limits.configurations 中指定，各结构使用基准设计加面参数增量 offsets，共用变量。每个结构都必须满足硬约束。"
+                "多重结构在 limits.configurations 中指定。variables 是共享变量，可为空。offsets 的 delta 为相对基准的增量，给出 lower 和 upper 即独立变量。"
+                "指定 group_end 时参数取 gap，从 surface 到 group_end 刚性平移。pickup 为另一结构名称，取该结构相同行增量乘 factor 加 delta。"
+                "逐结构复核限值。采用含 candidate_plan 的候选后继续使用该方案及其结构参数。此时空参数的 merit 和 optimize 沿用该方案。"
                 "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，surface 留空指像面。"
                 "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
                 "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
@@ -172,6 +182,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
     messages.append({"role": "user", "content": task + "\n" + context})
     actions = []
     current = lens
+    candidate_plan = None
     revision = 0
     headers = {}
     if api_key:
@@ -200,7 +211,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 return {
                     "answer": msg["content"],
                     "actions": actions,
-                    "candidate": current.model_dump() if current != lens else None,
+                    "candidate": current.model_dump() if current != lens or candidate_plan else None,
+                    "candidate_plan": candidate_plan,
                 }
             messages.append(msg)
             for call in calls:
@@ -212,11 +224,12 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                     args = json.loads(raw) if isinstance(raw, str) else raw
                     if name not in available:
                         raise ValueError(f"本轮无法使用工具 {name}。")
-                    if name in ("optimize", "merit") and plan is not None:
+                    active_plan = plan or working_plan
+                    if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
-                        args = (plan if name == "optimize" else plan.limits).model_dump()
+                        args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
                         raw = json.dumps(args, ensure_ascii=False)
-                    if plan is not None and name in ("tolerance", "scan", "sensitivity"):
+                    if plan is not None and name in ("tolerance", "scan", "sensitivity", "zoom_sweep"):
                         args = {**args, "limits": plan.limits.model_dump()}
                         raw = json.dumps(args, ensure_ascii=False)
                     data = execute(name, args, current)
@@ -224,6 +237,10 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                         data["adopted"] = data.get("improved", True)
                         if data["adopted"]:
                             current = Lens.model_validate(data["candidate"])
+                            candidate_plan = data.get("candidate_plan")
+                            working_plan = Optimization.model_validate(candidate_plan) if candidate_plan else None
+                            if working_plan is not None and plan is not None:
+                                plan = working_plan
                             revision += 1
                     content = json.dumps(data, ensure_ascii=False, allow_nan=False)
                     if len(content) > 25000:
@@ -242,5 +259,6 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
     return {
         "answer": "工具调用已达本轮上限，请检查计算记录。",
         "actions": actions,
-        "candidate": current.model_dump() if current != lens else None,
+        "candidate": current.model_dump() if current != lens or candidate_plan else None,
+        "candidate_plan": candidate_plan,
     }

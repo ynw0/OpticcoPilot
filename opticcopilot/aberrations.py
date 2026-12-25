@@ -5,7 +5,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from .design import Configuration
+from .design import Configuration, resolved_configurations
 from .imaging import chief_ray, distortion, field_axis, normalized_field, optic
 from .jobs import progress
 from .model import Lens, Model
@@ -384,6 +384,7 @@ class SpotMatrix(Model):
     line: int = Field(default=0, ge=0, description="公共参考谱线，从 0 开始")
     defocus_mm: list[float] = Field(default_factory=lambda: [0.0], min_length=1, max_length=21)
     configurations: list[Configuration] = Field(default_factory=list, max_length=30)
+    selected_configuration: str | None = Field(default=None, description="解析全部拾取后，仅输出基准和此结构")
 
 
 def _matrix_rays(system, angle, rings, use_chief):
@@ -416,9 +417,12 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
         raise ValueError("参考谱线超出范围。")
     if len(set(spec.defocus_mm)) != len(spec.defocus_mm):
         raise ValueError("离焦位置不能重复。")
-    names = ["基准", *(c.name.strip() for c in spec.configurations)]
-    if len(set(names)) != len(names):
-        raise ValueError("结构名称重复，基准为保留名。")
+    configs = resolved_configurations(spec.configurations)
+    if spec.selected_configuration is not None:
+        configs = [c for c in configs if c.name.strip() == spec.selected_configuration.strip()]
+        if not configs:
+            raise ValueError("点列矩阵指定的结构不存在。")
+    names = ["基准", *(c.name.strip() for c in configs)]
     common = spec.reference.startswith("common_")
     use_chief = spec.reference.endswith("chief")
     origin_key = "chief_mm" if use_chief else "centroid_mm"
@@ -429,7 +433,7 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
     lines = []
     count = 0
     extent = 0.
-    for name, cfg in zip(names, [None, *spec.configurations], strict=True):
+    for name, cfg in zip(names, [None, *configs], strict=True):
         try:
             base = cfg.build(lens) if cfg else lens
         except ValueError as exc:

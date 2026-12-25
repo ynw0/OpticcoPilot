@@ -11,46 +11,105 @@ function parameterPicker(container,current,item,select) {
   return ()=>({surface:+surface.value,parameter:key.value});
 }
 
+function hasDesignVariables(plan) {
+  return !!plan?.variables?.length || !!plan?.limits?.configurations?.some(c=>
+    c.offsets?.some(o=>o.lower!=null && o.upper!=null));
+}
+
 function editConfigurations(current, configs, number, select, action) {
   const box=$("configs");
   box.replaceChildren();
   $("configSection").open=action==="configurations" || !!configs.length;
   const aperture=$("apertureType").selectedOptions[0].text;
+  function refreshSources() {
+    for(const s of box.children) for(const row of s.changes.children) row.refreshSources();
+  }
   function add(spec) {
     const section=document.createElement("section");
     section.className="configuration";
     const name=document.createElement("input");
     name.value=spec.name; name.required=true; name.maxLength=60;
     name.setAttribute("aria-label","结构名");
+    section.label=()=>name.value.trim();
+    name.oninput=refreshSources;
     const grid=document.createElement("div"), offsets=document.createElement("div");
+    section.changes=offsets;
     grid.className="controls";
     const fields=[
       ["weight","权重"],["object_distance_mm","物距 mm"],["aperture",aperture],
-      ["efl_mm","目标焦距 mm"],["efl_tolerance_mm","焦距公差 ±mm"],
-      ["temperature_c","温度 °C"],["pressure_atm","压力 atm"],["expansion_ppm_k","整体热膨胀 ppm/K"]
+      ["temperature_c","温度 °C"],["pressure_atm","压力 atm"],["expansion_ppm_k","整体热膨胀 ppm/K"],
+      ["efl_mm","目标焦距 mm"],["efl_tolerance_mm","焦距公差 ±mm"],["max_rms_um","RMS 上限 μm"],
+      ["min_ray_fraction","通光比例下限"],["max_distortion_pct","畸变上限 %"],
+      ["min_mtf","T/S MTF 下限"],["frequency_lp_mm","频率 lp/mm"]
     ];
     const inputs=fields.map(([k,label])=>[k,number(grid,label,spec[k],k==="weight")]);
-    for (const input of grid.querySelectorAll("input")) input.placeholder="继承基准";
-    grid.lastChild.querySelector("input").placeholder="不缩放";
-    if (current.aperture_type==="float_by_stop_size") grid.children[2].hidden=true;
+    for(const input of grid.querySelectorAll("input")) input.placeholder="继承基准";
+    grid.children[5].querySelector("input").placeholder="不缩放";
+    if(current.aperture_type==="float_by_stop_size") grid.children[2].hidden=true;
     function addOffset(o) {
-      const row=bar();
-      const parameter=parameterPicker(row,current,o,select);
-      const delta=number(row,"相对基准增量",o.delta,true);
-      row.append(control("移除",()=>row.remove()));
-      row.valueOfOffset=()=>({...parameter(),delta:delta()});
+      const row=bar(), group=o.group_end!=null;
+      row.classList.add("configOffset");
+      let parameter;
+      if(group) {
+        const faces=current.surfaces.slice(1).map((_,i)=>[i+2,"S"+(i+2)]);
+        row.append("镜组");
+        const start=select(row,faces,o.surface,"镜组首面");
+        row.append("至");
+        const end=select(row,faces,o.group_end,"镜组末面");
+        parameter=()=>({surface:+start.value,parameter:"gap",group_end:+end.value});
+      } else parameter=parameterPicker(row,current,o,select);
+      const mode=select(row,[["fixed","固定"],["variable","独立变量"],["pickup","跨结构拾取"]],
+        o.pickup?"pickup":o.lower!=null?"variable":"fixed","增量方式");
+      const delta=number(row,"增量",o.delta,true);
+      const label=row.lastChild.firstChild;
+      const bounds=bar(), link=bar();
+      const lower=number(bounds,"下限",o.lower,true), upper=number(bounds,"上限",o.upper,true);
+      const source=select(link,[],"","来源结构");
+      const factor=number(link,"倍率",o.factor??1,true);
+      let origin=null, pending=o.pickup?.trim();
+      source.onchange=()=>{origin=source.selectedOptions[0]?.source; pending=null;};
+      row.refreshSources=()=>{
+        const options=[...box.children].filter(c=>c!==section);
+        if(pending) origin=options.find(c=>c.label()===pending);
+        if(origin) pending=null;
+        source.replaceChildren(new Option("选择来源结构",""));
+        for(const c of options) {
+          const op=new Option(c.label(),c.label());
+          op.source=c;
+          source.add(op);
+          if(c===origin) op.selected=true;
+        }
+      };
+      mode.onchange=()=>{
+        label.textContent=mode.value==="pickup"?"附加偏移":group?"平移 mm":"增量";
+        for(const [part,key] of [[bounds,"variable"],[link,"pickup"]]){
+          part.hidden=mode.value!==key;
+          for(const input of part.querySelectorAll("input,select")) input.disabled=part.hidden;
+        }
+      };
+      row.append(bounds,link,control("移除",()=>row.remove()));
+      mode.onchange();
+      row.valueOfOffset=()=>({...parameter(),delta:delta(),
+        ...(mode.value==="variable"?{lower:lower(),upper:upper()}:{}),
+        ...(mode.value==="pickup"?{pickup:source.value,factor:factor()}:{}),
+      });
       offsets.append(row);
+      row.refreshSources();
     }
-    for (const offset of spec.offsets ?? []) addOffset(offset);
+    for(const offset of spec.offsets??[]) addOffset(offset);
     section.values=()=>({
-      ...Object.fromEntries(inputs.map(([k,get])=>[k,get()])),name:name.value.trim(),
+      ...Object.fromEntries(inputs.map(([k,get])=>[k,get()])),name:section.label(),
       offsets:Array.from(offsets.children,row=>row.valueOfOffset())
     });
     section.append(bar("结构",name,
       control("＋ 参数增量",()=>addOffset({surface:selected+1,parameter:"gap",delta:0})),
+      control("＋ 镜组平移",()=>addOffset({surface:Math.max(2,selected+1),parameter:"gap",group_end:current.surfaces.length,delta:0})),
+      control("上移",()=>{if(section.previousElementSibling) box.insertBefore(section,section.previousElementSibling);}),
+      control("下移",()=>{if(section.nextElementSibling) box.insertBefore(section.nextElementSibling,section);}),
       control("复制",()=>add({...section.values(),name:name.value+" 副本"})),
-      control("删除",()=>section.remove())),grid,offsets);
+      control("删除",()=>{section.remove(); refreshSources();})),grid,offsets);
     box.append(section);
+    refreshSources();
   }
   configs.forEach(add);
   $("addConfig").onclick=()=>add({name:"结构 "+(box.children.length+2),weight:1});
@@ -107,6 +166,15 @@ function configurationReport(before,after) {
   pick.onchange=()=>{
     const s=states[+pick.value],old=before?.configurations[+pick.value];
     detail.replaceChildren();
+    const limits=s.requirements??{};
+    detail.append(bar("通光 ≥ "+limits.min_ray_fraction,
+      limits.max_rms_um!=null?"RMS ≤ "+limits.max_rms_um+" μm":"",
+      limits.max_distortion_pct!=null?"畸变 ≤ "+limits.max_distortion_pct+"%":"",
+      limits.min_mtf!=null?"MTF ≥ "+limits.min_mtf+" @ "+limits.frequency_lp_mm+" lp/mm":"",
+      s.efl_target!=null?"焦距 "+s.efl_target+" ± "+s.efl_tolerance+" mm":""));
+    if(s.offsets?.length) analysisTable(["参数 / 镜组","原增量","实际增量","下限","上限"],
+      s.offsets.map((o,i)=>[o.group_end?"S"+o.surface+"–S"+o.group_end+" mm":"S"+o.surface+"."+o.parameter,
+        old?.offsets?.[i]?.delta??"—",o.delta,o.lower??"—",o.upper??"—"]),detail);
     showLines(s,detail);
     if(s.operands.length) operandReport(old,s,detail);
   };
@@ -134,7 +202,7 @@ function toleranceReport(data,entry) {
   if(data.frozen_solves?.length) panel.append(bar("固定名义解 · "+data.frozen_solves.map(r=>"S"+r.surface+"."+r.parameter).join("、")));
   if (limits.max_rms_um==null && limits.min_mtf==null && limits.max_distortion_pct==null &&
       limits.efl_mm==null && !limits.field_rms?.length && !limits.operands?.some(o=>o.hard) &&
-      !limits.configurations?.some(c=>c.efl_mm!=null))
+      !limits.configurations?.some(c=>[c.efl_mm,c.max_rms_um,c.min_mtf,c.max_distortion_pct].some(v=>v!=null)))
     panel.append(bar("本次仅按几何有效性与通光比例判定，未设置像质硬约束。"));
   if (data.wilson95) panel.append("　Wilson 95% 区间 "+data.wilson95.map(x=>fmt(x*100,2)+"%").join(" – "));
   if (entry.args.compensator) {
@@ -205,4 +273,89 @@ function replayReport(data,entry) {
     if (data.report.operands.length) operandReport(data.raw_report,data.report,panel);
     panel.append(data.report.violations.join("，"));
   }
+}
+
+function zoomDialog() {
+  const limits=handLimits(), configs=limits.configurations??[];
+  if(!configs.length) {
+    openPlan("optimize","configurations");
+    $("planError").textContent="请先添加机械位置，保留参数后再打开变焦行程。";
+    return;
+  }
+  const panel=info("变焦行程 · 机械位置扫描");
+  const form=document.createElement("form"), path=bar();
+  panel.append(form);
+  const positions=["基准",...configs.map(c=>c.name.trim())];
+  for(const name of positions){
+    const choice=document.createElement("input"), label=document.createElement("label");
+    choice.type="checkbox";
+    choice.value=name;
+    choice.checked=true;
+    label.append(choice,name);
+    path.append(label);
+  }
+  form.innerHTML=`<p>按多重结构表顺序扫描所选位置。只改变空气间隔、镜组位置与孔径。固定基准光学解，端点使用结构限值，中间点使用共用限值。</p>
+    <div class="controls">
+      <label>每段等分数<input type="number" name="intervals" min="2" max="100" value="8" required></label>
+      <label>光瞳环数<input type="number" name="rings" min="2" max="64" required></label>
+      <label>MTF 观测频率 lp/mm<input type="number" name="frequency" min="0" step="any" required></label>
+      <label>最小空气间隙 mm<input type="number" name="clearance" value="0" min="0" step="any" required></label>
+      <label>近轴焦面偏差上限 ±mm<input type="number" name="focusError" min="0" step="any" placeholder="不限"></label>
+    </div><p class="error" role="alert"></p><button class="primary">扫描行程</button>`;
+  form.prepend(path);
+  const f=form.elements;
+  f.rings.value=$("rings").value;
+  f.frequency.value=$("frequency").value;
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const selectedPositions=Array.from(path.querySelectorAll(":checked"),el=>el.value);
+    if(selectedPositions.length<2 || +f.frequency.value<=0 || (f.focusError.value!=="" && +f.focusError.value<=0)){
+      form.querySelector(".error").textContent="请选择至少两个位置，频率和已填写的焦面偏差上限必须为正。";
+      return;
+    }
+    const args={limits,positions:selectedPositions,intervals:+f.intervals.value,rings:+f.rings.value,
+      frequency_lp_mm:+f.frequency.value,min_clearance_mm:+f.clearance.value,
+      max_focus_error_mm:f.focusError.value===""?null:+f.focusError.value};
+    $("workspaceInfo").close();
+    guard(()=>run("zoom_sweep",args));
+  };
+}
+
+function zoomReport(data,entry) {
+  const panel=$("diagnostic"), rows=data.samples, counts=data.counts;
+  const label={pass:"通过",fail:"超限",unknown:"未确定",invalid:"几何无效"};
+  const state=r=>[label[r.state],r.error,...r.violations].filter(Boolean).join(" · ");
+  const x=rows.map(r=>r.position);
+  panel.append(bar(data.positions.map((n,i)=>i+" "+n).join(" → ")),
+    bar(data.rings+" 环 · 每段 "+data.intervals+" 等分 · "+Object.keys(label).map(k=>label[k]+" "+counts[k]).join("　")),
+    "横轴为结构序号，段内按位移线性插值。只检查采样位置和相邻面的公共通光口径。");
+  const columns=["位置","最小空气间隙 mm","面号","径向高度 mm","最大焦面偏差绝对值 mm",
+    "最大 RMS μm","最低通光比例","最低 MTF","判定"];
+  const values=rows.map(r=>[r.position,r.clearance?.mm,r.clearance?.surface,r.clearance?.height_mm,
+    r.worst_focus_mm,r.worst_rms_um,r.min_ray_fraction,r.min_mtf,state(r)]);
+  const fields=r=>(r.fields??[]).map(f=>[r.position,f.wavelength_nm,f.field_deg,f.efl_mm,
+    r.focus_error_mm[data.wavelengths_nm.indexOf(f.wavelength_nm)],f.rms_um,f.arrived,f.launched,
+    data.frequency_lp_mm,f.mtf_t,f.mtf_s]);
+  const header=["位置","波长 nm","视场 °","EFL mm","近轴焦面偏差 mm","RMS μm","到达","发射","lp/mm","MTF T","MTF S"];
+  panel.append(bar(control("行程 CSV",()=>saveTableCsv("变焦行程",columns,values)),
+    control("逐色逐场 CSV",()=>saveTableCsv("变焦像质",header,rows.flatMap(fields))),
+    control("完整数据",()=>download(entry,"变焦行程"))));
+  const picker=document.createElement("select"),detail=document.createElement("div");
+  rows.forEach((r,i)=>picker.add(new Option(+r.position.toFixed(4)+" · "+label[r.state],i)));
+  const rounded=row=>row.map(v=>typeof v==="number"?+v.toPrecision(7):v??"—");
+  picker.onchange=()=>{
+    const r=rows[+picker.value];
+    detail.replaceChildren(bar(state(r)));
+    if(r.gaps_mm) detail.append(bar("面后间隔 mm",r.gaps_mm.map((g,i)=>"S"+(i+1)+" "+(+g.toPrecision(7))).join("　")));
+    if(r.fields) analysisTable(header,fields(r).map(rounded),detail);
+  };
+  panel.append(bar("采样位置",picker),detail);
+  picker.onchange();
+  chart("近轴焦面相对像面位置 / mm",x,data.wavelengths_nm.map((w,i)=>({
+    name:w+" nm",y:rows.map(r=>r.focus_error_mm?.[i]??null)})));
+  chart("全视场最大 RMS / μm",x,[{name:"最大值",y:rows.map(r=>r.worst_rms_um??null)}]);
+  chart("通光与像质",x,[{name:"最低通光比例",y:rows.map(r=>r.min_ray_fraction??null)},
+    {name:"最低 T/S MTF · "+data.frequency_lp_mm+" lp/mm",y:rows.map(r=>r.min_mtf??null)}]);
+  chart("最小空气间隙 / mm",x,[{name:"含像面",y:rows.map(r=>r.clearance?.mm??null)}]);
+  analysisTable(columns,values.map(rounded));
 }

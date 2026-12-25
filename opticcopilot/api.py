@@ -8,7 +8,7 @@ from pydantic import Field
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, run_agent
-from .design import Optimization, Tolerance, Variable, manufacturing_lens, tolerance_inputs
+from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
@@ -28,12 +28,8 @@ class Task(Model):
     task: str = Field(pattern=r"\S")
     history: list[Exchange] = Field(default_factory=list)
     plan: Optimization | None = None
+    working_plan: Optimization | None = None
     settings: AssistantSettings | None = None
-
-
-class OptimizationDraft(Optimization):
-    # 工程可只保存评价函数。执行优化仍要求至少一个变量。
-    variables: list[Variable] = Field(max_length=30)
 
 
 class Project(Model):
@@ -41,7 +37,8 @@ class Project(Model):
     lens: Lens
     candidate: Lens | None
     history: list[Exchange]
-    optimize: OptimizationDraft | None
+    optimize: Optimization | None
+    candidate_plan: Optimization | None = None
     tolerance: Tolerance | None
     analysis: Analysis
     lock_plan: bool = False
@@ -52,6 +49,14 @@ class Project(Model):
 def validate_project(project: Project):
     if project.line >= len(project.lens.wavelengths):
         raise HTTPException(422, "工作谱线超出工程波长范围。")
+    if project.candidate_plan:
+        if not project.candidate:
+            raise HTTPException(422, "候选结构缺少对应镜头。")
+        try:
+            project.candidate_plan.bounds(project.candidate)
+            project.candidate_plan.limits.check_configurations(project.candidate)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     return project
 
 
@@ -62,10 +67,9 @@ def validate_plan(name: Literal["optimize", "tolerance"], body: Request):
     try:
         plan = TOOLS[name][0].model_validate(body.args)
         if name == "optimize":
-            plan.limits.check_fields(body.lens)
-            for cfg in plan.limits.configurations:
-                cfg.build(body.lens)
-            plan.bounds(body.lens)
+            plan.limits.check_configurations(body.lens)
+            if plan.variables or plan.local_variables:
+                plan.bounds(body.lens)
         else:
             tolerance_inputs(manufacturing_lens(body.lens), plan)
         return plan
@@ -155,7 +159,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, history=body.history, plan=body.plan,
+        return run_agent(body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan,
                 settings=body.settings, api_key=x_model_key)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -164,13 +168,13 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["optimize", "tolerance", "scan", "sensitivity", "merit", "tolerance_replay", "spot_matrix",
+def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix",
                             "through_focus", "substitute", "engineering", "agent"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
-                body.lens, body.task, history=body.history, plan=body.plan,
+                body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan,
                 settings=body.settings, api_key=x_model_key
             ))
         if name != "agent" and isinstance(body, Request) and body.lens is not None:

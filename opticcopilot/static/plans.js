@@ -28,7 +28,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   $("planTitle").textContent = optimizing
     ? (proposal && !manual ? "澄光方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
-  $("variableTitle").textContent = optimizing ? "可调变量" : "制造误差";
+  $("variableTitle").textContent = optimizing ? "共享变量" : "制造误差";
   if (!optimizing && current.solves.some(r=>opticalMethods.includes(r.kind)))
     $("variableTitle").append(" · 光学求解按名义值固定，仅显式补偿器可调节");
   const number = (
@@ -145,6 +145,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     }
   }
   plan[key].forEach(addRow);
+  $("clearVariables").textContent=optimizing?"清空共享变量":"清空误差";
   $("clearVariables").onclick = () => $("variables").replaceChildren();
   for (const [id, parameter] of [["allRadii","radius"], ["allGaps","gap"]]) {
     $(id).onclick = () => {
@@ -204,7 +205,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     const parameters = Array.from($("variables").rows, (row) =>
       row.parameters(),
     );
-    if (!parameters.length) {
+    if (!optimizing && !parameters.length) {
       $("planError").textContent = "请至少选择一个参数。";
       return;
     }
@@ -232,8 +233,12 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       });
     else Object.assign(next,{trials:trials()},getCompensation());
     const submit = event.submitter?.value;
+    if (optimizing && submit==="run" && !hasDesignVariables(next)) {
+      $("planError").textContent="请添加共享变量或结构独立变量。";
+      return;
+    }
     if (submit === "study" && optimizing && !parameters[variable()-1]) {
-      $("planError").textContent = "请选择变量表中的行号。";
+      $("planError").textContent = "单参数扫描使用共享变量表的行号。";
       return;
     }
     const form = event.currentTarget;

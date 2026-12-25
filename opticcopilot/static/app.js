@@ -345,7 +345,7 @@ function updateMode() {
   const isChat = chatModes.includes(mode);
   $("chatBlock").hidden = !isChat;
   if (!$("assistant").hidden) showSide(true);
-  $("lockLabel").hidden = mode === "design" || !$("rows").querySelector(".variableCell");
+  variableLabels();
   $("editPlan").hidden = !["optimize", "tolerance"].includes(mode);
   $("launch").textContent = isChat ? "发送" : "执行任务";
   if (mode === "optimize" || mode === "tolerance")
@@ -397,7 +397,7 @@ async function run(name = "analyze", args = {}) {
     args = currentAnalysis();
   }
   const body = { lens, args };
-  if (["merit","optimize","scan","sensitivity","tolerance","substitute"].includes(name))
+  if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
     return queueCalculation(name, body, r => finishRun(name, body, r));
   finishRun(name, body, await request("tool/" + name, body));
 }
@@ -413,7 +413,7 @@ function finishRun(name, body, r) {
   record = { name, ...body, result: r };
   $("download").disabled = false;
   status("计算完成");
-  if (!["analyze","merit","scan","sensitivity","tolerance"].includes(name)) showSide(true);
+  if (!["analyze","merit","scan","zoom_sweep","sensitivity","tolerance"].includes(name)) showSide(true);
 
   result(name, r);
   if (name === "analyze") activeAnalysis = record;
@@ -488,6 +488,7 @@ $("apply").onclick = () =>
     const importing = record?.name === "zemax_import" && record.result.candidate === candidate;
     const primary = importing ? record.result.primary_line : 0;
     if (importing || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
+    if(candidatePlan) savedPlans.set("optimize",JSON.stringify(candidatePlan,null,2));
     lens = candidate;
     selected = 0;
     resetResults();

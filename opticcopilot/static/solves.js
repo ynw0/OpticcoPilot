@@ -232,7 +232,8 @@ function solveDialog(index,initial="gap") {
         const plan=JSON.parse(raw);
         const protectedItems=opticalMethods.includes(kind)?[]:[...(plan.deviations??[]),plan.compensator];
         const affected=[...protectedItems,
-          ...(plan.limits?.configurations??[]).flatMap(c=>c.offsets??[])];
+          ...(plan.limits?.configurations??[]).flatMap(c=>(c.offsets??[]).flatMap(o=>o.group_end?
+            [{surface:o.surface-1,parameter:"gap"},{surface:o.group_end,parameter:"gap"}]:[o]))];
         if(affected.some(r=>r && same(r))) throw Error("该参数已设为结构增量、误差或补偿器，请先移除对应设置。");
       }
       const rule={kind,surface,parameter};
@@ -257,17 +258,17 @@ function solveDialog(index,initial="gap") {
     try {
       const {lens:result,rows}=await request("tool/solve_report",{lens:draft,args:{}});
       const changePlan=idx>=0 || kind==="variable";
-      if(changePlan && next.variables.length) await request("plan/optimize",{lens:result,args:next});
+      if(changePlan && hasDesignVariables(next)) await request("plan/optimize",{lens:result,args:next});
       if(!form.isConnected || !$("workspaceInfo").open) return;
       const solved=rows.find(row=>same(row.rule));
       preview.textContent=solved?solutionText(solved):"S"+surface+" · "+parameter+" = "+(result.surfaces[index][parameter]??"∞");
       if(kind==="variable") preview.textContent+=" · 变量 ["+f.lowerBound.value+", "+f.upperBound.value+"]";
-      if(idx>=0 && !next.variables.length) preview.textContent+=" · 移除最后一个变量，保留评价函数";
+      if(idx>=0 && !hasDesignVariables(next)) preview.textContent+=" · 移除最后一个变量，保留评价函数";
       if(!apply) return;
       remember(original);
       if(changePlan) {
         savedPlans.set("optimize",JSON.stringify(next,null,2));
-        if(!next.variables.length) $("lockPlan").checked=false;
+        if(!hasDesignVariables(next)) $("lockPlan").checked=false;
       }
       lens=result;
       selected=index;

@@ -83,7 +83,7 @@ ruff format --check opticcopilot tests
 - [x] 设置入瞳直径、像方空间 F/#、物方 NA、浮动光阑、近轴工作 F/#、物方半锥角。半锥角目前换算为 NA。（imaging.py）
 - [ ] 物方锥角支持等角度采样，报告实际发射角和权重。
 - [ ] 扩展视场类型，支持独立 X/Y 场点、物高、近轴像高和实像高之间的转换与反求。
-- [x] 在单元格中切换固定、变量、求解和拾取状态，显示依赖来源，保存工程后可恢复。（static/solves.js · solveDialog、static/desktop.js · variableLabels、api.py · OptimizationDraft，未运行测试）
+- [x] 在单元格中切换固定、变量、求解和拾取状态，显示依赖来源，保存工程后可恢复。（static/solves.js · solveDialog、static/desktop.js · variableLabels、api.py · Project，未运行测试）
 - [x] 实现同名数值参数 Pickup 比例、偏移和符号联动，检测循环依赖，增删或移动镜面时维护拾取引用。（model.py · resolve_surfaces、static/solves.js，未运行测试）
 - [x] 增加跨参数同量纲拾取与材料牌号联动。（model.py · resolve_surfaces、static/solves.js，长度列可跨列拾取，未运行测试）
 - [x] 实现厚度 Solve，按边厚、总长或指定面间距离反求间隔，报告不可行条件。（model.py · resolve_surfaces、static/solves.js，未运行测试）
@@ -91,8 +91,10 @@ ruff format --check opticcopilot tests
 - [x] 实现曲率求解，按指定光焦度或出射光线角度反求半径，处理平面极限。（model.py · power_terms、optical_solves.py · solve_angle，单面或双面光焦度、每系统一条实光线出射角规则，未运行测试）
 - [x] 手工编辑、扫描、优化、结构增量、制造误差和澄光提交模型后，按相同依赖顺序重算拾取与厚度求解。（model.py · validate_geometry、design.py，未运行测试）
 - [x] 多重结构共用变量，支持增量、物距、孔径、温压、均匀热膨胀与独立焦距要求。（design.py、static/configurations.js）
-- [ ] 多重结构编辑器支持结构独立变量、跨结构拾取、组间移动量和逐结构限值。
-- [ ] 变焦位置之间连续采样，检查焦面漂移、机械干涉、通光和全行程像质。
+- [x] 多重结构编辑器支持结构增量独立变量、跨结构同参数增量拾取、刚性组间移动量和逐结构焦距、RMS、通光、畸变及 MTF 限值。（design.py · resolved_configurations、Configuration.build、Optimization.at_point、static/configurations.js，未运行测试）
+- [x] 结构独立变量优化候选随镜头保存、复核和采用，澄光可在新结构参数上继续工作。（design.py · _solve、agent.py · run_agent、static/collaboration.js、static/project.js，未运行测试）
+- [x] 相邻变焦位置间线性插值采样，检查近轴焦面偏差、共同通光口径内的空气间隙与干涉、逐色逐场通光、RMS 和 FFT MTF。（zoom.py · zoom_sweep、static/configurations.js · zoomReport，固定物距与温度，未运行测试）
+- [ ] 支持非线性凸轮与变焦补偿曲线、自适应行程加密、镜片外径及镜筒装配干涉检查。
 
 ### 顺序光线追迹与面型引擎
 
@@ -211,6 +213,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 用独立展开的相邻镜组位置核对共用间隔、增量拾取和结构限值，检查只改结构变量的候选往返、变焦扫描轴向漂移、截光和干涉。
 - [ ] 对照厚透镜公式与球面 Snell 折射，核对有限和无限物距焦点、像高、出射角、平面极限和公差时的名义几何。用工程往返核对变量边界、拾取依赖和求解报告。
 - [ ] 核对奇偶瞳环下两轴 OPD 端点和通光掩码，检查截面与全瞳相同位置的去项结果。
 - [ ] 对照点列矩阵与独立光线交点，检查离焦、公共参考、横向色移和全遮挡单元格。

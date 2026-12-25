@@ -140,6 +140,21 @@ function drawDiagnostic(view, data) {
     const origin = data.opl_reference === "object_point" ? "物点" : "过首面顶点且垂直入射光的波前";
     panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
     panel.append("入射角相对局部法线，轴夹角相对光轴。方向余弦取出射方向。光程不含膜层相移。");
+    panel.append(bar(control("导出逐面光线 CSV",()=>{
+      const stopped=data.path.find(v=>v.passed===false)?.surface;
+      saveTableCsv("逐面光线",[
+        "波长 nm","视场 °","Px","Py","光程参考","中止面","面",
+        "X mm","Y mm","Z mm","入射 L","入射 M","入射 N",
+        "出射 L","出射 M","出射 N","入射角 °","入射轴夹角 °","面前 n",
+        "分段光程 mm","累计光程 mm","相对强度","状态","错误原因",
+      ],data.path.map(v=>[
+        data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,
+        ...[0,1,2].map(k=>v.xyz_mm?.[k]),...[0,1,2].map(k=>v.incoming_lmn?.[k]),
+        ...[0,1,2].map(k=>v.lmn?.[k]),v.incidence_deg,v.axis_angle_deg,v.index_before,
+        v.segment_opl_mm,v.opl_mm,v.intensity,v.passed===true?"通过":v.passed===false?"中止":"",
+        v.error??(v.passed===false?"未提供中止原因":""),
+      ]));
+    })));
     analysisTable(
       ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "入射角 °", "入射轴夹角 °", "面前 n",
        "分段光程 mm", "累计光程 mm", "相对强度", "状态"],

@@ -205,16 +205,47 @@ async function pluginPanel(panel,error) {
       list.append(row);
     }
   };
+  const preview=document.createElement("div");
+  function pluginIssues(data){
+    const issues=[];
+    if(typeof data?.name!=="string"||!data.name.trim())issues.push("插件名称不能为空。");
+    if(!Array.isArray(data?.steps)||!data.steps.length)issues.push("插件需要至少一个步骤。");
+    else data.steps.forEach((step,i)=>{
+      if(!allowed.includes(step?.tool))issues.push("第 "+(i+1)+" 步：不支持工具 "+String(step?.tool??"未指定")+"。");
+      if(!step?.args||typeof step.args!=="object"||Array.isArray(step.args))
+        issues.push("第 "+(i+1)+" 步：args 必须为对象。");
+    });
+    if(typeof data?.name==="string"&&[...builtInPlugins,...preferences.plugins].some(p=>p.name===data.name))
+      issues.push("已存在同名插件："+data.name+"。");
+    return issues;
+  }
   upload.onchange=notice(error,async()=>{
     if (!upload.files.length) return;
-    const data=JSON.parse(await upload.files[0].text());
-    if (typeof data.name!=="string" || !data.name.trim() || !Array.isArray(data.steps) || !data.steps.length ||
-        data.steps.some(s=>!allowed.includes(s.tool) || !s.args || typeof s.args!=="object" || Array.isArray(s.args)))
-      throw Error("插件需要 name 和 steps，每步填写受支持的 tool 及 args。");
-    if ([...builtInPlugins,...preferences.plugins].some(p=>p.name===data.name)) throw Error("已存在同名插件。");
-    storePreferences({plugins:[...preferences.plugins,{name:data.name,steps:data.steps}]});
-    upload.value=""; draw();
+    const file=upload.files[0];upload.value="";
+    preview.replaceChildren();
+    const data=JSON.parse(await file.text());
+    const issues=pluginIssues(data);
+    const headline=document.createElement("h3");
+    headline.textContent="安装预览 · "+(typeof data?.name==="string"?data.name:"未命名插件");
+    preview.append(headline);
+    if(Array.isArray(data?.steps))analysisTable(["步骤","工具","参数 JSON","支持状态"],data.steps.map((step,i)=>[
+      i+1,step?.tool??"",JSON.stringify(step?.args)??"",allowed.includes(step?.tool)&&step?.args&&typeof step.args==="object"&&!Array.isArray(step.args)?"可安装":"不支持或参数格式无效",
+    ]),preview);
+    if(issues.length){
+      const ul=document.createElement("ul");
+      for(const issue of issues){const li=document.createElement("li");li.textContent=issue;ul.append(li);}
+      preview.append(ul);
+    }
+    const install=control("确认安装",notice(error,()=>{
+      const problems=pluginIssues(data);
+      if(problems.length)throw Error(problems.join("；"));
+      storePreferences({plugins:[...preferences.plugins,{name:data.name,steps:data.steps}]});
+      preview.replaceChildren();draw();
+    }));
+    install.disabled=issues.length>0;
+    preview.append(bar(install,control("取消",()=>preview.replaceChildren())));
   });
+
   const composer=document.createElement("details"),title=document.createElement("summary");
   title.textContent="从最近的计算创建插件";
   composer.append(title);
@@ -239,7 +270,7 @@ async function pluginPanel(panel,error) {
       draw(); composer.open=false;
     }))));
   }
-  panel.append(list,composer,bar("安装插件",upload),"可用工具　"+allowed.join(" · "));
+  panel.append(list,composer,bar("安装插件",upload),preview,"可用工具　"+allowed.join(" · "));
   draw();
 }
 async function runPlugin(plugin) {

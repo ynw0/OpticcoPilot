@@ -239,6 +239,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 25 版本差异导出：同工况复算逐面差异导出 CSV，保留两端版本标识和原 SHA、面序号对应、增删标记、参数、单位及原/目标值。（static/settings.js · versionComparisonPanel；未运行测试）
 - [x] 工作台 26 工具权限搜索：按工具名及中文说明筛选，显示已启用/总数与匹配数；批量启用或关闭仅作用匹配项，保存前不改偏好。（static/settings.js · settingsDialog · tools；未运行测试）
 - [x] 工作台 27 记忆用量与检索：按原 40 条/12000 字规则显示使用及剩余容量；支持关键词与仅启用项，筛选及编辑保留全部草稿，保存规则不变。（static/settings.js · settingsDialog · memory；未运行测试）
+- [x] 工作台 28 插件导入预览：安装前预览名称、顺序、工具与参数，定位不支持步骤或同名冲突；仅有效确认后保存，取消不改列表且不发起计算。（static/settings.js · pluginPanel · pluginIssues；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

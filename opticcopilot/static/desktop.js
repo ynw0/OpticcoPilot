@@ -633,6 +633,7 @@ function paintSurfaceRange() {
   for(const td of $("rows").querySelectorAll(".surfaceRangeCell"))td.classList.remove("surfaceRangeCell");
   const range=selectedSurfaceRange();
   $("copySurfaceRange").disabled=$("copySurfaceHeaders").disabled=!range;
+  $("batchSurfaceVariables").disabled=!range;
   $("fillSurfaceRange").disabled=!range||range.endRow===range.startRow;
   if(!range){$("surfaceRangeStatus").textContent="";return;}
   for(let i=range.startRow;i<=range.endRow;i++)
@@ -672,6 +673,101 @@ function surfaceRangeTsv(includeHeaders=false) {
   const quote=value=>/[\t\r\n"]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;
   return values.map(row=>row.map(quote).join("\t")).join("\n");
 }
+// 将选定独立数值参数映射到真实共享变量表；拾取和求解不在批量状态切换范围内。
+function surfaceBatchVariables() {
+  const range=selectedSurfaceRange();
+  if(!range)throw Error("请先选择镜头参数格。");
+  if(activeJob)throw Error("请先等待正在运行的后台任务完成。");
+  const original=read(),rawPlan=savedPlans.get("optimize");
+  const saved=JSON.parse(rawPlan??'{"variables":[]}');
+  const names=new Map(surfaceParams),chosen=[],skipped=[];
+  for(let i=range.startRow;i<=range.endRow;i++)for(const column of range.columns) {
+    const input=$("rows").rows[i].cells[column].querySelector("[data-param]");
+    if(!input)continue;
+    const parameter=input.dataset.param,surface=i+1,id="S"+surface+"."+parameter;
+    const value=original.surfaces[i][parameter];
+    const variable=(saved.variables??[]).find(v=>v.surface===surface&&v.parameter===parameter);
+    const issue=!names.has(parameter)?"不是独立数值变量":
+      ruleFor(original,surface,parameter)||input.readOnly||input.disabled?"受控参数，保留拾取或求解":
+      !Number.isFinite(value)?"当前值不是有限数值（例如平面半径）":"";
+    if(issue){skipped.push(id+" · "+issue);continue;}
+    chosen.push({surface,parameter,id,value,variable});
+  }
+  if(!chosen.length)throw Error("选区没有可独立设置的数值参数。"+(skipped.length?" "+skipped.join("；"):""));
+  const panel=info("选区 · 批量固定或变量");
+  panel.append("仅修改共享优化变量，不修改镜头数值、结构独立增量、误差、补偿器或已有求解。固定表示移除共享优化变量。零值新变量请填写实际边界。");
+  if(skipped.length)panel.append("以下 "+skipped.length+" 个参数保持原状："+skipped.join("；"));
+  const form=document.createElement("form"),mode=document.createElement("select");
+  mode.add(new Option("设为共享优化变量","variable"));
+  mode.add(new Option("批量固定（移除共享变量）","fixed"));
+  mode.value=chosen.every(item=>item.variable)?"fixed":"variable";
+  const table=document.createElement("table"),head=table.createTHead().insertRow(),body=table.createTBody();
+  for(const title of ["参数","当前真实值","当前状态","下限","上限"]){
+    const th=document.createElement("th");th.textContent=title;head.append(th);
+  }
+  const bounds=chosen.map(item=>{
+    const row=body.insertRow();
+    row.insertCell().textContent=item.id+" · "+names.get(item.parameter);
+    row.insertCell().textContent=String(item.value);
+    row.insertCell().textContent=item.variable?"共享变量":"固定";
+    const span=Math.abs(item.value)*0.2;
+    const fields=["lower","upper"].map((key,j)=>{
+      const input=document.createElement("input");input.type="number";input.required=true;input.step="any";
+      input.value=item.variable?.[key]??(span?item.value+(j===0?-span:span):"");
+      input.setAttribute("aria-label",item.id+" "+(j===0?"下限":"上限"));
+      row.insertCell().append(input);return input;
+    });
+    return {item,fields};
+  });
+  const action=document.createElement("button");action.className="primary";action.textContent="校验并应用";
+  const error=document.createElement("p");error.className="error";error.setAttribute("role","alert");
+  function refresh() {
+    for(const {fields} of bounds)for(const input of fields)input.disabled=mode.value==="fixed";
+    error.textContent="";
+  }
+  mode.onchange=refresh;refresh();
+  form.append(bar("批量操作",mode),table,error,bar(action));panel.append(form);
+  form.onsubmit=e=>{
+    e.preventDefault();
+    guard(async()=>{
+      error.textContent="";
+      try{
+        if(!form.reportValidity())return;
+        const next=structuredClone(saved);
+        const selectedIds=new Set(chosen.map(item=>item.id));
+        const replacements=new Map();
+        if(mode.value==="variable")for(const {item,fields} of bounds) {
+          const [lower,upper]=fields.map(input=>input.valueAsNumber);
+          replacements.set(item.id,{surface:item.surface,parameter:item.parameter,lower,upper});
+        }
+        const kept=(saved.variables??[]).flatMap(v=>{
+          const id="S"+v.surface+"."+v.parameter;
+          if(!selectedIds.has(id))return [v];
+          const replacement=replacements.get(id);replacements.delete(id);
+          return replacement?[replacement]:[];
+        });
+        next.variables=[...kept,...replacements.values()];
+        if(JSON.stringify(next.variables)===JSON.stringify(saved.variables??[])){
+          error.textContent="共享变量未发生变化。";return;
+        }
+        form.inert=true;
+        await request("plan/optimize",{lens:original,args:next});
+        if(!form.isConnected||!$("workspaceInfo").open)return;
+        if(JSON.stringify(read())!==JSON.stringify(original)||savedPlans.get("optimize")!==rawPlan)
+          throw Error("当前镜头或优化方案已变化，请重新选择参数。");
+        remember(original);
+        savedPlans.set("optimize",JSON.stringify(next,null,2));
+        if(!hasDesignVariables(next))$("lockPlan").checked=false;
+        if($("mode").value==="optimize")$("args").value=savedPlans.get("optimize");
+        variableLabels();
+        $("workspaceInfo").close();
+        status("共享变量状态已更新 · "+chosen.length+" 个独立参数，"+skipped.length+" 个受控 / 不适用参数保留；可一次撤销。");
+      }catch(e){error.textContent=e.message;}
+      finally{form.inert=false;}
+    });
+  };
+}
+
 async function fillSurfaceRange() {
   const range=selectedSurfaceRange();
   if(!range||range.endRow===range.startRow)throw Error("请选择同一参数列至少两个面。");
@@ -866,6 +962,7 @@ function setupDesktop() {
   $("copySurfaceRange").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(),"复制选区"));
   $("copySurfaceHeaders").onclick=()=>guard(()=>copyWorkbenchText(surfaceRangeTsv(true),"带表头复制"));
   $("fillSurfaceRange").onclick=()=>guard(fillSurfaceRange);
+  $("batchSurfaceVariables").onclick=()=>guard(surfaceBatchVariables);
   $("rows").addEventListener("copy",e=>{
     if(!selectedSurfaceRange())return;
     const input=e.target;

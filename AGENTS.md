@@ -272,7 +272,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 58 分析预设库导入、导出与冲突核对：导出版本化命名预设 JSON；导入预览复用真实参数控件与 validateAnalysisPreset，逐条显示参数、无效原因、同名本机/文件冲突并显式选择新增/跳过/替换/另存；原有记录及未应用编辑保留，不自动应用分析。（static/ribbon.js · analysisPresetLibrary；未运行测试）
 - [x] 工作台 59 本地恢复草稿批量管理与搜索：按名称、时间与可读取/损坏状态筛选并保留显式勾选；批量导出真实完整工程和原时间的 JSON 包，确认后批量删除，逐项核对原始存储防止陈旧选择删除新版本；损坏项不作为有效工程导出，单项恢复/导出与当前工作副本保护不变。（static/project.js · recoveryDrafts、removeRecoveryDraft、showProjectRecovery；未运行测试）
 - [x] 工作台 60 多候选工程档案：收藏实际候选镜头及优化方案、匹配原始计算来源和条件，命名/说明编辑、选择审阅、独立及批量导出，随工程、版本、草稿保存并在新建/切换工程时隔离。（api.py · CandidateArchiveEntry / Project，static/collaboration.js · candidateArchiveDialog / candidateArchiveSource，project.js、settings.js、ribbon.js、index.html；未运行测试）
-- [ ] 工作台 61 镜头参数批量固定、变量设置及撤销。
+- [x] 工作台 61 面参数批量固定与变量：矩形选区独立数值参数可批量移除共享变量或设置逐项上下界，受控求解、材料、光阑及其他不适用格明确保留；复用完整优化方案校验，一次撤销，未更改镜头数值或其他方案字段。（static/desktop.js · surfaceBatchVariables、paintSurfaceRange，static/index.html；未运行测试）
 - [ ] 工作台 62 多候选设计同工况复算对比。
 - [ ] 工作台 63 二维光路尺寸测量与标注。
 - [ ] 工作台 64 三维光路线条选取、真实交点查看。

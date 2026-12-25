@@ -117,12 +117,16 @@ function showRecords() {
   lensName.placeholder="镜头名称";lensName.value=recordFilters.lens;
   keyword.placeholder="关键词（工具、参数、说明）";keyword.value=recordFilters.query;
   const lower=v=>String(v??"").toLocaleLowerCase();
+  const exportMatching=control("导出匹配记录 JSON",()=>{});
   function draw(){
     recordFilters.tool=tool.value;recordFilters.lens=lensName.value;recordFilters.query=keyword.value;
     const matches=records.filter(({time,item})=>
       (!tool.value||item.name===tool.value)&&lower(item.lens?.name??"独立任务").includes(lower(lensName.value.trim()))&&
       lower([time,item.name,item.lens?.name,historyToolArgs(item.args??{}),item.result?.note,item.result?.error,item.result?.reason].join(" ")).includes(lower(keyword.value.trim())));
     count.textContent="匹配 "+matches.length+" / "+records.length+" 条";
+    exportMatching.disabled=!matches.length;
+    exportMatching.onclick=()=>download({format:"opticcopilot.calculations/1",
+      filters:{...recordFilters},records:matches},"OpticcoPilot-计算记录");
     list.replaceChildren();
     if(!matches.length)list.append(records.length?"没有匹配记录。":"本次会话还没有计算结果。");
     for (const {time, item} of matches) {
@@ -196,7 +200,7 @@ function showRecords() {
   tool.onchange=lensName.oninput=keyword.oninput=draw;
   panel.append(bar(tool,lensName,keyword,control("清除筛选",()=>{
     tool.value=lensName.value=keyword.value="";draw();
-  }),count),list);
+  }),count,exportMatching),list);
   draw();
 }
 

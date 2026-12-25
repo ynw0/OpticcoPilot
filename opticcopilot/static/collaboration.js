@@ -60,6 +60,7 @@ function setupChatSearch() {
 
 function clearChat(clearProject=false) {
   if (clearProject === true) {
+    windowSampling.clear();
     requirementsRecord = null;
     refreshRequirementsState();
   }

@@ -433,7 +433,7 @@ async function guard(fn) {
     refreshProjectState();
   }
 }
-async function run(name = "analyze", args = {}) {
+async function run(name = "analyze", args = {}, useWindowSampling=false) {
   lens = read();
   if (lens.solves.length) {
     lens=await request("validate",lens);
@@ -449,6 +449,7 @@ async function run(name = "analyze", args = {}) {
     $("view").value = "quality";
     analysisOptions();
     args = currentAnalysis();
+    if(useWindowSampling)args=applyWindowSampling("quality",args);
   }
   const body = { lens, args };
   if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
@@ -470,7 +471,7 @@ function finishRun(name, body, r) {
   if (!["analyze","merit","scan","zoom_sweep","sensitivity","tolerance"].includes(name)) showSide(true);
 
   result(name, r);
-  if (name === "analyze") activeAnalysis = record;
+  if (name === "analyze") {activeAnalysis = record;updateWindowSamplingStatus(body.args);}
 }
 $("mode").onchange = $("source").onchange = updateMode;
 $("args").oninput = () => {

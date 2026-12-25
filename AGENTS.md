@@ -258,7 +258,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 44 - [x] 工作台 44 后台任务详情：计算状态栏或工具功能区查看正在执行/最近任务提交时的只读镜头与参数、服务端状态、阶段计数、浏览器观察耗时及失败/取消错误；不读取当前编辑器，不伪造未知总量，凭据与模型私有配置不进入可复制输入，提交/轮询异常明确标注。（static/workspace.js · queueCalculation、showJobDetails、refreshJobDetails，static/index.html、ribbon.js；未运行测试）
 - [x] 工作台 45 工程未保存状态与离开提醒：按完整工程有效输入、候选方案、需求和对话同步显示未保存；无效输入仍提示，保存完整工程或版本后更新基准，打开工程/镜头、载入样例、新建及恢复历史前提醒；关闭或刷新触发浏览器标准提示，不因仅导出镜头清除标记。（static/project.js · projectInput、hasUnsavedProject、markProjectSaved、confirmProjectReplacement、observeProjectChanges；app.js、index.html、ribbon.js、settings.js、workspace.js、solves.js、style.css，未运行测试）
 - [x] 工作台 46 自动保存与意外关闭恢复：完整工程经现有接口验证，停止编辑 1.2 秒后写独立浏览器草稿；防止过期请求覆盖当前工作副本，保留之前的有效草稿，提示无效输入及配额/写入错误，不保存模型设置中的密钥或改写导出文件。文件→恢复草稿支持选择、校验恢复、导出、删除和重试，启动仍为空白，恢复后保持未保存状态。（static/project.js · scheduleProjectRecovery、beginProjectRecovery、showProjectRecovery、restoreProject，app.js、ribbon.js、index.html，未运行测试）
-- [ ] 工作台 47 分析窗口独立采样设置。
+- [x] 工作台 47 分析窗口独立采样：在现有实时分析浮窗按分析类型保留局部环数、FFT 网格及频率（仅实际使用的字段），支持跟随系统和显式更新；常用分析载入局部设置，不修改系统采样、普通追迹、优化或旧快照。（static/diagnostics.js · windowSamplingDialog、applyWindowSampling、showAnalysis，static/app.js、desktop.js、ribbon.js、index.html；未运行测试）
 - [ ] 工作台 48 窗口停靠及布局保存、恢复。
 - [ ] 工作台 49 项目独立记忆与设计决策记录。
 - [ ] 工作台 50 分析参数预设库。

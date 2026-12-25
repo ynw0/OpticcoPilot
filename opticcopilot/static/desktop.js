@@ -615,6 +615,7 @@ function setupDesktop() {
   $("surfaceColumns").onclick=()=>guard(surfaceColumnDialog);
   $("freeze").onclick = () => guard(keepAnalysis);
   $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
+  $("windowSampling").onclick=()=>guard(windowSamplingDialog);
   $("refreshLayout").onclick = () => $("run").click();
   $("arrange").onclick = () => arrangeWindows(true);
   $("cascade").onclick = () => arrangeWindows(false);

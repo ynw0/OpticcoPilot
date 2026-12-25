@@ -254,6 +254,69 @@ function drawDiagnostic(view, data, args={}) {
   }
 }
 
+// Each live analysis type can override only the common sampling settings it
+// actually passes to the existing engine. Normal tracing and optimization
+// continue to read the system controls.
+const windowSampling=new Map();
+const commonSamplingIds=["rings","grid","frequency"];
+function windowSamplingKeys(view) {
+  if(engineeringViews.has(view)){
+    const args=engineeringParams(view);
+    return commonSamplingIds.filter(id=>Object.hasOwn(args,id));
+  }
+  return ({
+    quality:commonSamplingIds,spot_matrix:["rings"],energy:["rings"],through_focus:commonSamplingIds,
+    footprint:["rings"],psf:["grid"],opd:["rings"],zernike:["rings"],
+  })[view]??[];
+}
+function windowSamplingValue(view,id) {return windowSampling.get(view)?.[id]??$(id).value;}
+function applyWindowSampling(view,args) {
+  const local=windowSampling.get(view)??{};
+  return {...args,...Object.fromEntries(Object.entries(local)
+    .filter(([key])=>Object.hasOwn(args,key)).map(([key,value])=>[key:Number(value)]))};
+}
+function setWindowSampling(view,values) {
+  const local=Object.fromEntries(windowSamplingKeys(view).filter(id=>Object.hasOwn(values,id)).map(id=>[id,String(values[id])]));
+  if(Object.keys(local).length)windowSampling.set(view,local);else windowSampling.delete(view);
+}
+function updateWindowSamplingStatus(actual=null,pending=false) {
+  const view=$("view").value, keys=windowSamplingKeys(view);
+  $("windowSampling").hidden=!keys.length;
+  const state=$("windowSamplingState");
+  const local=windowSampling.get(view), describe=(args)=>keys.filter(id=>args[id]!=null)
+    .map(id=>analysisPresetLabel(id)+" "+args[id]).join(" · ");
+  state.textContent=!keys.length?"":(local?"本分析独立："+describe(local):"跟随系统采样")+
+    (pending?" · 设置已改变，尚未更新":actual?" · 已显示："+describe(actual):"");
+}
+function windowSamplingDialog() {
+  const view=$("view").value,keys=windowSamplingKeys(view);
+  if(!keys.length)throw Error("本分析无可独立覆盖的公共采样参数。");
+  const panel=info("本分析采样设置"),fields={};
+  for(const id of keys) {
+    const field=$(id).cloneNode(true), label=document.createElement("label");
+    field.removeAttribute("id");field.value=windowSamplingValue(view,id);
+    label.append(analysisPresetLabel(id)+" ",field);fields[id]=field;panel.append(bar(label));
+  }
+  const apply=values=>{
+    if(activeJob)throw Error("请先等待当前后台计算结束。");
+    setWindowSampling(view,values);
+    activeAnalysis=null;$("download").disabled=true;
+    if(view!=="quality")$("diagnostic").replaceChildren("采样设置已改变，请点击更新计算。");
+    updateWindowSamplingStatus(null,true);$("workspaceInfo").close();
+  };
+  panel.prepend("仅影响当前分析类型的下一次更新，不改变系统采样、其他分析、优化或固定快照。");
+  panel.append(bar(control("跟随系统",()=>guard(()=>apply({}))),
+    control("保存独立采样",()=>guard(()=>{
+      const values={};
+      for(const [id,field] of Object.entries(fields)){
+        const value=Number(field.value);
+        if(!field.value||!field.checkValidity()||!Number.isFinite(value)||(id==="frequency"&&value<=0))
+          throw Error("请检查 "+analysisPresetLabel(id));
+        values[id]=field.value;
+      }
+      apply(values);
+    }))));
+}
 function analysisOptions() {
   const view = $("view").value;
   $("standard").hidden = view !== "quality";
@@ -279,12 +342,13 @@ function analysisOptions() {
   $("projection").hidden = view !== "field";
   $("rayX").hidden = $("rayY").hidden = view !== "ray";
   engineeringOptions(view);
+  updateWindowSamplingStatus();
 }
 
 async function showAnalysis() {
   analysisOptions();
   const view = $("view").value;
-  if (view === "quality") return run();
+  if (view === "quality") return run("analyze",{},true);
   if (view === "study") return;
   activeAnalysis = null;
   $("diagnostic").replaceChildren();
@@ -292,7 +356,7 @@ async function showAnalysis() {
   if (!lines.length) updateSelectors(current);
   const line = Number($("line").value);
   const angle = Number($("angle").value);
-  const args = { line };
+  let args = { line };
   let name = "aberrations";
   if (engineeringViews.has(view)) {
     name = "engineering";
@@ -349,6 +413,7 @@ async function showAnalysis() {
       remove_tilt: $("removeTilt").checked,
     });
   } else args.projection = $("projection").value;
+  args=applyWindowSampling(view,args);
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
@@ -364,6 +429,7 @@ function finishAnalysis(current, name, args, view, result) {
   drawDiagnostic(view, data, args);
   record = { name, lens, args, result };
   activeAnalysis = record;
+  updateWindowSamplingStatus(args);
   $("download").disabled = false;
   status(
     "Optiland · " +

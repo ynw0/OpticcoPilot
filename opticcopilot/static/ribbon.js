@@ -169,7 +169,7 @@ function validateAnalysisPreset(entry) {
 function captureAnalysisPreset() {
   const view=$("view").value,plot=view==="quality"?$("analysis").dataset.plot??"both":"both";
   const sampling=Object.fromEntries(analysisPresetControls(view).map(id=>[
-    id,$(id).type==="checkbox"?$(id).checked:$(id).value
+    id,commonSamplingIds.includes(id)?windowSamplingValue(view,id):$(id).type==="checkbox"?$(id).checked:$(id).value
   ]));
   return validateAnalysisPreset({view,plot,sampling});
 }
@@ -178,12 +178,12 @@ function applyAnalysisPreset(entry) {
   const preset=validateAnalysisPreset(entry), current=read();
   const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
   const selectedValues=Object.fromEntries(picks.map(id=>[id,$(id).value]));
-  const commonChanged=["rings","grid","frequency"].some(id=>$(id).value!==preset.sampling[id]);
+  setWindowSampling(preset.view,preset.sampling);
   for(const [id,value] of Object.entries(preset.sampling)) {
+    if(commonSamplingIds.includes(id))continue;
     if($(id).type==="checkbox") $(id).checked=value;
     else $(id).value=value;
   }
-  if(commonChanged) resetResults(true);
   updateSelectors(current);
   for(const id of picks)
     if([...$(id).options].some(o=>o.value===selectedValues[id])) $(id).value=selectedValues[id];
@@ -191,6 +191,7 @@ function applyAnalysisPreset(entry) {
   $("analysis").dataset.plot=preset.plot;
   if(Object.hasOwn(preset.sampling,"spotDistribution")) $("spotDistribution").oninput();
   analysisOptions();
+  updateWindowSamplingStatus(null,true);
   if([...$("matrixConfig").options].some(o=>o.value===selectedValues.matrixConfig))
     $("matrixConfig").value=selectedValues.matrixConfig;
   activeAnalysis=null;

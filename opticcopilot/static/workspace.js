@@ -534,6 +534,12 @@ function chooseGlass() {
     favoriteList=document.createElement("div");
   favoritePanel.append(favoriteTitle,favoriteList);
   let offset = 0, total = 0, busy = false;
+  const catalogActions=[];
+  function setCatalogBusy(value) {
+    busy=value;
+    for(const action of catalogActions) action.disabled=value;
+    favoriteList.inert=value;
+  }
   const sameFavorite=(a,b)=>a.code===b.code && a.sha256===b.sha256;
   function saveFavorites(next) {
     try {
@@ -622,7 +628,8 @@ function chooseGlass() {
   sources.append(sourceTitle);
   async function refreshCatalogs() {
     if (busy) return;
-    busy = true;
+    setCatalogBusy(true);
+    matches.textContent="正在加载玻璃目录，请稍候…";
     try {
       const old = catalog.value;
       const r = await request("tool/glass_catalog",{args:{operation:"catalogs"}});
@@ -649,18 +656,18 @@ function chooseGlass() {
       const builtins=r.catalogs.filter(c=>c.origin==="builtin");
       matches.textContent="系统内置 "+builtins.length+" 个目录 / "+builtins.reduce((n,c)=>n+c.count,0)+" 条记录（不同来源可能同名）；选择目录可查看玻璃图。";
     } catch (error) { matches.textContent=error.message; }
-    finally {busy=false;}
+    finally {setCatalogBusy(false);}
   }
   async function runCatalog(operation) {
     if (busy) return;
-    busy=true;
+    setCatalogBusy(true);
     matches.textContent="正在读取实际材料数据并计算…";
     try {
       const settings=args(operation);
       const data=await request("tool/glass_catalog",{args:settings});
       render(data);
     } catch(error) {matches.textContent=error.message;}
-    finally {busy=false;}
+    finally {setCatalogBusy(false);}
   }
   const importButton=control("导入 AGF 玻璃库",()=>{
     if(busy) {importResults.textContent="请等待当前目录操作完成。";return;}
@@ -669,7 +676,7 @@ function chooseGlass() {
   importFile.onchange=async()=>{
     const selectedFiles=[...importFile.files]; importFile.value="";
     if(!selectedFiles.length||busy)return;
-    busy=true;importButton.disabled=true;
+    setCatalogBusy(true);
     const records=[],failures=[];
     try {
       for(const file of selectedFiles) {
@@ -698,7 +705,7 @@ function chooseGlass() {
       }
       if(failures.length) analysisTable(["未导入文件","原因"],failures,importResults);
     } finally {
-      busy=false; importButton.disabled=false;
+      setCatalogBusy(false);
     }
     if(records.length) {
       await refreshCatalogs();
@@ -800,12 +807,15 @@ function chooseGlass() {
     drawFavorites();
     matches.append(body);
   }
-  form.append(bar(labeled("目录",catalog),query,control("刷新目录",refreshCatalogs),importButton,importFile),
+  const refreshButton=control("刷新目录",refreshCatalogs),
+    browseButton=control("查询目录",()=>{offset=0;runCatalog("browse");}),
+    diagramButton=control("玻璃图 / 无热化图",()=>runCatalog("diagram")),
+    compareButton=control("比较选中材料",()=>runCatalog("compare"));
+  catalogActions.push(refreshButton,importButton,browseButton,diagramButton,compareButton);
+  form.append(bar(labeled("目录",catalog),query,refreshButton,importButton,importFile),
     bar(labeled("波长 nm",waves),labeled("厚度 mm",thickness),labeled("温度 °C",temp),
       labeled("压力 atm",pressure),labeled("热分析波长 nm",thermalWave)),
-    bar(control("查询目录",()=>{offset=0;runCatalog("browse");}),
-      control("玻璃图 / 无热化图",()=>runCatalog("diagram")),
-      control("比较选中材料",()=>runCatalog("compare"))));
+    bar(browseButton,diagramButton,compareButton));
   panel.append(form,importResults,sources,favoritePanel,selectedPanel,matches);
   refreshCatalogs();
 }
@@ -1329,7 +1339,10 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   }
   startJobPolling(detail,finishResult,state=>{
     detail.ownerArchiveOnly=!ownerActive();
-    if(ownerActive()&&!busy)status(state.state==="failed"?"后台任务失败，请查看任务详情。":"后台任务已取消。");
+    if(ownerActive()&&!busy){
+      if(state.state==="failed")status((jobNames[name]??name)+"失败："+(detail.error||"服务端未提供失败原因")+"（详情见工具 → 后台任务详情）",true);
+      else status("后台任务已取消。");
+    }
   },()=>{
     if(ownerActive())refreshProjectState();
   });

@@ -81,9 +81,45 @@ def smoke(url, chromium):
             expect(
                 independent.locator(".independentResult canvas").first
             ).to_be_visible(timeout=90000)
+            page.get_by_role("button", name="分析", exact=True).click()
+            page.get_by_role("button", name="点列图矩阵", exact=True).click()
+            expect(page.locator("#analysisValidity")).to_contain_text(
+                "已计算", timeout=90000
+            )
+            page.locator("#matrixDz").fill("0,0")
+            page.locator("#recalculate").click()
+            expect(page.locator("#status")).to_contain_text(
+                "离焦位置不能重复", timeout=90000
+            )
+            page.get_by_role("button", name="工具", exact=True).click()
+            page.locator("#jobDetailsMenu").click()
+            expect(page.locator("#workspaceInfo")).to_contain_text("离焦位置不能重复")
+            page.locator("#closeInfo").click()
+            page.locator("#matrixDz").fill("0")
+            page.locator("#recalculate").click()
+            expect(page.locator("#analysisValidity")).to_contain_text(
+                "已计算", timeout=90000
+            )
+            page.get_by_role("button", name="设计库", exact=True).click()
+            page.get_by_role("button", name="玻璃目录", exact=True).click()
+            browse = page.get_by_role("button", name="查询目录", exact=True)
+            expect(browse).to_be_enabled(timeout=90000)
+            page.get_by_placeholder("筛选牌号、厂商或目录").fill("N-BK7")
+            with page.expect_response(
+                lambda response: "/api/tool/glass_catalog" in response.url,
+                timeout=90000,
+            ) as response:
+                browse.click()
+            assert response.value.ok
+            assert response.value.request.post_data_json["args"]["query"] == "N-BK7"
+            expect(browse).to_be_enabled(timeout=90000)
+            expect(
+                page.locator("#workspaceInfo table").filter(has_text="N-BK7").first
+            ).to_be_visible(timeout=90000)
+            page.locator("#closeInfo").click()
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling and window"
+                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search"
             )
         finally:
             browser.close()

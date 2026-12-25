@@ -283,6 +283,9 @@ ruff format --check opticcopilot tests
 - [x] 工作台 69 可移植工程包：完整验证工程及候选档案打包 ZIP，逐项登记实际 AGF/膜系原始字节和摘要，内置 AGF / Optiland 按原材料文件摘要与版本验证；导入先预览、校验成员/附件/工程 SHA-256 和身份，拒绝冲突 AGF，内容寻址恢复膜系并明确列出全局膜材同字节别名转换，确认后再次验证原工程。（project_package.py、api.py · project-package，catalogs.py、archive_import.py、zemax_data.py，static/project.js、ribbon.js；人工复核复用代表波长色散及膜常数校验；未运行测试）
 - [x] 工作台 70 后台多任务队列管理与结果归属：提交多个真实后台任务，逐项显示服务端状态、进度、取消和异常后重试、停止跟踪；捕获稳定工程 ID、独立记录集合及分析窗口，工程切换后只归档至所属工程，关闭/替换原工程不污染当前设计，结果仍可在任务详情导出；只在当前所属工程和原上下文仍匹配时更新实时界面，切换标签保存各自主窗关闭序号及实时分析序列。现有服务端单线程串行。（static/workspace.js · queueCalculation、refreshProjectJobs、showJobDetails、projectHasJobs，static/project.js、desktop.js、index.html；未运行测试）
 - [ ] 主引擎后续（工作台 70 的数值依赖）：真实数值任务并行执行；当前 jobs.py 明确使用单工作线程，须先确认 Optiland 等引擎线程安全、全局状态隔离、进程/线程调度及资源预算，再增加并行执行能力，不能将多任务排队视为数值并行。
+- [x] 工作台 71 完整工程工作会话归档：既有可移植 ZIP 可选当前标签的真实计算记录、离线记录、固定快照、当前/过期分析图及报告附件，清单单独校验 workspace.json SHA-256；导入预览验证原记录、PNG 与数量，新标签离线恢复，原工程及其他工程保持不变，不重放结果；不存后台任务访问标识。（project_package.py · build_package、inspect_package，api.py · WorkspacePackageRequest，static/project.js · captureWorkspaceArchive、prepareWorkspaceArchive、restoreWorkspaceArchive，desktop.js、manual.js、ribbon.js；未运行测试）
+- [ ] 工作台 72 独立实时分析窗会话恢复。
+- [ ] 工作台 73 后台任务断线接回。
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

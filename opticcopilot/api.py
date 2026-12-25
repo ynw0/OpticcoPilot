@@ -114,12 +114,19 @@ def validate_project(project: Project):
     return project
 
 
+class WorkspacePackageRequest(Model):
+    project: Project
+    workspace: dict
+
+
 @app.post("/api/project-package/export")
-def export_project_package(project: Project):
+def export_project_package(package: Project | WorkspacePackageRequest):
     from .project_package import build_package
 
+    project = package.project if isinstance(package, WorkspacePackageRequest) else package
+    workspace = package.workspace if isinstance(package, WorkspacePackageRequest) else None
     try:
-        raw = build_package(validate_project(project).model_dump(mode="json"))
+        raw = build_package(validate_project(project).model_dump(mode="json"), workspace)
         return Response(content=raw, media_type="application/zip")
     except (ValueError, OSError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc

@@ -848,18 +848,93 @@ function projectFiles() {
     });
 }
 
-async function exportProjectPackage() {
-  if(!confirm("导出可移植工程包将包含完整工程（含对话、候选档案）及所引用的原始外部 AGF、膜系文件。仅在本机下载，请按授权保管。继续？"))return;
+// Optional workspace artifacts use the existing snapshot/report/record formats.
+// They are historical evidence, not executable project input or server task IDs.
+function workspaceRecord(item) {
+  const result=structuredClone(item);
+  if(result.job_owner&&typeof result.job_owner==="object")delete result.job_owner.task_id;
+  return result;
+}
+function workspaceSnapshot(win) {
+  return {
+    title:win.tab.textContent,analysis:win.snapshotAnalysis,created_at:win.snapshotCreated,
+    imported_from:win.snapshotImportedFrom,conditions:structuredClone(win.snapshotConditionRows),
+    graphs:structuredClone(win.snapshotGraphs),visible_text:win.snapshotText,
+    calculation:workspaceRecord(win.snapshotRecord),minimized:win.hidden
+  };
+}
+function workspaceLiveSnapshot(item,source,title,view,win) {
+  const visible=!win.hidden&&source.getClientRects().length;
+  return {title:title+" · 会话归档",analysis:title,created_at:new Date().toISOString(),
+    calculation:workspaceRecord(item),conditions:graphConditionRows(item,title),
+    graphs:visible?analysisGraphImages(source,view,title):[],
+    visible_text:visible?source.innerText:"归档时窗口收起或未显示；仅保留实际计算记录。",
+    minimized:win.hidden};
+}
+function captureWorkspaceArchive() {
+  const snapshots=[...$("desktop").children].filter(win=>win.classList.contains("snapshot")&&win.tab?.isConnected&&win.snapshotRecord).map(workspaceSnapshot);
+  const primary=$("analysis");
+  if(primary.tab?.isConnected){
+    if(activeAnalysis) snapshots.push(workspaceLiveSnapshot(activeAnalysis,displayedAnalysis(),primary.tab.textContent,$("view").value,primary));
+    else if(staleLiveAnalysis) snapshots.push(workspaceLiveSnapshot(staleLiveAnalysis.record,$("staleAnalysis"),staleLiveAnalysis.title+" · 旧结果",null,primary));
+  }
+  for(const win of independentWindows()){
+    const state=win.independentAnalysis;
+    if(state.entry)snapshots.push(workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win));
+  }
+  return {format:"opticcopilot.workspace/1",captured_at:new Date().toISOString(),
+    records:records.map(({time,item})=>({time,item:workspaceRecord(item)})),
+    offline_records:offlineCalculationRecords.map(({time,item,source,imported_from})=>({time,item:workspaceRecord(item),source,imported_from})),
+    snapshots,attachments:reportPages.map(page=>{
+      const attachment=structuredClone(reportAttachment(page));
+      if(attachment.calculation)attachment.calculation=workspaceRecord(attachment.calculation);
+      return attachment;
+    })};
+}
+async function prepareWorkspaceArchive(data,filename) {
+  if(data?.format!=="opticcopilot.workspace/1"||typeof data.captured_at!=="string"||
+      !Number.isFinite(Date.parse(data.captured_at))||
+      !["records","offline_records","snapshots","attachments"].every(key=>Array.isArray(data[key])))
+    throw Error("工作会话附件格式无效。");
+  const archived=[...data.records,...data.offline_records].map((row,i)=>{
+    if(!row||!validArchivedCalculation(row.item)||(row.time!=null&&typeof row.time!=="string")||
+      (row.source!=null&&typeof row.source!=="string")||(row.imported_from!=null&&typeof row.imported_from!=="string"))
+      throw Error("会话记录 "+(i+1)+" 格式无效。");
+    return {item:row.item,time:row.time??null,source:filename,imported_from:row.imported_from??row.source??"原工作会话"};
+  });
+  if(data.attachments.length>9)throw Error("工作会话报告附件超过九项。");
+  const snapshots=await validateSnapshotEntries(data.snapshots);
+  if(snapshots.some(row=>row.minimized!=null&&typeof row.minimized!=="boolean"))throw Error("会话快照窗口状态无效。");
+  const attachments=await validateReportAttachments(data.attachments,filename);
+  return {archived,snapshots,attachments,captured_at:data.captured_at,filename};
+}
+function restoreWorkspaceArchive(prepared) {
+  // Only a newly opened tab receives this archive. Imported historical results
+  // remain separate from actionable live calculation records.
+  for(const entry of prepared.archived)offlineCalculationRecords.push(entry);
+  prepared.attachments.forEach(attachment=>reportPages.push(restoreImportedReportAttachment(attachment)));
+  for(const entry of prepared.snapshots){
+    const win=restoreArchivedSnapshot(entry,prepared.filename);
+    if(entry.minimized)closeWindow(win,true);
+  }
+  refreshDockLayout();
+}
+
+async function exportProjectPackage(includeWorkspace=false) {
+  if(!confirm("导出可移植工程包将包含完整工程（含对话、候选档案）及所引用的原始外部 AGF、膜系文件。"+
+    (includeWorkspace?"本次还归档当前标签的计算记录、真实分析图、固定快照及报告附件；不包含后台任务访问标识、其他工程或模型密钥。":"")+
+    "仅在本机下载，请按授权保管。继续？"))return;
+  const workspace=includeWorkspace?captureWorkspaceArchive():null;
   const project=await captureProject();
   const response=await fetch("/api/project-package/export",{
-    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(project)
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(workspace?{project,workspace}:project)
   });
   if(!response.ok){
     const data=await response.json();
     throw Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail));
   }
-  saveBlob(await response.blob(),project.lens.name.replace(/[\\/:*?"<>|]/g,"_")+".optic.zip");
-  status("已导出工程及引用材料的可移植 ZIP");
+  saveBlob(await response.blob(),project.lens.name.replace(/[\\/:*?"<>|]/g,"_")+(workspace?".workspace.optic.zip":".optic.zip"));
+  status(workspace?"已导出完整工程工作会话 ZIP":"已导出工程及引用材料的可移植 ZIP");
 }
 
 function openProjectPackage() {
@@ -881,6 +956,15 @@ function openProjectPackage() {
     if(review.rewrites.length)panel.append("需要显式转换的当前工程、待审与档案镜头膜材引用",
       reportTable(["原引用","同字节存档引用"],review.rewrites.map(row=>[row.before,row.after])));
     if(!review.ready)panel.append("存在阻塞项；不会修改工程或安装附件。");
+    let prepared=null;
+    const include=document.createElement("input");include.type="checkbox";include.checked=true;
+    if(review.workspace){
+      prepared=await prepareWorkspaceArchive(review.workspace,file.name);
+      const label=document.createElement("label");
+      label.append(include," 同时恢复归档工作会话");
+      panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件。",
+        "历史图文按原文件离线恢复，不重放计算、不采用旧候选；所含旧记录不额外改变当前材料库。");
+    }
     const apply=control("确认恢复附件并在新标签打开",()=>guard(async()=>{
       ensureProjectSwitchAllowed();
       // Confirm the current editable project can be retained before installing dependencies.
@@ -888,8 +972,10 @@ function openProjectPackage() {
       const result=await request("project-package/import?restore=true&expected_package="+
         encodeURIComponent(review.package_sha256)+"&expected_plan="+encodeURIComponent(review.plan_sha256),file);
       await openProjectInTab(result.project);
+      if(prepared&&include.checked)restoreWorkspaceArchive(prepared);
       $("workspaceInfo").close();
-      status("已验证并载入工程包，恢复独立材料来源 "+result.restored.length+" 项");
+      status("已验证并载入工程包，恢复独立材料来源 "+result.restored.length+" 项"+
+        (prepared&&include.checked?"；已恢复归档工作会话（历史结果为只读）":""));
     }));
     apply.disabled=!review.ready;
     panel.append("恢复时重新核对清单与目标状态；若最终工程验证失败，当前工程不替换，已经独立恢复的附件保留且不覆盖其他数据。",bar(apply));

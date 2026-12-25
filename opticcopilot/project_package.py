@@ -118,7 +118,31 @@ def _attachment(entry):
     return f"materials/{entry['sha256']}.{suffix}"
 
 
-def build_package(project):
+def _workspace_summary(workspace):
+    """Archive-only workspace data does not declare live optical dependencies."""
+    if workspace is None:
+        return None
+    if (not isinstance(workspace, dict) or workspace.get("format") != "opticcopilot.workspace/1"
+            or not isinstance(workspace.get("captured_at"), str)):
+        raise ValueError("工作会话附件格式无效。")
+    groups = ("records", "offline_records", "snapshots", "attachments")
+    for key in groups:
+        rows = workspace.get(key)
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError(f"工作会话附件 {key} 不是对象列表。")
+    if len(workspace["attachments"]) > 9:
+        raise ValueError("固定报告附件最多 9 项。")
+    for row in workspace["records"] + workspace["offline_records"]:
+        item = row.get("item")
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or "result" not in item:
+            raise ValueError("工作会话中存在不完整的计算记录。")
+    for row in workspace["snapshots"] + workspace["attachments"]:
+        if not isinstance(row.get("title"), str) or not isinstance(row.get("graphs"), list):
+            raise ValueError("工作会话中存在缺少标题或图形列表的归档。")
+    return {key: len(workspace[key]) for key in groups}
+
+
+def build_package(project, workspace=None):
     payload = _json_bytes(project)
     if len(payload) > MAX_UPLOAD:
         raise ValueError("工程数据超过 64 MiB。")
@@ -152,15 +176,24 @@ def build_package(project):
             attachments[member] = raw
         entries.append(entry)
 
-    manifest = _json_bytes({"format": FORMAT, "project_sha256": _digest(payload),
-                           "dependencies": entries})
-    if (len(manifest) > 8 * 1024 * 1024 or len(attachments) + 2 > 5000
-            or len(payload) + len(manifest) + sum(map(len, attachments.values())) > MAX_EXPANDED):
+    manifest_data = {"format": FORMAT, "project_sha256": _digest(payload), "dependencies": entries}
+    workspace_bytes = None
+    if workspace is not None:
+        summary = _workspace_summary(workspace)
+        workspace_bytes = _json_bytes(workspace)
+        if len(workspace_bytes) > MAX_UPLOAD:
+            raise ValueError("工作会话附件超过 64 MiB；可仅导出工程或分别导出分析数据。")
+        manifest_data["workspace"] = {"sha256": _digest(workspace_bytes), "counts": summary}
+    manifest = _json_bytes(manifest_data)
+    if (len(manifest) > 8 * 1024 * 1024 or len(attachments) + 2 + bool(workspace_bytes) > 5000
+            or len(payload) + len(manifest) + len(workspace_bytes or b"") + sum(map(len, attachments.values())) > MAX_EXPANDED):
         raise ValueError("工程包清单、文件数量或展开内容超过允许限制。")
     target = BytesIO()
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", manifest)
         archive.writestr("project.json", payload)
+        if workspace_bytes is not None:
+            archive.writestr("workspace.json", workspace_bytes)
         for name, raw in sorted(attachments.items()):
             archive.writestr(name, raw)
     result = target.getvalue()
@@ -188,6 +221,18 @@ def _read_package(raw):
             refs = _references(project)
             entries, found, attachments = manifest["dependencies"], set(), {}
             expected = {"manifest.json", "project.json"}
+            workspace = None
+            if "workspace" in manifest:
+                expected.add("workspace.json")
+                if "workspace.json" not in members:
+                    raise ValueError("工程包缺少工作会话附件。")
+                workspace_meta = manifest["workspace"]
+                workspace_raw = _read(archive, members["workspace.json"])
+                if workspace_meta["sha256"] != _digest(workspace_raw):
+                    raise ValueError("工作会话附件 SHA-256 校验失败。")
+                workspace = json.loads(workspace_raw)
+                if workspace is None or _workspace_summary(workspace) != workspace_meta["counts"]:
+                    raise ValueError("工作会话附件清单与内容不一致。")
             if not isinstance(entries, list):
                 raise ValueError("工程包材料清单格式无效。")
             for entry in entries:
@@ -221,7 +266,7 @@ def _read_package(raw):
                         _check_coating(content, codes)
             if found != set(refs) or expected != set(members):
                 raise ValueError("工程包材料清单不完整，或含未声明附件。")
-            return project, entries, attachments
+            return project, entries, attachments, workspace
     except (BadZipFile, RuntimeError, KeyError, IndexError, AttributeError, TypeError,
             RecursionError, UnicodeError) as exc:
         raise ValueError(f"工程包内容不能读取：{exc}") from exc
@@ -234,7 +279,7 @@ def _live_lenses(project):
 
 
 def inspect_package(raw, *, restore=False, expected_package=None, expected_plan=None, validate=None):
-    project, entries, attachments = _read_package(raw)
+    project, entries, attachments, workspace = _read_package(raw)
     rows, rewrites = [], {}
     catalogs = agf.catalogs() if any(entry["kind"] in ("agf", "builtin_agf") for entry in entries) else {}
     for entry in entries:
@@ -292,7 +337,14 @@ def inspect_package(raw, *, restore=False, expected_package=None, expected_plan=
               "project_name": project["lens"].get("name"), "dependencies": rows,
               "rewrites": [{"before": code, "after": alias} for code, alias in sorted(rewrites.items())],
               "ready": ready}
+    if workspace is not None:
+        review["workspace_counts"] = _workspace_summary(workspace)
     review["plan_sha256"] = _digest(_json_bytes(review))
+    # The package digest and count summary are bound before attaching preview
+    # data. The browser validates the actual archived graph/record formats
+    # before offering installation; they never participate in live materials.
+    if workspace is not None:
+        review["workspace"] = workspace
     if not restore:
         return review
     if not ready:

@@ -472,7 +472,11 @@ async function readSnapshotPackage(file) {
   const data=JSON.parse(await file.text());
   if(data?.format!=="opticcopilot.snapshots/1"||!Array.isArray(data.snapshots)||!data.snapshots.length)
     throw Error("请选择由「快照导出」生成的 opticcopilot.snapshots/1 JSON 文件。");
-  for(const [i,entry] of data.snapshots.entries()){
+  return validateSnapshotEntries(data.snapshots);
+}
+async function validateSnapshotEntries(entries) {
+  if(!Array.isArray(entries))throw Error("快照列表格式无效。");
+  for(const [i,entry] of entries.entries()){
     const label="快照 "+(i+1);
     if(!entry||typeof entry.title!=="string"||!entry.title.trim()||typeof entry.analysis!=="string"||
       typeof entry.created_at!=="string"||!Number.isFinite(Date.parse(entry.created_at))||
@@ -482,7 +486,7 @@ async function readSnapshotPackage(file) {
       throw Error(label+"：缺少原始标题、条件或计算记录。");
     await validateArchivedGraphs(entry.graphs,label);
   }
-  return data.snapshots;
+  return entries;
 }
 function restoreArchivedSnapshot(entry,filename) {
   const win=document.createElement("section");
@@ -509,6 +513,7 @@ function restoreArchivedSnapshot(entry,filename) {
   if(!entry.graphs.length)graphs.append("原快照无图像记录，请查看原始文字和计算数据。");
   win.append(provenance,bar(control("导出原计算数据",()=>download(entry.calculation,entry.calculation.name))),conditions,graphs,text);
   $("desktop").append(win);initWindow(win);openWindow(win.id,entry.title);
+  return win;
 }
 function importSnapshotDialog() {
   const panel=info("导入分析快照包"), file=document.createElement("input"), message=document.createElement("p");

@@ -392,6 +392,10 @@ async function readReportAttachmentFile(file) {
   const entries=["opticcopilot.engineering-report/1","opticcopilot.analysis-attachments/1"].includes(data?.format)?
     data.attachments:[data];
   if(!Array.isArray(entries)||!entries.length)throw Error("文件没有可复用的固定分析附件。");
+  return validateReportAttachments(entries,file.name);
+}
+async function validateReportAttachments(entries,filename) {
+  if(!Array.isArray(entries))throw Error("报告附件列表格式无效。");
   const imported=[];
   for(const [i,entry] of entries.entries()){
     const label="附件 "+(i+1);
@@ -416,7 +420,7 @@ async function readReportAttachmentFile(file) {
       }
     }
     imported.push({...entry,graphs,visible_text:entry.visible_text??null,
-      visuals_recorded:visualsRecorded,imported_from:entry.imported_from??file.name,file_name:file.name});
+      visuals_recorded:visualsRecorded,imported_from:entry.imported_from??filename,file_name:filename});
   }
   return imported;
 }

@@ -325,6 +325,38 @@ function reportAttachment(page) {
     data_available:!!page.reportRecord
   };
 }
+function previewReportAttachment(page) {
+  const attachment=reportAttachment(page), dialog=document.createElement("dialog");
+  const header=reportElement("h2","固定附件预览");
+  const close=control("返回多图报告",()=>dialog.close());
+  header.append(close);
+  const panel=document.createElement("div");
+  panel.className="panel";
+  const copy=page.cloneNode(true);
+  copy.querySelectorAll("[id]").forEach(el=>el.removeAttribute("id"));
+  copy.querySelectorAll("button,input,select,textarea").forEach(el=>el.remove());
+  copy.querySelectorAll("img").forEach(img=>{img.style.maxWidth="100%";img.style.height="auto";});
+  panel.append("只读预览固定图文及计算条件，不使用当前镜头重新计算。",copy);
+  const calculation=attachment.calculation;
+  if(calculation) {
+    const last=copy.lastElementChild;
+    if(last?.tagName==="DETAILS" && last.querySelector("summary")?.textContent==="采样、参数和镜头数据")
+      last.remove();
+    const details=document.createElement("details");
+    details.open=true;
+    const summary=reportElement("summary","原始计算条件 · "+calculation.name);
+    const pre=reportElement("pre",JSON.stringify({
+      tool:calculation.name,args:calculation.args??null,lens:calculation.lens??null
+    },null,2));
+    details.append(summary,pre);
+    panel.append(details,control("导出本附件 JSON",()=>download(attachment,"OpticcoPilot-固定分析附件")));
+  } else panel.append("此附件未记录原始计算条件。");
+  dialog.append(header,panel);
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function reportData(data) {
   return {...data,attachments:reportPages.map(reportAttachment)};
 }
@@ -389,7 +421,7 @@ function reportLayout(data=null) {
         }
         if(description){description.textContent=note.value;description.hidden=!note.value;}
       };
-      row.append(String(i+1),title,note,up,down,first,remove);
+      row.append(String(i+1),title,note,control("预览",()=>previewReportAttachment(item)),up,down,first,remove);
       list.append(row);
     });
     downloadReport.disabled = !data && !reportPages.length;

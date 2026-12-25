@@ -98,21 +98,39 @@ async function settingsDialog(page,initial="") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="enabled">在新请求中使用勾选的记忆</label><p>仅保存在此浏览器。关闭后不再附加这些记忆，已有对话内容仍可作为上下文。</p>';
     const items=structuredClone(p.memory);
     form.elements.enabled.checked=p.useMemory;
-    const list=document.createElement("div");
+    const list=document.createElement("div"),query=document.createElement("input"),enabledOnly=document.createElement("input"),
+      usage=document.createElement("output");
+    query.placeholder="搜索记忆内容";
+    enabledOnly.type="checkbox";
+    const enabledLabel=document.createElement("label");enabledLabel.append(enabledOnly,"只看已启用项");
+    function updateUsage(){
+      const valid=items.filter(i=>i.text.trim()), length=valid.reduce((n,m)=>n+m.text.length,0);
+      const countLeft=40-valid.length,charLeft=12000-length;
+      usage.textContent="有效 "+valid.length+" / 40 条 · "+length+" / 12000 字 · "+
+        (countLeft>=0?"剩余 "+countLeft+" 条":"超出 "+(-countLeft)+" 条")+"、"+
+        (charLeft>=0?"剩余 "+charLeft+" 字":"超出 "+(-charLeft)+" 字");
+    }
     function draw() {
       list.replaceChildren();
-      for (const item of items) {
+      const q=query.value.trim().toLocaleLowerCase();
+      for (const item of items.filter(i=>(!enabledOnly.checked||i.on)&&i.text.toLocaleLowerCase().includes(q))) {
         const on=document.createElement("input"), note=document.createElement("textarea");
         on.type="checkbox"; on.checked=item.on; on.title="启用这条记忆";
-        on.onchange=()=>item.on=on.checked;
+        on.onchange=()=>{item.on=on.checked;if(enabledOnly.checked)draw();else updateUsage();};
         note.rows=2; note.value=item.text; note.placeholder="输入偏好、材料限制或常用指标";
-        note.oninput=()=>item.text=note.value;
+        note.oninput=()=>{item.text=note.value;updateUsage();};
         list.append(bar(on,note,control("删除",()=>{items.splice(items.indexOf(item),1);draw();})));
       }
+      if(!list.childElementCount)list.append("没有匹配的记忆。");
+      updateUsage();
     }
     if (initial || !items.length) items.unshift({on:true,text:initial});
+    query.oninput=enabledOnly.onchange=draw;
+    form.append(bar(query,enabledLabel,control("清除筛选",()=>{query.value="";enabledOnly.checked=false;draw();}),usage),
+      list,control("＋ 新增记忆",()=>{
+        items.push({on:true,text:""});query.value="";draw();list.lastChild.querySelector("textarea").focus();
+      }));
     draw();
-    form.append(list,control("＋ 新增记忆",()=>{items.push({on:true,text:""});draw();list.lastChild.querySelector("textarea").focus();}));
     save=()=>{
       const memory=items.filter(i=>i.text.trim());
       if (memory.length>40 || memory.reduce((n,m)=>n+m.text.length,0)>12000) throw Error("最多 40 条记忆，共 12000 字。");

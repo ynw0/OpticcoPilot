@@ -67,6 +67,7 @@ function render() {
     X(total) +
     ' 30 V310"/>';
   highlight();
+  drawLayoutMeasurements();
   $("legend").replaceChildren(...fs.map((f, j) => {
     const label = document.createElement("label");
     const input = document.createElement("input");

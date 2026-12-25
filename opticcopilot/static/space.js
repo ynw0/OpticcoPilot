@@ -117,6 +117,9 @@ function setupSpace() {
     canvas.hidden = !spatial;
     $("position").hidden = spatial;
     $("exportLayoutSvg").hidden=spatial;
+    $("measureLayout").hidden=spatial;
+    $("measurePrompt").hidden=spatial;
+    $("layoutMeasurementDetails").hidden=spatial;
     if (spatial) drawSpace();
   };
   canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);

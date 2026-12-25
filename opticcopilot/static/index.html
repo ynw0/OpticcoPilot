@@ -128,6 +128,7 @@
             <button id="fit">复位</button>
             <button id="exportLayoutSvg">导出 SVG</button>
             <button id="exportLayoutPng">导出 PNG</button>
+            <button id="measureLayout" aria-pressed="false">尺寸测量</button>
           </h2>
           <div id="stats" class="metrics"></div>
           <div class="drawing">
@@ -135,6 +136,13 @@
             <canvas id="space" hidden width="1440" height="680" aria-label="三维光路，拖动旋转，滚轮缩放，双击复位"></canvas>
           </div>
           <div class="legend" id="legend"></div>
+          <output id="measurePrompt" aria-live="polite"></output>
+          <details id="layoutMeasurementDetails">
+            <summary id="layoutMeasurementSummary">尺寸记录（0 项）</summary>
+            <p>吸附引擎返回的曲面样点和可见光线记录点；距离为 Z/Y 平面几何距离，不是光程。</p>
+            <button id="clearLayoutMeasurements">清除全部尺寸</button>
+            <div id="layoutMeasurementRows"></div>
+          </details>
         </section>
         <section class="card" id="analysis">
           <div class="bar analysis-options">

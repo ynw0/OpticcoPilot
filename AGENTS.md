@@ -274,7 +274,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 60 多候选工程档案：收藏实际候选镜头及优化方案、匹配原始计算来源和条件，命名/说明编辑、选择审阅、独立及批量导出，随工程、版本、草稿保存并在新建/切换工程时隔离。（api.py · CandidateArchiveEntry / Project，static/collaboration.js · candidateArchiveDialog / candidateArchiveSource，project.js、settings.js、ribbon.js、index.html；未运行测试）
 - [x] 工作台 61 面参数批量固定与变量：矩形选区独立数值参数可批量移除共享变量或设置逐项上下界，受控求解、材料、光阑及其他不适用格明确保留；复用完整优化方案校验，一次撤销，未更改镜头数值或其他方案字段。（static/desktop.js · surfaceBatchVariables、paintSurfaceRange，static/index.html；未运行测试）
 - [x] 工作台 62 多候选同工况复算：从工程候选档案选择两项以上，以当前镜头及采样为共同基准，逐项调用真实 version_compare，显示逐结构/波长/视场指标、原始差异、失败情况，导出完整 JSON 和 CSV，可从会话计算记录重看；不采用候选。（static/collaboration.js · candidateCompareDialog / candidateComparisonPanel，workspace.js · showRecords；未运行测试）
-- [ ] 工作台 63 二维光路尺寸测量与标注。
+- [x] 工作台 63 二维光路尺寸测量：仅吸附当前波长已返回的曲面截面样本或可见实际光线点，列明来源、Z/Y 坐标、轴向/径向差与 Z–Y 平面距离，SVG 标注随平移缩放并导出；处方或谱线结果变化时清除旧标注。（static/workspace.js · layoutPointAt、drawLayoutMeasurements、setupViewport，static/plots.js、space.js、index.html；未运行测试）
 - [ ] 工作台 64 三维光路线条选取、真实交点查看。
 - [ ] 工作台 65 三维视角预设、剖切显示。
 - [ ] 工作台 66 计算结果过期状态及手动更新策略。

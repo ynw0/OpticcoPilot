@@ -4,6 +4,92 @@ const viewport = {x: 0, y: 0, zoom: 1};
 const hiddenFields = new Set();
 const records = [];
 
+// 测量使用引擎提供的离散 Z/Y 样点，不从屏幕像素估计物理点。
+const layoutMeasurement={active:false,line:null,start:null,items:[]};
+function layoutMeasurementLine() {
+  const line=lines[Number($("line").value)]??null;
+  if(line!==layoutMeasurement.line){
+    Object.assign(layoutMeasurement,{line,start:null,items:[]});
+  }
+  return line;
+}
+function layoutPointAt(event) {
+  const line=layoutMeasurementLine(), svg=$("layout");
+  const matrix=svg.getScreenCTM();
+  if(!line||!matrix||!Number.isFinite(viewport.sc))return null;
+  let nearest=null, distance=13;
+  function inspect(p,label){
+    const [z,y]=p;
+    if(!Number.isFinite(z)||!Number.isFinite(y))return;
+    const screen=new DOMPoint(viewport.originZ+z*viewport.sc,viewport.originY-y*viewport.sc).matrixTransform(matrix);
+    const d=Math.hypot(screen.x-event.clientX,screen.y-event.clientY);
+    if(d<distance){nearest={z,y,label};distance=d;}
+  }
+  line.profiles_mm.forEach((points,i)=>points.forEach((point,j)=>inspect(point,"S"+(i+1)+" · 曲面样点 "+(j+1))));
+  line.fields.forEach((field,i)=>{
+    if(hiddenFields.has(i))return;
+    field.paths.forEach((path,j)=>path.forEach((point,k)=>inspect(point,
+      "F"+(i+1)+" "+field.field_deg+"° · 光线记录 "+(j+1)+" · 点 "+(k+1)+(k===0?"（显示起点）":""))));
+  });
+  return nearest;
+}
+function updateLayoutMeasurementList() {
+  const state=layoutMeasurement, panel=$("layoutMeasurementRows");
+  $("measureLayout").setAttribute("aria-pressed",state.active);
+  $("measureLayout").textContent=state.active?"退出测量":"尺寸测量";
+  $("measurePrompt").textContent=!state.active?"":state.start?
+    "起点："+state.start.label+"（Z "+fmt(state.start.z,5)+"，Y "+fmt(state.start.y,5)+" mm），请选择终点。":
+    "请选择曲面或可见光线的实际记录点。";
+  $("layoutMeasurementSummary").textContent="尺寸记录（"+state.items.length+" 项）";
+  panel.replaceChildren();
+  state.items.forEach(({a,b},i)=>{
+    const dz=b.z-a.z,dy=b.y-a.y;
+    const row=document.createElement("div");
+    row.textContent="尺寸 "+(i+1)+" · "+a.label+" [Z "+fmt(a.z,5)+", Y "+fmt(a.y,5)+"] → "+
+      b.label+" [Z "+fmt(b.z,5)+", Y "+fmt(b.y,5)+"]；ΔZ "+fmt(dz,5)+"，ΔY "+fmt(dy,5)+
+      "，平面距离 "+fmt(Math.hypot(dz,dy),5)+" mm";
+    row.append(control("删除",()=>{state.items.splice(i,1);drawLayoutMeasurements();}));
+    panel.append(row);
+  });
+}
+function drawLayoutMeasurements(refreshList=true) {
+  const line=layoutMeasurementLine(),svg=$("layout"),state=layoutMeasurement;
+  svg.querySelector("#layoutDimensions")?.remove();
+  if(!line){if(refreshList)updateLayoutMeasurementList();return;}
+  const ns="http://www.w3.org/2000/svg", group=document.createElementNS(ns,"g");
+  group.id="layoutDimensions";group.setAttribute("pointer-events","none");
+  const zoom=viewport.zoom||1;
+  function add(tag,attrs,text){
+    const node=document.createElementNS(ns,tag);
+    for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+    if(text!=null)node.textContent=text;
+    group.append(node);
+  }
+  const point=({z,y})=>[viewport.originZ+z*viewport.sc,viewport.originY-y*viewport.sc];
+  const mark=p=>{const [cx,cy]=point(p);add("circle",{cx,cy,r:3/zoom,fill:"#fff",stroke:"#b8580a","stroke-width":1.6,"vector-effect":"non-scaling-stroke"});};
+  state.items.forEach(({a,b},i)=>{
+    const [x1,y1]=point(a),[x2,y2]=point(b);
+    add("line",{x1,y1,x2,y2,stroke:"#b8580a","stroke-width":1.6,"stroke-dasharray":"4 3","vector-effect":"non-scaling-stroke"});
+    mark(a);mark(b);
+    add("text",{x:(x1+x2)/2,y:(y1+y2)/2-7/zoom,fill:"#813d08","font-size":10/zoom,"text-anchor":"middle",
+      stroke:"#fbfdfe","stroke-width":2/zoom,"paint-order":"stroke"},
+      (i+1)+" · "+fmt(Math.hypot(b.z-a.z,b.y-a.y),4)+" mm");
+  });
+  if(state.start)mark(state.start);
+  svg.append(group);if(refreshList)updateLayoutMeasurementList();
+}
+function measureLayoutPoint(event) {
+  const p=layoutPointAt(event),state=layoutMeasurement;
+  if(!p){$("measurePrompt").textContent="附近没有实际记录点；可放大后选择。";return;}
+  if(!state.start)state.start=p;
+  else{
+    if(p.z===state.start.z&&p.y===state.start.y){$("measurePrompt").textContent="不能选择相同坐标作为两个端点。";return;}
+    state.items.push({a:state.start,b:p});state.start=null;
+    $("layoutMeasurementDetails").open=true;
+  }
+  drawLayoutMeasurements();
+}
+
 function showSide(open) {
   if (open) openWindow("assistant",chatModes.includes($("mode").value) ? "澄光 · 设计助手" : "计算工具");
   else closeWindow($("assistant"));
@@ -13,12 +99,23 @@ function resetViewport() {
   Object.assign(viewport, {x:0, y:0, zoom:1});
   $("layout").setAttribute("viewBox", "0 0 720 340");
   $("position").textContent = "Z / Y · mm";
+  drawLayoutMeasurements();
 }
 
 function setupViewport() {
   const svg = $("layout"), v = viewport;
   const point = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-  const apply = () => svg.setAttribute("viewBox", [v.x, v.y, 720/v.zoom, 340/v.zoom].join(" "));
+  const apply = () => {
+    svg.setAttribute("viewBox", [v.x, v.y, 720/v.zoom, 340/v.zoom].join(" "));
+    drawLayoutMeasurements(false);
+  };
+  $("measureLayout").onclick=()=>{
+    if(!layoutMeasurementLine()){status("请先追迹，当前没有可测量的光路。",true);return;}
+    layoutMeasurement.active=!layoutMeasurement.active;layoutMeasurement.start=null;drawLayoutMeasurements();
+  };
+  $("clearLayoutMeasurements").onclick=()=>{
+    Object.assign(layoutMeasurement,{start:null,items:[]});drawLayoutMeasurements();
+  };
   let start;
   svg.onwheel = e => {
     e.preventDefault();
@@ -30,6 +127,7 @@ function setupViewport() {
     apply();
   };
   svg.onpointerdown = e => {
+    if(layoutMeasurement.active){if(e.button===0)measureLayoutPoint(e);return;}
     if (e.target.hasAttribute("data-surface")) {
       selected = +e.target.dataset.surface;
       highlight();

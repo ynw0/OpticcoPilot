@@ -301,6 +301,21 @@ function openAnalysis(view, plot="both") {
   openWindow("analysis",title);
   guard(showAnalysis);
 }
+let lastSurfaceParameter="radius";
+function locateSurface(number) {
+  const rows=$("rows").rows;
+  if(!Number.isInteger(number)||number<1||number>rows.length)
+    throw Error("面号有效范围：1 至 "+rows.length+"。");
+  selected=number-1;
+  const row=rows[selected];
+  const input=[...row.querySelectorAll("[data-param]")].find(el=>
+    el.dataset.param===lastSurfaceParameter&&el.getClientRects().length) ??
+    row.querySelector('[data-param="radius"]');
+  highlight();
+  $("goSurface").value=number;
+  input.focus({preventScroll:true});
+  input.scrollIntoView({block:"nearest",inline:"nearest"});
+}
 function setupDesktop() {
   for (const w of $("desktop").children) initWindow(w);
   $("freeze").onclick = () => guard(keepAnalysis);
@@ -325,6 +340,19 @@ function setupDesktop() {
       $(e.key === "s" ? "saveProject" : e.target === $("args") ? "launch":"run").click();
     }
   });
+  $("rows").addEventListener("focusin",e=>{
+    if(e.target.dataset.param)lastSurfaceParameter=e.target.dataset.param;
+  });
+  $("goSurfaceBtn").onclick=()=>guard(()=>locateSurface($("goSurface").valueAsNumber));
+  $("goSurface").onkeydown=e=>{
+    if(e.key==="Enter"&&!e.isComposing){e.preventDefault();e.stopPropagation();$("goSurfaceBtn").click();}
+  };
+  $("goStop").onclick=()=>guard(()=>{
+    const stop=$("rows").querySelector('[data-param="stop"]:checked');
+    if(!stop)throw Error("当前镜头未指定光阑。");
+    locateSurface(stop.closest("tr").sectionRowIndex+1);
+  });
+  $("goLast").onclick=()=>guard(()=>locateSurface($("rows").rows.length));
   $("rows").onpaste = pasteSurfaces;
   $("rows").onkeydown = e => {
     if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;

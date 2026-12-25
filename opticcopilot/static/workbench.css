@@ -106,3 +106,5 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #infoContent .spot-matrix canvas{width:160px;height:160px}
 #matrixDz{width:130px}
 #cutPoints{width:65px}
+
+#goSurface{width:64px}

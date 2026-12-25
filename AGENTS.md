@@ -215,6 +215,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 03 关闭其他窗口：标题栏窗口菜单通过既有关闭逻辑关闭任务栏中其他窗口，保留本窗并置前、恢复焦点；未改变对话或后台计算。（static/desktop.js · windowMenu、closeOtherWindows、closeWindow，static/workbench.css；未运行测试）
 - [x] 工作台 04 全部还原：窗口菜单只还原任务栏仍登记的窗口，保留原有位置、尺寸、最大化状态、层级，已关闭窗不出现；同步助手展开状态。（static/desktop.js · restoreWindows、setupDesktop，static/ribbon.js；未运行测试）
 - [x] 工作台 05 左右对照：窗口功能区选择两个不同任务栏窗口并左右等分，支持交换；其他窗口不移动，按桌面比例随窗口宽度调整，拖动标题退出对照。（static/desktop.js · compareWindows、fitWindow、arrangeWindows，static/ribbon.js、workbench.css；未运行测试）
+- [x] 工作台 06 按面号定位：面数据工具栏输入 1 起算面号、快捷光阑/末面，校验范围后滚动并高亮，保留最近参数列，无效定位不改变选中面。（static/desktop.js · locateSurface、setupDesktop，static/index.html、workbench.css；未运行测试）
 
 - [x] 参数表为主界面，光路、分析和澄光使用浮窗。已有模型设置、个性化、工具权限、插件、记忆和工程版本快照。（static/desktop.js、settings.js、agent.py）
 - [ ] 补齐单元格右键菜单、区域选取、填充、参数锁定及多步撤销，批量编辑保持引用一致。

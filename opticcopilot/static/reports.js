@@ -4,9 +4,9 @@ function result(name, r) {
   log.replaceChildren();
   if (name === "zoom_sweep") return studyResult(name,r);
   if (name === "substitute") {
-    setCandidate(r.improved ? r.candidate : null);
+    setCandidate(r.improved ? r.candidate : null,r.candidate_plan);
     studyResult(name,r);
-    log.textContent = r.improved ? "已找到满足约束且改善的玻璃替换方案，尚未采用。" : "没有找到满足约束且改善的替换方案。";
+    log.textContent = r.improved ? (r.improvement_reason === "material_constraints" ? "已找到解除材料限制且符合光学约束的玻璃替换方案，尚未采用。" : "已找到相对同条件原材料改善的玻璃替换方案，尚未采用。") : "没有找到满足约束且改善的替换方案。";
     return;
   }
   if (name === "optimize") setCandidate(r.improved ? r.candidate : null,r.candidate_plan);

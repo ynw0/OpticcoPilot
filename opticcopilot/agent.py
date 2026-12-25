@@ -10,6 +10,7 @@ from pydantic import Field
 from .design import Optimization
 from .jobs import progress
 from .model import Lens, Model
+from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 
 
@@ -85,6 +86,68 @@ def _brief(data):
             if values:
                 worst = (max if metric == "rms_um" else min)(values, key=lambda p: p[metric])
                 report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
+    if data.get("kind") in ("wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"):
+        points = data["points"]
+        valid = [p for p in points if p.get("rms_waves") is not None]
+        report.update(kind=data["kind"], point_count=len(points), valid_count=len(valid),
+                      worst_rms=max(valid, key=lambda p: p["rms_waves"], default=None),
+                      first_points=points[:12], errors=[p for p in points if p.get("error")][:8])
+    if data.get("kind") in ("poly_focus_mtf", "geometric_focus_mtf", "mtf3d"):
+        report.update(kind=data["kind"], reference=data["reference"],
+                      frequencies_lp_mm=data["frequencies_lp_mm"], note=data["note"])
+        if "samples" in data:
+            rows = data["samples"]
+            # Include explicit plane and both directional curves at representative actual planes.
+            indices = sorted({0, len(rows) // 2, len(rows) - 1})
+            report["focus_planes"] = [rows[i] for i in indices]
+            report["missing_planes"] = sum(bool(r.get("error")) for r in rows)
+        else:
+            matrix = data["mtf2d"]
+            middle = len(matrix) // 2
+            report.update(sources=data["sources"], center_s=matrix[middle],
+                          center_t=[row[middle] for row in matrix],
+                          missing_count=sum(v is None for row in matrix for v in row))
+    if data.get("format") == "opticcopilot.engineering-report/1":
+        report.update(lens_sha256=data["lens_sha256"], sampling=data["sampling"],
+                      complete=data["complete"], constraints_status=data["constraints_status"],
+                      worst=data["worst"], condition_count=len(data["conditions"]),
+                      states=[{"configuration": state["name"],
+                               "constraints_status": state.get("constraints_status"),
+                               "error": state.get("error")} for state in data["states"]])
+    if data.get("format") == "opticcopilot.version-comparison/1":
+        report.update(complete=data["complete"], original_hashes=data["original_hashes"],
+                      before_worst=data["before"]["worst"], after_worst=data["after"]["worst"],
+                      before_constraints=data["before"]["constraints_status"],
+                      after_constraints=data["after"]["constraints_status"],
+                      changed_surfaces=len(data["differences"]["surfaces"]),
+                      differences=data["differences"]["surfaces"][:8])
+    if "settings" in data and data.get("operation") in ("catalogs", "browse", "compare", "diagram"):
+        report.update(operation=data["operation"], settings=data["settings"])
+        if "rows" in data:
+            report.update(matches=data["matches"], returned_count=len(data["rows"]),
+                          rows=data["rows"][:12])
+        else:
+            report["catalogs"] = data.get("catalogs", [])[:30]
+    if "error_statistics" in data:
+        stats = data["error_statistics"]
+        report["error_statistics"] = {k: stats[k] for k in
+            ("mode", "count", "parameters", "target_mean", "target_std", "sample_mean", "sample_std")}
+        if stats["sample_correlation"] is not None:
+            differences = [abs(value - stats["target_correlation"][i][j])
+                           for i, row in enumerate(stats["sample_correlation"])
+                           for j, value in enumerate(row) if value is not None]
+            report["error_statistics"]["max_sample_correlation_difference"] = max(differences, default=None)
+    if "reference_optimization" in data:
+        report.update(reoptimized=data["reoptimized"], reference_optimization=data["reference_optimization"],
+                      reference_material=data["reference_material"], selected_glass=data.get("selected_glass"),
+                      improvement_reason=data.get("improvement_reason"),
+                      candidates=[{k: row[k] for k in
+                                   ("glass", "state", "merit", "rms_um", "violations", "material", "error") if k in row}
+                                  for row in data["samples"][:12]])
+    if "normalized_requirements" in data:
+        report.update(ready=data["ready"], missing=data["missing"], conflicts=data["conflicts"],
+                      notices=data["notices"], normalized_requirements=data["normalized_requirements"][:20],
+                      normalized_variables=data["normalized_variables"][:20])
     if "samples" in data:
         report["sample_count"] = len(data["samples"])
         report["best"] = {k: v for k, v in (data.get("best") or {}).items()
@@ -92,9 +155,7 @@ def _brief(data):
     return report
 
 
-def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
-              settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None):
-    options = settings or AssistantSettings()
+def _model_connection(options, api_key):
     if options.endpoint:
         url = options.endpoint.strip().rstrip("/")
         address = urlsplit(url)
@@ -111,6 +172,61 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         raise ValueError("请在系统设置中配置澄光的模型和服务地址。")
     if sum(map(len, options.memory)) > 12000:
         raise ValueError("本次启用的记忆超过 12000 字，请减少条目。")
+    return url, model, api_key
+
+
+def extract_requirements(task: str, *, history=(), settings=None, api_key=None, transport=None):
+    """Ask the configured model for evidence-linked requirements, then validate locally."""
+    options = settings or AssistantSettings()
+    url, model, api_key = _model_connection(options, api_key)
+    source_text = "\n".join([turn.task for turn in history] + [task])
+    if not source_text.strip():
+        raise ValueError("请输入光学设计需求。")
+    instructions = (
+        "只整理用户明确陈述的光学设计需求，不生成镜头，不进行计算，不补猜测值。"
+        "优先采用用户最近明确修订的条件，区分未决冲突；已有镜头、样例和默认值都不是用户要求。"
+        "使用指定结构提交：purpose 是用户用途，requirements 用明确指标、工况 scope、原始数值与原始单位，"
+        "硬约束与优化目标仅按用户措辞区分，不确定则 unspecified。range 给 value 和 upper，± 给中心值 value 和公差幅值 upper；"
+        "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
+        "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
+        "可调变量只有用户授权的才列入，未知上下界留空，材料等离散候选填 choices。"
+        "每项 source 必须逐字摘引用户原话。missing 列出必须澄清的缺失条件；"
+        "conflicts 列出不一致且未被后续明确修正的条件。不要依据助手历史猜测要求。"
+        "仅用 review_requirements 工具返回完整结构，不输出最终设计或假设的数值。"
+    )
+    messages = [
+        {"role": "system", "content": instructions},
+        {"role": "user", "content": source_text},
+    ]
+    headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "review_requirements",
+            "description": "提取用户明确设计指标、可调变量与待澄清条件。",
+            "parameters": RequirementsDraft.model_json_schema(),
+        },
+    }
+    progress("澄光整理设计需求", 1, 1)
+    with httpx.Client(headers=headers, timeout=300, transport=transport, trust_env=False) as client:
+        response = client.post(url + "/chat/completions", json={
+            "model": model, "messages": messages, "tools": [tool],
+            "tool_choice": {"type": "function", "function": {"name": "review_requirements"}},
+        })
+        response.raise_for_status()
+        calls = response.json()["choices"][0]["message"].get("tool_calls") or []
+        if len(calls) != 1 or calls[0]["function"]["name"] != "review_requirements":
+            raise ValueError("模型未返回完整结构化需求。请使用支持工具调用的模型。")
+        raw = calls[0]["function"]["arguments"]
+        draft = RequirementsDraft.model_validate(json.loads(raw) if isinstance(raw, str) else raw)
+    return validate_requirements(RequirementsRecord(source_text=source_text, draft=draft))
+
+
+def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
+              settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None,
+              requirements: RequirementsRecord | None = None):
+    options = settings or AssistantSettings()
+    url, model, api_key = _model_connection(options, api_key)
     functions = {
         key: {
             "type": "function",
@@ -127,6 +243,14 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         if lens is not None
         else "从需求新建设计。当前没有镜头数据。"
     )
+    if requirements is not None and requirements.confirmed:
+        review = validate_requirements(requirements)
+        context += (
+            "\n工程师已审阅的结构化需求（不等同于优化方案或达标结果）：\n"
+            + json.dumps(review, ensure_ascii=False, allow_nan=False)
+            + "\n保持明确硬约束和可调变量范围；遇缺失或冲突先澄清，"
+              "不得静默放宽、补猜或声称达标。用户本轮明确修订时重新整理需求。"
+        )
     if zoom is not None:
         functions["zoom_sweep"]["function"]["parameters"]["required"] = []
         functions["zoom_sweep"]["function"]["description"] += " 传空对象复跑已保存的完整行程，另设行程时须提交完整参数。"
@@ -245,6 +369,12 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                         raw = json.dumps(args, ensure_ascii=False)
                     if plan is not None and name in ("tolerance", "scan", "sensitivity", "zoom_sweep"):
                         args = {**args, "limits": plan.limits.model_dump()}
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if plan is not None and name == "professional_report":
+                        args = {**args, "limits": plan.limits.model_dump()}
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if plan is not None and name == "version_compare":
+                        args = {**args, "report": {**args.get("report", {}), "limits": plan.limits.model_dump()}}
                         raw = json.dumps(args, ensure_ascii=False)
                     data = execute(name, args, current)
                     if "candidate" in data:

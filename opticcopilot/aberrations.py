@@ -118,7 +118,12 @@ def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     pitch = [float(x[1] - x[0]), float(y[1] - y[0])]
     if not all(np.isfinite(v) and v > 0 for v in pitch):
         raise ValueError("像面采样间距不可用。")
+    pupil = np.asarray(psf.get_data(field, system.primary_wavelength).intensity)
     result = {
+        "pupil_arrived": int(np.count_nonzero(pupil > 0)),
+        "pupil_launched": int(pupil.size),
+        "pupil_grid": int(psf.num_rays),
+        "fft_grid": int(psf.grid_size),
         "field_deg": spec.field_deg,
         "wavelength_nm": lens.wavelengths[spec.line],
         "strehl": float(np.asarray(psf.strehl_ratio()).item()),
@@ -146,23 +151,19 @@ def _opd_sections(px, py, values, passed):
     return sections
 
 
-def wavefront(lens: Lens, spec: Wavefront, detail: bool):
+def wavefront_pupil(system, field, rings, remove_tilt):
+    """Trace one OPD pupil and use the same plane fit for all wavefront analyses."""
     from optiland.wavefront.opd import OPD
 
-    system = _system(lens, spec.line)
-    field = _field(system, lens, spec.field_deg)
-    if chief_ray(system, spec.field_deg) is None:
-        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
-    if spec.section_points is not None and spec.section_points % 2 == 0:
-        raise ValueError("截面点数须为奇数，确保包含主光线。")
-    opd = OPD(system, field, "primary", num_rays=spec.rings,
+    opd = OPD(system, field, "primary", num_rays=rings,
               strategy="chief_ray", distribution="hexapolar")
     data = opd.get_data(field, system.primary_wavelength)
     passed = np.asarray(data.intensity) > 0
     all_values = np.asarray(data.opd)
     if not passed.any() or not np.isfinite(all_values[passed]).all():
         raise ValueError("当前视场无法获得有效波前。")
-    if spec.remove_tilt:
+    plane = None
+    if remove_tilt:
         # 在实际参考球瞳坐标中只拟合一次，截面与全瞳共用同一平面。
         x, y = np.asarray(data.pupil_x)[passed], np.asarray(data.pupil_y)[passed]
         basis = np.column_stack((np.ones_like(x), x, y))
@@ -172,6 +173,21 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
             raise ValueError("有效瞳点无法独立拟合活塞与两个方向的倾斜。")
         all_values = all_values.copy()
         all_values[passed] -= basis @ plane
+    return opd, data, all_values, passed, plane
+
+
+def wavefront(lens: Lens, spec: Wavefront, detail: bool):
+    from optiland.wavefront.opd import OPD
+
+    system = _system(lens, spec.line)
+    field = _field(system, lens, spec.field_deg)
+    if chief_ray(system, spec.field_deg) is None:
+        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
+    if spec.section_points is not None and spec.section_points % 2 == 0:
+        raise ValueError("截面点数须为奇数，确保包含主光线。")
+    opd, _data, all_values, passed, plane = wavefront_pupil(
+        system, field, spec.rings, spec.remove_tilt
+    )
     px = np.asarray(opd.distribution.x)
     py = np.asarray(opd.distribution.y)
     values = all_values[passed]

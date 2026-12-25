@@ -75,11 +75,15 @@ function showRecords() {
     save.textContent = "导出 JSON";
     save.onclick = () => download(item, item.name);
     row.append(time + " · " + item.name + " · " + (item.lens?.name || "独立任务"), save);
+    if (item.name === "requirements" && item.result?.record)
+      row.append(control("审阅需求",()=>openRequirementsReview(item.result.record)));
     if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan","zoom_sweep"].includes(item.name))
       row.append(control("查看结果",()=>{
         $("workspaceInfo").close();
         studyResult(item.name,item.result,item);
       }));
+    if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
+    if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
     if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
       const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
       matrix.append(control("返回记录",showRecords));
@@ -162,57 +166,218 @@ function setupWorkspace() {
 }
 
 function chooseGlass() {
-  const input = $("rows").rows[selected].querySelector('[data-param="n"]');
-  if(input.readOnly) throw Error("材料由拾取控制，请修改源面或解除联动。");
-  const panel = info("第 " + (selected+1) + " 面 · 面后玻璃");
-  const form = document.createElement("form");
-  form.className = "bar";
-  const search = document.createElement("input");
-  search.required = true;
-  search.placeholder = "牌号或厂商，如 agf:SCHOTT 或 N-BK7";
-  search.value = input.value.includes(":") ? input.value : "";
-  const submit = document.createElement("button");
-  submit.textContent = "查询";
-  form.append(search, submit);
-  const matches = document.createElement("div");
-  panel.append(form, matches);
-  search.focus();
-  form.onsubmit = async e => {
-    e.preventDefault();
-    if (submit.disabled) return;
-    submit.disabled = true;
-    matches.textContent = "正在读取光学材料目录…";
-    const wavelengths = list($("waves").value);
-    try {
-      const data = await request("tool/glasses", {args:{query:search.value, wavelengths, environment:read().environment}});
-      matches.textContent = "匹配 " + data.matches + " 项，显示 " + data.items.length +
-        " 项 · 折射率顺序 " + wavelengths.join(" / ") + " nm";
-      for (const item of data.items) {
-        const button = document.createElement("button");
-        button.className = "glass";
-        button.disabled = !!item.error;
-        button.textContent = item.code + "　" +
-          (item.error || item.indices.map(v => fmt(v, 7)).join(" / "));
-        button.onclick = () => {
-          try {
-            remember(read());
-            input.value = item.code;
-            refreshSolves();
-            $("workspaceInfo").close();
-            resetResults();
-            highlight();
-            input.focus();
-          } catch (error) {
-            matches.textContent = error.message;
-          }
-        };
-        matches.append(button);
-      }
-    } catch (error) {
-      matches.textContent = error.message;
-    } finally {
-      submit.disabled = false;
+  const input = $("rows").rows[selected]?.querySelector('[data-param="n"]');
+  const panel = info("玻璃目录 · 管理、玻璃图与材料比较");
+  const form = document.createElement("div");
+  const catalog = document.createElement("select"), query = document.createElement("input");
+  const waves = document.createElement("input"), thickness = document.createElement("input");
+  const temp = document.createElement("input"), pressure = document.createElement("input");
+  const thermalWave = document.createElement("input"), matches = document.createElement("div");
+  const sources = document.createElement("details"), sourceTitle = document.createElement("summary");
+  const selectedPanel = document.createElement("div");
+  const current = read(), env = current.environment;
+  const chosen = new Set(input?.value.includes(":") ? [input.value] : []);
+  let offset = 0, total = 0, busy = false;
+  query.placeholder = "筛选牌号、厂商或目录";
+  waves.value = current.wavelengths.join(", ");
+  waves.size = 21;
+  thickness.type = temp.type = pressure.type = thermalWave.type = "number";
+  for (const n of [thickness,temp,pressure,thermalWave]) n.step = "any";
+  thickness.value = selected < current.surfaces.length ? current.surfaces[selected].gap : 10;
+  thickness.min = 0.00001; pressure.min = 0; thermalWave.min = 1;
+  temp.placeholder = "目录参考";
+  temp.value = env?.temperature_c ?? "";
+  pressure.value = env?.pressure_atm ?? 1;
+  thermalWave.value = 587.5618;
+  function labeled(name, el) {
+    const label = document.createElement("label");
+    label.append(name + " ", el);
+    return label;
+  }
+  function args(operation) {
+    const wavelengths = list(waves.value).sort((a,b)=>a-b);
+    if (!wavelengths.length || wavelengths.some(w=>!(w>0))) throw Error("波长须为正数。");
+    return {operation, catalog:catalog.value || null, query:query.value, offset, limit:50,
+      materials:[...chosen], wavelengths, temperature_c:temp.value===""?null:+temp.value,
+      pressure_atm:+pressure.value, thickness_mm:+thickness.value,
+      thermal_wavelength_nm:+thermalWave.value};
+  }
+  function fmtValue(v,d=6) { return Number.isFinite(v)?Number(v.toPrecision(d)):"—"; }
+  function applyMaterial(code) {
+    if (!input || input.readOnly) throw Error("材料由拾取控制或无选中镜面，请修改源面。");
+    remember(read());
+    input.value = code;
+    refreshSolves();
+    $("workspaceInfo").close();
+    resetResults();
+    highlight();
+    input.focus();
+  }
+  function drawSelected() {
+    selectedPanel.replaceChildren("比较材料（首项为基准）： ");
+    for (const code of chosen) {
+      const b = control(code+" ×",()=>{chosen.delete(code);drawSelected();});
+      selectedPanel.append(b);
     }
+  }
+  drawSelected();
+  function toggle(code, checked) {
+    if (checked && !chosen.has(code) && chosen.size >= 12) throw Error("最多比较 12 种材料。");
+    if (checked) chosen.add(code); else chosen.delete(code);
+    drawSelected();
+  }
+  const sourceRows = [];
+  sourceTitle.textContent = "已配置数据源、目录版本与校验值";
+  sources.append(sourceTitle);
+  async function refreshCatalogs() {
+    if (busy) return;
+    busy = true;
+    try {
+      const old = catalog.value;
+      const r = await request("tool/glass_catalog",{args:{operation:"catalogs"}});
+      catalog.replaceChildren(new Option("所有目录（查询）",""), ...r.catalogs.map(c=>new Option(
+        c.id+" · "+c.count+" 项",c.id)));
+      const prefix=input?.value.startsWith("agf:")?input.value.split(":").slice(0,2).join(":"):
+        input?.value.includes(":")?"optiland:"+input.value.split(":")[0]:"";
+      catalog.value=[...catalog.options].some(o=>o.value===old)&&old?old:
+        [...catalog.options].find(o=>o.value.toLowerCase()===prefix.toLowerCase())?.value??"";
+      sources.replaceChildren(sourceTitle);
+      sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.count,c.catalog_version??c.package_version??"未注明",
+        c.sha256??"逐材料校验",c.modified_utc??"—"]));
+      analysisTable(["来源/厂商","材料数","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
+      matches.textContent="目录已刷新；选择目录后可查看完整玻璃图。";
+    } catch (error) { matches.textContent=error.message; }
+    finally {busy=false;}
+  }
+  async function runCatalog(operation) {
+    if (busy) return;
+    busy=true;
+    matches.textContent="正在读取实际材料数据并计算…";
+    try {
+      const settings=args(operation);
+      const data=await request("tool/glass_catalog",{args:settings});
+      render(data);
+    } catch(error) {matches.textContent=error.message;}
+    finally {busy=false;}
+  }
+  function tableRows(data) {
+    const dataWaves=data.operation==="diagram"?[]:data.settings.wavelengths;
+    const headers=["材料","厂商","状态","nd","Vd","dn/dT (1/K)","CTE (ppm/K)","热光焦度 (ppm/K)",
+      "相对成本",...dataWaves.map(w=>"n @ "+w+" nm"),...dataWaves.map(w=>"内透射率 @ "+w+" nm"),
+      ...(data.operation==="compare"?["Δn RMS","ΔVd",...dataWaves.map(w=>"Δn @ "+w+" nm")]:[]),
+      "目录版本/原始引用","源文件","SHA-256","缺失原因"];
+    const rows=data.rows.map(r=>[r.code,r.provenance?.catalog??"—",r.status??"未知",fmtValue(r.nd),fmtValue(r.vd),
+      fmtValue(r.dn_dt_per_k),fmtValue(r.cte_ppm_k),fmtValue(r.thermal_power_ppm_k),fmtValue(r.relative_cost),
+      ...(r.indices??[]).map(x=>fmtValue(x,9)),...(r.internal_transmission??[]).map(x=>fmtValue(x,9)),
+      ...(data.operation==="compare"?[fmtValue(r.delta_n_rms),fmtValue(r.delta_vd),...(r.delta_n??[]).map(x=>fmtValue(x,9))]:[]),
+      r.provenance?.catalog_version??r.provenance?.package_version??"未注明",
+      r.provenance?.file??"—",r.provenance?.sha256??"—",(r.errors??[]).join("；")]);
+    return {headers,rows};
+  }
+  function pin(data, charts) {
+    if (reportPages.length===9) throw Error("已加入九项，请先移除旧报告。");
+    const block=document.createElement("article"), title=document.createElement("h3");
+    title.textContent="玻璃目录 · "+({diagram:"玻璃图与热光焦度",compare:"材料比较",browse:"目录查询"}[data.operation]);
+    const clone=charts.cloneNode(true), canvases=charts.querySelectorAll("canvas");
+    clone.querySelectorAll("canvas").forEach((c,i)=>{
+      const img=document.createElement("img");img.src=canvases[i].toDataURL();c.replaceWith(img);
+    });
+    clone.querySelectorAll("button,input,select").forEach(e=>e.remove());
+    block.append(title,clone);
+    block.reportRecord={name:"glass_catalog",args:structuredClone(data.settings),lens:null,result:structuredClone(data)};
+    reportPages.push(block);
+    status("已加入材料报告 "+reportPages.length+" 项");
+  }
+  function render(data) {
+    total=data.matches;
+    const body=document.createElement("div");
+    matches.replaceChildren("匹配 "+total+" 项 · 当前 "+data.rows.length+" 项",
+      bar(control("导出 JSON",()=>download(data,"glass-"+data.operation)),
+        control("导出 CSV",()=>{const {headers,rows}=tableRows(data);saveTableCsv("glass-"+data.operation,headers,rows);}),
+        control("加入专业报告",()=>pin(data,body))));
+    if(data.operation==="browse") {
+      const back=control("上一页",()=>{offset=Math.max(0,offset-50);runCatalog("browse");});
+      const next=control("下一页",()=>{offset+=50;runCatalog("browse");});
+      back.disabled=offset===0; next.disabled=offset+50>=total;
+      matches.append(bar(back,next,"从 "+(data.rows.length?offset+1:0)+" 到 "+(offset+data.rows.length)));
+    } else {
+      if(data.operation==="diagram") {
+        drawGlassCatalogScatter(body,data.rows,"vd","nd","玻璃图 · Vd（高到低）","nd");
+        drawGlassCatalogScatter(body,data.rows,"vd","thermal_power_ppm_k","热光焦度图 · Vd（高到低）","dln(Φ)/dT ppm/K");
+      } else {
+        const x=data.settings.wavelengths;
+        chart("实际相对折射率 / 波长 nm",x,data.rows.map(r=>({name:r.code,y:r.indices})),body);
+        chart("内部透射率 / 波长 nm（"+data.settings.thickness_mm+" mm）",x,
+          data.rows.map(r=>({name:r.code,y:r.internal_transmission})),body);
+        chart("相对基准 Δn / 波长 nm",x,data.rows.map(r=>({name:r.code,y:r.delta_n})),body);
+      }
+      archive({name:"glass_catalog",args:structuredClone(data.settings),lens:null,result:structuredClone(data)});
+    }
+    const notes=document.createElement("p");notes.textContent=data.notes.join(" ");body.append(notes);
+    const {headers,rows}=tableRows(data);
+    analysisTable(["选择","应用",...headers],rows.map(row=>["","",...row]),body);
+    const table=body.querySelector("table");
+    const tbody=table.tBodies[0];
+    data.rows.forEach((r,i)=>{
+      const check=document.createElement("input");check.type="checkbox";check.checked=chosen.has(r.code);
+      check.onchange=()=>{try{toggle(r.code,check.checked);}catch(e){check.checked=false;status(e.message,true);}};
+      tbody.rows[i].cells[0].append(check);
+      const button=control("应用",()=>{try{applyMaterial(r.code);}catch(e){status(e.message,true);}});
+      button.disabled=!input||input.readOnly||(data.operation!=="diagram"&&!r.indices.every(Number.isFinite));
+      tbody.rows[i].cells[1].append(button);
+    });
+    matches.append(body);
+  }
+  form.append(bar(labeled("目录",catalog),query,control("刷新目录",refreshCatalogs)),
+    bar(labeled("波长 nm",waves),labeled("厚度 mm",thickness),labeled("温度 °C",temp),
+      labeled("压力 atm",pressure),labeled("热分析波长 nm",thermalWave)),
+    bar(control("查询目录",()=>{offset=0;runCatalog("browse");}),
+      control("玻璃图 / 无热化图",()=>runCatalog("diagram")),
+      control("比较选中材料",()=>runCatalog("compare"))));
+  panel.append(form,sources,selectedPanel,matches);
+  refreshCatalogs();
+}
+
+function drawGlassCatalogScatter(target, rows, xKey, yKey, xLabel, yLabel) {
+  const points=rows.filter(r=>Number.isFinite(r[xKey])&&Number.isFinite(r[yKey]));
+  const fig=document.createElement("figure"), caption=document.createElement("figcaption");
+  caption.textContent=xLabel+" / "+yLabel+" · "+points.length+"/"+rows.length+" 项有真实数据";
+  fig.append(caption);
+  target.append(fig);
+  if(!points.length){fig.append("该目录没有支持此图的有效数据；请查看逐材料缺失原因。");return;}
+  const canvas=document.createElement("canvas"), out=document.createElement("output");
+  canvas.width=840;canvas.height=440;canvas.style.maxWidth="100%";
+  fig.append(canvas,out);
+  const ctx=canvas.getContext("2d"), W=840,H=440,left=96,right=810,top=22,bottom=380;
+  const extent=key=>{
+    const vs=points.map(p=>p[key]),lo=Math.min(...vs),hi=Math.max(...vs);
+    const pad=(hi-lo||Math.max(Math.abs(hi)*0.01,0.01))*0.05;
+    return [lo-pad,hi+pad];
+  };
+  const [xmin,xmax]=extent(xKey),[ymin,ymax]=extent(yKey);
+  const X=x=>left+(xmax-x)/(xmax-xmin)*(right-left);
+  const Y=y=>bottom-(y-ymin)/(ymax-ymin)*(bottom-top);
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,W,H);
+  ctx.font="14px sans-serif";ctx.textAlign="center";
+  for(let i=0;i<=5;i++){
+    const x=xmax-(xmax-xmin)*i/5, px=X(x);
+    ctx.strokeStyle="#d4dce7";ctx.beginPath();ctx.moveTo(px,top);ctx.lineTo(px,bottom);ctx.stroke();
+    ctx.fillStyle="#24384c";ctx.fillText(+x.toPrecision(5),px,bottom+20);
+    const y=ymin+(ymax-ymin)*i/5,py=Y(y);
+    ctx.beginPath();ctx.moveTo(left,py);ctx.lineTo(right,py);ctx.stroke();
+    ctx.textAlign="right";ctx.fillText(+y.toPrecision(5),left-8,py+4);ctx.textAlign="center";
+  }
+  ctx.fillText(xLabel,(left+right)/2,H-10);
+  ctx.save();ctx.translate(15,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();
+  ctx.fillStyle="#116cb5";
+  for(const p of points){ctx.beginPath();ctx.arc(X(p[xKey]),Y(p[yKey]),4,0,Math.PI*2);ctx.fill();}
+  out.textContent="移入图中查看牌号及数值。";
+  canvas.onpointermove=e=>{
+    const rect=canvas.getBoundingClientRect(),px=(e.clientX-rect.left)*W/rect.width,py=(e.clientY-rect.top)*H/rect.height;
+    let closest=null,best=100;
+    for(const p of points){const d=(px-X(p[xKey]))**2+(py-Y(p[yKey]))**2;if(d<best){best=d;closest=p;}}
+    out.textContent=closest?closest.code+" · Vd "+closest.vd.toPrecision(6)+" · "+yKey+" "+closest[yKey].toPrecision(6):
+      "移入图中查看牌号及数值。";
   };
 }
 
@@ -224,7 +389,7 @@ function archive(item) {
 
 function jobContext() {
   const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
-  return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate,candidatePlan, conversation.length, [...savedPlans],
+  return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate,candidatePlan, conversation.length, requirementsRecord, [...savedPlans],
     $("lockPlan").checked, $("args").value, $("view").value,
     ...["matrixReference","matrixConfig","matrixDz","cutPoints","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
 }
@@ -233,12 +398,13 @@ async function queueCalculation(name, body, apply) {
   if (activeJob) throw Error("已有后台任务，请先等待完成或取消。");
   const context = jobContext();
   const prior = record;
-  const job = await request("jobs/" + name, name === "agent" ? {...body, settings:assistantOptions()} : body);
-  if (name === "agent") agentBusy(true);
+  const job = await request("jobs/" + name, ["agent","requirements"].includes(name) ? {...body, settings:assistantOptions()} : body);
+  if (["agent","requirements"].includes(name)) agentBusy(true);
   activeJob = job.id;
   $("jobBar").hidden = false;
-  $("jobName").textContent = {spot_matrix:"点列图矩阵",optimize:"优化", tolerance:"公差", agent:"设计对话", tolerance_replay:"公差复算",
-    zoom_sweep:"变焦行程", sensitivity:"灵敏度", scan:"变量扫描", merit:"评价函数", through_focus:"离焦扫描", engineering:"工程分析", substitute:"玻璃替换"}[name];
+  $("jobName").textContent = {spot_matrix:"点列图矩阵",optimize:"优化", tolerance:"公差", agent:"设计对话", requirements:"需求整理", tolerance_replay:"公差复算",
+    zoom_sweep:"变焦行程", sensitivity:"灵敏度", scan:"变量扫描", merit:"评价函数", through_focus:"离焦扫描", engineering:"工程分析", substitute:"玻璃替换",
+    professional_report:"专业工程报告",version_compare:"同条件版本复算"}[name];
   $("jobProgress").removeAttribute("value");
   $("jobStatus").textContent = "排队中";
   $("cancelJob").disabled = false;
@@ -285,7 +451,7 @@ async function queueCalculation(name, body, apply) {
     } catch (err) {
       status(err.message + " · 后台任务 " + job.id, true);
     }
-    if (name === "agent") agentBusy(false);
+    if (["agent","requirements"].includes(name)) agentBusy(false);
     activeJob = null;
     $("jobBar").hidden = true;
   }

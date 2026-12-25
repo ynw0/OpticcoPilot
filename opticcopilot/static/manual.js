@@ -97,24 +97,103 @@ function tuneSurface() {
 }
 
 function replaceGlass() {
-  const current = read();
-  if (ruleFor(current,selected+1,"n")) throw Error("材料由拾取控制，请替换源面的玻璃。");
-  if (selected >= current.surfaces.length-1) throw Error("请选择镜片的入射面。");
-  const limits = handLimits();
-  const panel = info("第 " + (selected+1) + " 面 · 玻璃替换优化");
+  const current = read(), surface = selected+1;
+  if (ruleFor(current,surface,"n")) throw Error("材料由拾取控制，请替换源面的玻璃。");
+  if (surface >= current.surfaces.length) throw Error("请选择镜片的入射面。");
+  const saved = savedPlans.get("optimize"), optimization = saved ? JSON.parse(saved) : null;
+  const limits = handLimits(), original = current.surfaces[surface-1].n;
+  const panel = info("第 " + surface + " 面 · 玻璃替换优化");
   const input = document.createElement("textarea");
   input.placeholder = "schott:N-BK7\nschott:N-BAK4";
   input.rows = 6;
-  const execute = document.createElement("button");
-  execute.textContent = "逐项复算";
-  execute.className = "primary";
-  panel.append("输入候选厂商与牌号，以换行或逗号分隔。替换后重算已有求解，沿用手工评价函数及硬约束。", input,execute);
-  execute.onclick = () => {
-    const materials = input.value.trim().split(/[\s,，]+/).filter(Boolean);
-    if (!materials.length) { input.focus(); return; }
-    $("workspaceInfo").close();
-    guard(() => run("substitute", {materials, surface:selected+1, limits}));
+  const materials = () => [...new Set(input.value.trim().split(/[\s,，]+/).filter(Boolean))];
+  const reopt = document.createElement("input");
+  reopt.type = "checkbox";
+  reopt.checked = !!optimization;
+  reopt.disabled = !optimization;
+  const reoptLabel = document.createElement("label");
+  reoptLabel.append(reopt, " 对原材料及所有替换候选按已保存的优化变量、边界、预算和硬约束重新优化");
+  const guidance = document.createElement("div");
+  guidance.className = "muted";
+  guidance.textContent = optimization
+    ? "同条件优化基准用于判定替换是否真正改善；未采用候选前保留原设计。"
+    : "未设置手工优化方案，当前仅替换并复算已有求解。请先在变量与评价函数中保留方案，再执行重优化。";
+  const controls = document.createElement("div");
+  controls.className = "bar";
+  const field = (title, type="number") => {
+    const label = document.createElement("label"), el = document.createElement("input");
+    el.type=type; if(type==="number") el.step="any";
+    label.append(title+" ", el); controls.append(label); return el;
   };
+  const catalogInput=field("允许目录（空白不限）","text");
+  catalogInput.placeholder="SCHOTT, OHARA";
+  const ndMin=field("nd 下限"),ndMax=field("nd 上限"),
+        vdMin=field("Vd 下限"),vdMax=field("Vd 上限"),
+        tempMin=field("温区起点 °C"),tempMax=field("温区终点 °C"),
+        thermal=field("平均 |Δn/ΔT| 上限 K⁻¹"), maxCost=field("报价上限"),
+        basis=field("统一计价单位","text");
+  basis.placeholder="CNY/件";
+  const stock=field("必须有供货记录","checkbox");
+  const table=document.createElement("table");
+  table.innerHTML="<thead><tr><th>牌号</th><th>供货</th><th>单件报价</th><th>采购记录来源</th></tr></thead><tbody></tbody>";
+  const quotes=new Map();
+  function syncOffers() {
+    table.querySelectorAll("tbody tr").forEach(row=>quotes.set(row.code,row.values()));
+    const codes=[...new Set([...(typeof original==="string"?[original]:[]),...materials()])];
+    const body=table.tBodies[0]; body.replaceChildren();
+    for(const code of codes) {
+      const row=body.insertRow(), old=quotes.get(code)??{};
+      row.code=code; row.insertCell().textContent=code;
+      const supply=document.createElement("select");
+      for (const [value,label] of [["","未知"],["true","可供货"],["false","不可供货"]])
+        supply.add(new Option(label,value));
+      supply.value=old.available??"";
+      row.insertCell().append(supply);
+      const price=document.createElement("input"); price.type="number"; price.min="0"; price.step="any";
+      price.value=old.cost??""; row.insertCell().append(price);
+      const source=document.createElement("input");source.placeholder="实际报价单、厂商回复等";
+      source.value=old.source??"";row.insertCell().append(source);
+      row.values=()=>({available:supply.value,cost:price.value,source:source.value});
+    }
+  }
+  input.addEventListener("change",syncOffers);
+  const update=document.createElement("button");update.textContent="刷新采购表";
+  update.onclick=syncOffers;
+  syncOffers();
+  const execute=document.createElement("button");
+  execute.textContent="逐项替换并复核";
+  execute.className="primary";
+  panel.append("输入候选厂商与牌号，以换行或逗号分隔。材料约束使用真实目录数据和以下用户提供的采购记录，未知信息不视为符合硬约束。",input,reoptLabel,guidance,controls,update,table,execute);
+  execute.onclick=()=>guard(async()=>{
+    syncOffers();
+    const codes=materials();
+    if(!codes.length) throw Error("请提供至少一个候选材料牌号。");
+    const optional=el=>{
+      if(el.value==="") return undefined;
+      if(!Number.isFinite(el.valueAsNumber)) throw Error("材料约束中存在无效数值。");
+      return el.valueAsNumber;
+    };
+    if((tempMin.value==="") !== (tempMax.value==="")) throw Error("请填写完整温区。");
+    const offers=[];
+    for(const row of table.tBodies[0].rows) {
+      const data=row.values();
+      if(!data.available && data.cost==="") continue;
+      if(!data.source.trim()) throw Error(row.code+" · 请注明采购记录来源。");
+      offers.push({glass:row.code,available:data.available===""?null:data.available==="true",
+        unit_cost:data.cost===""?null:Number(data.cost),source:data.source.trim()});
+    }
+    const material_constraints={
+      catalogs:catalogInput.value.trim().split(/[\s,，]+/).filter(Boolean),
+      require_available:stock.checked, max_unit_cost:optional(maxCost),
+      cost_basis:basis.value.trim()||undefined, offers,
+      nd_min:optional(ndMin),nd_max:optional(ndMax),vd_min:optional(vdMin),vd_max:optional(vdMax),
+      temperature_range_c:tempMin.value===""?undefined:[optional(tempMin),optional(tempMax)],
+      max_abs_mean_dn_dt_per_k:optional(thermal)
+    };
+    const args={materials:codes,surface,material_constraints,...(reopt.checked?{optimization}:{limits})};
+    $("workspaceInfo").close();
+    await run("substitute",args);
+  });
 }
 
 function pinReport() {
@@ -144,17 +223,139 @@ function pinReport() {
   pre.textContent = JSON.stringify({args:activeAnalysis.args,lens:activeAnalysis.lens},null,2);
   detail.append(summary,pre);
   block.append(title,copy,detail);
+  block.reportRecord=structuredClone(activeAnalysis);
   reportPages.push(block);
   status("已固定第 " + reportPages.length + " 项 · 文件菜单可导出多图报告");
 }
 
-function reportLayout() {
-  const panel = info("多图报告 · 本次会话");
-  const size = document.createElement("select");
+// 所有显示数字来自报告计算工具；原始报告输入、逐结构追迹及附件一并保存。
+const reportMetrics = {
+  efl_mm:"有效焦距 mm", bfl_mm:"后焦距 mm", epd_mm:"入瞳 mm",
+  rms_um:"RMS μm", r80_um:"R80 μm", geo_um:"最大半径 μm",
+  distortion_pct:"畸变 %", ray_fraction:"通光比例", mean_intensity:"相对通量",
+  mtf_t:"MTF T", mtf_s:"MTF S"
+};
+const reportStatus = {satisfied:"满足已声明硬约束",violated:"存在超限",not_declared:"未声明验收要求",not_evaluated:"存在未能复算的工况"};
+function reportElement(tag, text) {
+  const el=document.createElement(tag);
+  el.textContent=text;
+  return el;
+}
+function reportTable(headers, rows) {
+  const table=document.createElement("table");
+  const header=table.createTHead().insertRow();
+  for (const label of headers) header.append(reportElement("th",label));
+  const body=table.createTBody();
+  for (const values of rows) {
+    const row=body.insertRow();
+    for(const value of values) row.insertCell().textContent=value == null ? "—" :
+      typeof value==="number" ? String(Number(value.toPrecision(9))) :
+      typeof value==="object" ? JSON.stringify(value) : String(value);
+  }
+  return table;
+}
+
+function reportArgs(project, version, source="optimize") {
+  return {version,rings:project.analysis.rings,grid:project.analysis.grid,
+    frequency_lp_mm:project.analysis.frequency,limits:project[source]?.limits ?? null,
+    project_requirements:project.requirements ?? null};
+}
+function renderEngineeringReport(data) {
+  const article=document.createElement("article"), input=data.input.lens, args=data.input.args;
+  const version=args.version;
+  article.append(reportElement("h2","OpticcoPilot · " + input.name),
+    reportElement("p","生成时间："+data.generated_at+"　镜头版本："+(version.id ?? "未保存")+
+      "　分支："+(version.branch ?? "—")+"　状态："+({saved:"保存版本",dirty:"未保存修改",unsaved:"独立输入"}[version.state])),
+    reportElement("p","修改原因："+(version.reason ?? "—")+"　SHA-256："+data.lens_sha256),
+    reportElement("p","计算引擎："+Object.entries(data.engines).map(([k,v])=>k+" "+v).join(" · ")),
+    reportElement("h3","系统与采样"),
+    reportTable(["项目","数值"], [
+      ["物距 mm",input.object_distance_mm ?? "无穷远"],["孔径",input.aperture_type+" / "+(input.epd ?? input.aperture_value ?? "随光阑")],
+      ["视场 °",input.fields],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
+      ["波长权重",input.wavelength_weights ?? "等权"],["环境",input.environment ?? "未声明温压"],
+      ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["瞳面采样","六角环 "+data.sampling.rings],
+      ["FFT 网格",data.sampling.fft_grid+" × "+data.sampling.fft_grid],
+      ["MTF 观察频率 lp/mm",data.sampling.frequency_lp_mm],["畸变 / 点列参考","f-tan / 质心"],
+    ]),
+    reportElement("h3","最差工况（仅有效实测结果）"),
+    reportTable(["指标","结构","波长 nm","视场 °","数值"],Object.entries(data.worst).map(([key,r])=>
+      [reportMetrics[key] ?? key,r?.configuration,r?.wavelength_nm,r?.field_deg,r?.[key]])),
+    reportElement("h3","逐结构逐色逐场结果"),
+    reportTable(["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达/发射"],data.conditions.map(r=>
+      [r.configuration,r.wavelength_nm,r.field_deg,...Object.keys(reportMetrics).map(k=>r[k]),r.arrived+"/"+r.launched])),
+    reportElement("h3","硬约束判定 · "+reportStatus[data.constraints_status]),
+    reportElement("p",data.complete ? "已完成各声明工况复算。" : "未完成全部工况；不可据局部结果宣称通过。"));
+  if(args.project_requirements) {
+    const requirement=document.createElement("details");
+    requirement.append(reportElement("summary","项目需求原始记录（验收以所选方案约束为准）"),
+      reportElement("pre",JSON.stringify(args.project_requirements,null,2)));
+    article.append(requirement);
+  }
+  for(const state of data.states) {
+    article.append(reportElement("h4",state.name+" · "+reportStatus[state.constraints_status]));
+    if(state.error) {
+      article.append(reportElement("p","无法复算："+state.error));
+      continue;
+    }
+    const result=state.evaluation;
+    article.append(reportTable(["评价函数","综合 RMS μm","加权 RMS μm","结构权重"],[
+      [result.merit,result.rms_um,result.weighted_rms_um,state.weight]]));
+    if(args.limits != null) {
+      const requirements=Object.entries(result.requirements).map(([key,value])=>[key,value]);
+      if(requirements.length) article.append(reportTable(["约束设置","值"],requirements));
+      article.append(reportElement("p",result.violations.join("；") || "未发现硬约束超限。"));
+    }
+    if(result.operands.length) article.append(reportTable(["行","指标","工况","实算","关系","目标","归一残差","贡献","硬约束","超限"],
+      result.operands.map(r=>[r.number,r.metric,r.scope,r.value,r.relation,r.target,r.residual,r.contribution,r.hard,r.violated])));
+    const detail=document.createElement("details");
+    detail.append(reportElement("summary","已求解镜头与逐面处方"),
+      reportTable(["面号","曲率半径 mm","厚度 mm","材料","通光半径 mm","圆锥系数","面型系数","镀膜","光阑"],
+        state.lens.surfaces.map((s,i)=>[i+1,s.radius ?? "平面",s.gap,s.n,s.clear,s.conic,
+          Object.fromEntries(asphericKeys.map(k=>[k,s[k]])),s.coating,s.stop ? "是":""])));
+    article.append(detail);
+  }
+  return article;
+}
+
+function reportData(data) {
+  return {...data,attachments:reportPages.map(page=>({
+    title:page.querySelector("h3")?.textContent ?? "固定分析",
+    calculation:page.reportRecord ?? null,
+    // 固定的图文由导出的 HTML 保留；此字段区分没有计算数据的旧附件。
+    data_available:!!page.reportRecord
+  }))};
+}
+
+function reportCsv(data) {
+  saveTableCsv(data.input.lens.name+"-engineering",
+    ["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达","发射"],
+    data.conditions.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,
+      ...Object.keys(reportMetrics).map(k=>r[k]),r.arrived,r.launched]));
+}
+
+function reportLayout(data=null) {
+  const panel = info("多图报告 · 专业工程报告");
+  const size = document.createElement("select"), source=document.createElement("select");
   for (const [value,name] of [[4,"2 × 2"],[6,"2 × 3"],[9,"3 × 3"]])
     size.add(new Option(name,value));
-  const downloadReport = document.createElement("button");
-  downloadReport.textContent = "导出独立 HTML 报告";
+  for(const [value,name] of [["optimize","已保存优化约束"],["tolerance","已保存公差约束"],["none","不声明验收要求"]])
+    source.add(new Option(name,value));
+  source.value=savedPlans.has("optimize")?"optimize":savedPlans.has("tolerance")?"tolerance":"none";
+  const generate=control("按当前镜头生成专业报告",()=>guard(async()=>{
+    const project=await captureProject();
+    if(source.value!=="none" && !project[source.value]?.limits)
+      throw Error("所选方案没有保存约束，请先保留方案或选择不声明验收要求。");
+    const body={lens:project.lens,args:reportArgs(project,versionContext(project),source.value)};
+    $("workspaceInfo").close();
+    return queueCalculation("professional_report",body,r=>{
+      record={name:"professional_report",...body,result:r};
+      $("download").disabled=false;
+      status("专业工程报告已完成 · "+reportStatus[r.constraints_status]);
+      reportLayout(r);
+    });
+  }));
+  generate.className="primary";
+  const downloadReport = control("导出独立 HTML 报告",()=>{});
   const list = document.createElement("div");
   function refresh() {
     list.replaceChildren();
@@ -167,29 +368,42 @@ function reportLayout() {
       row.append(i+1 + " · " + item.querySelector("h3").textContent, remove);
       list.append(row);
     });
-    downloadReport.disabled = !reportPages.length;
+    downloadReport.disabled = !data && !reportPages.length;
   }
   refresh();
   downloadReport.onclick = () => {
     const count = +size.value;
     const pages = [];
+    const payload=data ? reportData(data) : {format:"opticcopilot.analysis-attachments/1",
+      attachments:reportPages.map(page=>({title:page.querySelector("h3")?.textContent,calculation:page.reportRecord ?? null}))};
+    if(data) pages.push('<div class="mainReport">'+renderEngineeringReport(data).outerHTML+'</div>');
     for (let i = 0; i < reportPages.length; i+=count)
       pages.push("<section>" + reportPages.slice(i,i+count).map(block => block.outerHTML).join("") + "</section>");
-    const html = `<!doctype html><meta charset="utf-8"><title>OpticcoPilot · 光学分析报告</title>
+    // JSON 内的 '<' 作 unicode 转义，镜头名称或说明不会被解析成 HTML。
+    const raw=JSON.stringify(payload).replace(/</g,"\\u003c");
+    const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>OpticcoPilot · 光学分析报告</title>
     <style>body{background:white;color:#20384c;font:14px system-ui;margin:2%}
     section{display:grid;gap:15px;grid-template-columns:repeat(${count===9?3:2},minmax(0,1fr));margin-bottom:15px}
     article{border:1px solid #456;padding:12px;overflow:auto}img,table{max-width:100%}figure{margin:8px 0}
-    table{font-size:12px;border-collapse:collapse}td,th{padding:5px;border:1px solid #456}
+    table{font-size:12px;border-collapse:collapse;margin:8px 0}td,th{padding:5px;border:1px solid #456;text-align:left}
+    .mainReport{margin-bottom:20px}h2,h3,h4{break-after:avoid}tr{break-inside:avoid}
     pre{white-space:pre-wrap;word-break:break-word}summary{cursor:pointer}span{margin-right:10px}
-    @media print{section{break-after:page}article{break-inside:avoid}details{display:none}body{print-color-adjust:exact}}
-    </style><h1>OpticcoPilot · 光学分析报告</h1>` + pages.join("");
+    @media print{section{break-after:page}article{break-inside:avoid}details,button{display:none}body{print-color-adjust:exact}}
+    </style><body><h1>OpticcoPilot · 光学分析报告</h1><button id="json">下载完整 JSON 数据附件</button>` +
+    pages.join("")+'<script type="application/json" id="report-data">'+raw+'</script>'+
+    '<script>document.getElementById("json").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([document.getElementById("report-data").textContent],{type:"application/json"}));a.download="OpticcoPilot-report-data.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};</script></body></html>';
     saveBlob(new Blob([html],{type:"text/html;charset=utf-8"}),"OpticcoPilot-report.html");
   };
-  panel.append("在分析区选择「加入报告」固定结果。导出文件包含镜头数据与参数，打开后可从浏览器打印。",list,size,downloadReport);
+  panel.append("以当前镜头和采样复算基准及所选方案的全部结构。固定分析可作为图文和原始数据附件加入报告。",
+    bar(source,generate),list,bar(size,downloadReport));
+  if(data) {
+    panel.append(bar(control("导出完整 JSON",()=>download(reportData(data),data.input.lens.name+"-engineering")),
+      control("导出工况 CSV",()=>reportCsv(data))),renderEngineeringReport(data));
+  }
 }
 function setupManual() {
   $("tune").onclick = () => guard(tuneSurface);
   $("replaceGlass").onclick = () => guard(replaceGlass);
   $("pinReport").onclick = () => guard(pinReport);
-  $("reportLayout").onclick = reportLayout;
+  $("reportLayout").onclick = () => reportLayout();
 }

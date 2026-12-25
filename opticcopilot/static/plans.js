@@ -96,6 +96,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     ? "<tr><th>面号</th><th>参数</th><th>当前值</th><th>下限</th><th>上限</th><th></th></tr>"
     : "<tr><th>面号</th><th>参数</th><th>当前值</th><th>标准差 σ</th><th>偏置</th><th>分布</th><th>组号</th><th></th></tr>";
   $("variables").replaceChildren();
+  let refreshCovariance = () => {}, removeCovariance = () => {};
   function addRow(item) {
     const row = $("variables").insertRow();
     const surface = select(
@@ -122,11 +123,13 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     surface.onchange = parameter.onchange = () => {
       refresh();
       row.querySelectorAll("input").forEach((el,i) => (el.value = !optimizing && i>0 ? "0" : ""));
+      removeCovariance(row);
+      refreshCovariance();
     };
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "移除";
-    remove.onclick = () => row.remove();
+    remove.onclick = () => {removeCovariance(row); row.remove(); refreshCovariance();};
     row.insertCell().append(remove);
     row.parameters = () => ({
       surface: Number(surface.value),
@@ -134,6 +137,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       ...(!optimizing ? {distribution:distribution.value,group:group()} : {}),
       ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
     });
+    refreshCovariance();
   }
   if(!proposal && !savedPlans.has(mode) && plan[key].length===1 &&
       controlled(plan[key][0].surface,plan[key][0].parameter)) {
@@ -145,8 +149,15 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     }
   }
   plan[key].forEach(addRow);
+  let getCovariance = () => null;
+  if (!optimizing) {
+    const editor = editErrorCovariance(plan);
+    refreshCovariance = editor.refresh;
+    removeCovariance = editor.remove;
+    getCovariance = editor.value;
+  }
   $("clearVariables").textContent=optimizing?"清空共享变量":"清空误差";
-  $("clearVariables").onclick = () => $("variables").replaceChildren();
+  $("clearVariables").onclick = () => {$("variables").replaceChildren(); refreshCovariance();};
   for (const [id, parameter] of [["allRadii","radius"], ["allGaps","gap"]]) {
     $(id).onclick = () => {
       const existing = Array.from($("variables").rows, row => row.parameters());
@@ -231,7 +242,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
         max_evaluations: budget(),
         rms_scale_um: scale(),
       });
-    else Object.assign(next,{trials:trials()},getCompensation());
+    else Object.assign(next,{trials:trials(),covariance:getCovariance(parameters)},getCompensation());
     const submit = event.submitter?.value;
     if (optimizing && submit==="run" && !hasDesignVariables(next)) {
       $("planError").textContent="请添加共享变量或结构独立变量。";
@@ -267,4 +278,104 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   $("planDialog").showModal();
   if (action==="configurations") $("configSection").scrollIntoView({block:"start"});
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
+}
+
+
+function editErrorCovariance(plan) {
+  const enable=document.createElement("input");
+  enable.type="checkbox";
+  enable.checked=plan.covariance!=null;
+  const label=document.createElement("label");
+  label.append(enable,"使用一般协方差矩阵");
+  const section=document.createElement("div");
+  const description=document.createElement("p");
+  description.textContent="仅支持正态误差且组号为 0。输入任意两项相关系数 ρ（−1 至 1），自动对称，协方差 = ρσᵢσⱼ；对角线为 σ²。服务端检查半正定。±σ 单项灵敏度计算仍不使用相关矩阵。";
+  const table=document.createElement("table");
+  table.style.minWidth="max-content";
+  const overflow=document.createElement("div");
+  overflow.style.overflowX="auto";
+  overflow.append(table);
+  const details=document.createElement("details");
+  details.open=enable.checked;
+  const summary=document.createElement("summary");
+  summary.textContent="误差相关矩阵";
+  section.append(description,overflow);
+  details.append(summary,label,section);
+  $("compensation").append(details);
+  const rows=()=>Array.from($("variables").rows);
+  let serial=0;
+  const ids=new WeakMap(), values=new Map();
+  function id(row) {
+    if(!ids.has(row)) ids.set(row,++serial);
+    return ids.get(row);
+  }
+  function pair(a,b){return [id(a),id(b)].sort((i,j)=>i-j).join(":");}
+  function rho(a,b){return a===b?1:(values.get(pair(a,b))??0);}
+  function remove(row) {
+    const target=String(id(row));
+    for(const key of values.keys()) if(key.split(":").includes(target)) values.delete(key);
+  }
+  if (plan.covariance!=null) {
+    const existing=rows();
+    if(!Array.isArray(plan.covariance) || plan.covariance.length!==existing.length ||
+       plan.covariance.some(r=>!Array.isArray(r) || r.length!==existing.length))
+      throw Error("现有协方差矩阵维度与误差项不一致，请在参数框中修正。");
+    const normalized=plan.covariance.map((row,i)=>row.map((c,j)=>c / plan.deviations[i].sigma / plan.deviations[j].sigma));
+    if(normalized.some((row,i)=>row.some((c,j)=>!Number.isFinite(c) ||
+      (i===j ? Math.abs(c-1)>1e-9 : Math.abs(c-normalized[j][i])>1e-9))))
+      throw Error("现有协方差矩阵须对称且对角线等于 σ²，请在参数框中修正。");
+    existing.forEach((a,i)=>existing.slice(0,i).forEach((b,j)=>{
+      values.set(pair(a,b),normalized[i][j]);
+    }));
+  }
+  function refresh() {
+    table.replaceChildren();
+    section.hidden=!enable.checked;
+    if(!enable.checked) return;
+    const current=rows();
+    const names=current.map((r,i)=>{
+      const p=r.parameters();
+      return (i+1)+" · S"+p.surface+"."+p.parameter;
+    });
+    const head=table.createTHead().insertRow();
+    for(const name of ["误差项",...names]) {
+      const cell=document.createElement("th");
+      cell.textContent=name;
+      head.append(cell);
+    }
+    const body=table.createTBody(), mirrors=new Map();
+    current.forEach((a,i)=>{
+      const row=body.insertRow();
+      const heading=document.createElement("th");
+      heading.textContent=names[i];
+      row.append(heading);
+      current.forEach((b,j)=>{
+        const cell=row.insertCell();
+        if(i===j){cell.textContent="1";return;}
+        const key=pair(a,b);
+        if(i<j){
+          mirrors.set(key,cell);
+          cell.textContent=rho(a,b);
+          return;
+        }
+        const input=document.createElement("input");
+        input.type="number";input.step="any";input.min="-1";input.max="1";input.required=true;
+        input.style.width="6em";
+        input.value=rho(a,b);
+        input.setAttribute("aria-label",names[i]+" 与 "+names[j]+" 的相关系数");
+        input.oninput=()=>{
+          if(input.value==="") values.set(key,NaN);
+          else values.set(key,input.valueAsNumber);
+          mirrors.get(key).textContent=input.value;
+        };
+        cell.append(input);
+      });
+    });
+  }
+  enable.onchange=refresh;
+  refresh();
+  return {refresh,remove,value(parameters){
+    if(!enable.checked) return null;
+    return rows().map((a,i)=>rows().map((b,j)=>rho(a,b)*parameters[i].sigma*parameters[j].sigma));
+  }};
 }

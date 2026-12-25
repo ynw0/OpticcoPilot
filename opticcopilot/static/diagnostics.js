@@ -328,7 +328,7 @@ function finishAnalysis(current, name, args, view, result) {
   $("download").disabled = false;
   status(
     "Optiland · " +
-      (view === "spot_matrix" ? "全波长 · " : data.wavelength_nm + " nm · ") +
+      ((view === "spot_matrix" || data.wavelengths_nm?.length) ? "全波长 · " : data.wavelength_nm + " nm · ") +
       $("view").selectedOptions[0].text,
   );
 }

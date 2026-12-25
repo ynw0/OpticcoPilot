@@ -37,3 +37,100 @@ def test_stdio():
             assert r.structuredContent["checks"][0]["spread_mm"] < 1e-8
 
     asyncio.run(check())
+
+
+def test_integrated_analysis_tools_stdio():
+    """Run the new numerical/requirement tools through the actual MCP process."""
+
+    async def check():
+        params = StdioServerParameters(
+            command=sys.executable, args=["-m", "opticcopilot.mcp_server"]
+        )
+        lens = json.loads(
+            (Path(__file__).resolve().parents[1] / "examples/singlet.json").read_text()
+        )
+        async with (
+            stdio_client(params) as (read, write),
+            ClientSession(read, write) as client,
+        ):
+            await client.initialize()
+
+            async def call(name, args, prescription=None):
+                payload = {"args": args}
+                if prescription is not None:
+                    payload["lens"] = prescription
+                response = await client.call_tool(name, payload)
+                assert not response.isError, response.content
+                return response.structuredContent
+
+            wave = await call(
+                "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
+            )
+            assert wave["points"][0]["rms_waves"] >= 0
+            mtf = await call(
+                "engineering",
+                {
+                    "kind": "geometric_focus_mtf",
+                    "rings": 4,
+                    "steps": 1,
+                    "frequency_samples": 7,
+                },
+                lens,
+            )
+            assert mtf["samples"][1]["mtf"]["T"][0] == pytest.approx(1)
+            glass = await call(
+                "glass_catalog", {"operation": "compare", "materials": ["schott:N-BK7"]}
+            )
+            assert glass["rows"][0]["nd"] > 1
+            tol = await call(
+                "tolerance",
+                {
+                    "deviations": [{"surface": 2, "parameter": "gap", "sigma": 0.01}],
+                    "covariance": [[0.0001]],
+                    "limits": {},
+                    "trials": 2,
+                    "seed": 7,
+                },
+                lens,
+            )
+            assert tol["error_statistics"]["count"] == 2
+            report = await call(
+                "professional_report",
+                {"rings": 4, "grid": 64, "frequency_lp_mm": 30},
+                lens,
+            )
+            assert report["complete"] and report["conditions"]
+            other = json.loads(json.dumps(lens))
+            other["surfaces"][-1]["gap"] += 0.1
+            compared = await call(
+                "version_compare",
+                {
+                    "other": other,
+                    "report": {"rings": 4, "grid": 64, "frequency_lp_mm": 30},
+                },
+                lens,
+            )
+            assert compared["differences"]["surfaces"]
+            draft = await call(
+                "requirements_validate",
+                {
+                    "source_text": "焦距 50 mm",
+                    "draft": {
+                        "purpose": "成像",
+                        "requirements": [
+                            {
+                                "metric": "EFL",
+                                "name": "焦距",
+                                "relation": "=",
+                                "value": 50,
+                                "unit": "mm",
+                                "priority": "hard",
+                                "source": "焦距 50 mm",
+                            }
+                        ],
+                    },
+                },
+            )
+            assert draft["normalized_requirements"]
+
+    asyncio.run(check())

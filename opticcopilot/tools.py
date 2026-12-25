@@ -42,6 +42,11 @@ from .zmx import LibraryQuery, Sample, library, sample
 from .engineering import Engineering, engineering
 from .optical_solves import solve_report
 from .model import Environment, Lens, Model, Positive, glass_indices
+from .requirements import RequirementsRecord, validate_requirements
+
+
+from .reporting import ReportSpec, VersionCompareSpec, professional_report, version_compare
+from .materials_catalog import GlassCatalog, glass_catalog
 
 
 class Analysis(Model):
@@ -116,21 +121,27 @@ class Empty(Model):
 
 
 # 新建任务可先检索、计算独立场景或提交设计，再对候选设计继续分析。
-INDEPENDENT_TOOLS = {"zemax_library", "zemax_sample", "glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
+INDEPENDENT_TOOLS = {"requirements_validate", "zemax_library", "zemax_sample", "glasses", "illuminate", "reference", "search", "inspect_lens", "propose"}
+
+INDEPENDENT_TOOLS.add("glass_catalog")
 
 
 TOOLS = {
+    "requirements_validate": (RequirementsRecord, "审阅结构化需求：换算明确单位、核对来源、报告缺失与同工况硬约束冲突；不代替光学计算或用户确认。"),
+    "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"),
+    "professional_report": (ReportSpec, "按同一采样逐结构追迹，输出镜头版本指纹、RMS/MTF 等最差工况、评价函数、约束与复算数据。"),
+    "version_compare": (VersionCompareSpec, "比较两份镜头几何及逐面差异，采用参考镜头共同工况和同一约束、采样复算。"),
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
     "zoom_sweep": (ZoomSweep, "变焦行程。可传凸轮转角 angles_deg、保形插值 pchip、实光线像面补偿 rms 与行程 stroke_mm、adaptive 加密、blanks 镜片外径及 bores 镜筒段。逐点追迹并报告未收敛区间。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
-    "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。用同一评价函数复算，只返回满足硬约束且改善的候选。"),
-    "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
+    "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何；可指定 optimization 对原材料和各替换候选按同一方案真实重优化。material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅返回满足全部条件且相对同条件原材料改善或解除材料限制的候选。"),
+    "engineering": (Engineering, "系统工程分析。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
@@ -170,7 +181,7 @@ TOOLS = {
     ),
     "tolerance": (
         Tolerance,
-        "按正态、均匀或三角分布抽样，逐件追迹所有结构。sigma 为标准差，group 控制共用误差，可指定 compensator 实物调节。",
+        "按正态、均匀或三角分布抽样，逐件追迹所有结构。sigma 为标准差，group 控制共用误差；也可输入物理单位的对称半正定 covariance 矩阵（与 deviations 顺序一致，对角线为 sigma²，仅正态且 group=0）。输出所有实际抽样均值、标准差、协方差与相关系数，可指定 compensator 实物调节。",
     ),
     "illuminate": (
         Illumination,
@@ -196,6 +207,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头数据，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "requirements_validate":
+        return validate_requirements(params)
     if name == "solve_report":
         return solve_report(lens)
     if name == "zemax_library":
@@ -204,8 +217,14 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return sample(params)
     if name == "glasses":
         return glasses(params)
+    if name == "glass_catalog":
+        return glass_catalog(params)
     if name == "merit":
         return summary(lens, params)
+    if name == "professional_report":
+        return professional_report(lens, params)
+    if name == "version_compare":
+        return version_compare(lens, params)
     if name == "zoom_sweep":
         return zoom_sweep(lens, params)
     if name == "scan":

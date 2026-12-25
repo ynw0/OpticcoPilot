@@ -8,6 +8,7 @@ import numpy as np
 from pydantic import Field
 
 from .aberrations import Diffraction, _values, diffraction
+from .advanced_analysis import TRANSFER_KINDS, WAVE_KINDS, transfer_analysis, wave_distribution
 from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, trace
 from .jobs import progress
 from .model import Lens, Positive
@@ -19,6 +20,8 @@ class Engineering(Diffraction):
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "angle_height", "jones", "seidel", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field", "field_map",
+        "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
+        "poly_focus_mtf", "geometric_focus_mtf", "mtf3d",
     ]
     surface: int = Field(default=1, ge=1)
     rings: int = Field(default=12, ge=2, le=64)
@@ -32,6 +35,9 @@ class Engineering(Diffraction):
     seed: int = Field(default=42, ge=0)
     half_span_mm: Positive = 0.25
     map_size: int = Field(default=9, ge=3, le=33, description="二维视场图每轴点数，奇数")
+    steps: int = Field(default=5, ge=1, le=50, description="离焦单侧采样间隔数")
+    remove_tilt: bool = False
+    frequency_samples: int = Field(default=51, ge=3, le=201, description="频率采样点数，三维 MTF 须为奇数")
 
 
 def curve(title, x, **series):
@@ -384,10 +390,16 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):
         raise ValueError("面号超出镜头数据。")
+    if spec.kind == "mtf3d" and spec.frequency_samples % 2 != 1:
+        raise ValueError("三维 MTF 频率采样点数须为奇数。")
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
         raise ValueError("离焦范围不得超过像距。")
     progress("工程分析 · " + spec.kind, 0, 1)
-    if spec.kind in ("glass_dispersion", "internal_transmission"):
+    if spec.kind in WAVE_KINDS:
+        result = wave_distribution(lens, spec)
+    elif spec.kind in TRANSFER_KINDS:
+        result = transfer_analysis(lens, spec, detail)
+    elif spec.kind in ("glass_dispersion", "internal_transmission"):
         result = glass_report(lens, spec)
     elif spec.kind == "field_map":
         result = field_map(lens, spec)

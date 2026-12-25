@@ -162,7 +162,7 @@ function setupRibbon() {
   $("example").onclick = () => guard(async () => {
     const sample = await request("examples/double-gauss");
     remember(read());
-    clearPlans(); clearChat();
+    clearPlans(); clearChat(true);
     lens = sample;
     selected = 0;
     resetResults(); editor(); updateMode();

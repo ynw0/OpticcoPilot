@@ -3,7 +3,11 @@
 const conversation = [];
 const chatModes = ["agent", "design", "continue"];
 
-function clearChat() {
+function clearChat(clearProject=false) {
+  if (clearProject === true) {
+    requirementsRecord = null;
+    refreshRequirementsState();
+  }
   conversation.length = 0;
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
@@ -222,6 +226,7 @@ async function chat(mode, input) {
   const task = input.trim();
   if (!task) throw Error("请先输入设计或分析要求。");
   const body = { task, history: conversation.slice() };
+  if (requirementsRecord?.confirmed) body.requirements = requirementsRecord;
   if (mode === "agent") body.lens = read();
   if (mode!=="design" && savedPlans.has("zoom")) {
     const limits=mode==="continue" && candidatePlan ? candidatePlan.limits : handLimits();
@@ -257,4 +262,209 @@ function selectMode(mode) {
   updateMode();
   showSide(true);
   $("assistant").scrollIntoView({ block: "nearest" });
+}
+
+// 需求整理是独立于镜头和求解器的工程师审阅数据，不自动改写镜头或评价函数。
+let requirementsRecord = null;
+
+function refreshRequirementsState() {
+  const el = $("requirementsState");
+  if (el) el.textContent = requirementsRecord ?
+    (requirementsRecord.confirmed ? "已审阅需求 · " : "需求草稿 · ") +
+      requirementsRecord.draft.requirements.length + " 项指标" : "尚未整理需求";
+}
+
+function requirementTable(title, fields, entries, newRow) {
+  const section = document.createElement("section");
+  const h = document.createElement("h3");
+  h.textContent = title;
+  const wrapper = document.createElement("div");
+  wrapper.style.overflowX = "auto";
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  for (const field of [...fields, {label:"操作"}]) {
+    const th = document.createElement("th");
+    th.textContent = field.label;
+    head.append(th);
+  }
+  const body = table.createTBody(), rows = [];
+  wrapper.append(table);
+  function add(item) {
+    const row = body.insertRow(), controls = {};
+    for (const field of fields) {
+      const td = row.insertCell();
+      let input;
+      if (field.options) {
+        input = document.createElement("select");
+        input.append(...field.options.map(value=>new Option(value,value)));
+      } else {
+        input = document.createElement("input");
+        input.type = field.type || "text";
+        if (input.type === "number") input.step = "any";
+      }
+      input.setAttribute("aria-label", field.label);
+      input.style.minWidth = field.wide ? "12em" : "6em";
+      const value = item[field.key];
+      input.value = Array.isArray(value) ?
+        (field.key === "choices" ? value.join("，") : JSON.stringify(value)) : value ?? "";
+      td.append(input);
+      controls[field.key] = input;
+    }
+    const entry = {row, controls};
+    rows.push(entry);
+    row.insertCell().append(control("移除",()=>{
+      rows.splice(rows.indexOf(entry),1); row.remove();
+    }));
+  }
+  entries.forEach(add);
+  section.append(h, wrapper, control("新增"+title,()=>add({...newRow})));
+  return {section, collect:()=>rows.map(({controls})=>{
+    const output = {};
+    for (const field of fields) {
+      const raw = controls[field.key].value.trim();
+      if (field.key === "value" && controls.relation.value !== "text") {
+        if (!raw) output[field.key] = null;
+        else {
+          try {
+            const value = JSON.parse(raw);
+            output[field.key] = typeof value === "number" || Array.isArray(value) ? value : raw;
+          } catch { output[field.key] = raw; }
+        }
+      } else if (field.key === "choices") output[field.key] = raw.split(/[，,]/).map(s=>s.trim()).filter(Boolean);
+      else if (field.type === "number") output[field.key] = raw === "" ? null : Number(raw);
+      else output[field.key] = raw;
+    }
+    return output;
+  })};
+}
+
+function showRequirementReport(panel, report) {
+  panel.replaceChildren();
+  const state = document.createElement("strong");
+  state.textContent = report.ready ? "未发现所列指标的单位缺失或同工况硬约束冲突" : "仍有待澄清的问题";
+  panel.append(state);
+  for (const [label, values] of [["缺失",report.missing],["冲突",report.conflicts],["来源核对",report.notices]]) {
+    if (!values.length) continue;
+    const list = document.createElement("ul");
+    for (const value of values) {
+      const li = document.createElement("li");
+      li.textContent = label + " · " + value;
+      list.append(li);
+    }
+    panel.append(list);
+  }
+  const normalized = document.createElement("pre");
+  normalized.textContent = [
+    "单位转换后（不改写原始记录）",
+    ...report.normalized_requirements.map(r=>r.name+" "+r.scope+" "+r.priority+" "+r.relation+
+      " "+JSON.stringify(r.value)+(r.upper==null?"":(r.relation==="±"?" ± ":" 至 ")+r.upper)+" "+r.unit+
+      (r.normalized?"":" · 待澄清")),
+    ...report.normalized_variables.map(v=>v.parameter+(v.surface?" S"+v.surface:"")+
+      " "+v.scope+" "+(v.choices.length?v.choices.join(" / "):"["+v.lower+", "+v.upper+"] "+v.unit)),
+    report.notice
+  ].join("\n");
+  panel.append(normalized);
+}
+
+function openRequirementsReview(initial) {
+  const panel = info("澄光 · 设计需求审阅");
+  const source = document.createElement("details");
+  const sourceTitle = document.createElement("summary");
+  sourceTitle.textContent = "用户需求原文";
+  const original = document.createElement("pre");
+  original.textContent = initial.source_text;
+  source.append(sourceTitle, original);
+  panel.append("只记录用户明确条件；工程师可补充和修正。确认需求不会自动修改镜头、变量或评价函数。", source);
+  const purpose = document.createElement("input");
+  purpose.value = initial.draft.purpose;
+  purpose.setAttribute("aria-label","系统用途");
+  purpose.placeholder = "系统用途或设计目的";
+  const purposeLabel = document.createElement("label");
+  purposeLabel.textContent = "系统用途";
+  purposeLabel.append(purpose);
+  panel.append(purposeLabel);
+  const metricCodes = ["EFL","BFL","TTL","EPD","FNO","NA","magnification","object_distance",
+    "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
+    "WFE","MTFT","MTFS","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
+    "chief_height","edge_thickness","gap","clear_aperture","temperature","pressure","element_count","other"];
+  const criteria = requirementTable("指标",[
+    {key:"metric",label:"量",options:metricCodes},{key:"name",label:"名称",wide:true},
+    {key:"scope",label:"工况/视场/谱线",wide:true},{key:"priority",label:"性质",options:["hard","target","unspecified"]},
+    {key:"relation",label:"关系",options:["=","<=",">=","<",">","range","±","include","text"]},
+    {key:"value",label:"数值、数组或文字",wide:true},{key:"upper",label:"范围上限/±公差",type:"number"},
+    {key:"unit",label:"原始单位"},{key:"source",label:"用户原话/补充",wide:true}
+  ],initial.draft.requirements,{metric:"other",name:"",scope:"",priority:"unspecified",relation:"text"});
+  const variables = requirementTable("可调变量",[
+    {key:"parameter",label:"参数"},{key:"surface",label:"面号",type:"number"},
+    {key:"scope",label:"工况/结构",wide:true},{key:"lower",label:"下界",type:"number"},
+    {key:"upper",label:"上界",type:"number"},{key:"unit",label:"单位"},
+    {key:"choices",label:"离散候选（逗号分隔）",wide:true},{key:"source",label:"用户原话/补充",wide:true}
+  ],initial.draft.variables,{parameter:"",source:""});
+  panel.append(criteria.section,variables.section);
+  function multiline(label, value) {
+    const lbl = document.createElement("label");
+    lbl.textContent = label + "（每行一项，修正后请移除）";
+    const input = document.createElement("textarea");
+    input.rows = 3;
+    input.value = value.join("\n");
+    lbl.append(input);
+    panel.append(lbl);
+    return ()=>input.value.split("\n").map(v=>v.trim()).filter(Boolean);
+  }
+  const missing = multiline("模型标记的缺失",initial.draft.missing);
+  const conflicts = multiline("模型标记的冲突",initial.draft.conflicts);
+  const reportPanel = document.createElement("div"), error = document.createElement("p");
+  error.className = "error";
+  function collect(confirmed) {
+    return {
+      source_text:initial.source_text,
+      confirmed,
+      draft:{purpose:purpose.value.trim(),requirements:criteria.collect(),
+        variables:variables.collect(),missing:missing(),conflicts:conflicts()}
+    };
+  }
+  async function apply(confirmed, exportResult=false) {
+    const report = await request("tool/requirements_validate",{args:collect(confirmed)});
+    showRequirementReport(reportPanel,report);
+    if (exportResult) { download(report,"设计需求"); return; }
+    requirementsRecord = report.record;
+    refreshRequirementsState();
+    status(confirmed ? (report.ready?"已确认需求表":"已确认需求表，仍有待澄清项") : "已保留需求草稿");
+  }
+  panel.append(bar(
+    control("核对并保留草稿",notice(error,()=>apply(false))),
+    control("确认采用需求表",notice(error,()=>apply(true))),
+    control("导出当前需求 JSON",notice(error,()=>apply(false,true))),
+    control("清除需求",()=>{requirementsRecord=null;refreshRequirementsState();$("workspaceInfo").close();})
+  ),reportPanel,error);
+  request("tool/requirements_validate",{args:initial})
+    .then(report=>showRequirementReport(reportPanel,report)).catch(err=>error.textContent=err.message);
+}
+
+function setupRequirementsReview() {
+  const group = bar(
+    control("整理设计需求",()=>guard(async ()=>{
+      const input = $("args").value.trim();
+      const task = input || conversation.at(-1)?.task;
+      if (!task) throw Error("请先输入光学设计需求。");
+      const body = {task,history:input?conversation.slice():conversation.slice(0,-1)};
+      status("澄光正在整理需求…");
+      return queueCalculation("requirements",body,response=>{
+        requirementsRecord = response.record;
+        refreshRequirementsState();
+        record = {name:"requirements",...body,result:response};
+        $("download").disabled=false;
+        status("需求已提取，等待工程师核对");
+        openRequirementsReview(requirementsRecord);
+      });
+    })),
+    control("需求审阅",()=>openRequirementsReview(requirementsRecord || {
+      source_text:[...conversation.map(t=>t.task),$("args").value.trim()].filter(Boolean).join("\n"),
+      confirmed:false,draft:{purpose:"",requirements:[],variables:[],missing:[],conflicts:[]},
+    }))
+  );
+  const state = document.createElement("small");
+  state.id = "requirementsState";
+  $("chatBlock").append(group,state);
+  refreshRequirementsState();
 }

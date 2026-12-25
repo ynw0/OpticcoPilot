@@ -213,6 +213,7 @@ function toleranceReport(data,entry) {
   }
   if (data.histogram) chart("累计频率 / 评价函数分组上界",data.histogram.edges.slice(1),
     [{name:"有数值的样本",y:data.histogram.cdf}]);
+  if(data.error_statistics) errorStatisticsReport(data.error_statistics,entry.lens.name,panel);
   const index=document.createElement("input");
   Object.assign(index,{type:"number",min:1,max:data.trials,step:1,value:1});
   const replay=control("复算此件",()=>guard(()=>{
@@ -273,4 +274,40 @@ function replayReport(data,entry) {
     if (data.report.operands.length) operandReport(data.raw_report,data.report,panel);
     panel.append(data.report.violations.join("，"));
   }
+}
+
+
+function errorStatisticsReport(stats,name,panel) {
+  const box=document.createElement("details");
+  box.open=stats.mode==="covariance";
+  const title=document.createElement("summary");
+  title.textContent="制造误差抽样统计 · "+stats.count+" 件（含无效工件）";
+  box.append(title);
+  const labels=stats.parameters.map((p,i)=>(i+1)+" · S"+p.surface+"."+p.parameter);
+  const mode={covariance:"协方差联合正态",groups:"分组相关误差",independent:"独立误差"};
+  box.append(bar(mode[stats.mode],"样本协方差使用 n−1 分母；不足两件或零方差的相关系数不可定义。"));
+  const f=v=>v==null?"—":+v.toPrecision(7);
+  const rows=labels.map((label,i)=>[
+    label,stats.target_mean[i],stats.sample_mean[i],
+    stats.target_std[i],stats.sample_std?.[i]??null
+  ]);
+  const headers=["误差项","目标均值","样本均值","目标 σ","样本 σ"];
+  analysisTable(headers,rows.map(r=>[r[0],...r.slice(1).map(f)]),box);
+  const matrix=(heading,data)=>{
+    const h=document.createElement("h4");h.textContent=heading;box.append(h);
+    if(data) analysisTable(["误差项",...labels],labels.map((label,i)=>[label,...data[i].map(f)]),box);
+    else box.append("不足两件，无法统计。");
+  };
+  matrix("目标协方差（参数单位乘积）",stats.target_covariance);
+  matrix("样本协方差（参数单位乘积）",stats.sample_covariance);
+  matrix("目标相关系数",stats.target_correlation);
+  matrix("样本相关系数",stats.sample_correlation);
+  box.append(bar(control("导出抽样统计 CSV",()=>saveTableCsv(name+"-抽样统计",["统计量","误差项","对应项","目标","样本"],[
+    ...rows.flatMap(r=>[["均值",r[0],"",r[1],r[2]],["标准差",r[0],"",r[3],r[4]]]),
+    ...labels.flatMap((a,i)=>labels.flatMap((b,j)=>[
+      ["协方差",a,b,stats.target_covariance[i][j],stats.sample_covariance?.[i]?.[j]],
+      ["相关系数",a,b,stats.target_correlation[i][j],stats.sample_correlation?.[i]?.[j]]
+    ]))
+  ]))));
+  panel.append(box);
 }

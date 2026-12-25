@@ -57,7 +57,7 @@ async function request(path, body) {
       ? {
           method: "POST",
           headers: {
-            ...(path === "jobs/agent" && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
+            ...(["jobs/agent","jobs/requirements","requirements/extract"].includes(path) && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
             "Content-Type": upload
               ? "application/octet-stream"
               : "application/json",
@@ -525,7 +525,7 @@ $("new").onclick = () =>
   guard(() => {
     lens = read();
     remember();
-    clearChat();
+    clearChat(true);
     clearPlans();
     lens = structuredClone(blankDesign);
     $("advanced").checked = false; $("advanced").onchange();
@@ -548,7 +548,7 @@ $("file").onchange = () =>
     lens = read();
     remember();
     lens = l;
-    clearChat();
+    clearChat(true);
     clearPlans();
     selected = 0;
     resetResults();
@@ -599,6 +599,7 @@ $("apertureType").onchange = () => {
 };
 $("properties").onclick = () => guard(surfaceProperties);
 projectFiles();
+setupRequirementsReview();
 setupSpace();
 setupWorkspace();
 setupEngineering();

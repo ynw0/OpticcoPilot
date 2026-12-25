@@ -31,7 +31,7 @@ function currentAnalysis() {
 function captureProject() {
   return request("project", {
     format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
-    history:conversation, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
+    history:conversation, requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
@@ -41,7 +41,9 @@ function captureProject() {
 }
 
 function restoreProject(data) {
-  clearChat(); clearPlans();
+  clearChat(true); clearPlans();
+  requirementsRecord=data.requirements ?? null;
+  refreshRequirementsState();
   previous = []; future = []; selected = 0;
   lens = data.lens;
   resetResults();

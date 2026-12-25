@@ -72,6 +72,9 @@ def _records(source):
             if tag in records[name]:
                 records[name]["problem"] = f"{tag} 重复"
             records[name][tag] = parts[1:]
+        elif name and tag in ("ED", "OD", "GC"):
+            # Optional manufacturer metadata is not needed to evaluate dispersion.
+            records[name][tag] = parts[1:]
     if not records:
         raise ValueError(f"{path.name} 没有可读取的 NM 记录。")
     return records

@@ -1,0 +1,386 @@
+"""Spectral, defocus and field analyses on the actual sequential optical model."""
+
+import numpy as np
+
+from .aberrations import Diffraction, diffraction, wavefront_pupil
+from .imaging import normalized_field, optic
+from .jobs import progress
+from .model import Lens
+
+WAVE_KINDS = {"wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"}
+TRANSFER_KINDS = {"poly_focus_mtf", "geometric_focus_mtf", "mtf3d"}
+
+
+def _shifted(lens, dz):
+    if not dz:
+        return lens
+    # Freeze the solved prescription; moving only the image surface is intentional.
+    data = lens.model_dump(exclude={"solves"})
+    data["surfaces"][-1]["gap"] = lens.surfaces[-1].gap + float(dz)
+    return Lens.model_validate(data)
+
+
+def _focus_positions(spec):
+    return np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1)
+
+
+def _chief(system, field):
+    ray = system.trace_generic(*field, 0.0, 0.0, system.primary_wavelength)
+    xy = np.array([ray.x[0], ray.y[0]], dtype=float)
+    return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
+
+
+def _rays(system, field, rings):
+    system.trace(*field, system.primary_wavelength, rings, "hexapolar")
+    group = system.surfaces
+    x, y, power = [
+        np.asarray(a[-1]).ravel() for a in (group.x, group.y, group.intensity)
+    ]
+    passed = (power > 0) & np.isfinite(x) & np.isfinite(y) & np.isfinite(power)
+    return np.column_stack((x[passed], y[passed])), power[passed], len(power)
+
+
+def _wave_point(system, field, wave, spec):
+    """Effective pupil counts are measured on each real OPD trace, including clipped rays."""
+    point = {
+        "rms_waves": None,
+        "rms_nm": None,
+        "pv_waves": None,
+        "arrived": None,
+        "launched": None,
+        "flux": None,
+    }
+    try:
+        if _chief(system, field) is None:
+            raise ValueError("主光线未通过，无法建立波前参考球。")
+        _, data, values, passed, _ = wavefront_pupil(
+            system, field, spec.rings, spec.remove_tilt
+        )
+        intensity = np.asarray(data.intensity)[passed]
+        valid = values[passed]
+        rms = float(np.sqrt(np.mean(valid**2)))
+        point.update(
+            rms_waves=rms,
+            rms_nm=rms * wave,
+            pv_waves=float(np.ptp(valid)),
+            arrived=int(passed.sum()),
+            launched=int(passed.size),
+            flux=float(intensity.sum() / passed.size),
+        )
+    except (ArithmeticError, ValueError, np.linalg.LinAlgError) as exc:
+        point["error"] = str(exc)
+        # OPD may be undefined despite some transmitted rays, so preserve actual clipping.
+        try:
+            _, intensity, launched = _rays(system, field, spec.rings)
+            point.update(
+                arrived=len(intensity),
+                launched=launched,
+                flux=float(intensity.sum() / launched),
+            )
+        except (ArithmeticError, ValueError):
+            pass
+    return point
+
+
+def wave_distribution(lens, spec):
+    """RMS/PV at full pupil, either along focus, wavelength, or a real XY field grid."""
+    kind = spec.kind
+    waves = lens.wavelengths
+    focus = _focus_positions(spec) if kind == "wave_rms_focus" else [0.0]
+    points = []
+    base = {
+        "rings": spec.rings,
+        "remove_tilt": spec.remove_tilt,
+        "reference": "chief_ray_sphere",
+        "wavelengths_nm": waves,
+        "wavelength_weights": lens.wavelength_weights or [1.0] * len(waves),
+    }
+    if kind == "wave_rms_map":
+        if not lens.fields[-1]:
+            raise ValueError("二维场分布需要至少一个非零视场。")
+        if spec.map_size % 2 != 1:
+            raise ValueError("二维场分布网格必须为奇数点。")
+        half = spec.map_size // 2
+        coords = [
+            (i, j)
+            for j in range(-half, half + 1)
+            for i in range(-half, half + 1)
+            if i * i + j * j <= half * half
+        ]
+        extent = (
+            lens.object_distance_mm * np.tan(np.radians(lens.fields[-1]))
+            if lens.object_distance_mm
+            else lens.fields[-1]
+        )
+        for line, wave in enumerate(waves):
+            system = optic(lens, line)
+            for i, j in coords:
+                progress("二维视场波前追迹", len(points), len(coords) * len(waves))
+                x, y = i / half, j / half
+                points.append(
+                    dict(
+                        wavelength_nm=wave,
+                        ix=i + half,
+                        iy=j + half,
+                        x=float(x * extent),
+                        y=float(y * extent),
+                        **_wave_point(system, (x, y), wave, spec),
+                    )
+                )
+        base.update(
+            size=spec.map_size,
+            extent=float(extent),
+            unit="mm" if lens.object_distance_mm else "°",
+        )
+    else:
+        for dz in focus:
+            try:
+                shifted = _shifted(lens, dz)
+                failure = None
+            except ValueError as exc:
+                failure = str(exc)
+            for line, wave in enumerate(waves):
+                progress("光程差波前分布", len(points), len(focus) * len(waves))
+                row = {
+                    "dz_mm": float(dz),
+                    "wavelength_nm": wave,
+                    "field_deg": spec.field_deg,
+                }
+                try:
+                    if failure is not None:
+                        raise ValueError(failure)
+                    system = optic(shifted, line)
+                    field = (0.0, normalized_field(system, spec.field_deg))
+                    row.update(_wave_point(system, field, wave, spec))
+                except (ArithmeticError, ValueError) as exc:
+                    row["error"] = str(exc)
+                points.append(row)
+        base["focus_mm"] = [float(v) for v in focus]
+    return dict(
+        base,
+        points=points,
+        note="逐谱线实际 OPD 追迹，主光线参考球；RMS 为通光瞳点等权平方均方根。"
+        "可去除按剩余光强拟合的活塞与倾斜。缺失值未用零代替。",
+    )
+
+
+def _spectral_sources(lens, spec, diffraction_mode):
+    """Generate ray samples and optional Fourier PSFs for common-image transfer."""
+    sources = []
+    payload = []
+    reference = None
+    error = None
+    for line, wave in enumerate(lens.wavelengths):
+        source = {
+            "wavelength_nm": wave,
+            "spectral_weight": (
+                lens.wavelength_weights[line] if lens.wavelength_weights else 1.0
+            ),
+            "flux": 0.0,
+            "weight": 0.0,
+            "normalized_weight": 0.0,
+            "arrived": None,
+            "launched": None,
+            "dx_um": None,
+            "dy_um": None,
+        }
+        sources.append(source)
+        try:
+            system = optic(lens, line)
+            field = (0.0, normalized_field(system, spec.field_deg))
+            xy, power, launched = _rays(system, field, spec.rings)
+            flux = float(power.sum() / launched)
+            source.update(
+                arrived=len(power),
+                launched=launched,
+                flux=flux,
+                weight=flux * source["spectral_weight"],
+            )
+            if not len(power):
+                source["error"] = "全部光线被截；透过通量为零。"
+                continue
+            if diffraction_mode:
+                center = _chief(system, field)
+                if center is None:
+                    raise ValueError("主光线未通过，不能对齐单色 PSF。")
+            else:
+                center = (power / power.sum()) @ xy
+            if reference is None:
+                reference = center
+            offset = center - reference
+            source.update(
+                dx_um=float(offset[0] * 1000),
+                dy_um=float(offset[1] * 1000),
+                image_x_mm=float(center[0]),
+                image_y_mm=float(center[1]),
+            )
+            if diffraction_mode:
+                report = diffraction(
+                    lens,
+                    Diffraction(line=line, field_deg=spec.field_deg, grid=spec.grid),
+                    True,
+                )
+                image = np.asarray(report["intensity"], dtype=float)
+                pitch = np.asarray(report["pixel_um"], dtype=float) / 1000
+                source.update(
+                    nyquist_x=float(0.5 / pitch[0]),
+                    nyquist_y=float(0.5 / pitch[1]),
+                    pixel_x_um=float(pitch[0] * 1000),
+                    pixel_y_um=float(pitch[1] * 1000),
+                    pupil_arrived=report["pupil_arrived"],
+                    pupil_launched=report["pupil_launched"],
+                    pupil_grid=report["pupil_grid"],
+                    fft_grid=report["fft_grid"],
+                )
+                # The PSF uses a chief-ray-centered reference. Align every color in common
+                # physical image coordinates before taking the modulus of its summed OTF.
+                payload.append((source, image / image.sum(), pitch, offset))
+            else:
+                payload.append((source, xy - reference, power / power.sum()))
+        except (ArithmeticError, ValueError) as exc:
+            source["error"] = str(exc)
+            error = f"{wave:g} nm: {exc}"
+    total = sum(p[0]["weight"] for p in payload)
+    if not total:
+        error = error or "无有效透过通量。"
+    if total:
+        for source, *_ in payload:
+            source["normalized_weight"] = source["weight"] / total
+    return sources, payload, error
+
+
+def _transfer_axes(payload, frequency, diffraction_mode):
+    otf = {axis: np.zeros(len(frequency), complex) for axis in ("S", "T")}
+    valid = {axis: np.ones(len(frequency), bool) for axis in ("S", "T")}
+    for item in payload:
+        source = item[0]
+        w = source["normalized_weight"]
+        if diffraction_mode:
+            _, image, pitch, offset = item
+            for k, axis in enumerate(("S", "T")):
+                lsf = image.sum(axis=k)
+                positions = (np.arange(len(lsf)) - len(lsf) // 2) * pitch[k] + offset[k]
+                valid[axis] &= frequency <= 0.5 / pitch[k]
+                otf[axis] += w * (
+                    np.exp(-2j * np.pi * np.outer(frequency, positions)) @ lsf
+                )
+        else:
+            _, xy, weights = item
+            for k, axis in enumerate(("S", "T")):
+                otf[axis] += w * (
+                    np.exp(-2j * np.pi * np.outer(frequency, xy[:, k])) @ weights
+                )
+    return {
+        k: [
+            float(abs(v)) if ok else None
+            for v, ok in zip(otf[k], valid[k], strict=True)
+        ]
+        for k in otf
+    }
+
+
+def _transfer_surface(payload, frequency):
+    otf = np.zeros((len(frequency), len(frequency)), complex)
+    valid = np.ones(otf.shape, bool)
+    for source, image, pitch, offset in payload:
+        ny, nx = image.shape
+        x = (np.arange(nx) - nx // 2) * pitch[0] + offset[0]
+        y = (np.arange(ny) - ny // 2) * pitch[1] + offset[1]
+        ex = np.exp(-2j * np.pi * np.outer(frequency, x))
+        ey = np.exp(-2j * np.pi * np.outer(frequency, y))
+        otf += source["normalized_weight"] * (ey @ image @ ex.T)
+        valid &= (abs(frequency[:, None]) <= 0.5 / pitch[1]) & (
+            abs(frequency[None, :]) <= 0.5 / pitch[0]
+        )
+    return np.where(valid, abs(otf), None).tolist()
+
+
+def _surface_png(frequency, values):
+    from base64 import b64encode
+    from io import BytesIO
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(9, 7), dpi=115)
+    FigureCanvasAgg(figure)
+    axis = figure.add_subplot(projection="3d")
+    fx, fy = np.meshgrid(frequency, frequency)
+    z = np.asarray(values, dtype=float)
+    axis.plot_surface(fx, fy, np.ma.masked_invalid(z), cmap="viridis", vmin=0, vmax=1)
+    axis.set(xlabel="fx (lp/mm)", ylabel="fy (lp/mm)", zlabel="MTF", zlim=(0, 1))
+    stream = BytesIO()
+    figure.savefig(stream, format="png", bbox_inches="tight")
+    figure.clear()
+    return b64encode(stream.getvalue()).decode("ascii")
+
+
+def transfer_analysis(lens, spec, detail):
+    geometric = spec.kind == "geometric_focus_mtf"
+    spatial = spec.kind == "mtf3d"
+    if spatial:
+        frequency = np.linspace(-spec.frequency, spec.frequency, spec.frequency_samples)
+        sources, payload, error = _spectral_sources(lens, spec, True)
+        values = (
+            [[None] * len(frequency) for _ in frequency]
+            if error
+            else _transfer_surface(payload, frequency)
+        )
+        result = {
+            "frequencies_lp_mm": frequency.tolist(),
+            "mtf2d": values,
+            "sources": sources,
+            "reference": "first_transmitted_chief_ray",
+            "note": "多色二维复 OTF 非相干叠加后取模；三维曲面 X/Y 为空间频率，Z 为 MTF。各色以实际主光线对齐。超出任一有效谱线 Nyquist 范围的样点留空。",
+        }
+        if error:
+            result["error"] = error
+        elif detail:
+            result["png"] = _surface_png(frequency, values)
+    else:
+        frequency = np.linspace(0, spec.frequency, spec.frequency_samples)
+        samples = []
+        for dz in _focus_positions(spec):
+            progress(
+                "几何离焦 MTF" if geometric else "多色衍射离焦 MTF",
+                len(samples),
+                2 * spec.steps + 1,
+            )
+            row = {"dz_mm": float(dz)}
+            try:
+                shifted = _shifted(lens, dz)
+                sources, payload, error = _spectral_sources(
+                    shifted, spec, not geometric
+                )
+                row["sources"] = sources
+                if error:
+                    row["error"] = error
+                else:
+                    row["mtf"] = _transfer_axes(payload, frequency, not geometric)
+            except (ArithmeticError, ValueError) as exc:
+                row["error"] = str(exc)
+            if "mtf" not in row:
+                row["mtf"] = {axis: [None] * len(frequency) for axis in ("T", "S")}
+            samples.append(row)
+        result = {
+            "frequencies_lp_mm": frequency.tolist(),
+            "samples": samples,
+            "reference": "first_transmitted_centroid"
+            if geometric
+            else "first_transmitted_chief_ray",
+            "note": (
+                "各离焦面真实像面落点按剩余光强、谱线权重求复 OTF，不含衍射。"
+                "共用像面坐标保留横向色差；高频可靠度受瞳采样限制。"
+                if geometric
+                else "实际移动像面，逐色 FFT PSF 以主光线对齐，复 OTF 按通量和光谱权重叠加。"
+                "超出任一有效谱线 Nyquist 范围的样点留空。"
+            ),
+        }
+    return dict(
+        result,
+        rings=spec.rings,
+        grid=spec.grid,
+        field_deg=spec.field_deg,
+        wavelengths_nm=lens.wavelengths,
+        wavelength_weights=lens.wavelength_weights or [1.0] * len(lens.wavelengths),
+    )

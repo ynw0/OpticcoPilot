@@ -7,11 +7,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
 from . import jobs, zmx
-from .agent import AssistantSettings, Exchange, run_agent
+from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
 from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
+from .requirements import RequirementsRecord
 from .zoom import ZoomSettings, ZoomSweep, prepare_path
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 
@@ -32,6 +33,7 @@ class Task(Model):
     working_plan: Optimization | None = None
     zoom: ZoomSweep | None = None
     settings: AssistantSettings | None = None
+    requirements: RequirementsRecord | None = None
 
 
 class Project(Model):
@@ -39,6 +41,7 @@ class Project(Model):
     lens: Lens
     candidate: Lens | None
     history: list[Exchange]
+    requirements: RequirementsRecord | None = None
     optimize: Optimization | None
     candidate_plan: Optimization | None = None
     zoom: ZoomSettings | None = None
@@ -165,7 +168,20 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
     try:
         return run_agent(body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key)
+                settings=body.settings, api_key=x_model_key, requirements=body.requirements)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/requirements/extract")
+def requirements_extract(body: Task, x_model_key: str | None = Header(None)):
+    import httpx
+
+    try:
+        return extract_requirements(body.task, history=body.history,
+                                    settings=body.settings, api_key=x_model_key)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
@@ -174,13 +190,17 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix",
-                            "through_focus", "substitute", "engineering", "agent"], body: Request | Task,
+                            "through_focus", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
                 body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key
+                settings=body.settings, api_key=x_model_key, requirements=body.requirements
+            ))
+        if name == "requirements" and isinstance(body, Task):
+            return jobs.submit(lambda: extract_requirements(
+                body.task, history=body.history, settings=body.settings, api_key=x_model_key
             ))
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
             return jobs.submit(lambda: execute(name, body.args, body.lens, detail=True))

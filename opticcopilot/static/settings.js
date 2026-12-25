@@ -240,58 +240,214 @@ async function runPlugin(plugin) {
   } catch (e) {msg.textContent=e.message; msg.className="error";}
 }
 
+// 本地版本树：快照不可变，分支是指向快照的引用，历史恢复不会移动分支头。
+const versionFormat="opticcopilot.versions/2";
+function readVersionTree() {
+  const raw=JSON.parse(localStorage.getItem("optic.versions") || "[]");
+  if(!Array.isArray(raw)) return raw;
+  const state={format:versionFormat,branches:[{name:"main",head:null}],active:"main",checkout:null,items:[]};
+  // 迁移旧快照（旧版倒序保存）并保留处方、方案、对话、时间和说明。
+  for(const item of [...raw].reverse()) {
+    const id=crypto.randomUUID();
+    state.items.unshift({...item,id,parent:state.branches[0].head,branch:"main"});
+    state.branches[0].head=state.checkout=id;
+  }
+  persistVersionTree(state);
+  return state;
+}
+function persistVersionTree(state) {
+  localStorage.setItem("optic.versions",JSON.stringify(state));
+}
+function versionContext(project) {
+  const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
+  return {id:item?.id ?? null,branch:state.active,reason:item?.note ?? null,
+    state:item?(JSON.stringify(item.data)===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
+}
+function validateVersionTree(tree) {
+  if(tree.format!==versionFormat || !Array.isArray(tree.items) || !Array.isArray(tree.branches) || !tree.branches.length)
+    throw Error("文件不是可识别的 OpticcoPilot 版本树。");
+  const names=new Set(tree.branches.map(b=>b.name)), ids=new Set(tree.items.map(v=>v.id));
+  if(names.size!==tree.branches.length || ids.size!==tree.items.length ||
+     tree.branches.some(b=>!String(b.name).trim() || b.head!=null&&!ids.has(b.head)) ||
+     tree.items.some(v=>!v.id || !v.data?.lens || !v.time || v.parent!=null&&!ids.has(v.parent)) ||
+     tree.active!=null&&!names.has(tree.active) || tree.checkout!=null&&!ids.has(tree.checkout))
+    throw Error("版本树包含无效或重复的分支、快照或引用。");
+  const map=new Map(tree.items.map(v=>[v.id,v]));
+  for(const item of tree.items) {
+    const seen=new Set();
+    let v=item;
+    while(v) {
+      if(seen.has(v.id)) throw Error("版本树父节点循环。");
+      seen.add(v.id); v=map.get(v.parent);
+    }
+  }
+  return tree;
+}
+function versionComparisonPanel(data) {
+  const panel=info("同条件版本复算");
+  panel.append(reportElement("p","参考版本的波长、视场、物距、孔径、环境、偏振、采样及约束用于两个版本；保持各自曲面、光阑位置和求解规则。"),
+    reportElement("p","参考 SHA-256："+data.original_hashes.before+"　比较 SHA-256："+data.original_hashes.after),
+    reportElement("p","参考："+reportStatus[data.before.constraints_status]+"　比较："+reportStatus[data.after.constraints_status]+
+      (data.complete?"":"　部分工况不可复算，请查看原始原因。")),
+    bar(control("导出完整比较 JSON",()=>download(data,"opticcopilot-version-comparison"))),
+    reportElement("h3","系统输入差异"),
+    reportTable(["项目","参考","比较"],data.differences.system.map(r=>[r.parameter,r.before,r.after])),
+    reportElement("h3","逐面差异（按面序号对应；增删面后请核对实际对应关系）"),
+    reportTable(["面号","变更","参数","参考","比较"],data.differences.surfaces.flatMap(s=>
+      s.changes.map(r=>[s.surface,s.kind,r.parameter,r.before,r.after]))),
+    reportElement("h3","同一工况下的指标变化（参考 → 比较；Δ）"));
+  const metrics=data.conditions.length?Object.keys(data.conditions[0].metrics):[];
+  const number=n=>n==null?"—":String(Number(n.toPrecision(7)));
+  panel.append(reportTable(["结构","波长 nm","视场 °",...metrics.map(k=>reportMetrics[k]??k)],
+    data.conditions.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,...metrics.map(key=>{
+      const m=r.metrics[key];return number(m.before)+" → "+number(m.after)+"；Δ "+number(m.delta);
+    })])));
+  for(const [title,value] of [["参考版本报告",data.before],["比较版本在共同工况下的报告",data.after]]) {
+    const detail=document.createElement("details");
+    detail.append(reportElement("summary",title),renderEngineeringReport(value));
+    panel.append(detail);
+  }
+}
 function versionDialog() {
-  const panel=info("版本管理");
-  const items=JSON.parse(localStorage.getItem("optic.versions") || "[]");
-  const note=document.createElement("input"), list=document.createElement("div"), error=document.createElement("p");
-  note.placeholder="版本说明"; note.maxLength=100; error.className="error";
-  const persist=next=>{
-    localStorage.setItem("optic.versions",JSON.stringify(next));
-    items.splice(0,items.length,...next); draw();
-  };
+  const panel=info("版本管理 · 分支与快照");
+  const state=readVersionTree(), list=document.createElement("div"), error=document.createElement("p");
+  const note=document.createElement("textarea"), branchName=document.createElement("input"), branch=document.createElement("select"),
+    target=document.createElement("select"), constraints=document.createElement("select");
+  for(const [v,label] of [["auto","参考版本已保存约束（优先优化）"],["optimize","参考版本优化约束"],["tolerance","参考版本公差约束"],["none","不声明验收要求"]])
+    constraints.add(new Option(label,v));
+  note.placeholder="修改原因（必填，例如调整 S2 厚度以满足近摄像质）";
+  note.rows=2; note.maxLength=2000; error.className="error";
+  branchName.placeholder="新分支名称"; branchName.maxLength=80;
+  const active=reportElement("p","");
+  const short=id=>id ? id.slice(0,8) : "无";
+  const itemById=id=>state.items.find(v=>v.id===id);
   const save=control("保存当前版本",notice(error,async()=>{
-    const data=await captureProject();
-    persist([{data,time:new Date().toISOString(),note:note.value},...items]);
-    note.value="";
+    const activeBranch=state.branches.find(b=>b.name===state.active);
+    if(!activeBranch || activeBranch.head!==state.checkout)
+      throw Error("当前检出了历史版本，先从该版本创建分支后再保存。");
+    const reason=note.value.trim();
+    if(!reason) throw Error("填写本次修改原因后再保存。");
+    const data=await captureProject(),id=crypto.randomUUID();
+    state.items.unshift({id,parent:state.checkout,branch:activeBranch.name,time:new Date().toISOString(),note:reason,data});
+    activeBranch.head=state.checkout=id;
+    persistVersionTree(state); note.value=""; draw();
   }));
   save.className="primary";
-  panel.append(bar(note,save),error,list);
+  async function restore(item, name=null) {
+    if(!item) throw Error("该分支没有保存的版本。");
+    const restored=await request("project",item.data);
+    if(!confirm("恢复此版本会替换当前编辑内容及对话。继续？")) return false;
+    restoreProject(restored); state.checkout=item.id; state.active=name;
+    persistVersionTree(state);
+    status("已恢复版本 "+short(item.id)+(name?" · "+name:" · 历史检出"));
+    draw();
+    return true;
+  }
+  const switchBranch=control("切换并恢复分支",notice(error,async()=>{
+    const selectedBranch=state.branches.find(b=>b.name===branch.value);
+    if(selectedBranch.head) await restore(itemById(selectedBranch.head),selectedBranch.name);
+    else {
+      state.active=selectedBranch.name;state.checkout=null;
+      persistVersionTree(state);draw();
+    }
+  }));
+  const fork=async(item)=>{
+    const name=branchName.value.trim();
+    if(!name || state.branches.some(b=>b.name===name)) throw Error("填写尚未存在的分支名称。");
+    const restored=await request("project",item.data);
+    if(!confirm("创建分支并恢复所选版本会替换当前编辑内容及对话。继续？")) return;
+    restoreProject(restored);
+    state.branches.push({name,head:item.id});state.active=name;state.checkout=item.id;
+    persistVersionTree(state);branchName.value="";draw();
+    status("已从 "+short(item.id)+" 创建分支 "+name);
+  };
+  const removeBranch=control("删除所选分支",notice(error,()=>{
+    const name=branch.value;
+    if(name===state.active || state.branches.length===1) throw Error("不能删除当前分支或唯一分支。");
+    if(!confirm("删除分支引用？快照仍保留。")) return;
+    state.branches=state.branches.filter(b=>b.name!==name);persistVersionTree(state);draw();
+  }));
+  const upload=document.createElement("input");upload.type="file";upload.accept=".json";
+  const importTree=control("导入版本树",()=>upload.click());
+  upload.hidden=true;
+  upload.onchange=notice(error,async()=>{
+    if(!upload.files.length) return;
+    const tree=validateVersionTree(JSON.parse(await upload.files[0].text()));
+    upload.value="";
+    if(!confirm("导入版本树将替换本浏览器的现有版本列表。先导出旧版本树可备份。继续？")) return;
+    // 当前编辑器未恢复导入版本，故检出状态设为独立工作副本。
+    tree.checkout=null;tree.active=null;
+    persistVersionTree(tree);versionDialog();
+  });
+  panel.append(active,bar(branch,switchBranch,removeBranch),
+    bar(note,save),bar(branchName),bar("比较目标", target, "所选快照用作参考工况", constraints),
+    bar(control("导出版本树",()=>download(state,"opticcopilot-versions")),importTree,upload),error,list);
   function draw() {
+    const prior=target.value;
+    branch.replaceChildren(...state.branches.map(b=>new Option(b.name+" · "+short(b.head),b.name)));
+    branch.value=state.active ?? state.branches[0].name;
+    target.replaceChildren(new Option("当前工作镜头","current"),...state.items.map(v=>
+      new Option(v.branch+" / "+short(v.id)+" · "+v.note,v.id)));
+    if([...target.options].some(o=>o.value===prior)) target.value=prior;
+    active.textContent="当前分支："+(state.active ?? "历史检出")+
+      "　基于版本："+short(state.checkout)+"　版本仅保存在本浏览器，建议导出版本树。";
     list.replaceChildren();
-    if (!items.length) list.append("尚未保存版本。版本仅存于此浏览器，重要版本请导出。");
-    for (const item of items) {
-      const {data,time,note}=item;
+    if (!state.items.length) list.append("尚未保存版本。");
+    for (const item of state.items) {
+      const {data,time,note,id,parent}=item;
       const block=document.createElement("section"), diff=document.createElement("div");
       block.className="version";
-      const compare=control("比较",notice(error,async()=>{
-        if (diff.childElementCount) return diff.replaceChildren();
-        const now=await captureProject(), table=document.createElement("table");
-        table.innerHTML="<thead><tr><th>参数</th><th>当前</th><th>此版本</th></tr></thead>";
+      const comparison=async()=>target.value==="current"?await captureProject():itemById(target.value).data;
+      const compare=control("逐面差异",notice(error,async()=>{
+        if(diff.childElementCount) return diff.replaceChildren();
+        const now=await comparison(),table=document.createElement("table");
+        table.innerHTML="<thead><tr><th>参数（按面序号对应）</th><th>参考快照</th><th>比较目标</th></tr></thead>";
         function visit(a,b,path) {
-          if (JSON.stringify(a)===JSON.stringify(b)) return;
-          if (a && b && typeof a==="object" && typeof b==="object") {
-            for (const k of new Set([...Object.keys(a),...Object.keys(b)]))
+          if(JSON.stringify(a)===JSON.stringify(b)) return;
+          if(a && b && typeof a==="object" && typeof b==="object") {
+            for(const k of new Set([...Object.keys(a),...Object.keys(b)]))
               visit(a[k],b[k],path+(Array.isArray(a)?" "+(Number(k)+1):" "+k));
           } else {
             const row=table.insertRow();
-            for (const val of [path,JSON.stringify(a)??"—",JSON.stringify(b)??"—"]) row.insertCell().textContent=val;
+            for(const val of [path,JSON.stringify(a)??"—",JSON.stringify(b)??"—"]) row.insertCell().textContent=val;
           }
         }
-        visit(now,data,"工程");
-        if (table.rows.length===1) table.insertRow().insertCell().textContent="无差异";
+        visit(data.lens.surfaces,now.lens.surfaces,"面");
+        const a={...data,lens:{...data.lens}},b={...now,lens:{...now.lens}};
+        delete a.lens.surfaces;delete b.lens.surfaces;
+        visit(a,b,"系统/工程");
+        if(table.rows.length===1) table.insertRow().insertCell().textContent="无差异";
         diff.append(table);
       }));
-      const restore=control("恢复",notice(error,async()=>{
-        const restored=await request("project",data);
-        if (!confirm("恢复此版本会替换当前编辑内容和对话。继续？")) return;
-        restoreProject(restored);
+      const evaluate=control("按参考工况复算",notice(error,()=>guard(async()=>{
+        const now=await comparison(), compared=itemById(target.value);
+        const context={id:item.id,branch:item.branch,reason:item.note,state:"saved"},
+          otherContext=compared?{id:compared.id,branch:compared.branch,reason:compared.note,state:"saved"}:versionContext(now);
+        const source=constraints.value==="auto"?(data.optimize?.limits?"optimize":data.tolerance?.limits?"tolerance":"none"):constraints.value;
+        if(source!=="none" && !data[source]?.limits) throw Error("参考版本未保存所选约束。");
+        const body={lens:data.lens,args:{other:now.lens,report:reportArgs(data,context,source),other_version:otherContext}};
         $("workspaceInfo").close();
-      }));
+        return queueCalculation("version_compare",body,r=>{
+          record={name:"version_compare",...body,result:r};
+          $("download").disabled=false;status("两版本同工况复算完成");
+          versionComparisonPanel(r);
+        });
+      })));
+      const restoreButton=control("恢复",notice(error,()=>restore(item,state.branches.find(b=>b.head===id&&b.name===state.active)?.name ??
+        state.branches.find(b=>b.head===id)?.name ?? null)));
       const remove=control("删除",notice(error,()=>{
-        if (confirm("删除此本地版本？")) persist(items.filter(v=>v!==item));
+        if(state.checkout===id || state.branches.some(b=>b.head===id) || state.items.some(v=>v.parent===id))
+          throw Error("快照被分支、当前检出或后续版本引用，不能删除。");
+        if(confirm("删除此本地快照？")) {
+          state.items=state.items.filter(v=>v.id!==id);persistVersionTree(state);draw();
+        }
       }));
-      block.append(data.lens.name+"　"+new Date(time).toLocaleString()+"　"+note,
-        bar(compare,restore,control("导出",()=>download(data,data.lens.name+".optic")),remove),diff);
+      const heads=state.branches.filter(b=>b.head===id).map(b=>b.name);
+      block.append(reportElement("strong",(state.checkout===id?"当前 · ":"")+item.branch+" / "+short(id)+
+        (heads.length?" · 分支头 "+heads.join("、"):"")+"　父版本 "+short(parent)),
+        reportElement("p",data.lens.name+"　"+new Date(time).toLocaleString()+"　修改原因："+(note||"旧版未填写")),
+        bar(compare,evaluate,restoreButton,control("从此版本创建分支",notice(error,()=>fork(item))),
+          control("导出工程",()=>download(data,data.lens.name+".optic")),remove),diff);
       list.append(block);
     }
   }

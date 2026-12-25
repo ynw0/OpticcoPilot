@@ -9,7 +9,7 @@ from scipy.optimize import differential_evolution, least_squares
 
 from .imaging import polychromatic, trace
 from .jobs import progress
-from .model import Glass, Lens, Model, Positive, SurfaceParameter
+from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
 
 
 class Parameter(Model):
@@ -327,7 +327,7 @@ def _operand_values(lens, rows, operand, combined, paths):
             yield label, value
 
 
-def _operand_report(lens, rows, operands, rings):
+def _operand_report(lens, rows, operands, rings, grid=128):
     report = []
     combined, paths = {}, {}
     for op in operands:
@@ -335,7 +335,7 @@ def _operand_report(lens, rows, operands, rings):
             for angle in lens.fields:
                 key = (angle, op.frequency_lp_mm)
                 if op.field_deg in (None, angle) and key not in combined:
-                    combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings)["mtf"]
+                    combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
     for number, operand in enumerate(operands, 1):
         values = list(_operand_values(lens, rows, operand, combined, paths))
         if not values:
@@ -496,6 +496,17 @@ class Tolerance(Sensitivity):
     trials: int = Field(gt=0, le=100000)
     seed: int = Field(ge=0)
     keep_samples: bool = False
+    covariance: list[list[float]] | None = Field(
+        default=None, description="制造误差协方差矩阵，按 deviations 行顺序，单位为两参数单位之积；对角线等于 sigma²，限正态、组号为 0"
+    )
+
+    @model_validator(mode="after")
+    def check_covariance(self):
+        if self.covariance is not None:
+            if any(d.distribution != "normal" or d.group for d in self.deviations):
+                raise ValueError("一般协方差矩阵仅支持所有误差为正态且组号为 0，不可与分组或非正态分布混用。")
+            _covariance_factor(self.covariance, self.deviations)
+        return self
 
 
 class TrialReplay(Model):
@@ -503,17 +514,17 @@ class TrialReplay(Model):
     sample: int = Field(ge=1)
 
 
-def _evaluate(lens, limits, rings, observation=None):
+def _evaluate(lens, limits, rings, observation=None, *, grid=128, report=False):
     ops = limits.operands
     freqs = sorted({o.frequency_lp_mm for o in ops if o.metric in ("MTFT", "MTFS")})
     if observation is not None and observation not in freqs:
         freqs.append(observation)
     return trace(
-        lens, rings=rings,
+        lens, rings=rings, grid=grid,
         frequency=limits.frequency_lp_mm or observation or (freqs[0] if freqs else None),
         extra_frequencies=freqs,
-        with_chief=any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
-        with_distortion=limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
+        with_chief=report or any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
+        with_distortion=report or limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
     )
 
 
@@ -579,8 +590,8 @@ class InvalidConfiguration(ValueError):
     """结构增量使当前实物无法装配。"""
 
 
-def summary(lens, limits, rings=12):
-    base = _single_summary(lens, limits, rings)
+def summary(lens, limits, rings=12, *, observation=None, grid=128, report=False):
+    base = _single_summary(lens, limits, rings, observation, grid=grid, report=report)
     if not limits.configurations:
         return base
     states = [dict(base, name="基准", weight=1, lens=lens.model_dump(),
@@ -593,10 +604,10 @@ def summary(lens, limits, rings=12):
         except ValueError as exc:
             raise InvalidConfiguration(f"结构 {cfg.name} 无效，{exc}") from exc
         try:
-            report = _single_summary(variant, local, rings)
+            state_report = _single_summary(variant, local, rings, observation, grid=grid, report=report)
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"结构 {cfg.name} 无法评价，{exc}") from exc
-        states.append(dict(report, name=cfg.name, weight=cfg.weight, lens=variant.model_dump(),
+        states.append(dict(state_report, name=cfg.name, weight=cfg.weight, lens=variant.model_dump(),
                            offsets=[o.model_dump(exclude_none=True) for o in cfg.offsets],
                            efl_target=local.efl_mm, efl_tolerance=local.efl_tolerance_mm))
     weights = [r["weight"] for r in states]
@@ -607,10 +618,10 @@ def summary(lens, limits, rings=12):
                 violations=[r["name"]+" · "+v for r in states for v in r["violations"]])
 
 
-def _single_summary(lens, limits, rings, observation=None):
+def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False):
     limits.check_fields(lens)
-    values = _evaluate(lens, limits, rings, observation)
-    operands = _operand_report(lens, values, limits.operands, rings)
+    values = _evaluate(lens, limits, rings, observation, grid=grid, report=report)
+    operands = _operand_report(lens, values, limits.operands, rings, grid)
     rms = [f["rms_um"] for v in values for f in v["fields"]]
     weights = np.outer(lens.wavelength_weights or [1]*len(values),
                        lens.field_weights or [1]*len(lens.fields)).ravel()
@@ -817,7 +828,88 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
     }
 
 
-def _draw_errors(rng, deviations):
+def _covariance_factor(covariance, deviations):
+    """在无量纲相关系数尺度上检查物理可行性，允许精确半正定矩阵。"""
+    n = len(deviations)
+    if len(covariance) != n or any(len(row) != n for row in covariance):
+        raise ValueError("协方差矩阵的行列数必须等于误差项数。")
+    sigma = np.array([d.sigma for d in deviations])
+    matrix = np.asarray(covariance, dtype=float)
+    correlation = matrix / sigma[:, None] / sigma[None, :]
+    if not np.isfinite(correlation).all():
+        raise ValueError("协方差矩阵在标准差尺度上必须为有限值。")
+    if not np.allclose(np.diag(correlation), 1, rtol=1e-9, atol=1e-12):
+        raise ValueError("协方差对角线必须等于对应误差项的 sigma²。")
+    if not np.allclose(correlation, correlation.T, rtol=1e-9, atol=1e-12):
+        raise ValueError("协方差矩阵必须对称。")
+    eigenvalues, vectors = np.linalg.eigh((correlation + correlation.T) / 2)
+    if eigenvalues[0] < -1e-10:
+        raise ValueError("协方差矩阵必须半正定；给定误差相关关系不可实现。")
+    # 仅舍去特征分解的浮点负零；秩亏矩阵（完全相关）仍可抽样。
+    return sigma[:, None] * (vectors * np.sqrt(np.maximum(eigenvalues, 0)))
+
+
+def _target_error_covariance(plan):
+    if plan.covariance is not None:
+        return np.asarray(plan.covariance, dtype=float)
+    sigma = np.array([d.sigma for d in plan.deviations])
+    groups = np.array([d.group for d in plan.deviations])
+    correlation = np.eye(len(groups))
+    shared = (groups[:, None] != 0) & (np.abs(groups[:, None]) == np.abs(groups[None, :]))
+    signs = np.sign(groups)
+    correlation[shared] = (signs[:, None] * signs[None, :])[shared]
+    return correlation * sigma[:, None] * sigma[None, :]
+
+
+class _ErrorStatistics:
+    """所有实际制造偏差（包括几何无效工件）的在线样本统计，不依赖保留逐件数据。"""
+
+    def __init__(self, plan):
+        self.plan = plan
+        self.n = 0
+        self.bias = np.array([d.bias for d in plan.deviations])
+        self.sigma = np.array([d.sigma for d in plan.deviations])
+        self.mean = np.zeros(len(self.sigma))
+        self.m2 = np.zeros((len(self.sigma), len(self.sigma)))
+
+    def add(self, errors):
+        z = (np.asarray(errors) - self.bias) / self.sigma
+        self.n += 1
+        delta = z - self.mean
+        self.mean += delta / self.n
+        self.m2 += np.outer(delta, z - self.mean)
+
+    def report(self):
+        target = _target_error_covariance(self.plan)
+        out = {
+            "mode": "covariance" if self.plan.covariance is not None else
+                    "groups" if any(d.group for d in self.plan.deviations) else "independent",
+            "count": self.n,
+            "parameters": [{"surface": d.surface, "parameter": d.parameter} for d in self.plan.deviations],
+            "target_mean": self.bias.tolist(),
+            "target_std": self.sigma.tolist(),
+            "target_covariance": target.tolist(),
+            "target_correlation": (target / self.sigma[:, None] / self.sigma[None, :]).tolist(),
+            "sample_mean": (self.bias + self.sigma * self.mean).tolist(),
+            "sample_std": None, "sample_covariance": None, "sample_correlation": None,
+        }
+        if self.n > 1:
+            covariance = (self.m2 + self.m2.T) / (2 * (self.n - 1))
+            std = np.sqrt(np.maximum(np.diag(covariance), 0))
+            denom = std[:, None] * std[None, :]
+            correlation = np.divide(covariance, denom, out=np.zeros_like(covariance), where=denom > 0)
+            out.update(
+                sample_std=(std * self.sigma).tolist(),
+                sample_covariance=(covariance * self.sigma[:, None] * self.sigma[None, :]).tolist(),
+                sample_correlation=[[float(correlation[i, j]) if denom[i, j] > 0 else None
+                                     for j in range(len(std))] for i in range(len(std))],
+            )
+        return out
+
+
+def _draw_errors(rng, deviations, factor=None):
+    if factor is not None:
+        return (np.array([d.bias for d in deviations]) + factor @ rng.standard_normal(len(deviations))).tolist()
     groups = {}
     values = []
     for d in deviations:
@@ -933,10 +1025,11 @@ def replay_trial(lens: Lens, spec: TrialReplay):
         raise ValueError("样本号超过本次抽样次数。")
     rng = np.random.default_rng(plan.seed)
     x = tolerance_inputs(lens, plan)
+    factor = _covariance_factor(plan.covariance, plan.deviations) if plan.covariance is not None else None
     for i in range(spec.sample):
         if i % 500 == 0:
             progress("定位公差样本", i, spec.sample)
-        errors = _draw_errors(rng, plan.deviations)
+        errors = _draw_errors(rng, plan.deviations, factor)
     return _trial(lens, plan, x, errors, spec.sample, replay=True)
 
 
@@ -946,11 +1039,15 @@ def tolerance(lens: Lens, plan: Tolerance):
     rng = np.random.default_rng(plan.seed)
     x = tolerance_inputs(lens, plan)
     n = plan.trials
+    factor = _covariance_factor(plan.covariance, plan.deviations) if plan.covariance is not None else None
+    statistics = _ErrorStatistics(plan)
     passed = failed = invalid = raw_passed = raw_unknown = rescued = incomplete = 0
     merits, errors, samples, shifts = [], [], [], []
     for i in range(n):
         progress("蒙特卡洛", i, n)
-        row = _trial(lens, plan, x, _draw_errors(rng, plan.deviations), i+1)
+        draw = _draw_errors(rng, plan.deviations, factor)
+        statistics.add(draw)
+        row = _trial(lens, plan, x, draw, i+1)
         if plan.keep_samples:
             samples.append(row)
         raw_passed += row["raw_state"] == "pass"
@@ -970,6 +1067,7 @@ def tolerance(lens: Lens, plan: Tolerance):
     unknown = n - passed - failed
     out = dict(frozen_solves=[r.model_dump() for r in nominal.solves if r not in lens.solves],
                seed=plan.seed, trials=n, passed=passed, failed=failed, unknown=unknown,
+               error_statistics=statistics.report(),
                errors=errors, invalid=invalid, yield_fraction=None, wilson95=None,
                possible_range=[passed/n, (passed+unknown)/n], raw_passed=raw_passed,
                raw_unknown=raw_unknown, rescued=rescued, incomplete_searches=incomplete)
@@ -1054,37 +1152,198 @@ def sensitivity(lens: Lens, spec: Sensitivity):
     return {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows}
 
 
+class GlassOffer(Model):
+    glass: Glass
+    available: bool | None = None
+    unit_cost: float | None = Field(default=None, ge=0)
+    source: str = Field(min_length=1, max_length=300, pattern=r"\S")
+
+
+class GlassConstraints(Model):
+    catalogs: list[str] = Field(default_factory=list, max_length=50)
+    require_available: bool = False
+    max_unit_cost: float | None = Field(default=None, ge=0)
+    cost_basis: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"\S",
+                                  description="同一报价货币与计价单位，例如 CNY/件")
+    offers: list[GlassOffer] = Field(default_factory=list, max_length=100)
+    nd_min: Positive | None = None
+    nd_max: Positive | None = None
+    vd_min: Positive | None = None
+    vd_max: Positive | None = None
+    temperature_range_c: tuple[float, float] | None = None
+    max_abs_mean_dn_dt_per_k: float | None = Field(
+        default=None, ge=0, description="在指定温区端点之间，各工作谱线折射率平均变化率绝对值的上限"
+    )
+
+    @model_validator(mode="after")
+    def check_constraints(self):
+        if len({o.glass.casefold() for o in self.offers}) != len(self.offers):
+            raise ValueError("同一牌号不能重复提供采购记录。")
+        if (self.max_unit_cost is not None or any(o.unit_cost is not None for o in self.offers)) and not self.cost_basis:
+            raise ValueError("有采购价格或成本上限时须填写统一计价单位。")
+        for lo, hi in ((self.nd_min, self.nd_max), (self.vd_min, self.vd_max)):
+            if lo is not None and hi is not None and lo > hi:
+                raise ValueError("材料指标下限不得大于上限。")
+        if self.temperature_range_c is not None:
+            low, high = self.temperature_range_c
+            if not -273.15 < low < high:
+                raise ValueError("温区端点须有效并递增。")
+        elif self.max_abs_mean_dn_dt_per_k is not None:
+            raise ValueError("热色散变化率约束需要指定温区。")
+        return self
+
+    def inspect(self, glass, lens):
+        """材料目录与采购记录分离；无法取得的属性不作合格判定。"""
+        row = {
+            "glass": glass, "catalog": None, "nd": None, "vd": None, "indices": None,
+            "mean_dn_dt_per_k": None, "available": None, "unit_cost": None,
+            "cost_basis": self.cost_basis, "procurement_source": None,
+            "missing": [], "violations": [],
+        }
+        missing, violations = row["missing"], row["violations"]
+        if isinstance(glass, str):
+            row["catalog"] = glass.split(":")[-2]
+            offer = next((o for o in self.offers if o.glass.casefold() == glass.casefold()), None)
+            if offer is not None:
+                row.update(available=offer.available, unit_cost=offer.unit_cost,
+                           procurement_source=offer.source)
+            try:
+                n_f, n_d, n_c = glass_indices(glass, (486.1327, 587.5618, 656.2725))
+                row["nd"] = n_d
+                if n_f > n_c:
+                    row["vd"] = (n_d - 1)/(n_f - n_c)
+                else:
+                    missing.append("可见光 F、d、C 谱线无有效正色散，无法确定阿贝数")
+            except (ValueError, ArithmeticError) as exc:
+                missing.append("F、d、C 色散数据不可用：" + str(exc))
+            if row["nd"] is None:
+                try:
+                    row["nd"] = glass_indices(glass, (587.5618,))[0]
+                except (ValueError, ArithmeticError):
+                    pass
+            e = lens.environment
+            try:
+                row["indices"] = list(glass_indices(
+                    glass, tuple(lens.wavelengths), e.temperature_c if e else None,
+                    e.pressure_atm if e else 1.0))
+            except (ValueError, ArithmeticError) as exc:
+                violations.append("工作谱线色散无法计算：" + str(exc))
+            if self.temperature_range_c is not None:
+                low, high = self.temperature_range_c
+                pressure = e.pressure_atm if e else 1.0
+                try:
+                    n_low = np.asarray(glass_indices(glass, tuple(lens.wavelengths), low, pressure))
+                    n_high = np.asarray(glass_indices(glass, tuple(lens.wavelengths), high, pressure))
+                    rates = (n_high - n_low)/(high - low)
+                    row.update(mean_dn_dt_per_k=rates.tolist(), temperature_range_c=[low, high])
+                    if (self.max_abs_mean_dn_dt_per_k is not None
+                            and np.max(np.abs(rates)) > self.max_abs_mean_dn_dt_per_k):
+                        violations.append("指定温区的热折射率变化率超限")
+                except (ValueError, ArithmeticError) as exc:
+                    violations.append("指定温区热色散无法计算：" + str(exc))
+        elif self.temperature_range_c is not None:
+            violations.append("数值折射率没有可追溯热色散记录")
+        if self.catalogs and (row["catalog"] is None or row["catalog"].casefold() not in
+                              {c.casefold() for c in self.catalogs}):
+            violations.append("不在允许目录中")
+        if row["available"] is None:
+            missing.append("无采购可用性记录")
+        if row["unit_cost"] is None:
+            missing.append("无采购价格记录")
+        if self.require_available and row["available"] is not True:
+            violations.append("未证实可供货" if row["available"] is None else "不可供货")
+        if self.max_unit_cost is not None and (row["unit_cost"] is None
+                                             or row["unit_cost"] > self.max_unit_cost):
+            violations.append("未知报价，不能判定成本约束" if row["unit_cost"] is None else "成本超限")
+        for name, lo, hi, label in (("nd", self.nd_min, self.nd_max, "nd"),
+                                    ("vd", self.vd_min, self.vd_max, "Vd")):
+            value = row[name]
+            if lo is not None or hi is not None:
+                if value is None:
+                    violations.append(f"缺少 {label} 数据")
+                elif (lo is not None and value < lo) or (hi is not None and value > hi):
+                    violations.append(f"{label} 超限")
+        return row
+
+
 class Substitution(Model):
     surface: int = Field(ge=1)
     materials: list[Glass] = Field(min_length=1, max_length=50)
     limits: Limits = Field(default_factory=Limits)
+    optimization: Optimization | None = Field(default=None,
+        description="为每个替换方案和原材料复用同一变量、预算及评价函数")
+    material_constraints: GlassConstraints = Field(default_factory=GlassConstraints)
+
+    @model_validator(mode="after")
+    def same_limits(self):
+        if self.optimization is not None:
+            if "limits" in self.model_fields_set and self.limits != self.optimization.limits:
+                raise ValueError("重优化的 limits 与替换 limits 不一致；请使用相同评价要求。")
+            self.limits = self.optimization.limits
+        return self
+
+
+def _optimization_details(result):
+    return {key: result[key] for key in (
+        "evaluations", "verification_evaluations", "invalid", "converged", "runs",
+        "solver_violations", "selected_start", "variable_order", "feasible", "improved",
+    )}
 
 
 def substitute(lens: Lens, plan: Substitution):
-    if lens.is_solved(plan.surface, "n"):
-        raise ValueError(f"S{plan.surface} 的材料由拾取控制，请替换源面材料。")
     if plan.surface >= len(lens.surfaces):
         raise ValueError("替换面号超出范围或位于像方空气间隔。")
+    if lens.is_solved(plan.surface, "n"):
+        raise ValueError(f"S{plan.surface} 的材料由拾取控制，请替换源面材料。")
     before = summary(lens, plan.limits)
-    best, candidate = None, None
+    reference, reference_search = before, None
+    reference_material = plan.material_constraints.inspect(lens.surfaces[plan.surface-1].n, lens)
+    if plan.optimization:
+        progress("原材料 · 同条件重优化", 0, len(plan.materials)+1)
+        original = optimize(lens, plan.optimization)
+        reference = original["after"]
+        reference_search = _optimization_details(original)
+    best, candidate, candidate_plan, best_glass = None, None, None, None
     rows = []
     for code in dict.fromkeys(plan.materials):
         progress("玻璃替换 · " + code, len(rows), len(plan.materials))
+        material = plan.material_constraints.inspect(code, lens)
+        row = {"glass": code, "material": material}
+        if material["violations"]:
+            rows.append(dict(row, violations=material["violations"], state="material_fail"))
+            continue
         data = lens.model_dump()
         data["surfaces"][plan.surface-1]["n"] = code
         try:
             changed = Lens.model_validate(data)
-            after = summary(changed, plan.limits)
+            if plan.optimization:
+                optimized = optimize(changed, plan.optimization)
+                fixed = optimized["before"]
+                after = optimized["after"]
+                changed = Lens.model_validate(optimized["candidate"])
+                local_plan = optimized["candidate_plan"] or plan.optimization.model_dump()
+                row.update(fixed_merit=fixed["merit"], fixed_rms_um=fixed["weighted_rms_um"],
+                           fixed_violations=fixed["violations"], optimization=_optimization_details(optimized))
+            else:
+                after = summary(changed, plan.limits)
+                local_plan = None
         except (ValueError, ArithmeticError) as exc:
-            rows.append({"glass": code, "error": str(exc)[:600]})
+            rows.append(dict(row, state="error", error=str(exc)[:600]))
             continue
-        rows.append({"glass": code, "merit": after["merit"],
-                     "rms_um": after["weighted_rms_um"], "violations": after["violations"],
-                     "efl_mm": [line["efl_mm"] for line in after["lines"]]})
+        rows.append(dict(row, merit=after["merit"],
+                         rms_um=after["weighted_rms_um"], violations=after["violations"],
+                         efl_mm=[line["efl_mm"] for line in after["lines"]],
+                         state="optical_fail" if after["violations"] else "pass"))
         if not after["violations"] and (best is None or after["merit"] < best["merit"]):
-            best, candidate = after, changed
-    improved = best is not None and (bool(before["violations"]) or best["merit"] < before["merit"])
-    result = {"surface": plan.surface, "before": before, "samples": rows, "improved": improved}
+            best, candidate, candidate_plan, best_glass = after, changed, local_plan, code
+    optical_improved = best is not None and (bool(reference["violations"]) or best["merit"] < reference["merit"])
+    improved = best is not None and (optical_improved or bool(reference_material["violations"]))
+    result = {"surface": plan.surface, "before": before, "samples": rows, "improved": improved,
+              "reference": reference, "reference_material": reference_material,
+              "reference_optimization": reference_search, "reoptimized": plan.optimization is not None,
+              "optical_improved": optical_improved}
     if improved:
-        result.update(candidate=candidate.model_dump(), after=best)
+        result.update(candidate=candidate.model_dump(), after=best, candidate_plan=candidate_plan,
+                      selected_glass=best_glass,
+                      improvement_reason="optical" if optical_improved else "material_constraints")
     return result

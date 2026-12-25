@@ -176,6 +176,7 @@ function captureAnalysisPreset() {
 function applyAnalysisPreset(entry) {
   if(activeJob) throw Error("请先等待当前计算完成或取消任务。");
   const preset=validateAnalysisPreset(entry), current=read();
+  invalidateLiveAnalysis("常用分析参数已载入");
   const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
   const selectedValues=Object.fromEntries(picks.map(id=>[id,$(id).value]));
   setWindowSampling(preset.view,preset.sampling);
@@ -195,9 +196,12 @@ function applyAnalysisPreset(entry) {
   if([...$("matrixConfig").options].some(o=>o.value===selectedValues.matrixConfig))
     $("matrixConfig").value=selectedValues.matrixConfig;
   activeAnalysis=null;
-  $("standard").hidden=true;
-  $("diagnostic").hidden=false;
-  $("diagnostic").replaceChildren("常用分析参数已载入。核对当前镜头、谱线和视场后点击更新计算。");
+  if(!staleLiveAnalysis){
+    $("standard").hidden=true;
+    $("diagnostic").hidden=false;
+    $("diagnostic").replaceChildren("常用分析参数已载入。核对当前镜头、谱线和视场后点击更新计算。");
+    $("analysisValidity").textContent="待更新";
+  }
   $("download").disabled=true;
   openWindow("analysis",analysisPresetTitle(preset));
   status("已载入 "+analysisPresetTitle(preset)+" 的参数，尚未计算。");

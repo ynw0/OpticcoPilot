@@ -277,7 +277,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 63 二维光路尺寸测量：仅吸附当前波长已返回的曲面截面样本或可见实际光线点，列明来源、Z/Y 坐标、轴向/径向差与 Z–Y 平面距离，SVG 标注随平移缩放并导出；处方或谱线结果变化时清除旧标注。（static/workspace.js · layoutPointAt、drawLayoutMeasurements、setupViewport，static/plots.js、space.js、index.html；未运行测试）
 - [x] 工作台 64 三维光线选取：投影线段邻近命中实际已返回的 rays_xyz_mm，重叠候选可选择；高亮原记录光线与记录点，列明谱线、视场、记录序号、X/Y/Z 毫米坐标与 CSV，不推断缺失瞳编号或面号。（static/space.js · pickSpaceRay、drawSpace、showSpaceRay，static/index.html、workspace.js；未运行测试）
 - [x] 工作台 65 三维视角及剖切：提供默认斜视、子午、弧矢、沿光轴和等轴斜视等正交投影视角；依据引擎已返回曲面剖面样点保留全周、半周或去除四分之一方位的线框与弧边，标出切边，保留实际光线路径，PNG 记录显示方式。（static/space.js · drawSpace、setupSpace，static/index.html；未运行测试）
-- [ ] 工作台 66 计算结果过期状态及手动更新策略。
+- [x] 工作台 66 计算结果过期状态及更新策略：处方和分析条件改变时，可清除或保留原图表、原计算条件和原记录为明确标注的只读过期结果，手动更新或沿用原条件自动更新；用提交时序号与原显示谱线避免迟到结果覆盖，失败不冒充当前结果，历史查看区分原镜头，新建/打开工程不继承旧实时结果。（static/diagnostics.js · invalidateLiveAnalysis、markLiveAnalysisCurrent、analysisConditionChanged，static/app.js、desktop.js、engineering.js、studies.js、ribbon.js、collaboration.js、index.html、workbench.css；未运行测试）
 - [ ] 工作台 67 多个独立实时分析窗口。
 - [ ] 工作台 68 多工程标签页。
 - [ ] 工作台 69 工程及外部材料依赖可移植打包。

@@ -93,6 +93,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #diagnostic table,#standard table,.snapshot table{font-size:.9em}
 #diagnostic table{margin:10px 0}
 #diagnostic figure,.snapshot figure{margin:12px 0}
+#staleAnalysis{border:1px solid #be833a;padding:9px;background:#fffdf6}#staleAnalysis img{max-width:100%;height:auto}#analysisValidity{font-weight:600;color:#765015}
 #diagnostic canvas,.snapshot img,.plots canvas,#diagnostic img{display:block;width:100%;height:auto}
 #diagnostic .psf,.snapshot .psf,#log canvas{max-width:460px;width:100%;margin:12px auto}
 #diagnostic output{display:block;text-align:center}

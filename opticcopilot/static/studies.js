@@ -93,12 +93,12 @@ function operandEditor(current, operands, number, select) {
 function studyResult(name, data, entry=null) {
   const historical = entry !== null;
   entry ??= record;
-  activeAnalysis = entry;
   openWindow("analysis","评价与公差结果");
   const panel = $("diagnostic");
   $("analysis").scrollIntoView({block: "nearest"});
   $("view").value = "study";
   analysisOptions();
+  markLiveAnalysisCurrent(entry,historical);
   panel.replaceChildren();
   const title = document.createElement("h3");
   title.textContent = {zoom_sweep:"变焦行程",tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];

@@ -60,6 +60,7 @@ function setupChatSearch() {
 
 function clearChat(clearProject=false) {
   if (clearProject === true) {
+    discardLiveAnalysisState();
     windowSampling.clear();
     projectMemory = emptyProjectMemory();
     candidateArchive = [];

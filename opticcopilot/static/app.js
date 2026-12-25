@@ -16,10 +16,12 @@ const list = (s) => s.split(/[,，]/).map((x) => (x.trim() ? Number(x) : NaN));
 function status(s, error = false) {
   $("activity").textContent = s;
   $("activity").title = s;
-  if (error && !$("analysis").hidden && !activeAnalysis && $("view").value !== "study") {
+  if(error&&staleLiveAnalysis&&!$("analysis").hidden) showStaleAnalysis("操作失败："+s);
+  else if (error && !$("analysis").hidden && !activeAnalysis && $("view").value !== "study") {
     $("standard").hidden = true;
     $("diagnostic").hidden = false;
     $("diagnostic").textContent = s;
+    $("analysisValidity").textContent="未得到有效结果";
   }
   $("activity").classList.toggle("error", error);
   $("status").textContent = s;
@@ -82,8 +84,9 @@ async function request(path, body) {
   return data;
 }
 function resetResults() {
+  const retained=invalidateLiveAnalysis("镜头或系统参数已更改");
   lines = [];
-  if ($("analysis").tab) { closeWindow($("analysis")); closeWindow($("optics")); }
+  if ($("analysis").tab) { if(!retained)closeWindow($("analysis")); closeWindow($("optics")); }
   activeAnalysis = null;
   hiddenFields.clear();
   resetViewport();
@@ -444,17 +447,26 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
   $("log").replaceChildren();
   $("download").disabled = true;
   if (name === "analyze") {
-    activeAnalysis = null;
+    invalidateLiveAnalysis("正在重新追迹");
     if ($("view").value !== "quality" && $("analysis").tab.isConnected) closeWindow($("analysis"));
     $("view").value = "quality";
     analysisOptions();
+    if(!staleLiveAnalysis){
+      $("standard").hidden=true;$("diagnostic").hidden=false;
+      $("diagnostic").textContent="正在追迹，请等待新结果。";
+      $("analysisValidity").textContent="正在计算";
+    }
     args = currentAnalysis();
     if(useWindowSampling)args=applyWindowSampling("quality",args);
   }
-  const body = { lens, args };
+  const body = { lens, args },sequence=liveAnalysisSequence;
   if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
     return queueCalculation(name, body, r => finishRun(name, body, r));
-  finishRun(name, body, await request("tool/" + name, body));
+  const result=await request("tool/"+name,body);
+  if(name==="analyze"&&sequence!==liveAnalysisSequence){
+    archive({name,...body,result});status("追迹结果对应已变化的输入，仅保留在计算记录。");return false;
+  }
+  finishRun(name,body,result);
 }
 function finishRun(name, body, r) {
   if (name === "analyze") {
@@ -471,7 +483,7 @@ function finishRun(name, body, r) {
   if (!["analyze","merit","scan","zoom_sweep","sensitivity","tolerance"].includes(name)) showSide(true);
 
   result(name, r);
-  if (name === "analyze") {activeAnalysis = record;updateWindowSamplingStatus(body.args);}
+  if (name === "analyze") {record.display_line=Number($("line").value);markLiveAnalysisCurrent(record);updateWindowSamplingStatus(body.args);}
 }
 $("mode").onchange = $("source").onchange = updateMode;
 $("args").oninput = () => {
@@ -482,7 +494,12 @@ $("args").oninput = () => {
 $("line").onchange = () =>
   guard(async () => {
     render();
-    if (!$("analysis").hidden && $("view").value !== "quality") await showAnalysis();
+    if(activeAnalysis?.name==="analyze"&&$("view").value==="quality")activeAnalysis.display_line=Number($("line").value);
+    if (!$("analysis").hidden && $("view").value !== "quality") {
+      const kept=invalidateLiveAnalysis("工作谱线已改变");
+      if($("analysisUpdatePolicy").value==="existing")await showAnalysis();
+      else if(!kept){$("diagnostic").hidden=false;$("diagnostic").textContent="工作谱线已改变，请更新计算。";}
+    }
   });
 $("view").onchange = () => openAnalysis($("view").value);
 for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotAiry","spotCompare","spotWave","spotField","spotColor","spotSymbols","spotRefWave","spotScale"]) {
@@ -494,13 +511,11 @@ for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotR
       if(+input.value<+input.min) input.value=input.min;
     }
     if(id==="spotWave") $("spotRefWave").disabled=$("spotWave").value!=="";
-    activeAnalysis=null;
-    $("download").disabled=true;
-    $("diagnostic").replaceChildren("设置已更改，请重新计算。");
+    analysisConditionChanged("分析设置已改变");
   };
 }
 for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
-  $(id).onchange = () => guard(showAnalysis);
+  $(id).onchange = () => analysisConditionChanged("视场或分析条件已改变",true);
 $("recalculate").onclick = () => guard(showAnalysis);
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
 $("clearChat").onclick = clearChat;
@@ -508,8 +523,7 @@ $("discard").onclick = () => setCandidate(null);
 $("reviewCandidate").onclick = () => guard(reviewCandidate);
 $("discuss").onclick = () => selectMode("continue");
 $("run").onclick = () => guard(async () => {
-  await run();
-  openWindow("optics",$("layoutType").selectedOptions[0].text);
+  if(await run()!==false)openWindow("optics",$("layoutType").selectedOptions[0].text);
 });
 $("compare").onclick = () => guard(() => run("compare"));
 $("focus").onclick = () =>

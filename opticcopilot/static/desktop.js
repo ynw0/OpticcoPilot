@@ -18,6 +18,7 @@ function closeWindow(win, keep = false) {
   win.querySelector(".windowMenu:popover-open")?.hidePopover();
   win.hidden = true;
   if (!keep) {
+    if(win.id==="analysis")discardLiveAnalysisState();
     win.tab.remove();
     if (win.classList.contains("snapshot")) win.remove();
   }
@@ -337,6 +338,7 @@ function snapshotConditions(record, analysisName) {
   analysisTable(["条件","生成快照时的计算记录"],[
     ["镜头",show(l.name)],["分析",analysisName+" · "+show(record.name)],
     ["计算视场",withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
+    ["显示谱线",Number.isInteger(record.display_line)&&l.wavelengths?.[record.display_line]!=null?l.wavelengths[record.display_line]+" nm":"未记录"],
     ["采样",sampling.join("；")||"未记录"],["参考基准",reference.join("；")||"未记录"],
   ],details);
   return details;
@@ -606,6 +608,7 @@ function openLayout(space) {
 }
 function openAnalysis(view, plot="both") {
   if (busy) return;
+  invalidateLiveAnalysis("分析入口已切换");
   $("analysis").dataset.plot = plot;
   $("view").value = view;
   const title = plot === "spots" ? "标准点列图" : plot === "mtf" ? "FFT MTF" : $("view").selectedOptions[0].text;
@@ -914,6 +917,7 @@ function setupDesktop() {
   $("surfaceColumns").onclick=()=>guard(surfaceColumnDialog);
   $("freeze").onclick = () => guard(keepAnalysis);
   $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
+  setupAnalysisPolicies();
   $("inspectAnalysisData").onclick=()=>guard(()=>showResultDataInspector());
   $("windowSampling").onclick=()=>guard(windowSamplingDialog);
   $("refreshLayout").onclick = () => $("run").click();

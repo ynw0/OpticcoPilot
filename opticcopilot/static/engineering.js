@@ -50,7 +50,7 @@ function setupEngineering() {
   energyLabel.append("共同像面参考 ", energyReference);
   energyLabel.hidden = true;
   $("footLabel").after(energyLabel);
-  energyReference.onchange = () => { $("spotRefWave").disabled=energyReference.value==="centroid"; activeAnalysis=null; $("diagnostic").replaceChildren("参数已更改，请重新计算。"); $("download").disabled=true; };
+  energyReference.onchange = () => { $("spotRefWave").disabled=energyReference.value==="centroid"; analysisConditionChanged("工程分析参考已改变"); };
   for (const [id, [,name,value]] of Object.entries(engineeringInputs)) {
     const label = document.createElement("label");
     const input = document.createElement("input");
@@ -59,9 +59,7 @@ function setupEngineering() {
     label.append(name + " ", input);
     $("footLabel").after(label);
     input.oninput = () => {
-      activeAnalysis = null;
-      $("diagnostic").replaceChildren("参数已更改，请重新计算。");
-      $("download").disabled = true;
+      analysisConditionChanged("工程分析参数已改变");
     };
   }
 }

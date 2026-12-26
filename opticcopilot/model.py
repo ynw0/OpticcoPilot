@@ -11,6 +11,7 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+MAX_WAVELENGTHS = 24
 Positive = Annotated[float, Field(gt=0)]
 Index = Annotated[float, Field(ge=1)]
 
@@ -331,7 +332,7 @@ class Lens(Model):
     object_distance_mm: Positive | None = Field(default=None, description="物面至首面顶点的轴向距离，null 表示无穷远")
     aiming: Literal["paraxial", "iterative", "robust"] = "paraxial"
     wavelengths: list[Annotated[float, Field(gt=200, lt=100000)]] = Field(
-        min_length=1, max_length=12
+        min_length=1, max_length=MAX_WAVELENGTHS
     )
     fields: list[Annotated[float, Field(ge=0, lt=90)]] = Field(
         min_length=1, max_length=20

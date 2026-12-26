@@ -1,15 +1,21 @@
-"""把单配置顺序 ZMX 的当前几何值转换为本地镜头数据，无写入或宏执行。"""
+"""把顺序 ZMX 的基准镜头与受支持的多重结构转换为本地工程数据，无写入或宏执行。"""
 
 import math
 from pathlib import PurePosixPath
+from typing import Literal
 
 from pydantic import Field
 
 from .catalogs import BUILTIN_CATALOG_PREFIX, catalogs, search_agf
 from .imaging import trace
 from .materials_catalog import C_LINE, D_LINE, F_LINE
-from .model import Lens, Model, glass_indices
+from .model import MAX_WAVELENGTHS, Environment, Lens, Model, glass_indices
 from .zemax_data import BUILTIN_COATING, coating_source, decode, files, film_stack, read
+from .zmx_configurations import import_configurations
+
+
+ZmxUnit = Literal["MM", "CM", "IN", "METER"]
+MM_PER_UNIT = {"MM": 1.0, "CM": 10.0, "IN": 25.4, "METER": 1000.0}
 
 
 class LibraryQuery(Model):
@@ -65,8 +71,25 @@ def _parse(text):
         if not words:
             continue
         key, args = words[0].upper(), words[1:]
+        if key in ("TEMP", "PRES"):
+            raise ValueError(f"第 {line} 行 {key} 为结构或局部环境操作数，不能用全局 ENVD 代替。")
         if key in blocked:
             raise ValueError(f"第 {line} 行 {key} 暂无法转换，请使用原生工程分析。")
+        if "mce" in header:
+            if key in {"THIC", "CRVT", "CONN", "PRAM", "APER"}:
+                header["mce"].append((line, key, args))
+            elif key in {"MCOM", "NCOM", "BLNK"}:
+                omitted.append(dict(line=line, keyword=key, text=raw.strip()))
+            else:
+                raise ValueError(f"第 {line} 行多重结构操作数 {key} 尚未映射。")
+            continue
+        if key == "MNUM":
+            if not args or not args[0].isdigit():
+                raise ValueError(f"第 {line} 行 MNUM 缺少有效结构数。")
+            if int(args[0]) != 1:
+                if len(args) < 2 or not args[1].isdigit():
+                    raise ValueError(f"第 {line} 行 MNUM 缺少当前结构号。")
+                header["mce"] = []
         if key == "SURF":
             if int(args[0]) != len(surfaces):
                 raise ValueError(f"第 {line} 行面号不连续。")
@@ -102,14 +125,14 @@ def _parse(text):
     return header, surfaces, waves, omitted
 
 
-def _aperture(header):
+def _aperture(header, scale):
     keys = [k for k in ("ENPD","FNUM","OBNA","FLOA") if k in header]
     if len(keys) != 1:
         raise ValueError("系统孔径缺失或不唯一。")
     key = keys[0]
     data = header[key]
     if key == "ENPD":
-        return {"epd": _number(data)}
+        return {"epd": _number(data)*scale}
     if key == "FLOA":
         return {"aperture_type": "float_by_stop_size"}
     subtype = _number(data, 1) if len(data) > 1 else 0
@@ -206,7 +229,7 @@ def _material(tokens, sources):
     return matches[0]
 
 
-def _surface(row, sources, primary, previous, archive_id=None):
+def _surface(row, sources, primary, previous, archive_id, scale):
     kind = row["TYPE"][0].upper()
     if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
         raise ValueError(f"不支持面型 {kind}。")
@@ -220,8 +243,8 @@ def _surface(row, sources, primary, previous, archive_id=None):
                 raise ValueError("不支持环形遮拦。")
             clear = _number(row[key], 1)
     medium = _material(row.get("GLAS"), sources)
-    surface = dict(comment=" ".join(row.get("COMM", [])), radius=1/curvature if curvature else None, gap=_number(row["DISZ"]),
-                   stop="STOP" in row, clear=clear, n=medium, conic=_number(row.get("CONI", [0])))
+    surface = dict(comment=" ".join(row.get("COMM", [])), radius=scale/curvature if curvature else None,
+                   gap=_number(row["DISZ"])*scale, stop="STOP" in row, clear=clear*scale, n=medium, conic=_number(row.get("CONI", [0])))
     for record in row.get("parameters", []):
         v = _number(record, 1)
         if not v:
@@ -229,7 +252,8 @@ def _surface(row, sources, primary, previous, archive_id=None):
         power = int(record[0]) * (2 if kind == "EVENASPH" else 1)
         if kind == "STANDARD" or not 3 <= power <= 10:
             raise ValueError(f"不支持 {kind} 的第 {record[0]} 项非零系数。")
-        surface["a"+str(power)] = v
+        # z_mm(r) = scale * z_source(r/scale)，A_p 的量纲为长度的 1-p 次方。
+        surface["a"+str(power)] = v / scale**(power-1)
     surface["coating"] = "fresnel" if previous != medium else "ideal"
     if row.get("COAT"):
         name = row["COAT"][0]
@@ -242,10 +266,12 @@ def _surface(row, sources, primary, previous, archive_id=None):
 
 
 def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_id=None):
-    if header["MODE"][0] != "SEQ" or header["UNIT"][0].upper() != "MM":
-        raise ValueError("仅导入以 mm 为单位的顺序系统。")
-    if int(header.get("MNUM", ["1"])[0]) != 1:
-        raise ValueError("多配置工程须使用 OpticStudio 原生工具。")
+    if header["MODE"][0] != "SEQ":
+        raise ValueError("仅导入顺序系统。")
+    unit = header["UNIT"][0].upper()
+    if unit not in MM_PER_UNIT:
+        raise ValueError(f"无法识别镜头长度单位 {unit}，支持 MM、CM、IN 和 METER。")
+    scale = MM_PER_UNIT[unit]
     if len(rows) < 4:
         raise ValueError("需物面、至少两个光学面和像面。")
     for row in (rows[0],rows[-1]):
@@ -254,22 +280,25 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
             raise ValueError("仅支持空气中平面物面和像面。")
     if _number(header.get("GFAC", [0,0]),1):
         raise ValueError("本地导入不支持非均匀切趾。")
-    env = header.get("ENVD")
-    if env and (_number(env) != 20 or _number(env,1) != 1 or _number(env,2)):
-        raise ValueError("AGF 导入只支持 20 ℃、1 atm、未启用环境折射率修正。")
+    env = header.get("ENVD", [20, 1, 0])
+    temperature, pressure, adjust = (_number(env, i) for i in range(3))
+    if adjust not in (0, 1):
+        raise ValueError("ENVD 的折射率修正开关必须为 0 或 1。")
+    environment = Environment(temperature_c=temperature, pressure_atm=pressure) if adjust else None
     f = header["FTYP"]
     if int(f[1]) or (len(f) >= 7 and int(f[6])):
         raise ValueError("不支持物方远心或无焦像方。")
     nf, nw = int(f[2]), int(f[3])
-    if not (1 <= nf <= 20 and 1 <= nw <= 12):
-        raise ValueError("支持 1–20 个视场、1–12 条有效谱线。")
+    if not (1 <= nf <= 20 and 1 <= nw <= MAX_WAVELENGTHS):
+        raise ValueError(f"支持 1–20 个视场、1–{MAX_WAVELENGTHS} 条有效谱线。")
     for k in ("XFLN","XFLD","VDXN","VDYN","VCXN","VCYN","VANN"):
         if any(_column(header, k, nf, 0)):
             raise ValueError(f"非零 {k} 无法映射到当前轴对称视场。")
     field = _column(header, "YFLN" if "YFLN" in header else "YFLD", nf)
-    distance = None if rows[0]["DISZ"][0] == "INFINITY" else _number(rows[0]["DISZ"])
+    distance = None if rows[0]["DISZ"][0].upper() == "INFINITY" else _number(rows[0]["DISZ"])
     if int(f[0]) == 1 and distance and distance > 0:
         field = [math.degrees(math.atan(y/distance)) for y in field]
+        distance *= scale
     elif int(f[0]) != 0 or distance is not None:
         raise ValueError("支持无穷远角度视场或有限共轭物高视场。")
     waves = [_number(slots[i], 1)*1000 for i in range(1,nw+1)]
@@ -291,7 +320,7 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     previous = 1
     for i, row in enumerate(rows[1:-1], 1):
         try:
-            surface = _surface(row, sources, waves[primary], previous, archive_id)
+            surface = _surface(row, sources, waves[primary], previous, archive_id, scale)
             surfaces.append(surface)
             previous = surface["n"]
         except (IndexError, KeyError, ValueError) as exc:
@@ -301,7 +330,7 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, fields=field,
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
                 wavelengths=waves, wavelength_weights=weights, surfaces=surfaces,
-                polarization="unpolarized", aiming=aiming, **_aperture(header))
+                polarization="unpolarized", aiming=aiming, environment=environment, **_aperture(header, scale))
     return lens, primary, sources
 
 
@@ -311,10 +340,13 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     try:
         header, rows, slots, omitted = _parse(decode(raw))
         lens, primary, sources = _prescription(header, rows, slots, fallback, catalog_aliases, archive_id)
+        unit = header["UNIT"][0].upper()
+        plan = import_configurations(header, rows, lens, MM_PER_UNIT[unit]) if "mce" in header else None
     except (KeyError, IndexError, OverflowError) as exc:
         raise ValueError(f"ZMX 记录缺失或格式错误，{exc}") from exc
     glass_sources = [
         {"surface": i, "requested": row.get("GLAS", ["AIR"])[0],
+         "indices": [surface.index(j) for j in range(len(lens.wavelengths))],
          "resolved": surface.n, "source": ("AGF" if surface.n.startswith("agf:") else "Optiland")
          if isinstance(surface.n, str) else "air",
          **({"origin": "builtin"} if isinstance(surface.n, str) and
@@ -328,6 +360,15 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，其次系统内置 AGF，同目录均无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
+    if plan:
+        notes.append(f"结构 {header['MNUM'][1]} 为基准，其余 {len(plan.limits.configurations)} 个结构已转为固定增量。预览只追迹基准。")
+    if unit != "MM":
+        notes.append(f"原单位 {unit}，每单位 {MM_PER_UNIT[unit]:g} mm。几何尺寸和非球面系数已换算。")
+    if lens.environment:
+        env = lens.environment
+        notes.append(f"按 {env.temperature_c:g} °C、{env.pressure_atm:g} atm 修正相对折射率。未额外缩放镜片尺寸。")
+    elif "ENVD" in header and (_number(header["ENVD"]) != 20 or _number(header["ENVD"], 1) != 1):
+        notes.append("原 ENVD 已关闭环境修正，未启用记录中的非默认温压。")
     if any((layer.material or "").startswith("builtin:") for s in lens.surfaces for layer in s.layers):
         notes.append("使用内置示例 COATING.DAT。原工程若修改过同名膜系，请随文件附上原始 DAT。")
     if any(s.get("origin") == "builtin" for s in glass_sources):
@@ -344,6 +385,10 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         notes.append(f"文件已转换，实光线预览失败，{exc}")
     return {
         "candidate": lens.model_dump(), "primary_line": primary,
+        "candidate_plan": plan.model_dump() if plan else None,
+        "active_configuration": int(header["MNUM"][1]) if plan else 1,
+        "source_unit": unit, "mm_per_unit": MM_PER_UNIT[unit],
+        "source_environment": header.get("ENVD"),
         "glass_sources": glass_sources, "catalog_sources": catalog_sources,
         "lines": lines, "rings": 8,
         "source_coatings": [r.get("COAT", [None])[0] for r in rows[1:-1]],

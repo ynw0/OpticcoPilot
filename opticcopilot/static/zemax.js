@@ -7,8 +7,11 @@ function reviewZmx(report, name) {
   notes.textContent = report.notes.join("\n") + "\n主波长 " + next.wavelengths[report.primary_line] +
     " nm · 半视场 " + next.fields.join(" / ") + "°" +
     (report.catalog_sources?.length ? "\nGCAT: " + report.catalog_sources.map(c=>c.catalog+" ("+({unavailable:"未提供","archive-no-match":"存档内无对应牌号"}[c.source]??(c.origin==="builtin"?"内置 AGF":c.source))+")").join(" → ") : "");
+  const env=next.environment;
+  const conditions=bar("原单位 "+report.source_unit+" · 工作台 mm · "+
+    (env?env.temperature_c+" °C · "+env.pressure_atm+" atm · 已修正折射率":"环境修正关闭"));
   const table = document.createElement("table");
-  table.innerHTML = "<thead><tr><th>面</th><th>半径</th><th>间隔</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径</th></tr></thead>";
+  table.innerHTML = "<thead><tr><th>面</th><th>半径 mm</th><th>间隔 mm</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径 mm</th></tr></thead>";
   const body = table.createTBody();
   next.surfaces.forEach((s,i) => {
     const row = body.insertRow();
@@ -16,19 +19,24 @@ function reviewZmx(report, name) {
       fmt(s.gap,5),report.glass_sources?.[i]?.requested??"—",s.n,report.glass_sources?.[i]?.origin==="builtin"?"内置 AGF":report.glass_sources?.[i]?.source??"—",report.source_coatings[i] || s.coating,fmt(s.clear,5)])
       row.insertCell().textContent = value;
   });
+  const indices=document.createElement("details"), indexTitle=document.createElement("summary");
+  indexTitle.textContent="逐面折射率 · "+next.wavelengths.length+" 条谱线";
+  const indexColumns=["波长 nm","权重","主波长",...next.surfaces.map((_,i)=>"S"+(i+1))];
+  const indexRows=next.wavelengths.map((w,j)=>[w,next.wavelength_weights?.[j]??1,
+    j===report.primary_line?"主":"",...report.glass_sources.map(g=>g.indices?.[j])]);
+  indices.hidden=!report.glass_sources.some(g=>g.indices);
+  indices.append(indexTitle,bar(control("导出折射率 CSV",()=>saveTableCsv(next.name+"-逐面折射率",indexColumns,indexRows))));
+  analysisTable(indexColumns,indexRows.map(row=>row.map((v,i)=>i<3?v:fmt(v,9))),indices);
   const rays = document.createElement("details");
   const heading = document.createElement("summary");
   heading.textContent = "Optiland 实光线 · 六角采样 " + report.rings + " 环";
-  const results = document.createElement("table");
-  results.innerHTML = "<thead><tr><th>λ nm</th><th>视场 °</th><th>入瞳 mm</th><th>焦距 mm</th><th>RMS μm</th><th>到达 / 发射</th><th>平均透过强度</th></tr></thead>";
-  const samples = results.createTBody();
-  for (const line of report.lines) for (const field of line.fields) {
-    const row = samples.insertRow();
-    for (const value of [fmt(line.wavelength_nm,4),fmt(field.field_deg),fmt(line.epd_mm),
-      fmt(line.efl_mm),fmt(field.rms_um,4),field.arrived + " / " + field.launched,
-      fmt(field.mean_intensity,6)]) row.insertCell().textContent = value;
-  }
-  rays.append(heading,results);
+  const rayColumns=["λ nm","视场 °","入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度"];
+  const rayRows=report.lines.flatMap(line=>line.fields.map(field=>[
+    line.wavelength_nm,field.field_deg,line.epd_mm,line.efl_mm,field.image_height_mm,
+    field.rms_um,field.arrived,field.launched,field.mean_intensity
+  ]));
+  rays.append(heading,bar(control("导出实光线 CSV",()=>saveTableCsv(next.name+"-实光线",rayColumns,rayRows))));
+  analysisTable(rayColumns,rayRows.map(row=>row.map((v,i)=>i===6||i===7?v:fmt(v,i===8?6:4))),rays);
   rays.hidden = !report.lines.length;
   rays.open = true;
   const skipped = document.createElement("details");
@@ -58,7 +66,7 @@ function reviewZmx(report, name) {
     lens=read();
     $("workspaceInfo").close();
     record = {name:"zemax_import",lens,source:name,result:report};
-    setCandidate(next,null,record);
+    setCandidate(next,report.candidate_plan,record);
     showSide(true);
     $("candidate").scrollIntoView({block:"nearest"});
     $("download").disabled = false;
@@ -68,8 +76,33 @@ function reviewZmx(report, name) {
   const save = document.createElement("button");
   save.textContent = "下载转换记录";
   save.onclick = () => download(report,next.name + ".conversion");
-  panel.append(notes);
+  panel.append(conditions,notes);
   if(report.archive) panel.append(archiveInventory(report.archive));
+  if(report.candidate_plan) {
+    const limits=report.candidate_plan.limits;
+    const group=document.createElement("details"), caption=document.createElement("summary");
+    caption.textContent="多重结构 · "+(limits.configurations.length+1)+" 个位置 · 基准 ZMX "+report.active_configuration;
+    group.append(caption);
+    analysisTable(["结构","孔径","相对基准的参数增量"],limits.configurations.map(c=>[
+      c.name,c.aperture??"沿用",c.offsets.map(o=>"S"+o.surface+"."+o.parameter+" "+o.delta).join("，")||"无"
+    ]),group);
+    const result=document.createElement("div");
+    const compute=control("逐结构复算 · 12 环",()=>guard(async()=>{
+      result.textContent="正在追迹所有结构…";
+      try {
+        const data=await request("tool/merit",{lens:next,args:limits});
+        const columns=["结构","加权 RMS μm","评价值","约束"];
+        const values=data.configurations.map(c=>[c.name,c.weighted_rms_um,c.merit,c.violations.join("，")||"通过"]);
+        result.replaceChildren();
+        analysisTable(columns,values,result);
+        result.append(bar(control("导出结构 CSV",()=>saveTableCsv(next.name+"-结构",columns,values)),
+          control("下载复算明细",()=>download(data,next.name+"-结构复算"))));
+      } catch(e) { result.textContent=e.message; }
+    }));
+    group.append(bar(compute),result);
+    group.open=true;
+    panel.append(group);
+  }
   const surfaceCsv=control("导出导入逐面 CSV",()=>saveTableCsv(next.name+"-转换逐面",
     ["面号","光阑","原始玻璃","解析后的介质","目录","材料来源",
      "转换后曲率半径 mm","转换后间隔 mm","转换后半口径 mm","原始膜系记录","实际界面模型","实际膜层 JSON"],
@@ -81,11 +114,11 @@ function reviewZmx(report, name) {
         s.layers==null?null:JSON.stringify(s.layers)];
     })));
   const project=async()=>report.project??await request("project",{
-    format:"opticcopilot.project/1",lens:next,candidate:null,history:[],optimize:null,tolerance:null,
+    format:"opticcopilot.project/1",lens:next,candidate:null,history:[],optimize:report.candidate_plan??null,tolerance:null,
     line:report.primary_line,analysis:{frequency:50,with_distortion:true}
   });
   const open=control("新标签打开工程",()=>guard(async()=>openProjectInTab(await project(),true)));
-  panel.append(table,surfaceCsv,rays,skipped,bar(open,
+  panel.append(table,surfaceCsv,indices,rays,skipped,bar(open,
     control("保存 .optic.zip",()=>guard(async()=>exportProjectPackage(false,await project()))),
     control("保存 .optic.json",()=>guard(async()=>download(await project(),next.name+".optic"))),accept,save));
 }
@@ -198,14 +231,33 @@ function zmxDownloads(report,name) {
   return buttons;
 }
 
-function exportReview(report,name) {
-  const panel=info("导出 ZMX · "+name);
-  const notes=document.createElement("p");
-  notes.textContent=report.notes.join("\n");
-  panel.append(bar(report.surfaces+" 面 · 主波长序号 "+(report.primary_line+1)+" · UTF-16 LE"),
-    "GCAT　"+(report.catalogs.join(" / ")||"无"),notes);
-  if (report.attachments.length) panel.append("ZIP 附件　"+report.attachments.join(" / "));
-  panel.append(zmxDownloads(report,name));
+async function exportReview(current,line,configurations) {
+  const panel=info("导出 ZMX · "+current.name);
+  const unit=document.createElement("select"), scope=document.createElement("select");
+  unit.setAttribute("aria-label","ZMX 镜头长度单位");
+  for(const [code,label] of [["MM","毫米"],["CM","厘米"],["IN","英寸"],["METER","米"]])
+    unit.add(new Option(label+" · "+code,code));
+  scope.setAttribute("aria-label","导出结构");
+  if(configurations.length) scope.add(new Option("全部 "+(configurations.length+1)+" 个结构","all"));
+  scope.add(new Option("仅基准镜头","base"));
+  const output=document.createElement("div");
+  panel.append(bar("镜头单位",unit,scope,"主波长 "+current.wavelengths[line]+" nm · UTF-16 LE"),output);
+  async function generate() {
+    unit.disabled=scope.disabled=true;
+    output.textContent="生成文件中…";
+    try {
+      const args={line,unit:unit.value,configurations:scope.value==="all"?configurations:[]};
+      const report=await request("tool/zmx_export",{lens:current,args});
+      const notes=document.createElement("p");
+      notes.textContent=report.notes.join("\n");
+      output.replaceChildren(bar(report.surfaces+" 面 · "+report.configuration_count+" 个结构 · GCAT　"+(report.catalogs.join(" / ")||"无")),notes);
+      if(report.attachments.length)output.append("ZIP 附件　"+report.attachments.join(" / "));
+      output.append(zmxDownloads(report,current.name));
+    } catch(e) {output.textContent=e.message;}
+    finally {unit.disabled=scope.disabled=false;}
+  }
+  unit.onchange=scope.onchange=generate;
+  await generate();
 }
 
 function attachmentBase64(file) {
@@ -256,7 +308,7 @@ async function importFiles(design,attached) {
 function setupZemaxLibrary() {
   $("writeZmx").onclick=()=>guard(async()=>{
     const current=read(), line=+$("line").value;
-    exportReview(await request("tool/zmx_export",{lens:current,args:{line}}),current.name);
+    await exportReview(current,line,handLimits().configurations??[]);
   });
   $("zemaxLibrary").onclick = () => guard(showZemaxLibrary);
   $("readZmx").onclick = () => $("zmxFile").click();

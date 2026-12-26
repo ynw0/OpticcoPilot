@@ -11,6 +11,8 @@ from .catalogs import BUILTIN_CATALOG_PREFIX, entry
 from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import Lens, glass_indices
 from .zemax_data import coatings, film_stack, film_table
+from .zmx import MM_PER_UNIT, ZmxUnit
+from .zmx_configurations import export_configurations
 
 
 def _text(lines):
@@ -109,27 +111,29 @@ def _film(layers, wave, index, materials, stacks):
     return name
 
 
-def export_zmx(lens: Lens, line: int):
+def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
     from optiland.fileio.zemax.model import ZemaxDataModel
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
     from optiland.physical_apertures.radial import RadialAperture
 
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
-    if lens.environment is not None:
-        raise ValueError("温压折射率修正未映射，请保留本地工程或先明确关闭修正。")
-    distance = lens.object_distance_mm
+    scale = MM_PER_UNIT[unit]
+    env = lens.environment
+    distance = lens.object_distance_mm / scale if lens.object_distance_mm else None
     y = [distance*math.tan(math.radians(a)) for a in lens.fields] if distance else lens.fields
     aperture = {"workingFNO":"imageFNO", "objectCone":"objectNA"}.get(lens.aperture_type, lens.aperture_type)
     model = ZemaxDataModel(
         name=_one_line(lens.name),
-        aperture={aperture: lens.epd if aperture == "EPD" else lens.aperture_value},
+        aperture={aperture: lens.epd / scale if aperture == "EPD" else lens.aperture_value},
         fields=dict(num_fields=len(y), type="object_height" if distance else "angle", y=y,
                     weights=lens.field_weights or [1]*len(y)),
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
-    notes = ["输出当前单结构的固定几何值。变量、求解关系、评价函数、公差和会话仅保留在本地工程。"]
+    notes = ["输出各结构的固定几何值。变量、求解关系、评价函数、公差和会话仅保留在本地工程。"]
+    if env:
+        notes.append(f"全系统环境修正 {env.temperature_c:g} °C、{env.pressure_atm:g} atm。请核对目标目录的 TD 热色散数据。")
     if lens.aiming == "robust":
         notes.append("稳健瞄准映射为 Zemax 实光线瞄准，两者求解器不同。")
     if lens.polarization != "unpolarized" or lens.agf_absorption or any(s.coating == "ideal" for s in lens.surfaces):
@@ -140,10 +144,14 @@ def export_zmx(lens: Lens, line: int):
     for i, s in enumerate(lens.surfaces, 1):
         geom = s.geometry()
         kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
-        row = dict(TYPE=kind, STOP=s.stop, CURV=1/s.radius if s.radius else 0, DISZ=s.gap,
-                   DIAM=s.clear, CLAP=RadialAperture(s.clear), CONI=s.conic)
-        row.update({f"PARM_{j}": c for j, c in enumerate(geom.get("coefficients", []), 1)})
+        row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
+                   DIAM=s.clear/scale, CLAP=RadialAperture(s.clear/scale), CONI=s.conic)
+        for j, coefficient in enumerate(geom.get("coefficients", []), 1):
+            power = 2*j if kind == "EVENASPH" else j
+            row[f"PARM_{j}"] = coefficient * scale**(power-1)
         try:
+            if env and not isinstance(s.n, str) and any(s.index(k) != 1 for k in range(len(lens.wavelengths))):
+                raise ValueError("固定折射率介质没有 TD 热色散，不能导出启用温压修正的等价材料。")
             vendor, glass = _glass(s.n, catalogs)
             if vendor:
                 if vendor not in model.glass_catalogs:
@@ -158,6 +166,9 @@ def export_zmx(lens: Lens, line: int):
             raise ValueError(f"第 {i} 面导出失败，{exc}") from exc
         previous = s.n
         model.surfaces[i] = row
+    config_records = export_configurations(lens, configurations, scale, model.surfaces)
+    if config_records:
+        notes.append("按基准及结构表顺序导出。镜组位移和拾取已展开，结构名称、权重和约束仅保存在本地工程。")
     model.surfaces[len(lens.surfaces)+1] = {}
     for vendor, name in native_glasses:
         if vendor in catalogs:
@@ -169,7 +180,9 @@ def export_zmx(lens: Lens, line: int):
     lines = []
     for record in ZemaxFileEncoder(model).encode():
         key, *args = record.split()
-        if key == "WAVM" and lens.wavelength_weights:
+        if key == "UNIT":
+            record = " ".join(["UNIT", unit, *args[1:]])
+        elif key == "WAVM" and lens.wavelength_weights:
             weight = lens.wavelength_weights[int(args[0])-1]
             record = f"WAVM {args[0]} {args[1]} {weight:.17g}"
         elif key in ("FNUM", "OBNA") and lens.aperture_type in ("workingFNO", "objectCone"):
@@ -178,6 +191,7 @@ def export_zmx(lens: Lens, line: int):
             index = int(args[0])
         lines.append(record)
         if key == "UNIT":
+            lines.append("ENVD "+_numbers([env.temperature_c, env.pressure_atm, 1]) if env else "ENVD 20 1 0")
             lines.append(f"RAIM 0 {1 if lens.aiming == 'paraxial' else 2} 1 1 0 0 0 0 0 1")
             if stacks:
                 lines.append("COFN "+dat+" SCATTER_PROFILE.DAT ABG_DATA.DAT PROFILE.GRD")
@@ -189,7 +203,7 @@ def export_zmx(lens: Lens, line: int):
                 lines.append("  COAT "+film_names[index])
             if s.conic and abs(s.conic) <= 1e-16:
                 lines.append(f"  CONI {s.conic:.16E}")
-    raw = _text(lines)
+    raw = _text(lines + config_records)
     if model.glass_catalogs:
         notes.append("请在目标软件确认 GCAT 目录版本与牌号。未附 AGF 的目录需由目标软件提供。")
     files = {vendor+".AGF": _text([line for rows in glasses.values() for line in rows])
@@ -202,7 +216,8 @@ def export_zmx(lens: Lens, line: int):
             records.extend(["COAT "+name, *rows])
         files[dat] = _text(records)
     result = dict(zmx=b64encode(raw).decode(), catalogs=model.glass_catalogs, attachments=list(files),
-                  primary_line=line, notes=notes, surfaces=len(lens.surfaces))
+                  configuration_count=1+len(configurations),
+                  unit=unit, primary_line=line, notes=notes, surfaces=len(lens.surfaces))
     if files:
         notes.append("附件只含本设计使用的材料与膜层。请在独立目录使用，勿覆盖原厂完整目录。")
         if custom or "OPCINDEX" in catalogs:

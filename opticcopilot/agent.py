@@ -291,7 +291,7 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
     return validate_requirements(RequirementsRecord(source_text=source_text, draft=draft))
 
 
-def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | None = None,
+def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimization | None = None,
               settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None,
               requirements: RequirementsRecord | None = None):
     options = settings or AssistantSettings()
@@ -312,6 +312,10 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         if lens is not None
         else "从需求新建设计。当前没有镜头数据。"
     )
+    if lens is not None:
+        if not 0 <= line < len(lens.wavelengths):
+            raise ValueError("工作谱线超出当前镜头范围。")
+        context += f"\n当前工作谱线 line={line}，{lens.wavelengths[line]:g} nm。"
     if requirements is not None and requirements.confirmed:
         review = validate_requirements(requirements)
         context += (
@@ -462,6 +466,11 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
                         raw = json.dumps(args, ensure_ascii=False)
+                    if name == "zmx_export" and isinstance(args, dict):
+                        args.setdefault("line", line)
+                        if active_plan and (plan or "configurations" not in args):
+                            args["configurations"] = active_plan.limits.model_dump()["configurations"]
+                        raw = json.dumps(args, ensure_ascii=False)
                     if name == "zoom_sweep" and zoom is not None and args == {}:
                         args = zoom.model_dump()
                         if active_plan:
@@ -480,7 +489,10 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                     if "candidate" in data and options.mode == "design":
                         data["adopted"] = data.get("improved", True)
                         if data["adopted"]:
-                            current = Lens.model_validate(data["candidate"])
+                            next_lens = Lens.model_validate(data["candidate"])
+                            if current is None or next_lens.wavelengths != current.wavelengths or name == "zemax_sample":
+                                line = data.get("primary_line", 0)
+                            current = next_lens
                             candidate_plan = data.get("candidate_plan")
                             working_plan = Optimization.model_validate(candidate_plan) if candidate_plan else None
                             if working_plan is not None and plan is not None:

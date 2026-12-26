@@ -80,3 +80,104 @@ def test_constant_agf_and_absolute_film_thickness(local):
     assert design.surfaces[0].a4 == 1e-7 and design.surfaces[1].a3 == 1e-6
     assert [design.surfaces[0].index(i) for i in range(2)] == pytest.approx([1.5, 1.5])
     assert [layer.thickness_nm for layer in design.surfaces[1].layers] == pytest.approx([120, 80])
+
+
+# 顺序面使用厘米。下面的 MNUM 以第二列为当前结构，第一列改变孔径、厚度、曲率和面形。
+# 列排布参考 ZemaxData/Samples/Sequential 下的 Zoom lens.zmx 和 Beam splitter.zmx。
+CENTIMETRE = """MODE SEQ
+NAME 两个位置
+UNIT CM X W X CM MR CPMM
+ENVD 20 1 1
+ENPD 0.8
+FTYP 1 0 2 1 0 0 0
+YFLN 0 2
+WAVM 1 0.5875618 1
+PWAV 1
+GCAT SCHOTT
+SURF 0
+ TYPE STANDARD
+ CURV 0
+ DISZ 20
+SURF 1
+ TYPE EVENASPH
+ STOP
+ CURV 0.2
+ DISZ 0.4
+ GLAS N-BK7
+ DIAM 0.6
+ PARM 2 0.0001
+SURF 2
+ TYPE STANDARD
+ CURV -0.2
+ DISZ 6
+ DIAM 0.6
+SURF 3
+ TYPE STANDARD
+ CURV 0
+ DISZ 0
+MNUM 2 2
+APER 0 1 0.6 0 0 0 1 1 1 0 0 "" 0
+APER 0 2 0.8 0 0 0 2 1 1 0 0 "" 0
+THIC 2 1 5.7 0 0 0 1 2 1 0 0 "" 0
+THIC 2 2 6 0 0 0 2 2 1 0 0 "" 0
+CRVT 1 1 0.25 0 0 0 1 3 1 0 0 "" 0
+CRVT 1 2 0.2 0 0 0 2 3 1 0 0 "" 0
+PRAM 1 1 0.0003 0 2 0 1 4 1 0 0 "" 0
+PRAM 1 2 0.0001 0 2 0 2 4 1 0 0 "" 0
+CONN 1 1 -1 0 0 0 1 5 1 0 0 "" 0
+CONN 1 2 0 0 0 0 2 5 1 0 0 "" 0
+"""
+
+
+def test_native_configuration_columns_and_thermal_glass(local):
+    from opticcopilot.design import Optimization
+
+    with TestClient(app) as client:
+        response = client.post("/api/zmx", content=CENTIMETRE.encode(),
+                               headers={"Content-Type": "application/octet-stream"})
+        assert response.status_code == 200, response.text
+        report = response.json()
+        project = report["project"]
+        lens = Lens.model_validate(project["lens"])
+        assert report["active_configuration"] == 2
+        assert lens.epd == 8 and lens.object_distance_mm == 200
+        assert lens.fields[1] == pytest.approx(5.7105931375)
+        assert lens.surfaces[0].radius == 50 and lens.surfaces[0].gap == 4
+        assert lens.surfaces[0].a4 == pytest.approx(1e-7)
+        # SCHOTT N-BK7，d 线 nd = 1.51680，20 °C 正好为玻璃参考温度。
+        assert report["glass_sources"][0]["indices"][0] == pytest.approx(1.5168, abs=5e-6)
+        cfg, = Optimization.model_validate(project["optimize"]).limits.configurations
+        variant = cfg.build(lens)
+        assert variant.epd == 6 and variant.surfaces[1].gap == 57
+        assert variant.surfaces[0].radius == 40 and variant.surfaces[0].conic == -1
+        assert variant.surfaces[0].a4 == pytest.approx(3e-7)
+        exported = client.post("/api/zmx/export?unit=IN", json=project).json()
+        native = decode(b64decode(exported["zmx"]))
+        assert "MNUM 2 1" in native and "UNIT IN " in native and "ENVD 20 1 1" in native
+        assert float(native.split("ENPD ")[1].split()[0]) == pytest.approx(8/25.4)
+        assert float(native.split("PARM 2 ")[1].split()[0]) == pytest.approx(1e-7*25.4**3)
+        restored = convert_archive(b64decode(exported["zip"]), "zip")
+        plan = Optimization.model_validate(restored["candidate_plan"])
+        changed = plan.limits.configurations[0].build(Lens.model_validate(restored["candidate"]))
+        assert changed.surfaces[0].a4 == pytest.approx(3e-7)
+        assert changed.surfaces[1].gap == pytest.approx(57)
+        base = client.post("/api/zmx/export?base_only=true", json=project).json()
+        assert base["configuration_count"] == 1 and "MNUM" not in decode(b64decode(base["zmx"]))
+
+
+def test_full_spectral_slots_and_vacuum(local):
+    from opticcopilot.zmx import convert
+
+    text = CENTIMETRE.split("MNUM")[0].replace("FTYP 1 0 2 1 ", "FTYP 1 0 2 24 ")
+    text = text.replace("ENVD 20 1 1", "ENVD 30 0 1").replace("PWAV 1", "PWAV 24")
+    text = text.replace("GCAT", "\n".join(f"WAVM {i} {0.4+i/100} {i}" for i in range(2,25))+"\nGCAT")
+    report = convert(text.encode())
+    assert report["primary_line"] == 23
+    assert len(report["glass_sources"][0]["indices"]) == 24
+    assert report["candidate"]["environment"] == {"temperature_c": 30, "pressure_atm": 0}
+    assert report["candidate"]["wavelength_weights"][-1] == 24
+    assert len(report["lines"]) == 24
+    with pytest.raises(ValueError, match="PRES"):
+        convert((text + "MNUM 1 1\nPRES 0 1 0\n").encode())
+    with pytest.raises(ValueError, match="THIC.*未给出全部"):
+        convert(CENTIMETRE.replace('THIC 2 1 5.7 0 0 0 1 2 1 0 0 "" 0', "").encode())

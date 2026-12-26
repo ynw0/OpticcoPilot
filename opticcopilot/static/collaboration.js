@@ -541,7 +541,10 @@ async function chat(mode, input) {
   if (!task) throw Error("请先输入设计或分析要求。");
   const body = { task, history: conversation.slice() };
   if (requirementsRecord?.confirmed) body.requirements = requirementsRecord;
-  if (mode === "agent") body.lens = read();
+  if (mode === "agent") {
+    body.lens = read();
+    body.line=+$("line").value;
+  }
   if (mode!=="design" && savedPlans.has("zoom")) {
     const limits=mode==="continue" && candidatePlan ? candidatePlan.limits : handLimits();
     body.zoom={...JSON.parse(savedPlans.get("zoom")),limits};
@@ -550,6 +553,8 @@ async function chat(mode, input) {
   if (body.lens && $("lockPlan").checked)
     body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));
   else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;
+  else if(mode==="agent" && handLimits().configurations?.length)
+    body.working_plan=JSON.parse(savedPlans.get("optimize"));
   status("澄光正在处理…");
   return queueCalculation("agent", body, response => finishChat(mode, body, response));
 }

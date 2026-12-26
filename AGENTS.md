@@ -206,8 +206,12 @@ ruff format --check opticcopilot tests
 - [ ] 扩展公开案例及专利结构检索，保留来源、原始单位、转换差异和使用条件。
 - [x] 单结构顺序 ZMX 与 .optic.json 双向转换。复用 Optiland ZemaxFileEncoder，按面导出光学记录和实际膜层附件，支持同厂内置旧牌号、默认 COATING.DAT、分次补件、预览失败保留工程、HTTP/MCP 导出和工作台回看未映射行。（zmx.py · convert、zmx_export.py · export_zmx、archive_import.py · convert_selection、static/zemax.js，未运行测试）
 - [x] 在转换核对页直接保存可移植工程包或打开新工程标签。默认、本机和存档膜材分开校验，随包恢复原始 DAT，保留其他标签和已有任务。（project_package.py、static/project.js、static/zemax.js，未运行测试）
-- [ ] 核对跨机器工程依赖迁移，补充非恒定逐谱线折射率数据的原生等价表达及温压设置映射。
-- [ ] 扩展 ZMX 多重结构、Solve、Pickup、变量、评价函数及公差转换，逐条报告未映射项。
+- [x] ZMX 四种长度单位双向换算，含物距、物高、口径、曲率和非球面，工作台与工具可选输出单位。（zmx.py · _surface、zmx_export.py · export_zmx、static/zemax.js，未运行测试）
+- [x] 单配置全局 ENVD 温压导入导出，沿用材料热色散；识别无法映射的局部环境。（zmx.py · _prescription、model.py · glass_indices、zmx_export.py，未运行测试）
+- [x] 支持 24 条有效谱线，在导入页核对逐面各波长折射率和实际追迹结果并导出 CSV。（model.py · MAX_WAVELENGTHS、zmx.py · convert、static/zemax.js，未运行测试）
+- [ ] 核对跨机器工程依赖迁移，补充非恒定逐谱线折射率数据的原生等价表达。
+- [x] 多结构顺序 ZMX 的 THIC、CRVT、CONN、PRAM、APER 与本地结构增量双向转换，保留当前结构为基准，核对页可按真实镜头逐结构复算。（zmx_configurations.py、api.py · _converted_project、static/zemax.js、agent.py · run_agent，未运行测试）
+- [ ] 扩展其他 ZMX 多重结构操作数、Solve、Pickup、变量、评价函数及公差转换，逐条报告未映射项。
 - [ ] 将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
 - [ ] 导入热场和结构变形数据，完成坐标对齐、刚体运动分离、面形拟合与残差报告。
@@ -311,6 +315,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 核对厘米物高、英寸导出、非球面缩放、N-BK7 d 线参考值、真空环境与 24 条谱线、当前结构非第一列及结构表回读。用授权 OpticStudio 比较多结构各位置的几何和追迹输出。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对 SCHOTT SK16 与 AR 在无外部目录时的来源、附件优先、工程往返、物高权重、奇偶非球面、常数 AGF 及膜层顺序。用授权 OpticStudio 回读并比较逐面光线。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对规划工具权限、锁定方案、模型请求和工具执行时的追加消息、取消与任务结束竞争。（tests/test_agent_integrated_tools.py，未运行）
 - [ ] 用平面限光的圆盘面积、离轴截距和中心遮挡核对入瞳边界，检查三种瞄准、截光面、未收敛、257 点光瞳截面、操作数和 CSV。（tests/test_pupil.py，未运行）

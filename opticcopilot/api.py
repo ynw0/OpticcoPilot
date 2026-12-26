@@ -29,6 +29,7 @@ class Request(Model):
 
 
 class Task(Model):
+    line: int = Field(default=0, ge=0)
     lens: Lens | None = None
     task: str = Field(pattern=r"\S")
     history: list[Exchange] = Field(default_factory=list)
@@ -98,7 +99,8 @@ def validate_project(project: Project):
         if not project.candidate:
             raise HTTPException(422, "候选结构缺少对应镜头。")
         try:
-            project.candidate_plan.bounds(project.candidate)
+            if project.candidate_plan.variables or project.candidate_plan.local_variables:
+                project.candidate_plan.bounds(project.candidate)
             project.candidate_plan.limits.check_configurations(project.candidate)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -107,7 +109,8 @@ def validate_project(project: Project):
     for entry in project.candidate_archive:
         if entry.plan:
             try:
-                entry.plan.bounds(entry.lens)
+                if entry.plan.variables or entry.plan.local_variables:
+                    entry.plan.bounds(entry.lens)
                 entry.plan.limits.check_configurations(entry.lens)
             except ValueError as exc:
                 raise HTTPException(422, f"候选档案 {entry.name}：{exc}") from exc
@@ -182,17 +185,20 @@ def _converted_project(report):
     if "candidate" in report:
         report["project"] = Project(
             format="opticcopilot.project/1", lens=report["candidate"], line=report["primary_line"],
-            candidate=None, history=[], optimize=None, tolerance=None,
+            candidate=None, history=[], optimize=report.get("candidate_plan"), tolerance=None,
             analysis=Analysis(frequency=50, with_distortion=True),
         )
     return report
 
 
 @app.post("/api/zmx/export")
-def export_project(project: Project):
-    """接受完整 .optic.json，仅导出当前镜头与工作谱线。"""
+def export_project(project: Project, unit: zmx.ZmxUnit = "MM", base_only: bool = False):
+    """导出工程当前镜头、主波长和结构表，不包含待审候选。"""
     try:
-        return execute("zmx_export", {"line": project.line}, project.lens)
+        args = {"line": project.line, "unit": unit}
+        if project.optimize and not base_only:
+            args["configurations"] = project.optimize.limits.configurations
+        return execute("zmx_export", args, project.lens)
     except (ValueError, ArithmeticError, RuntimeError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -296,7 +302,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
+        return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key, requirements=body.requirements)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -324,7 +330,7 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
     try:
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
-                body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
+                body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key, requirements=body.requirements
             ), steerable=True)
         if name == "requirements" and isinstance(body, Task):

@@ -257,6 +257,10 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 ## 澄光与系统设置
 
+**规划与设计**　参考 [OpenCode 的 Plan 模式](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/plan.ts) 和 [MangaFlow 的工作台协作方式](https://github.com/ynw0/Mangaflow/blob/master/apps/server/src/agent/runtime/prompt.ts)。澄光默认处于设计模式。选择 **规划 · 只读分析** 后，服务端仅允许查询和数值分析，继续遵守工具禁用列表及手工方案锁定。模型无法通过规划模式调用优化、替换玻璃、创建候选或导出。点击 **转入设计** 后可编辑下一轮要求，发送前不会执行改动。系统设置中可为规划指定同一服务上的独立模型，留空沿用设计模型。
+
+**运行中追加**　后台对话期间在追加框提交新要求。同一工程内有多轮任务时，先按编号和提交时间选定目标。已开始的工具完成后保留结果，尚未派发的旧调用会暂停，模型读取新要求后重新决定后续步骤。追加文本和模式一同保存在对话中。接口为 `POST /api/jobs/{key}/guide`，请求体为 `{"message":"固定 S1，优先修正边缘视场"}`。仅后台 Agent 任务接受追加，已结束或已进入最后一次模型请求返回 409。同步客户端可在 `settings.mode` 选择 `plan` 或 `design`。
+
 点击功能区右侧的光球打开澄光。光球在请求期间切换动效，也可在 **系统设置 → 个性化** 关闭。默认 Ctrl + Enter 发送对话，主编辑区的同一快捷键执行追迹。
 
 | 系统设置 | 用法 |
@@ -617,7 +621,25 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 
 **离线镜头库**　检索结果可下载为 OS Optics 原生项目。将记录编号填入 `reference` 的 `key`，按需填写 `configuration_id`。先选 `power` 查看观测面名称，再指定 `monitor` 做 `ghosts` 或 `imaging`。部分项目需要额外材料目录或图样。工作台的 **打开镜头** 仅接受上文的顺序镜头数据格式。
 
-## Zemax 数据与镜头导入
+## ZMX 与本地工程互转
+
+**文件 → 导入 ZMX/ZAR/ZIP**　选择顺序 `.zmx`，在核对页点 **保存 .optic.json** 生成可从 **打开工程** 载入的本地工程。也可直接 **新标签打开工程**，或保留为候选与当前设计比较。主波长成为工程工作谱线。建模成功但 8 环预览失败时保留工程，单独报告追迹错误。
+
+**文件 → 导出 ZMX**　按编辑器中的当前设计和工作谱线生成 UTF-16 LE 文件，沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ZemaxDataModel` 和 `ZemaxFileEncoder`。导出固定几何、通光口径、光阑、孔径定义、角度或物高、波长、两类权重、主波长、备注、目录和膜系引用。未采用的候选不会覆盖当前镜头。澄光调用 `zmx_export` 时使用该步工作副本，对话中提供相应版本的下载按钮。
+
+- 玻璃按 GCAT 声明的厂商查找。普通导入优先本机原始 AGF，同厂目录缺少牌号时查内置原始 AGF，例如 SCHOTT 的 SK16。随文件提交的同名 AGF 独立登记并优先使用，缺牌号会明确报错。不会用 N-SK16 或另一厂家的近似玻璃顶替。
+- 默认膜库缺失时读取项目 `zemax-assets` 中 `ZemaxData/Coatings/COATING.DAT` 的内置副本。普通 AR 等膜系按 MATE 表和主波长还原膜层厚度。自定义 DAT 需附上原件。可一次选中 ZMX、AGF、DAT，或在错误窗口分次补件再转换。附件沿用存档隔离存储，换机时从转换页选择 **保存 .optic.zip**，在目标机器用 **文件 → 打开工程包** 核对并恢复外部 AGF 和膜材原始附件。内置 AGF 和 Optiland 仍需目标机器安装匹配版本。单独的 .optic.json 只保存引用。
+- ZMX 本身通过名称引用材料。若有附件，建议下载 **.zip**，其中包含 `design.zmx`、所用 AGF 光学记录与膜层的 DAT。内置于 Optiland 的命名材料仍需目标软件具有对应目录。常数折射率用 `OPCINDEX.AGF` 中的常数 n² 公式，定制薄膜用 `OPCFILM.DAT`，均需随 ZMX 使用。DAT 按物理厚度 μm 输出，保留材料光学常数表。导出会去掉存档的内部隔离前缀。同厂同名但光学记录冲突的材料需先统一来源。请在独立目录加载这些子集文件，避免覆盖完整厂家库。也可以把 ZIP 导回本系统。
+- 只转换受支持的单配置顺序系统。求解关系按当前值展开。多结构、优化变量、评价函数、公差和会话不会写入 ZMX。稳健瞄准导出为实光线瞄准，理想透射、偏振和体吸收开关需在目标软件复核。对温压修正或无连续材料公式的非恒定折射率数组，导出会提示无法表达。原生 OpticStudio 回读尚未实机验证。
+
+| 接口 | 请求与结果 |
+| --- | --- |
+| `POST /api/zmx` | 请求体为 ZMX 原始字节，可加 `filename` 参数。返回 `project`、候选、材料来源、未映射行和追迹预览 |
+| `POST /api/zmx/files` | JSON 键为文件名，值为原始字节的 Base64。选一份 ZMX 和对应的 AGF、DAT，合计不超过 64 MiB |
+| `POST /api/zmx/export` | 提交完整 `.optic.json`，返回 `zmx`、可选的 `zip`（均为 Base64）和 `attachments`、`catalogs`、`notes` |
+| `POST /api/tool/zmx_export` 或 MCP `zmx_export` | 传入 `lens` 和 `args`，其中 `line` 为从零开始的主波长序号，默认 0 |
+
+### Zemax 数据目录与存档
 
 在项目根目录启动服务时，默认读取同级目录中的 `../zemax-assets/Zemax OpticStudio.zip`。已有获授权的数据时，也可以在启动前设置 `OPTICCOPILOT_ZEMAX_DATA`，指向 ZIP、解压后的 `ZemaxData` 或它的父目录。数据分支采用 Git LFS，取得访问权限后可从主项目根目录单独拉取。
 
@@ -627,7 +649,7 @@ git clone --branch zemax-assets --single-branch --depth 1 https://github.com/ynw
 git -C ../zemax-assets lfs pull --include="Zemax OpticStudio.zip"
 ```
 
-本地服务只读取 `ZemaxData/Samples` 下的 ZMX、`Glasscat` 下的 AGF 和 `Coatings/COATING.DAT`。源码包内置下述 AGF 目录，不包含外部 Zemax 样例、膜系或安装程序。若只需玻璃目录，可单独设置 `OPTILAND_AGF_PATH`，多个目录在 Windows 用分号分隔，在 Linux 用冒号分隔。请避免不同来源含同名 AGF 文件。
+本地服务只读取 `ZemaxData/Samples` 下的 ZMX、`Glasscat` 下的 AGF 和 `Coatings/COATING.DAT`。源码包内置下述 AGF 目录和示例膜系表，不含外部镜头样例库或安装程序。若只需玻璃目录，可单独设置 `OPTILAND_AGF_PATH`，多个目录在 Windows 用分号分隔，在 Linux 用冒号分隔。请避免不同来源含同名 AGF 文件。
 
 **系统内置玻璃库**：无需额外配置目录或手动导入。Optiland 0.7.0 自带 15 个目录（1,752 条记录），另打包用户提供的 Glasscat 原始 46 份 AGF（3,988 条不同目录记录，其中 3,985 条通过代表波长色散校验）至 `opticcopilot/builtin_glasscat.zip`，各 AGF 原始字节未改动。工作台同一「系统内置玻璃库」分组可浏览两类来源、选材、画玻璃图和比较；自定义与外部目录同一入口查看，不创建新的用户数据文件夹。相同名称可能来自不同版本，因此明确区分 `schott:N-BK7`（Optiland）、`agf:builtin-SCHOTT:N-BK7`（内置 AGF）和 `agf:SCHOTT:N-BK7`（自定义/外部 AGF）；已有处方保持原引用。原始 HIKARI E-F2 重复牌号、SCHOTT F2HTi 缺色散系数、MISC VACUUM 折射率低于当前模型允许范围均保留且报告不可用；代表波长通过不代表每个波段、热系数、透射率均可用。BGF 缓存、GRIN/GRD 等非 AGF 数据不作为顺序各向同性玻璃解析；BIREFRINGENT 的标量光学常数不代表支持双折射传播。本批原始 AGF 数据仅按用户请求纳入其私有工程，不自动发布到公开站点。
 
@@ -653,11 +675,11 @@ python -m pip install zmxtools==0.1.5
 
 解析 GCAT 时，优先使用存档携带且匹配当前处方的原始 AGF；按存档校验值分隔目录名称，避免覆盖或混用本机同名目录。已引用的原始膜系 DAT 文件同样按内容 SHA-256 独立保存，支持现有 MATE/COAT 普通光学层格式，引用膜材仍按实际波长计算 n/k。加密 ZEC、缺失膜系数据、未支持非序列或求解均明确阻止错误转换。原始文件不修改，未使用的附件列在核对记录中。通过核对页可下载 SHA-256、附件来源、绝对材料代码及实光线结果，保留为候选后再由用户采用。
 
-存档引用的 AGF 位于 `OPTICCOPILOT_GLASSCAT_DIR`，实际使用的膜系原始文件位于 `OPTICCOPILOT_ARCHIVE_DIR`（默认 `~/.opticcopilot/Archives`）。保存工程后在本机可直接复算；换机时应复制相关数据目录或重新导入原始存档。暂不宣称独立解析专有 ZOS/ZPRJ/ZBD 的完整能力。
+存档引用的 AGF 位于 `OPTICCOPILOT_GLASSCAT_DIR`，实际使用的膜系原始文件位于 `OPTICCOPILOT_ARCHIVE_DIR`（默认 `~/.opticcopilot/Archives`）。保存工程后在本机可直接复算。换机可用可移植工程包恢复引用的附件，也可重新导入原始存档。暂不宣称独立解析专有 ZOS/ZPRJ/ZBD 的完整能力。
 
 API：`POST /api/zar?extension=zar` 原始字节；ZIP 使用 `extension=zip`；返回 `status=select` 时按 `archive.designs` 选择成员，以 `entry` 参数重新提交；`status=converted` 返回与 ZMX 相同候选和实际追迹结果附加存档记录。可用真实公开的 LA1116 ZAR 复验外部工具（`OPTICCOPILOT_TEST_ZAR` 指向具备使用权限的样例文件；本项目不重新分发该厂家存档）。
  
-**未映射记录检索**　ZMX/存档导入核对的未映射记录支持搜索、命中数、复制命中或全部；保留返回顺序和重复项，不推断原文件行号。
+**未映射记录检索**　ZMX/存档导入核对的未映射记录支持搜索、命中数、复制命中或全部；逐条保留解析器未映射的记录、源文件行号与重复项。
 
 **导入逐面差异 CSV**　导出面号、光阑、原始玻璃、解析介质、目录来源、转换后几何，以及原始膜系与实际界面/膜层两组字段；不将未导入内容标为已导入。
 

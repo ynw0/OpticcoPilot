@@ -655,6 +655,7 @@ $("apertureType").onchange = () => {
 $("properties").onclick = () => guard(surfaceProperties);
 projectFiles();
 setupRequirementsReview();
+setupAgentGuidance();
 setupSpace();
 setupWorkspace();
 setupEngineering();

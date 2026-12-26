@@ -73,7 +73,7 @@ function captureProjectControls() {
   const roots=["system",...fixedProjectWindows].map(id=>$(id));
   const elements=[...roots.flatMap(root=>[...root.querySelectorAll("[id]")]),$("editor"),$("name"),$("advanced"),$("goSurface"),$("surfaceGrid"),$("sheetBody")];
   // 站点级模型设置、分析更新偏好和显示列偏好继续共用；不从其他工程复制这些值。
-  return [...new Set(elements)].filter(el=>el&& !["model","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
+  return [...new Set(elements)].filter(el=>el&& !["model","guideJob","guideText","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
     !content.some(root=>root!==el&&root.contains(el))).map(el=>({
       id:el.id,attributes:projectTabAttributes(el),value:"value" in el?el.value:undefined,
       checked:"checked" in el?el.checked:undefined,
@@ -91,6 +91,7 @@ function applyProjectControls(items) {
     if(item.checked!==undefined)el.checked=item.checked;
     if(item.text!==undefined)el.textContent=item.text;
   }
+  applyPreferences();
 }
 function captureProjectWindows() {
   return fixedProjectWindows.map(id=>{
@@ -669,9 +670,10 @@ function restoreProject(data,recovered=false,tabSwitch=false) {
     if (data[key]) savedPlans.set(key, JSON.stringify(data[key],null,2));
   }
   editor();
-  $("line").value = data.line;
+  updateSelectors(lens);
+  $("line").value = $("spotRefWave").value = data.line;
   $("lockPlan").checked = data.lock_plan && hasDesignVariables(data.optimize);
-  for (const {task,answer} of data.history) logTurn(task,{answer,actions:[]});
+  for (const {task,answer,mode} of data.history) logTurn(task,{answer,mode,actions:[]});
   setCandidate(data.candidate,data.candidate_plan);
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
@@ -919,12 +921,12 @@ function restoreWorkspaceArchive(prepared) {
   refreshDockLayout();
 }
 
-async function exportProjectPackage(includeWorkspace=false) {
+async function exportProjectPackage(includeWorkspace=false, converted=null) {
   if(!confirm("导出可移植工程包将包含完整工程（含对话、候选档案）及所引用的原始外部 AGF、膜系文件。"+
     (includeWorkspace?"本次还归档当前标签的计算记录、真实分析图、固定快照及报告附件；不包含后台任务访问标识、其他工程或模型密钥。":"")+
     "仅在本机下载，请按授权保管。继续？"))return;
   const workspace=includeWorkspace?captureWorkspaceArchive():null;
-  const project=await captureProject();
+  const project=converted??await captureProject();
   const response=await fetch("/api/project-package/export",{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(workspace?{project,workspace}:project)
   });
@@ -946,7 +948,7 @@ function openProjectPackage() {
     const panel=info("可移植工程包 · 恢复核对");
     panel.append("工程："+review.project_name+" · ZIP SHA-256："+review.package_sha256,
       "本次预览仅读取并校验附件，不安装材料、不修改工程。内置 AGF/Optiland 必须匹配摘要与版本；不同的同名外部 AGF 拒绝覆盖。",
-      "未加存档前缀的原膜材若与此机当前 COATING.DAT 不同，将明确改为同一原始字节的独立存档引用。档案中的历史原始计算输入及结果仍按原文保留。");
+      "本机或内置膜材若与原工程的 COATING.DAT 不同，将明确改为同一原始字节的独立存档引用。档案中的历史原始计算输入及结果仍按原文保留。");
     panel.append(reportTable(["来源标识","引用材料","SHA-256","状态","说明"],review.dependencies.map(dep=>[
       dep.key,dep.codes.join(" · "),dep.sha256,
       {present:"已存在且匹配",restore:"需恢复原始附件",blocked:"阻塞"}[dep.status],

@@ -3,7 +3,7 @@
 // 模型口令只跟随当前页面的对话请求。配置、记忆和工程各自独立存放。
 let modelKey = "", serverModel = "";
 const preferences = {
-  endpoint:"", model:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
+  endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
   analysisPresets:[],
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
@@ -68,7 +68,8 @@ function assistantOptions() {
   }
   if(active.length>40 || active.reduce((n,m)=>n+m.length,0)>12000)
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
-  return {endpoint,model,instructions,disabled_tools,memory:active};
+  const mode=$("agentMode").value;
+  return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active};
 }
 function agentBusy(yes) {
   document.body.classList.toggle("thinking",yes);
@@ -79,7 +80,7 @@ function applyPreferences(defaultModel=serverModel) {
   document.body.dataset.accent=preferences.accent;
   document.body.dataset.density=preferences.density;
   document.body.classList.toggle("still",!preferences.motion);
-  $("model").textContent=preferences.model || serverModel || "未配置模型";
+  $("model").textContent=($("agentMode").value==="plan" && preferences.planModel) || preferences.model || serverModel || "未配置模型";
   applyShortcutHints();
 }
 function storePreferences(changes) {
@@ -250,15 +251,17 @@ async function settingsDialog(page,initial="") {
   if (page==="model") {
     form.innerHTML='<label>服务地址<input name="endpoint" type="url" placeholder="http://127.0.0.1:11434/v1"></label>'+
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+
+      '<label>规划模型<input name="planModel" placeholder="留空沿用设计模型"></label>'+
       '<label>API 密钥<input name="secret" type="password" autocomplete="off" placeholder="仅在当前页面有效"></label>'+
       '<p>使用兼容 OpenAI 的基础地址。对话、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>';
     const f=form.elements;
     f.endpoint.value=p.endpoint;
     f.model.value=p.model;
+    f.planModel.value=p.planModel;
     f.model.placeholder=serverModel || "填写服务端模型 ID";
     f.secret.value=modelKey;
     f.endpoint.oninput=()=>{ f.secret.value=""; };
-    form.append(control("使用服务端配置",()=>{ f.endpoint.value=f.model.value=f.secret.value=""; }));
+    form.append(control("使用服务端配置",()=>{ f.endpoint.value=f.model.value=f.planModel.value=f.secret.value=""; }));
     save=()=>{
       const endpoint=f.endpoint.value.trim().replace(/\/+$/,""),model=f.model.value.trim();
       if (endpoint) {
@@ -267,7 +270,7 @@ async function settingsDialog(page,initial="") {
           throw Error("请输入不含账户、密钥或查询参数的 HTTP(S) 地址。");
         if (!model) throw Error("请输入模型名称。");
       } else if (f.secret.value) throw Error("输入页面密钥时请同时指定服务地址。");
-      storePreferences({endpoint,model});
+      storePreferences({endpoint,model,planModel:f.planModel.value.trim()});
       modelKey=endpoint ? f.secret.value.trim() : "";
     };
     $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});

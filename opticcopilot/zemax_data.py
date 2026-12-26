@@ -132,17 +132,42 @@ def archive_coating_path(archive_id):
     return archive_dir() / archive_id / "coating.dat"
 
 
-def coatings(archive_id=None):
+BUILTIN_COATING = Path(__file__).with_name("builtin_coating.dat")
+
+
+def coating_source(archive_id=None):
+    if archive_id == "builtin":
+        st = BUILTIN_COATING.stat()
+        return BUILTIN_COATING, st.st_size, st.st_mtime_ns, None
     if archive_id:
         path = archive_coating_path(archive_id)
         if not path.is_file():
             raise ValueError(f"缺少存档 {archive_id[:12]} 的原始膜系数据，请重新导入存档。")
         stat = path.stat()
-        return _coatings((path, stat.st_size, stat.st_mtime_ns, None))
+        return path, stat.st_size, stat.st_mtime_ns, None
     sources = files("Coatings")
-    if len(sources) != 1:
-        raise ValueError("需要在 ZemaxData/Coatings 中提供唯一的 COATING.DAT。")
-    return _coatings(next(iter(sources.values())))
+    if not sources:
+        return coating_source("builtin")
+    first = next(iter(sources.values()))
+    if len(sources) > 1:
+        data = read(first)
+        if any(read(source) != data for source in sources.values()):
+            raise ValueError("本机有多份内容不同的 COATING.DAT，请将原工程的 DAT 与 ZMX 一起导入。")
+    return first
+
+
+def coatings(archive_id=None):
+    return _coatings(coating_source(archive_id))
+
+
+def film_table(material):
+    archive_id = None
+    if material.startswith("builtin:"):
+        archive_id, material = material.split(":", 1)
+    elif material.startswith("zar:"):
+        _, archive_id, material = material.split(":", 2)
+    rows = coatings(archive_id)[0].get(material.upper())
+    return film_material_table(material, rows)
 
 
 def film_material_table(material, rows):
@@ -160,11 +185,7 @@ def film_material_table(material, rows):
 
 
 def film_index(material, wavelength_nm):
-    archive_id = None
-    if material.startswith("zar:"):
-        _, archive_id, material = material.split(":", 2)
-    rows = coatings(archive_id)[0].get(material.upper())
-    table = film_material_table(material, rows)
+    table = film_table(material)
     # 手册的 MATE 规则：区间内线性插值，超出表格时保持最近端点。
     n, k = [float(np.interp(wavelength_nm/1000, table[:, 0], table[:, i])) for i in (1, 2)]
     return n, abs(k)
@@ -179,7 +200,11 @@ def film_stack(name, wave_nm, reverse=False, archive_id=None):
         if not 2 <= len(row) <= 4 or (len(row) == 4 and float(row[3]) != 0):
             raise ValueError(f"膜系 {name} 含循环、渐变或特殊层，无法转换。")
         material, thickness = row[0], float(row[1])
-        if archive_id:
+        if thickness == 0:
+            continue
+        if archive_id == "builtin":
+            material = f"builtin:{material}"
+        elif archive_id:
             material = f"zar:{archive_id}:{material}"
         n, _ = film_index(material, wave_nm)
         absolute = len(row) >= 3 and int(row[2]) != 0

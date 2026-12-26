@@ -2,19 +2,31 @@
 
 import json
 import os
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field
 
 from .design import Optimization
-from .jobs import progress
+from .jobs import progress, take_guidance
 from .model import Lens, Model
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 
 
+# 规划只允许查询和数值分析。新增工具需明确评估后再加入。
+PLAN_TOOLS = {
+    "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
+    "merit", "professional_report", "version_compare", "scan", "sensitivity", "engineering",
+    "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
+    "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
+    "illuminate", "search", "inspect_lens", "reference",
+}
+
+
 class AssistantSettings(Model):
+    mode: Literal["design", "plan"] = "design"
     endpoint: str = ""
     model: str = ""
     instructions: str = Field(default="", max_length=2000)
@@ -23,6 +35,7 @@ class AssistantSettings(Model):
 
 
 class Exchange(Model):
+    mode: Literal["design", "plan"] = "design"
     task: str
     answer: str
 
@@ -332,6 +345,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         context += "\n锁定的优化方案\n" + plan.model_dump_json()
     for name in options.disabled_tools:
         functions.pop(name, None)
+    if options.mode == "plan":
+        functions = {key: value for key, value in functions.items() if key in PLAN_TOOLS}
     if options.instructions:
         context += "\n我的偏好\n" + options.instructions
     if options.memory:
@@ -368,15 +383,30 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
             ),
         },
     ]
+    if options.mode == "plan":
+        messages[0]["content"] += (
+            "当前是只读规划模式。使用可用分析工具核对现状，列出证据、可调变量、约束和复核方法。"
+            "不得创建候选、执行优化或宣称完成改动。只有用户切换到设计模式后才能执行。"
+        )
+    else:
+        messages[0]["content"] += "当前为设计模式。用户要求导出时调用 zmx_export，说明依赖并提示使用对话中的下载按钮。"
     # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
     for turn in history:
         messages.append({"role": "user", "content": turn.task})
-        messages.append({"role": "assistant", "content": turn.answer})
+        label = "只读规划，未执行设计变更。\n" if turn.mode == "plan" else ""
+        messages.append({"role": "assistant", "content": label + turn.answer})
     messages.append({"role": "user", "content": task + "\n" + context})
     actions = []
     current = lens
     candidate_plan = None
     revision = 0
+    guidance = []
+
+    def steer(notes):
+        for note in notes:
+            guidance.append(note)
+            messages.append({"role": "user", "content": "本轮追加要求，保留已完成的计算并据此调整后续步骤。\n"+note})
+
     headers = {}
     if api_key:
         headers["Authorization"] = "Bearer " + api_key
@@ -384,7 +414,8 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
         headers=headers, timeout=300, transport=transport, trust_env=False
     ) as client:
         for turn_number in range(16):
-            progress("澄光请求", turn_number + 1, 16)
+            steer(take_guidance(final=turn_number == 15))
+            progress("澄光规划" if options.mode == "plan" else "澄光设计", turn_number + 1, 16)
             available = {name: tool for name, tool in functions.items()
                          if current is not None or name in INDEPENDENT_TOOLS}
             response = client.post(
@@ -398,22 +429,31 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
             response.raise_for_status()
             msg = response.json()["choices"][0]["message"]
             calls = msg.get("tool_calls")
+            notes = take_guidance(answering=not calls)
+            if notes:
+                # 当前回复尚未派发工具。先让模型依照新要求重新决定下一步。
+                steer(notes)
+                continue
             if not calls:
                 if not msg.get("content"):
                     raise ValueError("模型未返回可用内容。")
                 return {
-                    "answer": msg["content"],
+                    "answer": msg["content"], "mode": options.mode, "guidance": guidance,
                     "actions": actions,
                     "candidate": current.model_dump() if current != lens or candidate_plan else None,
                     "candidate_plan": candidate_plan,
                 }
             messages.append(msg)
+            deferred = []
             for call in calls:
+                deferred.extend(take_guidance())
                 name = call["function"]["name"]
                 raw = call["function"]["arguments"]
                 progress("澄光工具 · " + name, len(actions) + 1)
                 source_revision = revision
                 try:
+                    if deferred:
+                        raise ValueError("收到追加要求，本次调用未执行，请按新要求决定是否继续。")
                     args = json.loads(raw) if isinstance(raw, str) else raw
                     if name not in available:
                         raise ValueError(f"本轮无法使用工具 {name}。")
@@ -437,7 +477,7 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                         args = {**args, "report": {**args.get("report", {}), "limits": plan.limits.model_dump()}}
                         raw = json.dumps(args, ensure_ascii=False)
                     data = execute(name, args, current)
-                    if "candidate" in data:
+                    if "candidate" in data and options.mode == "design":
                         data["adopted"] = data.get("improved", True)
                         if data["adopted"]:
                             current = Lens.model_validate(data["candidate"])
@@ -446,7 +486,12 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                             if working_plan is not None and plan is not None:
                                 plan = working_plan
                             revision += 1
-                    content = json.dumps(data, ensure_ascii=False, allow_nan=False)
+                    visible = data
+                    if name == "zemax_sample":
+                        visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
+                    if name == "zmx_export":
+                        visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
+                    content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
                     if len(content) > 25000:
                         content = json.dumps(
                             _brief(data),
@@ -460,7 +505,9 @@ def run_agent(lens: Lens | None, task: str, *, history=(), plan: Optimization | 
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": content}
                 )
+            steer(deferred)
     return {
+        "mode": options.mode, "guidance": guidance,
         "answer": "工具调用已达本轮上限，请检查计算记录。",
         "actions": actions,
         "candidate": current.model_dump() if current != lens or candidate_plan else None,

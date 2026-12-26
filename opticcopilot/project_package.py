@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from . import catalogs as agf
 from .archive_import import MAX_EXPANDED, MAX_UPLOAD, _inventory, _read, persist_coating
 from .materials_catalog import _builtin
-from .zemax_data import archive_coating_path, files, parse_coatings, read, film_material_table
+from .zemax_data import archive_coating_path, coating_source, parse_coatings, read, film_material_table
 
 
 FORMAT = "opticcopilot.project-package/1"
@@ -47,7 +47,7 @@ def _key(code, coating=False):
             if not material or not re.fullmatch(r"[a-f0-9]{64}", digest):
                 raise ValueError(f"膜材存档引用 {code} 无效。")
             return "coating:" + digest
-        return "coating:global"
+        return "coating:builtin" if code.startswith("builtin:") else "coating:global"
     if code.startswith("agf:"):
         _, catalog, material = code.split(":", 2)
         if not catalog or not material:
@@ -78,11 +78,8 @@ def _references(project):
 
 
 def _coating_source(key):
-    if key == "coating:global":
-        sources = files("Coatings")
-        if len(sources) != 1:
-            raise ValueError("需要唯一 COATING.DAT 才能打包当前膜材。")
-        return read(next(iter(sources.values())))
+    if key in ("coating:global", "coating:builtin"):
+        return read(coating_source("builtin" if key == "coating:builtin" else None))
     path = archive_coating_path(key.removeprefix("coating:"))
     if not path.is_file() or path.stat().st_size > MAX_UPLOAD:
         raise ValueError(f"缺少原存档膜材或超出大小限制：{key}")
@@ -107,7 +104,7 @@ def _check_agf(raw, filename, codes):
 def _check_coating(raw, codes):
     materials, _ = parse_coatings(raw)
     for code in codes:
-        name = code.split(":", 2)[2] if code.startswith("zar:") else code
+        name = code.split(":", 2)[2] if code.startswith("zar:") else code.removeprefix("builtin:")
         film_material_table(name, materials.get(name.upper()))
 
 
@@ -267,7 +264,7 @@ def _read_package(raw):
                             raise ValueError(f"AGF 文件名与原引用不一致：{key}")
                         _check_agf(content, filename, codes)
                     else:
-                        if key != "coating:global" and key != "coating:" + digest:
+                        if key not in ("coating:global", "coating:builtin", "coating:" + digest):
                             raise ValueError(f"膜材存档原标识与附件摘要不一致：{key}")
                         _check_coating(content, codes)
             if found != set(refs) or expected != set(members):
@@ -312,8 +309,7 @@ def inspect_package(raw, *, restore=False, expected_package=None, expected_plan=
                 row["status"] = "present"
             else:
                 try:
-                    current = files("Coatings") if key == "coating:global" else {}
-                    matches = len(current) == 1 and _digest(read(next(iter(current.values())))) == digest
+                    matches = key in ("coating:global", "coating:builtin") and _digest(_coating_source(key)) == digest
                 except (ValueError, OSError):
                     # A broken unrelated global file does not prevent recovery of verified archive bytes.
                     matches = False
@@ -324,13 +320,13 @@ def inspect_package(raw, *, restore=False, expected_package=None, expected_plan=
                     if path.exists() and (path.stat().st_size > MAX_UPLOAD or _digest(path.read_bytes()) != digest):
                         raise ValueError("同摘要路径下已有不同膜材字节，不覆盖。")
                     row["status"] = "present" if path.exists() else "restore"
-                    if key == "coating:global":
+                    if key in ("coating:global", "coating:builtin"):
                         for lens in _live_lenses(project):
                             for surface in lens["surfaces"]:
                                 for layer in surface.get("layers", []):
                                     code = layer.get("material")
                                     if code in entry["codes"]:
-                                        alias = f"zar:{digest}:{code}"
+                                        alias = f"zar:{digest}:{code.removeprefix('builtin:')}"
                                         if len(alias) > 192:
                                             raise ValueError(f"膜材 {code} 的存档引用超过模型长度限制。")
                                         rewrites[code] = alias

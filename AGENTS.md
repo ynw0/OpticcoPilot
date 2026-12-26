@@ -204,6 +204,9 @@ ruff format --check opticcopilot tests
 - [ ] 管理膜系、散射、光源和设计模板库，导入时报告缺失材料及不支持的记录。
 - [ ] 库存镜头与样板匹配，按口径、面型、焦距和机械适配筛选并复算。
 - [ ] 扩展公开案例及专利结构检索，保留来源、原始单位、转换差异和使用条件。
+- [x] 单结构顺序 ZMX 与 .optic.json 双向转换。复用 Optiland ZemaxFileEncoder，按面导出光学记录和实际膜层附件，支持同厂内置旧牌号、默认 COATING.DAT、分次补件、预览失败保留工程、HTTP/MCP 导出和工作台回看未映射行。（zmx.py · convert、zmx_export.py · export_zmx、archive_import.py · convert_selection、static/zemax.js，未运行测试）
+- [x] 在转换核对页直接保存可移植工程包或打开新工程标签。默认、本机和存档膜材分开校验，随包恢复原始 DAT，保留其他标签和已有任务。（project_package.py、static/project.js、static/zemax.js，未运行测试）
+- [ ] 核对跨机器工程依赖迁移，补充非恒定逐谱线折射率数据的原生等价表达及温压设置映射。
 - [ ] 扩展 ZMX 多重结构、Solve、Pickup、变量、评价函数及公差转换，逐条报告未映射项。
 - [ ] 将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
@@ -297,6 +300,7 @@ ruff format --check opticcopilot tests
 - [x] 从版本快照扩展到本机浏览器分支、父节点及修改原因、逐面差异、同条件复算和恢复，支持可移植版本树导入导出。（reporting.py · version_compare、static/settings.js；真实逐面差异及共同波长/视场/采样复算，Chromium 创建分支、恢复及比较；面序号对应）
 - [x] 导出可复核的专业报告，包含镜头版本指纹、采样设置、最差工况、约束判定及数据附件。（reporting.py · professional_report、static/manual.js；逐结构真实复算、最差条件和未决判断，独立 HTML/完整 JSON/工况 CSV、浏览器打印；Chromium 实际生成及导出）
 - [x] 澄光把需求整理成带单位的指标、硬约束和可调变量，保留原文证据并标出缺失或冲突条件，用户审阅后传给后续模型，随工程保存。（agent.py · extract_requirements、requirements.py · validate_requirements、static/collaboration.js；4 项协议/单位/冲突/工程回归及 Chromium；使用真实配置模型入口，测试模型响应为协议模拟，未验证远端模型提取质量）
+- [x] 澄光区分只读规划与设计执行，可独立配置规划模型，按当前工程和对话任务追加要求，保留已完成计算，未派发的旧调用交由模型重新决定。（agent.py · run_agent、jobs.py · guide / take_guidance、static/collaboration.js · setupAgentGuidance，未运行测试）
 - [ ] 澄光生成多套初始方案，在相同预算和评价条件下比较，保留每个候选及调用记录。
 - [ ] 澄光根据逐面光线、像差贡献和灵敏度定位问题，提出材料、面型和结构调整并复算。
 - [ ] 澄光按预算执行优化、诊断、再优化和公差复核，遇到锁定条件或不可行目标时给出依据。
@@ -307,6 +311,8 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 核对 SCHOTT SK16 与 AR 在无外部目录时的来源、附件优先、工程往返、物高权重、奇偶非球面、常数 AGF 及膜层顺序。用授权 OpticStudio 回读并比较逐面光线。（tests/test_zmx_adapter.py，未运行）
+- [ ] 核对规划工具权限、锁定方案、模型请求和工具执行时的追加消息、取消与任务结束竞争。（tests/test_agent_integrated_tools.py，未运行）
 - [ ] 用平面限光的圆盘面积、离轴截距和中心遮挡核对入瞳边界，检查三种瞄准、截光面、未收敛、257 点光瞳截面、操作数和 CSV。（tests/test_pupil.py，未运行）
 - [ ] 对照有限物距和无穷远轴上光程、球面 Snell 角、非球面离轴法线、截光和远心偏差，核对 ZERN 同环数分析与优化复核。
 - [ ] 核对本地 Hammer 固定种子重放、分层起点、约束不可行、合格未改善和多结构独立增量，核对候选采用、历史导出及任务取消。

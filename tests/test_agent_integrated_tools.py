@@ -110,3 +110,51 @@ def test_locked_agent_reports_use_locked_optical_constraints():
     assert compared["before"]["constraints_status"] == "violated"
     assert compared["after"]["constraints_status"] == "violated"
     assert result["candidate"] is None
+
+
+def test_plan_filters_tools_and_refuses_unadvertised_call():
+    def respond(request):
+        body = json.loads(request.content)
+        names = {entry["function"]["name"] for entry in body["tools"]}
+        assert "engineering" in names
+        assert not names.intersection({"optimize", "propose", "zmx_export", "analyze"})
+        if body["messages"][-1]["role"] == "tool":
+            msg = {"role": "assistant", "content": "仅规划。"}
+        else:
+            msg = {"role": "assistant", "tool_calls": [
+                {"id": "one", "type": "function", "function": {"name": "optimize", "arguments": "{}"}}
+            ]}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    result = run_agent(example(), "规划", transport=httpx.MockTransport(respond),
+                       settings=AssistantSettings(endpoint="http://test/v1", model="plan",
+                                                  mode="plan", disabled_tools={"analyze"}))
+    assert result["candidate"] is None
+    assert "本轮无法使用工具" in result["actions"][0]["result"]["error"]
+
+
+def test_follow_up_before_dispatch_invalidates_stale_action(monkeypatch):
+    from opticcopilot import jobs
+
+    job = {"state": "running", "accepting": True, "pending": [], "stop": jobs.Event()}
+    monkeypatch.setitem(jobs._jobs, "guide-case", job)
+    token = jobs._current.set(job)
+
+    def respond(request):
+        body = json.loads(request.content)
+        if body["messages"][-1]["content"].endswith("固定 S1"):
+            msg = {"role": "assistant", "content": "已记录新限制。"}
+        else:
+            jobs.guide("guide-case", "固定 S1")
+            msg = {"role": "assistant", "tool_calls": [
+                {"id": "old", "type": "function", "function": {"name": "optimize", "arguments": "{}"}}
+            ]}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    try:
+        result = run_agent(example(), "分析", transport=httpx.MockTransport(respond),
+                           settings=AssistantSettings(endpoint="http://test/v1", model="design"))
+        assert result["guidance"] == ["固定 S1"]
+        assert not result["actions"] and not job["accepting"]
+    finally:
+        jobs._current.reset(token)

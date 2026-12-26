@@ -1,7 +1,6 @@
 "use strict";
 
 function reviewZmx(report, name) {
-  lens = read();
   const panel = info((report.archive?"存档导入核对 · ":"ZMX 导入核对 · ") + name);
   const next = report.candidate;
   const notes = document.createElement("p");
@@ -30,14 +29,15 @@ function reviewZmx(report, name) {
       fmt(field.mean_intensity,6)]) row.insertCell().textContent = value;
   }
   rays.append(heading,results);
+  rays.hidden = !report.lines.length;
   rays.open = true;
   const skipped = document.createElement("details");
   const summary = document.createElement("summary");
   summary.textContent = "未映射的原生记录";
-  const omitted=report.omitted_records??[], search=document.createElement("input"),
+  const omitted=report.unmapped_lines??report.omitted_records??[], search=document.createElement("input"),
     matches=document.createElement("output"), omittedList=document.createElement("div");
   search.placeholder="检索未映射记录";
-  const recordText=v=>typeof v==="string"?v:JSON.stringify(v);
+  const recordText=v=>typeof v==="string"?v:"第 "+v.line+" 行　"+v.text;
   const filtered=()=>omitted.filter(v=>recordText(v).toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()));
   const copyMatches=control("复制命中记录",()=>copyWorkbenchText(filtered().map(recordText).join("\n"),"复制未映射记录"));
   const copyAll=control("复制全部记录",()=>copyWorkbenchText(omitted.map(recordText).join("\n"),"复制全部未映射记录"));
@@ -54,17 +54,17 @@ function reviewZmx(report, name) {
   const accept = document.createElement("button");
   accept.className = "primary";
   accept.textContent = "保留为候选";
-  accept.onclick = () => {
+  accept.onclick = () => guard(()=>{
+    lens=read();
     $("workspaceInfo").close();
     record = {name:"zemax_import",lens,source:name,result:report};
     setCandidate(next,null,record);
     showSide(true);
     $("candidate").scrollIntoView({block:"nearest"});
-    archive(record);
     $("download").disabled = false;
     $("log").textContent = report.notes.join("\n");
     status("已创建候选。采用后会重新追迹，也可交由澄光继续分析。");
-  };
+  });
   const save = document.createElement("button");
   save.textContent = "下载转换记录";
   save.onclick = () => download(report,next.name + ".conversion");
@@ -80,7 +80,14 @@ function reviewZmx(report, name) {
         s.radius==null?"∞":s.radius,s.gap,s.clear,report.source_coatings?.[i],s.coating,
         s.layers==null?null:JSON.stringify(s.layers)];
     })));
-  panel.append(table,surfaceCsv,rays,skipped,accept,save);
+  const project=async()=>report.project??await request("project",{
+    format:"opticcopilot.project/1",lens:next,candidate:null,history:[],optimize:null,tolerance:null,
+    line:report.primary_line,analysis:{frequency:50,with_distortion:true}
+  });
+  const open=control("新标签打开工程",()=>guard(async()=>openProjectInTab(await project(),true)));
+  panel.append(table,surfaceCsv,rays,skipped,bar(open,
+    control("保存 .optic.zip",()=>guard(async()=>exportProjectPackage(false,await project()))),
+    control("保存 .optic.json",()=>guard(async()=>download(await project(),next.name+".optic"))),accept,save));
 }
 
 function showZemaxLibrary() {
@@ -181,17 +188,94 @@ async function importArchive(file, extension, entry=null) {
   }
 }
 
+function zmxDownloads(report,name) {
+  const save=(key,ext)=>control("下载 "+ext,()=>{
+    const bytes=Uint8Array.from(atob(report[key]),c=>c.charCodeAt(0));
+    saveBlob(new Blob([bytes],{type:"application/octet-stream"}),name+ext);
+  });
+  const buttons=bar(save("zmx",".zmx"));
+  if (report.zip) buttons.prepend(save("zip",".zip"));
+  return buttons;
+}
+
+function exportReview(report,name) {
+  const panel=info("导出 ZMX · "+name);
+  const notes=document.createElement("p");
+  notes.textContent=report.notes.join("\n");
+  panel.append(bar(report.surfaces+" 面 · 主波长序号 "+(report.primary_line+1)+" · UTF-16 LE"),
+    "GCAT　"+(report.catalogs.join(" / ")||"无"),notes);
+  if (report.attachments.length) panel.append("ZIP 附件　"+report.attachments.join(" / "));
+  panel.append(zmxDownloads(report,name));
+}
+
+function attachmentBase64(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(",")[1]);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function importFiles(design,attached) {
+  let report;
+  try {
+    if(attached.size===1) report=await request("zmx?filename="+encodeURIComponent(design.name),design);
+    else {
+      const files=[...attached.values()];
+      if(files.reduce((sum,f)=>sum+f.size,0)>64*1024*1024) throw Error("附件合计不能超过 64 MiB。");
+      const pairs=await Promise.all(files.map(async f=>[f.name,await attachmentBase64(f)]));
+      report=await request("zmx/files",Object.fromEntries(pairs));
+    }
+  } catch(error) {
+    const panel=info("ZMX 转换未完成 · "+design.name);
+    const message=document.createElement("pre"), picker=document.createElement("input");
+    message.textContent=error.message;
+    picker.type="file";picker.multiple=true;picker.accept=".agf,.dat";picker.hidden=true;
+    const list=document.createElement("div");
+    function draw() {
+      list.replaceChildren();
+      for (const [key,file] of attached) if(file!==design)
+        list.append(bar(file.name,control("移除",()=>{attached.delete(key);draw();})));
+    }
+    picker.onchange=()=>{
+      for(const f of picker.files) if(/\.(agf|dat)$/i.test(f.name)) attached.set(f.name.toLowerCase(),f);
+      picker.value="";draw();
+    };
+    panel.append(message,"如缺少依赖，可分次选择原工程引用的 AGF 和 DAT。同名附件以最新选择为准。",picker,list,
+      bar(control("补充附件",()=>picker.click()),control("重新转换",()=>guard(async()=>{
+        $("workspaceInfo").close();
+        await importFiles(design,attached);
+      }))));
+    draw();
+    return;
+  }
+  reviewZmx(report,design.name);
+}
+
 function setupZemaxLibrary() {
+  $("writeZmx").onclick=()=>guard(async()=>{
+    const current=read(), line=+$("line").value;
+    exportReview(await request("tool/zmx_export",{lens:current,args:{line}}),current.name);
+  });
   $("zemaxLibrary").onclick = () => guard(showZemaxLibrary);
   $("readZmx").onclick = () => $("zmxFile").click();
   $("zmxFile").onchange = () => guard(async () => {
-    const file = $("zmxFile").files[0];
+    const files = [...$("zmxFile").files], file=files[0];
     $("zmxFile").value = "";
     if (!file) return;
     const extension=file.name.split(".").at(-1).toLowerCase();
-    if(extension==="zmx") reviewZmx(await request("zmx",file),file.name);
-    else if(["zar","zip"].includes(extension)) await importArchive(file,extension);
-    else throw Error("请选择顺序 ZMX 或 ZAR/ZIP 存档。");
+    if(files.length===1 && ["zar","zip"].includes(extension)) return importArchive(file,extension);
+    const designs=files.filter(f=>/\.zmx$/i.test(f.name));
+    if(designs.length!==1 || files.some(f=>!/\.(zmx|agf|dat)$/i.test(f.name)))
+      throw Error("请选择一份 ZMX 及可选的 AGF、DAT 文件，或单独打开一个 ZAR/ZIP。");
+    const design=designs[0], attached=new Map();
+    for (const f of files) {
+      const key=f.name.toLowerCase();
+      if (attached.has(key)) throw Error("存在重名附件 "+f.name);
+      attached.set(key,f);
+    }
+    await importFiles(design,attached);
   });
 }
 

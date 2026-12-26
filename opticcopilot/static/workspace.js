@@ -1044,6 +1044,7 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
     clearTimeout(detail.timer);detail.polling=true;
     try{
       const state=await readJobStatus(detail.id);
+      detail.accepting=state.accepting;
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();
       const p=state.progress;
       detail.progress=p?{...p,stage:detail.redact(p.stage)}:null;
@@ -1110,6 +1111,16 @@ function refreshProjectJobs(){
   activeJob=ownerJobs[0]?(ownerJobs[0].id??"submitting"):null;
   latestJobDetail=jobDetails.find(d=>d.owner.project_id===currentProjectTabId)??null;
   agentBusy(ownerJobs.some(d=>d.modelTask));
+  const targets=ownerJobs.filter(d=>d.name==="agent" && !d.reconnected && d.accepting!==false && jobCanCancel(d));
+  const guide=$("guideJob");
+  if(targets.map(d=>d.id).join()!==Array.from(guide.options,o=>o.value).join()){
+    const previous=guide.value;
+    guide.replaceChildren(...targets.map(d=>new Option("#"+d.key+" · "+d.submittedAt,d.id)));
+    if(targets.some(d=>d.id===previous)) guide.value=previous;
+    else $("guideText").value="";
+  }
+  guide.hidden=targets.length<2;
+  $("guideForm").hidden=!targets.length;
   $("jobBar").hidden=!pending.length;
   const picker=$("jobPick");
   const values=pending.map(d=>String(d.key));

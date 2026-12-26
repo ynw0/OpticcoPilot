@@ -117,6 +117,10 @@ class GhostSpec(Model):
     order: Literal[2, 4] = 2
 
 
+class ZmxExport(Model):
+    line: int = Field(default=0, ge=0, description="主波长序号，从 0 开始")
+
+
 class Empty(Model):
     pass
 
@@ -132,6 +136,7 @@ TOOLS = {
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
+    "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"),
@@ -215,6 +220,10 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return solve_report(lens)
     if name == "zemax_library":
         return library(params)
+    if name == "zmx_export":
+        from .zmx_export import export_zmx
+
+        return export_zmx(lens, params.line)
     if name == "zemax_sample":
         return sample(params)
     if name == "glasses":

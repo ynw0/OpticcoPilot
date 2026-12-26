@@ -54,9 +54,32 @@ def _finish(job, future):
                            finished=monotonic())
 
 
-def submit(calculate):
+def guide(key, message):
+    with _lock:
+        job = _jobs[key]
+        if job["state"] not in ("queued", "running") or not job.get("accepting"):
+            raise ValueError("该任务已结束或不接受追加要求，请另发一轮。")
+        job["pending"].append(message)
+        return {"queued": len(job["pending"])}
+
+
+def take_guidance(*, final=False, answering=False):
+    """模型请求和工具批次之间接收要求，结束答复与停止接收须在同一把锁下。"""
+    job = _current.get()
+    if job is None or "pending" not in job:
+        return []
+    with _lock:
+        messages, job["pending"] = job["pending"], []
+        if final or (answering and not messages):
+            job["accepting"] = False
+        return messages
+
+
+def submit(calculate, *, steerable=False):
     key = token_urlsafe(24)
     job = {"state": "queued", "stop": Event(), "progress": None}
+    if steerable:
+        job.update(accepting=True, pending=[])
     with _lock:
         for old, entry in list(_jobs.items()):
             if "finished" in entry and monotonic() - entry["finished"] > 1800:
@@ -81,4 +104,4 @@ def inspect(key, cancel=False):
         if cancel and "finished" not in job:
             job["stop"].set()
             job["state"] = "cancelling"
-        return {k: v for k, v in job.items() if k not in ("stop", "finished")}
+        return {k: v for k, v in job.items() if k not in ("stop", "finished", "pending")}

@@ -77,10 +77,11 @@ function clearChat(clearProject=false) {
 }
 
 function logTurn(task, response) {
-  conversation.push({ task, answer: response.answer });
+  if (response.guidance?.length) task += "\n"+response.guidance.map(t=>"追加 · "+t).join("\n");
+  conversation.push({ task, answer: response.answer, mode:response.mode??"design" });
   for (const [who, message] of [
     ["我", task],
-    ["澄光", response.answer],
+    [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
   ]) {
     const entry = document.createElement("article");
     const author = document.createElement("strong");
@@ -93,15 +94,28 @@ function logTurn(task, response) {
     entry.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
     $("chat").append(entry);
   }
+  if (response.mode==="plan") {
+    const turn=conversation.length;
+    $("chat").append(control("转入设计",()=>{
+      if ($("agentMode").disabled) return;
+      $("agentMode").value="design";
+      applyPreferences();
+      if (!$("args").value.trim())
+        $("args").value="请先核对当前镜头和锁定条件，再根据第 "+turn+" 轮规划执行并复核。";
+      $("args").focus();
+    }));
+  }
   if (response.actions.length) {
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = response.actions.map((a) => a.name).join(" → ");
     const data = document.createElement("pre");
-    data.textContent = JSON.stringify(response.actions, null, 2);
+    data.textContent = JSON.stringify(response.actions, (k,v)=>["zmx","zip"].includes(k)?"见下载文件":v, 2);
     details.append(summary, data);
     $("chat").append(details);
     for (const action of response.actions) {
+      if (action.name==="zmx_export" && action.result.zmx)
+        $("chat").append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
       if (action.name !== "optimize" || action.result.error) continue;
       const edit = document.createElement("button");
       edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
@@ -501,6 +515,25 @@ async function reviewCandidate() {
   candidateProvenance=candidateArchiveSource(candidate,candidatePlan,record);
   $("download").disabled = false;
   status("当前 → 候选 · " + args.rings + " 环 · " + args.frequency + " lp/mm");
+}
+
+function setupAgentGuidance() {
+  $("agentMode").onchange=()=>applyPreferences();
+  $("guideJob").onchange=()=>{$("guideText").value="";};
+  $("guideForm").onsubmit=async event=>{
+    event.preventDefault();
+    const box=$("guideText"), text=box.value.trim(), id=$("guideJob").value;
+    if(!text || !id) return;
+    box.disabled=true;
+    try {
+      await request("jobs/"+id+"/guide",{message:text});
+      if ($("guideJob").value===id) {
+        box.value="";
+        status("已追加到当前对话任务");
+      }
+    } catch (err) { if ($("guideJob").value===id) status(err.message,true); }
+    finally { box.disabled=false; }
+  };
 }
 
 async function chat(mode, input) {

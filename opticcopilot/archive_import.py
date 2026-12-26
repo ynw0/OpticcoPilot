@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from base64 import b64decode
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from . import zmx
 from .catalogs import _parse_records, import_agf
@@ -203,7 +204,27 @@ def persist_coating(raw):
     return digest
 
 
-def convert_archive(raw, extension, entry=None):
+def convert_selection(files):
+    """复用存档的目录隔离与附件核对逻辑，不把上传名称用作本地路径。"""
+    stream = BytesIO()
+    seen = set()
+    with ZipFile(stream, "w") as z:
+        for name, content in sorted(files.items()):
+            key = _member_path(name)
+            if (key.name != name or key.suffix.lower() not in (".zmx", ".agf", ".dat")
+                    or name.casefold() in seen):
+                raise ValueError(f"附件名无效或重复，{name}")
+            seen.add(name.casefold())
+            # 附件顺序和本机时间不参与存档身份，同一组选件重复转换可复用原目录。
+            z.writestr(ZipInfo(name), b64decode(content, validate=True))
+            if stream.tell() > MAX_UPLOAD:
+                raise ValueError("镜头和附件合计超过 64 MiB。")
+    if sum(name.endswith(".zmx") for name in seen) != 1:
+        raise ValueError("请选择一个 ZMX 及所需的 AGF、DAT 文件。")
+    return convert_archive(stream.getvalue(), "zip", loose=True)
+
+
+def convert_archive(raw, extension, entry=None, *, loose=False):
     if not raw or len(raw) > MAX_UPLOAD:
         raise ValueError("工程存档须非空且不超过 64 MiB。")
     extension = extension.lower().lstrip(".")
@@ -253,7 +274,11 @@ def convert_archive(raw, extension, entry=None):
             if header.get("MODE", [None])[0] != "SEQ":
                 raise ValueError("存档中的非序列处方不属于当前独立顺序引擎支持范围。")
             catalog_aliases, agfs = _scoped_glasses(z, members, header, rows, digest)
-            coating_id, coating = _scoped_coating(z, members, header, rows)
+            default_dat = header.get("COFN", ["COATING.DAT"])[0].casefold() == "coating.dat"
+            if loose and default_dat and not _match_by_basename(members, "COATING.DAT"):
+                coating_id, coating = None, None
+            else:
+                coating_id, coating = _scoped_coating(z, members, header, rows)
             try:
                 result = zmx.convert(
                     raw_zmx,

@@ -36,7 +36,7 @@ function icon(key) {
 const ribbonPages = {
   文件: {
     工程:"新建设计:add:@new 打开工程:open:@loadProject 保存工程:save:saveProject 打开工程包:open:projectPackageOpen 导出工程包:export:projectPackageExport 会话归档:save:projectWorkspaceExport 恢复草稿:clock:projectRecovery 版本管理:clock:@history",
-    镜头数据:"打开镜头:open:open 保存镜头:save:save 导入ZMX/ZAR/ZIP:page:readZmx OS导入:glass:importOs",
+    镜头数据:"打开镜头:open:open 保存镜头:save:save 导入ZMX/ZAR/ZIP:page:readZmx 导出ZMX:export:writeZmx OS导入:glass:importOs",
     输出:"像质CSV:export:exportCsv 多图报告:grid:reportLayout 导出结果:export:@download"
   },
   系统设置:{

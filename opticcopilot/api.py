@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 from . import jobs, zmx
 from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
-from .archive_import import convert_archive
+from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
@@ -178,19 +178,46 @@ def upload_glass_catalog(filename: str, content: bytes = Body(media_type="applic
         raise HTTPException(422, str(exc)) from exc
 
 
+def _converted_project(report):
+    if "candidate" in report:
+        report["project"] = Project(
+            format="opticcopilot.project/1", lens=report["candidate"], line=report["primary_line"],
+            candidate=None, history=[], optimize=None, tolerance=None,
+            analysis=Analysis(frequency=50, with_distortion=True),
+        )
+    return report
+
+
+@app.post("/api/zmx/export")
+def export_project(project: Project):
+    """接受完整 .optic.json，仅导出当前镜头与工作谱线。"""
+    try:
+        return execute("zmx_export", {"line": project.line}, project.lens)
+    except (ValueError, ArithmeticError, RuntimeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/zmx/files")
+def import_selection(files: dict[str, str]):
+    try:
+        return _converted_project(convert_selection(files))
+    except (ValueError, OSError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/zar")
 def import_archive(extension: Literal["zar", "zip"], entry: str | None = None,
                    content: bytes = Body(media_type="application/octet-stream")):
     try:
-        return convert_archive(content, extension, entry)
+        return _converted_project(convert_archive(content, extension, entry))
     except (ValueError, OSError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/zmx")
-def import_zmx(content: bytes = Body(media_type="application/octet-stream")):
+def import_zmx(content: bytes = Body(media_type="application/octet-stream"), filename: str = "ZMX"):
     try:
-        return zmx.convert(content)
+        return _converted_project(zmx.convert(content, Path(filename).stem[:120] or "ZMX"))
     except (ValueError, OSError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -299,7 +326,7 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
             return jobs.submit(lambda: run_agent(
                 body.lens, body.task, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key, requirements=body.requirements
-            ))
+            ), steerable=True)
         if name == "requirements" and isinstance(body, Task):
             return jobs.submit(lambda: extract_requirements(
                 body.task, history=body.history, settings=body.settings, api_key=x_model_key
@@ -309,6 +336,16 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
         raise ValueError("任务类型与请求不符或缺少镜头数据。")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/jobs/{key}/guide")
+def guide_agent(key: str, message: str = Body(embed=True, min_length=1, max_length=2000, pattern=r"\S")):
+    try:
+        return jobs.guide(key, message.strip())
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.get("/api/jobs/{key}")

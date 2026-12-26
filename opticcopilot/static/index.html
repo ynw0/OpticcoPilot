@@ -35,7 +35,7 @@
     </div>
     <input hidden type="file" id="file" accept=".json">
     <input hidden id="projectFile" type="file" accept=".json">
-    <input hidden type="file" id="zmxFile" accept=".zmx,.zar,.zip">
+    <input hidden type="file" id="zmxFile" multiple accept=".zmx,.zar,.zip,.agf,.dat">
     <input hidden id="externalFile" type="file">
     <div id="jobBar" hidden>
       <strong id="jobName"></strong><select id="jobPick" aria-label="后台任务队列"></select><progress id="jobProgress"></progress>
@@ -300,6 +300,12 @@
           </div>
           <p class="hint" id="desc"></p>
           <div id="chatBlock">
+            <div class="bar">
+              <select id="agentMode" aria-label="澄光权限">
+                <option value="design">设计 · 可生成候选</option>
+                <option value="plan">规划 · 只读分析</option>
+              </select>
+            </div>
             <label id="lockLabel" hidden
               ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
             >
@@ -311,6 +317,11 @@
               <output id="chatSearchCount" aria-live="polite"></output>
             </div>
             <div id="chat" role="log" aria-label="设计对话"></div>
+            <form class="bar" id="guideForm" hidden>
+              <select id="guideJob" aria-label="追加要求的任务"></select>
+              <input id="guideText" aria-label="本轮追加要求" maxlength="2000" placeholder="追加要求，保留当前计算" required>
+              <button type="submit">追加</button>
+            </form>
             <div class="bar">
               <button id="clearChat">清空本次对话</button>
               <button id="exportChatMarkdown" disabled>导出 Markdown</button>

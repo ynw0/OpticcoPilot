@@ -1,0 +1,215 @@
+"""将当前顺序设计交给 Optiland 的 Zemax 编码器，独立导出所需材料文件。"""
+
+import math
+import re
+from base64 import b64encode
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from .catalogs import BUILTIN_CATALOG_PREFIX, entry
+from .materials_catalog import C_LINE, D_LINE, F_LINE
+from .model import Lens, glass_indices
+from .zemax_data import coatings, film_stack, film_table
+
+
+def _text(lines):
+    return b"\xff\xfe" + ("\r\n".join(lines) + "\r\n").encode("utf-16-le")
+
+
+def _one_line(value):
+    return " ".join(value.replace("\0", "").splitlines()).strip()
+
+
+def _numbers(values):
+    return " ".join(format(float(v), ".17g") for v in values)
+
+
+def _glass(value, attachments):
+    """输出原始色散公式。常数介质用 n² 的零阶 Schott 公式，不猜测 Vd。"""
+    if isinstance(value, list):
+        if len(set(value)) != 1:
+            raise ValueError("逐谱线折射率没有连续材料公式，请指定实际玻璃后导出。")
+        value = value[0]
+    if value == 1:
+        return None, None
+    if not isinstance(value, str):
+        name = "C" + sha256(float(value).hex().encode()).hexdigest()[:10].upper()
+        vendor = "OPCINDEX"
+        attachments.setdefault(vendor, {})[name.casefold()] = [
+            f"NM {name} 1 0 {value:.17g} 0 0 0 0",
+            f"CD {value*value:.17g} 0 0 0 0 0", "LD 0.2 100",
+        ]
+        return vendor, dict(name=name)
+    vendor, name = value.split(":")[-2:]
+    vendor = vendor.removeprefix(BUILTIN_CATALOG_PREFIX)
+    # _scoped_glasses 为避免覆盖本机 AGF 加的标识不能写到目标软件的 GCAT 中。
+    scoped = re.fullmatch(r"ZAR_[0-9a-f]{12}_(.+)_[0-9a-f]{8}", vendor, re.IGNORECASE)
+    if scoped:
+        vendor = scoped[1]
+    vendor = vendor.upper()
+    if not re.fullmatch(r"[\w.-]+", vendor) or vendor in (".", ".."):
+        raise ValueError(f"目录 {vendor} 无法表示为单个 GCAT 名称。")
+    if value.startswith("agf:"):
+        g = entry(value)
+        records = [f"NM {g.name} {g.formula} 0 {g.nd or 0} {g.vd or 0} 0 0 0",
+                   "CD "+_numbers(g.coefficients), "LD "+_numbers(g.limits_um)]
+        if g.thermal:
+            records.append("TD "+_numbers(g.thermal))
+        records.extend("IT "+_numbers(t) for t in g.transmission)
+        if attachments.setdefault(vendor, {}).setdefault(g.name.casefold(), records) != records:
+            raise ValueError(f"{vendor} 中 {name} 有多个版本，请统一材料来源。")
+        glass = dict(name=g.name)
+        if g.nd and g.vd:
+            glass.update(n=g.nd, V=g.vd)
+        return vendor, glass
+    nd, nf, nc = glass_indices(value, (D_LINE, F_LINE, C_LINE))
+    return vendor, dict(name=name, n=nd, V=(nd-1)/(nf-nc)) if nf != nc else dict(name=name)
+
+
+def _standard_stack(layers, wave):
+    # 只在材料和物理厚度都匹配时保留系统膜系名称。变更主波长后仍按真实厚度导出。
+    if not all(layer.material and not layer.material.startswith("zar:") for layer in layers):
+        return None
+    origin = "builtin" if layers[0].material.startswith("builtin:") else None
+    if any(layer.material.startswith("builtin:") != bool(origin) for layer in layers):
+        return None
+    names = [layer.material.removeprefix("builtin:").upper() for layer in layers]
+    for name, rows in coatings(origin)[1].items():
+        if not rows or [r[0].upper() for r in rows] != names:
+            continue
+        try:
+            stack = film_stack(name, wave, archive_id=origin)
+        except ValueError:
+            continue
+        if len(stack) == len(layers) and all(
+            math.isclose(a.thickness_nm, b["thickness_nm"], rel_tol=1e-12)
+            for a, b in zip(layers, stack, strict=True)
+        ):
+            return name
+    return None
+
+
+def _film(layers, wave, index, materials, stacks):
+    if not layers:
+        raise ValueError("膜层为空。")
+    name = _standard_stack(layers, wave) or f"OPCF{index}"
+    rows = []
+    for layer in layers:
+        if layer.material:
+            table = film_table(layer.material)
+        else:
+            table = [(wave/1000, layer.n, layer.k)]
+        data = tuple(_numbers((w, n, -abs(k))) for w, n, k in table)
+        key = materials.setdefault(data, f"OPCM{len(materials)+1}")
+        rows.append(f"{key} {layer.thickness_nm/1000:.17g} 1")
+    if name in stacks and stacks[name] != rows:
+        name = f"OPCF{index}"
+    stacks[name] = rows
+    return name
+
+
+def export_zmx(lens: Lens, line: int):
+    from optiland.fileio.zemax.model import ZemaxDataModel
+    from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
+    from optiland.physical_apertures.radial import RadialAperture
+
+    if not 0 <= line < len(lens.wavelengths):
+        raise ValueError("工作谱线超出镜头范围。")
+    if lens.environment is not None:
+        raise ValueError("温压折射率修正未映射，请保留本地工程或先明确关闭修正。")
+    distance = lens.object_distance_mm
+    y = [distance*math.tan(math.radians(a)) for a in lens.fields] if distance else lens.fields
+    aperture = {"workingFNO":"imageFNO", "objectCone":"objectNA"}.get(lens.aperture_type, lens.aperture_type)
+    model = ZemaxDataModel(
+        name=_one_line(lens.name),
+        aperture={aperture: lens.epd if aperture == "EPD" else lens.aperture_value},
+        fields=dict(num_fields=len(y), type="object_height" if distance else "angle", y=y,
+                    weights=lens.field_weights or [1]*len(y)),
+        wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
+        surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
+    )
+    notes = ["输出当前单结构的固定几何值。变量、求解关系、评价函数、公差和会话仅保留在本地工程。"]
+    if lens.aiming == "robust":
+        notes.append("稳健瞄准映射为 Zemax 实光线瞄准，两者求解器不同。")
+    if lens.polarization != "unpolarized" or lens.agf_absorption or any(s.coating == "ideal" for s in lens.surfaces):
+        notes.append("本地偏振态、体吸收开关及理想界面透射设置未写入，需在目标软件复核能量。")
+    catalogs, materials, stacks, film_names = {}, {}, {}, {}
+    previous = 1
+    native_glasses = set()
+    for i, s in enumerate(lens.surfaces, 1):
+        geom = s.geometry()
+        kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
+        row = dict(TYPE=kind, STOP=s.stop, CURV=1/s.radius if s.radius else 0, DISZ=s.gap,
+                   DIAM=s.clear, CLAP=RadialAperture(s.clear), CONI=s.conic)
+        row.update({f"PARM_{j}": c for j, c in enumerate(geom.get("coefficients", []), 1)})
+        try:
+            vendor, glass = _glass(s.n, catalogs)
+            if vendor:
+                if vendor not in model.glass_catalogs:
+                    model.glass_catalogs.append(vendor)
+                if isinstance(s.n, str) and not s.n.startswith("agf:"):
+                    native_glasses.add((vendor, glass["name"]))
+                row["GLAS"] = glass
+            if s.coating == "film":
+                layers = s.layers[::-1] if previous != 1 and s.n == 1 else s.layers
+                film_names[i] = _film(layers, lens.wavelengths[line], i, materials, stacks)
+        except (ValueError, ArithmeticError) as exc:
+            raise ValueError(f"第 {i} 面导出失败，{exc}") from exc
+        previous = s.n
+        model.surfaces[i] = row
+    model.surfaces[len(lens.surfaces)+1] = {}
+    for vendor, name in native_glasses:
+        if vendor in catalogs:
+            raise ValueError(f"{vendor} 同时引用 Optiland 的 {name} 和外部 AGF，子集会遮蔽同名目录。请统一材料来源。")
+
+    # 0.7.0 原生编码器不写备注、膜系、瞄准和谱线权重，仅在对应记录补充。
+    custom = any(name.startswith("OPCF") for name in stacks)
+    dat = "OPCFILM.DAT" if custom else "COATING.DAT"
+    lines = []
+    for record in ZemaxFileEncoder(model).encode():
+        key, *args = record.split()
+        if key == "WAVM" and lens.wavelength_weights:
+            weight = lens.wavelength_weights[int(args[0])-1]
+            record = f"WAVM {args[0]} {args[1]} {weight:.17g}"
+        elif key in ("FNUM", "OBNA") and lens.aperture_type in ("workingFNO", "objectCone"):
+            record = f"{key} {args[0]} 1"
+        elif key == "SURF":
+            index = int(args[0])
+        lines.append(record)
+        if key == "UNIT":
+            lines.append(f"RAIM 0 {1 if lens.aiming == 'paraxial' else 2} 1 1 0 0 0 0 0 1")
+            if stacks:
+                lines.append("COFN "+dat+" SCATTER_PROFILE.DAT ABG_DATA.DAT PROFILE.GRD")
+        elif key == "TYPE" and 1 <= index <= len(lens.surfaces):
+            s = lens.surfaces[index-1]
+            if s.comment:
+                lines.append("  COMM "+_one_line(s.comment))
+            if index in film_names:
+                lines.append("  COAT "+film_names[index])
+            if s.conic and abs(s.conic) <= 1e-16:
+                lines.append(f"  CONI {s.conic:.16E}")
+    raw = _text(lines)
+    if model.glass_catalogs:
+        notes.append("请在目标软件确认 GCAT 目录版本与牌号。未附 AGF 的目录需由目标软件提供。")
+    files = {vendor+".AGF": _text([line for rows in glasses.values() for line in rows])
+             for vendor, glasses in catalogs.items()}
+    if stacks:
+        records = []
+        for table, name in materials.items():
+            records.extend(["MATE "+name, *table])
+        for name, rows in stacks.items():
+            records.extend(["COAT "+name, *rows])
+        files[dat] = _text(records)
+    result = dict(zmx=b64encode(raw).decode(), catalogs=model.glass_catalogs, attachments=list(files),
+                  primary_line=line, notes=notes, surfaces=len(lens.surfaces))
+    if files:
+        notes.append("附件只含本设计使用的材料与膜层。请在独立目录使用，勿覆盖原厂完整目录。")
+        if custom or "OPCINDEX" in catalogs:
+            notes.append("自定义膜系或常折射率介质依赖随附文件，单独的 ZMX 不含这些定义。")
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+            for name, data in {"design.zmx": raw, **files}.items():
+                archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+        result["zip"] = b64encode(stream.getvalue()).decode()
+    return result

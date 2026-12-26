@@ -13,6 +13,7 @@ from .model import Lens, glass_indices
 from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, ZmxUnit
 from .zmx_configurations import export_configurations
+from .zmx_controls import export_controls
 
 
 def _text(lines):
@@ -111,7 +112,7 @@ def _film(layers, wave, index, materials, stacks):
     return name
 
 
-def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
+def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), variables=()):
     from optiland.fileio.zemax.model import ZemaxDataModel
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
     from optiland.physical_apertures.radial import RadialAperture
@@ -131,7 +132,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
-    notes = ["输出各结构的固定几何值。变量、求解关系、评价函数、公差和会话仅保留在本地工程。"]
+    notes = ["保留可映射的参数关系。评价函数、公差和会话仅保留在本地工程。"]
     if env:
         notes.append(f"全系统环境修正 {env.temperature_c:g} °C、{env.pressure_atm:g} atm。请核对目标目录的 TD 热色散数据。")
     if lens.aiming == "robust":
@@ -139,10 +140,14 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
     if lens.polarization != "unpolarized" or lens.agf_absorption or any(s.coating == "ideal" for s in lens.surfaces):
         notes.append("本地偏振态、体吸收开关及理想界面透射设置未写入，需在目标软件复核能量。")
     catalogs, materials, stacks, film_names = {}, {}, {}, {}
+    controls, steps = export_controls(lens, variables, line, scale, notes, configurations)
     previous = 1
     native_glasses = set()
     for i, s in enumerate(lens.surfaces, 1):
         geom = s.geometry()
+        if i in steps:
+            geom = (dict(surface_type="odd_asphere", coefficients=[0, 0, *s.asphere]) if steps[i] == 1
+                    else dict(surface_type="even_asphere", coefficients=[0, *s.asphere[1::2]]))
         kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
         row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
                    DIAM=s.clear/scale, CLAP=RadialAperture(s.clear/scale), CONI=s.conic)
@@ -166,9 +171,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
             raise ValueError(f"第 {i} 面导出失败，{exc}") from exc
         previous = s.n
         model.surfaces[i] = row
-    config_records = export_configurations(lens, configurations, scale, model.surfaces)
+    config_records = export_configurations(lens, configurations, scale, model.surfaces, controls)
     if config_records:
-        notes.append("按基准及结构表顺序导出。镜组位移和拾取已展开，结构名称、权重和约束仅保存在本地工程。")
+        notes.append("按基准及结构表顺序导出。镜组位移和跨结构拾取已展开，结构名称、权重和约束仅保存在本地工程。")
     model.surfaces[len(lens.surfaces)+1] = {}
     for vendor, name in native_glasses:
         if vendor in catalogs:
@@ -178,6 +183,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
     custom = any(name.startswith("OPCF") for name in stacks)
     dat = "OPCFILM.DAT" if custom else "COATING.DAT"
     lines = []
+    face = {}
     for record in ZemaxFileEncoder(model).encode():
         key, *args = record.split()
         if key == "UNIT":
@@ -189,7 +195,20 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
             record = f"{key} {args[0]} 1"
         elif key == "SURF":
             index = int(args[0])
+            face = controls.get(index, {})
+        elif key == "CURV" and "radius" in face:
+            record = f'  CURV {args[0]} {face["radius"]} ""'
+        elif key == "GLAS" and "n" in face:
+            record = "  GLAS "+" ".join([args[0], face["n"], *args[3:]])
         lines.append(record)
+        if key == "DISZ" and "gap" in face:
+            lines.append("  "+face["gap"])
+        if key == "CONI" and "conic" in face:
+            lines.append("  "+face["conic"])
+        if key == "PARM" and index in steps:
+            parameter = f"a{int(args[0])*steps[index]}"
+            if parameter in face:
+                lines.append("  "+face[parameter])
         if key == "UNIT":
             lines.append("ENVD "+_numbers([env.temperature_c, env.pressure_atm, 1]) if env else "ENVD 20 1 0")
             lines.append(f"RAIM 0 {1 if lens.aiming == 'paraxial' else 2} 1 1 0 0 0 0 0 1")
@@ -201,8 +220,14 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
                 lines.append("  COMM "+_one_line(s.comment))
             if index in film_names:
                 lines.append("  COAT "+film_names[index])
-            if s.conic and abs(s.conic) <= 1e-16:
+            # Optiland 省略零值，但有求解或变量的参数仍需要原始列。
+            if abs(s.conic) <= 1e-16 and (s.conic or "conic" in face):
                 lines.append(f"  CONI {s.conic:.16E}")
+                if "conic" in face:
+                    lines.append("  "+face["conic"])
+            for parameter, code in face.items():
+                if parameter.startswith("a") and not getattr(s, parameter):
+                    lines.extend([f"  PARM {int(parameter[1:])//steps[index]} 0", "  "+code])
     raw = _text(lines + config_records)
     if model.glass_catalogs:
         notes.append("请在目标软件确认 GCAT 目录版本与牌号。未附 AGF 的目录需由目标软件提供。")
@@ -216,7 +241,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=()):
             records.extend(["COAT "+name, *rows])
         files[dat] = _text(records)
     result = dict(zmx=b64encode(raw).decode(), catalogs=model.glass_catalogs, attachments=list(files),
-                  configuration_count=1+len(configurations),
+                  configuration_count=1+len(configurations), controls={i: v for i, v in controls.items() if v},
                   unit=unit, primary_line=line, notes=notes, surfaces=len(lens.surfaces))
     if files:
         notes.append("附件只含本设计使用的材料与膜层。请在独立目录使用，勿覆盖原厂完整目录。")

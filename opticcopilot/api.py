@@ -99,8 +99,7 @@ def validate_project(project: Project):
         if not project.candidate:
             raise HTTPException(422, "候选结构缺少对应镜头。")
         try:
-            if project.candidate_plan.variables or project.candidate_plan.local_variables:
-                project.candidate_plan.bounds(project.candidate)
+            project.candidate_plan.check_variables(project.candidate)
             project.candidate_plan.limits.check_configurations(project.candidate)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -109,8 +108,7 @@ def validate_project(project: Project):
     for entry in project.candidate_archive:
         if entry.plan:
             try:
-                if entry.plan.variables or entry.plan.local_variables:
-                    entry.plan.bounds(entry.lens)
+                entry.plan.check_variables(entry.lens)
                 entry.plan.limits.check_configurations(entry.lens)
             except ValueError as exc:
                 raise HTTPException(422, f"候选档案 {entry.name}：{exc}") from exc
@@ -164,8 +162,7 @@ def validate_plan(name: Literal["optimize", "tolerance", "zoom_sweep"], body: Re
             prepare_path(body.lens, plan)
         elif name == "optimize":
             plan.limits.check_configurations(body.lens)
-            if plan.variables or plan.local_variables:
-                plan.bounds(body.lens)
+            plan.check_variables(body.lens)
         else:
             tolerance_inputs(manufacturing_lens(body.lens), plan)
         return plan
@@ -196,8 +193,10 @@ def export_project(project: Project, unit: zmx.ZmxUnit = "MM", base_only: bool =
     """导出工程当前镜头、主波长和结构表，不包含待审候选。"""
     try:
         args = {"line": project.line, "unit": unit}
-        if project.optimize and not base_only:
-            args["configurations"] = project.optimize.limits.configurations
+        if project.optimize:
+            args["variables"] = project.optimize.variables
+            if not base_only:
+                args["configurations"] = project.optimize.limits.configurations
         return execute("zmx_export", args, project.lens)
     except (ValueError, ArithmeticError, RuntimeError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc

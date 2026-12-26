@@ -3,9 +3,10 @@
 function ruleFor(model,surface,parameter) {
   return model.solves?.find(r=>r.surface===surface && r.parameter===parameter);
 }
-const opticalMethods=["power","paraxial_focus","ray_height","ray_angle"];
+const opticalMethods=["marginal_slope","power","paraxial_focus","ray_height","ray_angle"];
 function ruleTitle(r) {
   if(r.kind==="material") return "材料拾取 S"+r.source;
+  if(r.kind==="marginal_slope") return (r.mode==="slope"?"近轴边缘斜率 ":"近轴 F/# ")+r.target+" · "+r.wavelength_nm+" nm";
   if(r.kind==="power") return (r.scope==="element"?"双面":"单面")+"光焦度 "+r.target_dpt+" D · "+r.wavelength_nm+" nm";
   if(r.kind==="paraxial_focus") return "近轴焦点 · "+r.wavelength_nm+" nm";
   if(r.kind==="ray_height" || r.kind==="ray_angle") return (r.kind==="ray_height"?"像高 "+r.target_mm+" mm":"出射角 "+r.target_deg+"°")+
@@ -89,7 +90,7 @@ function solveDialog(index,initial="gap",initialMode=null) {
       <option value="fixed">固定当前值</option><option value="variable">优化变量</option><option value="pickup">参数拾取</option>
       <option value="material">材料拾取</option>
       <option value="paraxial_focus">近轴焦点</option><option value="ray_height">实光线像高</option>
-      <option value="power">光焦度</option><option value="ray_angle">实光线出射角</option>
+      <option value="power">光焦度</option><option value="marginal_slope">近轴边缘斜率 / F 数</option><option value="ray_angle">实光线出射角</option>
       <option value="edge">边厚</option><option value="length">面间总长</option>
     </select></label></div>
     <fieldset class="bar" data-rule="variable">
@@ -104,8 +105,12 @@ function solveDialog(index,initial="gap",initialMode=null) {
       <label>倍率 <input type="number" step="any" required name="factor"></label>
       <label>偏移 <input type="number" step="any" required name="offset"></label>
     </fieldset>
-    <fieldset class="bar" data-rule="power paraxial_focus ray_angle ray_height">
+    <fieldset class="bar" data-rule="power marginal_slope paraxial_focus ray_angle ray_height">
       <label>参考波长 nm <select name="waveRef" required></select></label>
+    </fieldset>
+    <fieldset class="bar" data-rule="marginal_slope">
+      <label>目标量 <select name="marginalMode"><option value="slope">近轴出射斜率</option><option value="f_number">近轴 F 数</option></select></label>
+      <label>目标值 <input type="number" step="any" required name="marginalTarget"></label>
     </fieldset>
     <fieldset class="bar" data-rule="power">
       <label>范围 <select name="scope"><option value="surface">本面</option><option value="element">前一面与本面</option></select></label>
@@ -160,6 +165,7 @@ function solveDialog(index,initial="gap",initialMode=null) {
       variable:"当前值须在上下限之间，半径区间不得跨零。与优化表共用变量及评价函数。",
       pickup:"目标 = 源参数 × 倍率 + 偏移。半径、间隔和通光半径可相互拾取。偏移与目标同单位。",
       material:"联动源面的牌号或折射率数据。温度、压力与波长变化时按当前系统重新计算目录玻璃。",
+      marginal_slope:"轴上近轴边缘光线。会聚时斜率为负，F 数对应 −1/(2F)。无穷远入瞳直径可控制任意折射面，有限物距或浮动孔径须在光阑面或其后。",
       paraxial_focus:"按轴上近轴光线求像距。使用当前物距，首面参考高度归一为 1 mm。",
       ray_height:"追迹实际光线，沿像方光线移动像面至指定 Y 高度。光瞳坐标取单位圆内的点。",
       power:"正值会聚，负值发散。双面范围计入前面到本面的厚度。单面光焦度为零时顶点曲率为零。",
@@ -179,14 +185,14 @@ function solveDialog(index,initial="gap",initialMode=null) {
     const current=original.surfaces[index][key];
     const variable=saved.variables.find(v=>v.surface===surface && v.parameter===key);
     if(key!=="n" && current!=null) allowed.push("variable");
-    const span=typeof current==="number"?Math.abs(current)*0.2:0;
+    const span=!variable && typeof current==="number"?Math.abs(current)*0.2:0;
     f.lowerBound.value=variable?.lower??(span?current-span:"");
     f.upperBound.value=variable?.upper??(span?current+span:"");
     if(key==="gap") {
       allowed.push("length","edge");
       if(surface===original.surfaces.length) allowed.push("paraxial_focus","ray_height");
     }
-    if(key==="radius") allowed.push("power","ray_angle");
+    if(key==="radius") allowed.push("power","marginal_slope","ray_angle");
     for(const op of f.methodType.options) op.disabled=!allowed.includes(op.value);
     f.methodType.value=rule?.kind??(variable?"variable":"fixed");
     f.scope.value=rule?.scope??"surface";
@@ -194,6 +200,8 @@ function solveDialog(index,initial="gap",initialMode=null) {
     f.fieldRef.value=rule?.field_deg??0;
     f.pupilX.value=rule?.px??0;
     f.pupilY.value=rule?.py??0.7;
+    f.marginalMode.value=rule?.mode??"slope";
+    f.marginalTarget.value=rule?.target??"";
     f.powerValue.value=rule?.target_dpt??"";
     f.imageY.value=rule?.kind==="ray_height"?rule.target_mm:0;
     f.angleValue.value=rule?.target_deg??"";
@@ -245,6 +253,7 @@ function solveDialog(index,initial="gap",initialMode=null) {
       else if(kind==="material") rule.source=+f.source.value;
       else if(opticalMethods.includes(kind)) {
         rule.wavelength_nm=+f.waveRef.value;
+        if(kind==="marginal_slope") Object.assign(rule,{mode:f.marginalMode.value,target:+f.marginalTarget.value});
         if(kind==="power") Object.assign(rule,{scope:f.scope.value,target_dpt:+f.powerValue.value});
         if(kind==="ray_height" || kind==="ray_angle")
           Object.assign(rule,{field_deg:+f.fieldRef.value,px:+f.pupilX.value,py:+f.pupilY.value});

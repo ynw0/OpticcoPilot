@@ -467,7 +467,7 @@ function setupRibbon() {
     $(mode === "optimize" ? "doOptimize":"doTolerance").onclick = () => guard(() => {
       if (!savedPlans.has(mode)) return openPlan(mode);
       const plan=JSON.parse(savedPlans.get(mode));
-      if(mode==="optimize" && !hasDesignVariables(plan)) return openPlan(mode);
+      if(mode==="optimize" && (!hasDesignVariables(plan)||plan.variables?.some(v=>v.lower==null||v.upper==null))) return openPlan(mode);
       return run(mode,plan);
     });
   }

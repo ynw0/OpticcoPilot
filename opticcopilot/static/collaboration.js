@@ -388,6 +388,11 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   }
   if(candidatePlan) {
     summary.append(" · 采用时同步更新优化方案及结构增量");
+    for(const v of candidatePlan.variables??[]){
+      const label="S"+v.surface+"."+v.parameter;
+      rows.push({category:"structure",label,key:v.parameter,face:v.surface,lastFace:v.surface,
+        text:label+" · 共享变量 "+(v.lower==null?"待填上下限":"["+v.lower+", "+v.upper+"]")});
+    }
     for(const c of candidatePlan.limits?.configurations??[]){
       const {offsets,...conditions}=c;
       rows.push({category:"structure",label:c.name+" · 结构工况",key:"configuration",face:null,
@@ -496,7 +501,7 @@ async function reviewCandidate() {
     });
   });
   let structureReport=null;
-  if(candidatePlan){
+  if(candidatePlan?.limits.configurations.length){
     structureReport=await request("tool/merit",{lens:candidate,args:candidatePlan.limits});
     rows.push("候选多重结构 · 12 环复核");
     for(const c of structureReport.configurations)
@@ -553,8 +558,10 @@ async function chat(mode, input) {
   if (body.lens && $("lockPlan").checked)
     body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));
   else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;
-  else if(mode==="agent" && handLimits().configurations?.length)
-    body.working_plan=JSON.parse(savedPlans.get("optimize"));
+  else if(mode==="agent" && savedPlans.has("optimize")) {
+    const saved=JSON.parse(savedPlans.get("optimize"));
+    if(saved.limits?.configurations?.length || saved.variables?.length)body.working_plan=saved;
+  }
   status("澄光正在处理…");
   return queueCalculation("agent", body, response => finishChat(mode, body, response));
 }

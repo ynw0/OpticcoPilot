@@ -107,6 +107,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     ? (proposal && !manual ? "澄光方案 · 请核对面号和边界，保留后替换手工方案" : "变量与评价函数")
     : "蒙特卡洛公差分析";
   $("variableTitle").textContent = optimizing ? "共享变量" : "制造误差";
+  if(optimizing && plan.variables.some(v=>v.lower==null||v.upper==null))
+    $("variableTitle").append(" · 优化前请补齐上下限");
   if (!optimizing && current.solves.some(r=>opticalMethods.includes(r.kind)))
     $("variableTitle").append(" · 光学求解按名义值固定，仅显式补偿器可调节");
   const number = (
@@ -123,7 +125,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     input.step = integer ? "1" : "any";
     input.required = required;
     input.value = value ?? "";
-    input.placeholder = "不限";
+    input.placeholder = required?"必填":"不限";
     label.append(input);
     container.append(label);
     return () => (input.value === "" ? undefined : input.valueAsNumber);

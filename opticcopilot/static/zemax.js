@@ -78,7 +78,22 @@ function reviewZmx(report, name) {
   save.onclick = () => download(report,next.name + ".conversion");
   panel.append(conditions,notes);
   if(report.archive) panel.append(archiveInventory(report.archive));
-  if(report.candidate_plan) {
+  if(report.controls?.length) {
+    const box=document.createElement("details"), label=document.createElement("summary");
+    label.textContent="求解、拾取与变量 · "+report.controls.length+" 项";
+    const columns=["行号","原始记录","参数","转换方式","文件值（本地单位）","当前解","说明"];
+    const rows=report.controls.map(c=>{
+      const rule=ruleFor(next,c.surface,c.parameter);
+      const method=c.kind==="variable"?"共享变量":c.kind==="fixed"?"固定值":ruleTitle(rule);
+      return [c.line,c.record,"S"+c.surface+"."+c.parameter,method,c.before??"∞",c.after??"∞",
+        c.kind==="variable"?"待填上下限":c.reason];
+    });
+    box.append(label,bar(control("导出参数关系 CSV",()=>saveTableCsv(next.name+"-参数关系",columns,rows))));
+    analysisTable(columns,rows,box);
+    box.open=report.controls.some(c=>c.kind==="fixed");
+    panel.append(box);
+  }
+  if(report.candidate_plan?.limits.configurations.length) {
     const limits=report.candidate_plan.limits;
     const group=document.createElement("details"), caption=document.createElement("summary");
     caption.textContent="多重结构 · "+(limits.configurations.length+1)+" 个位置 · 基准 ZMX "+report.active_configuration;
@@ -231,7 +246,8 @@ function zmxDownloads(report,name) {
   return buttons;
 }
 
-async function exportReview(current,line,configurations) {
+async function exportReview(current,line,plan) {
+  const configurations=plan.limits?.configurations??[];
   const panel=info("导出 ZMX · "+current.name);
   const unit=document.createElement("select"), scope=document.createElement("select");
   unit.setAttribute("aria-label","ZMX 镜头长度单位");
@@ -246,11 +262,14 @@ async function exportReview(current,line,configurations) {
     unit.disabled=scope.disabled=true;
     output.textContent="生成文件中…";
     try {
-      const args={line,unit:unit.value,configurations:scope.value==="all"?configurations:[]};
+      const args={line,unit:unit.value,variables:plan.variables??[],configurations:scope.value==="all"?configurations:[]};
       const report=await request("tool/zmx_export",{lens:current,args});
       const notes=document.createElement("p");
       notes.textContent=report.notes.join("\n");
       output.replaceChildren(bar(report.surfaces+" 面 · "+report.configuration_count+" 个结构 · GCAT　"+(report.catalogs.join(" / ")||"无")),notes);
+      const controls=Object.entries(report.controls).flatMap(([i,items])=>
+        Object.entries(items).map(([key,code])=>["S"+i,key,code]));
+      if(controls.length)analysisTable(["面号","保留关系的参数","ZMX 控制记录或字段"],controls,output);
       if(report.attachments.length)output.append("ZIP 附件　"+report.attachments.join(" / "));
       output.append(zmxDownloads(report,current.name));
     } catch(e) {output.textContent=e.message;}
@@ -308,7 +327,7 @@ async function importFiles(design,attached) {
 function setupZemaxLibrary() {
   $("writeZmx").onclick=()=>guard(async()=>{
     const current=read(), line=+$("line").value;
-    await exportReview(current,line,handLimits().configurations??[]);
+    await exportReview(current,line,JSON.parse(savedPlans.get("optimize")||"{}"));
   });
   $("zemaxLibrary").onclick = () => guard(showZemaxLibrary);
   $("readZmx").onclick = () => $("zmxFile").click();

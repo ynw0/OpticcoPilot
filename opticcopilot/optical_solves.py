@@ -3,7 +3,7 @@
 import math
 
 from .model import (
-    EdgeThickness, Lens, MaterialPickup, ParaxialFocus, Pickup, RayAngle, RayHeight,
+    EdgeThickness, Lens, MarginalSlope, MaterialPickup, ParaxialFocus, Pickup, RayAngle, RayHeight,
     SurfacePower, TrackLength, transfer_matrix,
 )
 
@@ -134,6 +134,16 @@ def solve_report(lens):
             h = rule.height_mm or (min(surface.clear, after.clear) if after else surface.clear)
             target, reference = rule.target_mm, f"径向高度 {h:g} mm"
             actual = value + (after.sag(h) if after else 0) - surface.sag(h)
+        elif isinstance(rule, MarginalSlope):
+            from .imaging import optic
+
+            system = optic(lens, lens.wavelengths.index(rule.wavelength_nm))
+            heights, slopes = system.paraxial.marginal_ray()
+            actual = float(slopes[rule.surface].item())
+            if not math.isfinite(actual):
+                raise ValueError(f"S{rule.surface} 近轴边缘光线出射斜率无效。")
+            target, unit = rule.slope, "斜率"
+            reference = f"Optiland 近轴边缘光线 · 高度 {float(heights[rule.surface].item()):g} mm"
         elif isinstance(rule, SurfacePower):
             # 以平行入射的单位高度光线独立计算合成光焦度。
             line = lens.wavelengths.index(rule.wavelength_nm)

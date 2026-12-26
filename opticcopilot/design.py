@@ -481,7 +481,8 @@ class Optimization(Model):
     direction_tolerance: float = Field(default=1e-5, ge=1e-10, lt=1, description="正交轮询停止步长")
     initial_damping: float = Field(default=0.01, ge=1e-12, le=1e12, description="DLS 初始无量纲阻尼")
     difference_step: float = Field(default=1e-5, ge=1e-10, le=0.1, description="DLS 差分步长占变量区间的比例")
-    variables: list[Variable] = Field(default_factory=list, max_length=30)
+    # ZMX 变量标记只指定参数。缺边界的变量可保存、编辑和回写，但不能进入求解器。
+    variables: list[Variable | Parameter] = Field(default_factory=list, max_length=30)
     limits: Limits = Field(default_factory=Limits)
     starts: int = Field(default_factory=lambda data: 6 if data.get("method") == "hammer" else 1,
                         ge=1, le=32, description="起点总数含当前设计，Hammer 默认 6，其他默认 1")
@@ -493,13 +494,21 @@ class Optimization(Model):
     def local_variables(self):
         return [(c, o) for c in self.limits.configurations for o in c.offsets if o.lower is not None]
 
-    def bounds(self, lens):
+    def check_variables(self, lens, *, require_bounds=False):
         shared = initial(lens, self.variables)
         for p, x0 in zip(self.variables, shared, strict=True):
+            if not isinstance(p, Variable):
+                if require_bounds:
+                    raise ValueError(f"S{p.surface}.{p.parameter} 尚未设置上下限，请先在优化表中补齐。")
+                continue
             if not p.lower <= x0 <= p.upper or p.lower >= p.upper:
                 raise ValueError(f"第 {p.surface} 面 {p.parameter} 初值须在有效的上下界内。")
             if p.parameter == "radius" and p.lower <= 0 <= p.upper:
                 raise ValueError("曲率半径的区间不能跨越零。")
+        return shared
+
+    def bounds(self, lens):
+        shared = self.check_variables(lens, require_bounds=True)
         local = [o for _, o in self.local_variables]
         params = [*self.variables, *local]
         if not params:

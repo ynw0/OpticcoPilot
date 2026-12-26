@@ -178,6 +178,23 @@ class ParaxialFocus(Model):
     wavelength_nm: Positive
 
 
+class MarginalSlope(Model):
+    kind: Literal["marginal_slope"]
+    surface: int = Field(ge=1)
+    parameter: Literal["radius"] = "radius"
+    wavelength_nm: Positive
+    mode: Literal["slope", "f_number"] = "slope"
+    target: float = Field(description="有符号近轴斜率，或 F 数（斜率为 −1/(2F)）")
+
+    @property
+    def slope(self):
+        if self.mode == "slope":
+            return self.target
+        if self.target == 0:
+            raise ValueError("近轴 F 数不能为零。")
+        return -0.5 / self.target
+
+
 class SurfacePower(Model):
     kind: Literal["power"]
     surface: int = Field(ge=1)
@@ -210,7 +227,7 @@ class RayAngle(ReferenceRay):
 
 
 Solve = Annotated[
-    Pickup | MaterialPickup | EdgeThickness | TrackLength | SurfacePower | ParaxialFocus | RayHeight | RayAngle,
+    Pickup | MaterialPickup | EdgeThickness | TrackLength | SurfacePower | MarginalSlope | ParaxialFocus | RayHeight | RayAngle,
     Field(discriminator="kind"),
 ]
 
@@ -228,9 +245,50 @@ def power_terms(surfaces, rule, line):
     return phi, delta * (1-front.gap*phi/mid)
 
 
-def resolve_surfaces(surfaces, solves, wavelengths):
+def _marginal_curvature(lens, surfaces, rule, line):
+    """在目标面折射前，以 (y, n*u) 矩阵求边缘光线，再解 n' u' = n u − y(n'−n)c。"""
+    i = rule.surface - 1
+    distance = lens.object_distance_mm
+    if lens.aperture_type == "EPD" and distance is None:
+        height, slope = lens.epd/2, 0.0
+    else:
+        if lens.aperture_type in ("imageFNO", "workingFNO"):
+            raise ValueError("出射斜率求解不能同时由像方 F 数定义入瞳。")
+        stop = next(j for j, s in enumerate(surfaces) if s.stop)
+        if stop > i:
+            raise ValueError(f"S{i+1} 位于光阑之前，入瞳依赖待求曲率。")
+        # 入瞳在首面顶点后 B/A 处。浮动孔径直接约束光阑上的边缘高度。
+        a, b, _, _ = _matrix(surfaces[:stop], line, to_next=True)
+        if lens.aperture_type == "float_by_stop_size":
+            gain = a + (b/distance if distance else 0)
+            if abs(gain) < 1e-14:
+                raise ValueError("轴上光束在光阑处会聚，不能由光阑半径反推入射高度。")
+            height = surfaces[stop].clear / gain
+            slope = height/distance if distance else 0
+        else:
+            if abs(a) < 1e-14 or abs(distance+b/a) < 1e-14:
+                raise ValueError("入瞳位于无穷远或物面，无法确定有限边缘光线。")
+            pupil_distance = distance + b/a
+            if lens.aperture_type == "EPD":
+                slope = lens.epd/(2*pupil_distance)
+            else:
+                angle = (math.asin(lens.aperture_value) if lens.aperture_type == "objectNA"
+                         else math.radians(lens.aperture_value))
+                slope = math.copysign(math.tan(angle), pupil_distance)
+            height = distance*slope
+    a, b, c, d = _matrix(surfaces[:i], line, to_next=True)
+    y, reduced = a*height+b*slope, c*height+d*slope
+    n = surfaces[i-1].index(line) if i else 1
+    after = surfaces[i].index(line)
+    if abs(y*(after-n)) < 1e-14:
+        raise ValueError(f"S{i+1} 的光线高度或折射率差为零，不能唯一确定曲率。")
+    return (reduced-after*rule.slope)/(y*(after-n))
+
+
+def resolve_surfaces(lens):
     from graphlib import CycleError, TopologicalSorter
 
+    surfaces, solves, wavelengths = lens.surfaces, lens.solves, lens.wavelengths
     # 只复制输出面，避免改写传入的 Surface 或候选设计。
     result = list(surfaces)
     n = len(result)
@@ -249,6 +307,11 @@ def resolve_surfaces(surfaces, solves, wavelengths):
             if source != param and not {source, param} <= {"radius", "gap", "clear"}:
                 raise ValueError(f"S{i}.{param} 与源参数 {source} 的量纲不同。")
             deps = [(rule.source, source)]
+        elif isinstance(rule, MarginalSlope):
+            deps = [(j, k) for j, k in rules if j < i and k in ("n", "radius", "gap")]
+            deps.append((i, "n"))
+            if lens.aperture_type == "float_by_stop_size":
+                deps.append((next(j for j, s in enumerate(surfaces, 1) if s.stop), "clear"))
         elif isinstance(rule, SurfacePower):
             deps = [(i, "n"), (i-1, "n")]
             if rule.scope == "element":
@@ -284,7 +347,13 @@ def resolve_surfaces(surfaces, solves, wavelengths):
             result[i-1] = surface.model_copy(update={"n": list(src.n) if isinstance(src.n, list) else src.n})
             result[i-1]._indices = src._indices
             continue
-        if isinstance(rule, SurfacePower):
+        if isinstance(rule, MarginalSlope):
+            curvature = _marginal_curvature(lens, result, rule, wavelengths.index(rule.wavelength_nm))
+            if curvature == 0:
+                result[i-1] = surface.model_copy(update={"radius": None})
+                continue
+            value = 1/curvature
+        elif isinstance(rule, SurfacePower):
             base, coeff = power_terms(result, rule, wavelengths.index(rule.wavelength_nm))
             if abs(coeff) < 1e-14:
                 raise ValueError(f"S{i} 的曲率不能独立控制指定光焦度。")
@@ -371,7 +440,7 @@ class Lens(Model):
         focus = None
         angle = None
         for rule in self.solves:
-            if isinstance(rule, (SurfacePower, ParaxialFocus, ReferenceRay)):
+            if isinstance(rule, (SurfacePower, MarginalSlope, ParaxialFocus, ReferenceRay)):
                 if rule.wavelength_nm not in self.wavelengths:
                     raise ValueError(f"S{rule.surface} 求解引用的 {rule.wavelength_nm:g} nm 不在波长表中。")
             if isinstance(rule, ReferenceRay):
@@ -410,7 +479,7 @@ class Lens(Model):
             if isinstance(s.n, list) and len(s.n) != len(self.wavelengths):
                 raise ValueError(f"第 {i + 1} 面的折射率数量与波长数量不一致。")
         if self.solves:
-            self.surfaces = resolve_surfaces(self.surfaces, self.solves, self.wavelengths)
+            self.surfaces = resolve_surfaces(self)
         for i, s in enumerate(self.surfaces):
             if s.radius == 0 or (s.radius is None and s.conic != 0):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
@@ -438,12 +507,16 @@ class Lens(Model):
 
 
 def transfer_matrix(lens: Lens, line: int):
+    return _matrix(lens.surfaces, line)
+
+
+def _matrix(surfaces, line, *, to_next=False):
     a, b, c, d, n = 1.0, 0.0, 0.0, 1.0, 1.0
-    for i, s in enumerate(lens.surfaces):
+    for i, s in enumerate(surfaces):
         m = s.index(line)
         power = (m - n) / s.radius if s.radius else 0.0
         c, d = c - power * a, d - power * b
-        if i + 1 < len(lens.surfaces):
+        if to_next or i + 1 < len(surfaces):
             a, b = a + s.gap * c / m, b + s.gap * d / m
         n = m
     return a, b, c, d

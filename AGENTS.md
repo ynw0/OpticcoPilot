@@ -211,7 +211,11 @@ ruff format --check opticcopilot tests
 - [x] 支持 24 条有效谱线，在导入页核对逐面各波长折射率和实际追迹结果并导出 CSV。（model.py · MAX_WAVELENGTHS、zmx.py · convert、static/zemax.js，未运行测试）
 - [ ] 核对跨机器工程依赖迁移，补充非恒定逐谱线折射率数据的原生等价表达。
 - [x] 多结构顺序 ZMX 的 THIC、CRVT、CONN、PRAM、APER 与本地结构增量双向转换，保留当前结构为基准，核对页可按真实镜头逐结构复算。（zmx_configurations.py、api.py · _converted_project、static/zemax.js、agent.py · run_agent，未运行测试）
-- [ ] 扩展其他 ZMX 多重结构操作数、Solve、Pickup、变量、评价函数及公差转换，逐条报告未映射项。
+- [x] 双向映射 ZMX 同列拾取（曲率、厚度、圆锥系数、材料、非球面系数）、指定高度边厚与末面轴上焦点求解，复用现有依赖与光线引擎。（zmx_controls.py、zmx.py、zmx_export.py，未运行测试）
+- [x] ZMX 曲率、厚度、圆锥及非球面共享变量进出工作台、工程包与澄光。无上下限先保留变量，执行优化前须补齐。（design.py · Optimization.check_variables、api.py、tools.py、agent.py、static/plans.js，未运行测试）
+- [x] ZMX 转换核对显示原始记录、求解后数值和变量状态，可导出 CSV；标出未保留的关系。（static/zemax.js、zmx.py · convert，未运行测试）
+- [x] 近轴边缘光线出射斜率与 F 数反求曲率，工作台编辑、Optiland 残差复核、ZMX CURV 2 / 11 进出。（model.py · _marginal_curvature、optical_solves.py · solve_report、static/solves.js，未运行测试）
+- [ ] 扩展其他 ZMX 多重结构操作数、跨列拾取、其他求解、评价函数及公差转换，逐条报告未映射项。
 - [ ] 将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
 - [ ] 导入热场和结构变形数据，完成坐标对齐、刚体运动分离、面形拟合与残差报告。
@@ -315,6 +319,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 核对拾取联动、非球面系数偏移和倍率、无界变量标记、近轴 F 数求解及求解与多重结构共同回读；与原生 Cooke 的逐面数据对照。（tests/test_zmx_controls.py，未运行）
 - [ ] 核对厘米物高、英寸导出、非球面缩放、N-BK7 d 线参考值、真空环境与 24 条谱线、当前结构非第一列及结构表回读。用授权 OpticStudio 比较多结构各位置的几何和追迹输出。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对 SCHOTT SK16 与 AR 在无外部目录时的来源、附件优先、工程往返、物高权重、奇偶非球面、常数 AGF 及膜层顺序。用授权 OpticStudio 回读并比较逐面光线。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对规划工具权限、锁定方案、模型请求和工具执行时的追加消息、取消与任务结束竞争。（tests/test_agent_integrated_tools.py，未运行）

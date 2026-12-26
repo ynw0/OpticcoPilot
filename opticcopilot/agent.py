@@ -329,7 +329,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         functions["zoom_sweep"]["function"]["description"] += " 传空对象复跑已保存的完整行程，另设行程时须提交完整参数。"
         context += "\n已保存的变焦行程和结构表\n" + zoom.model_dump_json(exclude_none=True)
     if working_plan is not None and plan is None:
-        context += "\n当前候选的多重结构方案，延续优化时保留结构与原有限值\n" + working_plan.model_dump_json()
+        context += "\n当前工作方案，保留结构与原有限值。缺少上下限的变量在用户给出边界前不能启动优化\n" + working_plan.model_dump_json()
     if plan is not None:
         if lens is None:
             raise ValueError("锁定优化方案时需要指定镜头数据。")
@@ -367,8 +367,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
                 "核实材料和适用条件后用 propose 提交完整镜头数据。"
                 "镜头 solves 中 pickup 从同量纲 source_parameter 拾取，省略则同名，乘 factor 加 offset。material 联动材料，edge 指定边厚，length 指定面间总长。"
-                "paraxial_focus 和 ray_height 控制最后像距，power 和 ray_angle 控制半径，均指定 wavelength_nm。实光线指定已有视场和归一化光瞳，角度是 YZ 平面有符号出射角。"
-                "用 solve_report 复核目标和残差。保留已有求解，受控单元格不得独立优化或偏移。公差分析先冻结四类光学解，再施加制造误差和显式补偿。"
+                "paraxial_focus 和 ray_height 控制最后像距，power、marginal_slope 和 ray_angle 控制半径，均指定 wavelength_nm。marginal_slope 用 target 指定有符号近轴斜率，mode=f_number 时指定近轴 F 数。实光线指定已有视场和归一化光瞳，角度是 YZ 平面有符号出射角。"
+                "用 solve_report 复核目标和残差。保留已有求解，受控单元格不得独立优化或偏移。公差分析先冻结名义光学解，再施加制造误差和显式补偿。"
                 "多重结构在 limits.configurations 中指定。variables 是共享变量，可为空。offsets 的 delta 为相对基准的增量，给出 lower 和 upper 即独立变量。"
                 "指定 group_end 时参数取 gap，从 surface 到 group_end 刚性平移。pickup 为另一结构名称，取该结构相同行增量乘 factor 加 delta。"
                 "变焦只判定已采样位置。区分未完成加密、超限、无效和未知。未提供外径或筒段时不得声称相应装配检查通过。"
@@ -470,6 +470,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         args.setdefault("line", line)
                         if active_plan and (plan or "configurations" not in args):
                             args["configurations"] = active_plan.limits.model_dump()["configurations"]
+                        if active_plan and (plan or "variables" not in args):
+                            args["variables"] = active_plan.model_dump()["variables"]
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "zoom_sweep" and zoom is not None and args == {}:
                         args = zoom.model_dump()

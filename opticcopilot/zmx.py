@@ -12,6 +12,7 @@ from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, glass_indices
 from .zemax_data import BUILTIN_COATING, coating_source, decode, files, film_stack, read
 from .zmx_configurations import import_configurations
+from .zmx_controls import RECORDS, bind_variables, glass_tokens, import_controls
 
 
 ZmxUnit = Literal["MM", "CM", "IN", "METER"]
@@ -61,7 +62,7 @@ def _column(header, key, count, default=None):
 def _parse(text):
     header, surfaces, waves, omitted = {}, [], {}, []
     current = header
-    blocked = set("PZUP PKUP PPAR OBDC OBSC SQAP SQOB ELAP ELOB SPID USAP SCAT GARR "
+    blocked = set("OBDC OBSC SQAP SQOB ELAP ELOB SPID USAP SCAT GARR "
                   "NSOH NSOA NSOP NSOPR NOBJ ZPLM PHAS".split())
     global_keys = set("MODE UNIT NAME FTYP ENPD FNUM OBNA FLOA GFAC GCAT XFLN YFLN XFLD "
                       "YFLD FWGN VDXN VDYN VCXN VCYN VANN PWAV ENVD RAIM MNUM".split())
@@ -90,6 +91,13 @@ def _parse(text):
                 if len(args) < 2 or not args[1].isdigit():
                     raise ValueError(f"第 {line} 行 MNUM 缺少当前结构号。")
                 header["mce"] = []
+        if key in RECORDS or (len(args) > 1 and (
+                (key == "CURV" and args[1] != "0") or (key == "GLAS" and args[1] in ("2", "3")))):
+            if not surfaces:
+                raise ValueError(f"第 {line} 行 {key} 缺少所属面。")
+            current.setdefault("controls", []).append((line, key, args, raw.strip()))
+            if key in RECORDS:
+                continue
         if key == "SURF":
             if int(args[0]) != len(surfaces):
                 raise ValueError(f"第 {line} 行面号不连续。")
@@ -229,7 +237,7 @@ def _material(tokens, sources):
     return matches[0]
 
 
-def _surface(row, sources, primary, previous, archive_id, scale):
+def _surface(row, sources, primary, previous, archive_id, scale, glass):
     kind = row["TYPE"][0].upper()
     if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
         raise ValueError(f"不支持面型 {kind}。")
@@ -242,7 +250,7 @@ def _surface(row, sources, primary, previous, archive_id, scale):
             if _number(row[key]) != 0:
                 raise ValueError("不支持环形遮拦。")
             clear = _number(row[key], 1)
-    medium = _material(row.get("GLAS"), sources)
+    medium = _material(glass, sources)
     surface = dict(comment=" ".join(row.get("COMM", [])), radius=scale/curvature if curvature else None,
                    gap=_number(row["DISZ"])*scale, stop="STOP" in row, clear=clear*scale, n=medium, conic=_number(row.get("CONI", [0])))
     for record in row.get("parameters", []):
@@ -316,11 +324,12 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
             raise ValueError(f"请将 {filename} 与 ZMX 一起选择导入。")
         if coating_source()[0] == BUILTIN_COATING:
             archive_id = "builtin"
+    rules, variables, controls = import_controls(rows, scale, waves[primary])
     surfaces, errors = [], []
     previous = 1
     for i, row in enumerate(rows[1:-1], 1):
         try:
-            surface = _surface(row, sources, waves[primary], previous, archive_id, scale)
+            surface = _surface(row, sources, waves[primary], previous, archive_id, scale, glass_tokens(rows, i))
             surfaces.append(surface)
             previous = surface["n"]
         except (IndexError, KeyError, ValueError) as exc:
@@ -329,9 +338,13 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
         raise ValueError("\n".join(errors))
     lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, fields=field,
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
-                wavelengths=waves, wavelength_weights=weights, surfaces=surfaces,
+                wavelengths=waves, wavelength_weights=weights, surfaces=surfaces, solves=rules,
                 polarization="unpolarized", aiming=aiming, environment=environment, **_aperture(header, scale))
-    return lens, primary, sources
+    for entry in controls:
+        face, key = entry["surface"], entry["parameter"]
+        entry["before"] = rows[face]["GLAS"][0] if key == "n" else surfaces[face-1].get(key, 0)
+        entry["after"] = getattr(lens.surfaces[face-1], key)
+    return lens, primary, sources, variables, controls
 
 
 def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
@@ -339,9 +352,10 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         raise ValueError("只接受不超过 16 MiB 的 ZMX 镜头数据。")
     try:
         header, rows, slots, omitted = _parse(decode(raw))
-        lens, primary, sources = _prescription(header, rows, slots, fallback, catalog_aliases, archive_id)
+        lens, primary, sources, variables, controls = _prescription(header, rows, slots, fallback, catalog_aliases, archive_id)
         unit = header["UNIT"][0].upper()
         plan = import_configurations(header, rows, lens, MM_PER_UNIT[unit]) if "mce" in header else None
+        plan = bind_variables(lens, plan, variables)
     except (KeyError, IndexError, OverflowError) as exc:
         raise ValueError(f"ZMX 记录缺失或格式错误，{exc}") from exc
     glass_sources = [
@@ -355,12 +369,17 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     ]
     catalog_sources = [{k: v for k, v in s.items() if k != "materials"} for s in sources]
     notes = [
-        "仅转入当前几何值，固定半口径与膜层物理厚度。求解、变量、评价函数、公差与宏均不迁移。",
+        "保留已映射的求解和变量标记，固定半口径与膜层物理厚度。评价函数、公差与宏不迁移。",
         "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
         "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，其次系统内置 AGF，同目录均无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
-    if plan:
+    if variables:
+        notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")
+    for item in controls:
+        if item["reason"]:
+            notes.append(f"第 {item['line']} 行 S{item['surface']} 按固定值导入，{item['reason']}。")
+    if "mce" in header:
         notes.append(f"结构 {header['MNUM'][1]} 为基准，其余 {len(plan.limits.configurations)} 个结构已转为固定增量。预览只追迹基准。")
     if unit != "MM":
         notes.append(f"原单位 {unit}，每单位 {MM_PER_UNIT[unit]:g} mm。几何尺寸和非球面系数已换算。")
@@ -386,7 +405,8 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     return {
         "candidate": lens.model_dump(), "primary_line": primary,
         "candidate_plan": plan.model_dump() if plan else None,
-        "active_configuration": int(header["MNUM"][1]) if plan else 1,
+        "controls": controls,
+        "active_configuration": int(header["MNUM"][1]) if "mce" in header else 1,
         "source_unit": unit, "mm_per_unit": MM_PER_UNIT[unit],
         "source_environment": header.get("ENVD"),
         "glass_sources": glass_sources, "catalog_sources": catalog_sources,

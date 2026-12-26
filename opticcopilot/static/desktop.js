@@ -1134,7 +1134,7 @@ function surfaceBatchVariables() {
     const span=Math.abs(item.value)*0.2;
     const fields=["lower","upper"].map((key,j)=>{
       const input=document.createElement("input");input.type="number";input.required=true;input.step="any";
-      input.value=item.variable?.[key]??(span?item.value+(j===0?-span:span):"");
+      input.value=item.variable?(item.variable[key]??""):(span?item.value+(j===0?-span:span):"");
       input.setAttribute("aria-label",item.id+" "+(j===0?"下限":"上限"));
       row.insertCell().append(input);return input;
     });
@@ -1432,7 +1432,7 @@ function variableLabels() {
     for(const input of row.querySelectorAll("[data-param]:not(.solved)")){
       const v=vars.find(x=>x?.surface===row.sectionRowIndex+1 && x.parameter===input.dataset.param);
       input.classList.toggle("variableCell",!!v);
-      if(input.dataset.param!=="stop") input.title=v?"优化变量 ["+v.lower+", "+v.upper+"] · 右键编辑":"右键设置参数状态";
+      if(input.dataset.param!=="stop") input.title=v?(v.lower==null?"优化变量 · 待填上下限":"优化变量 ["+v.lower+", "+v.upper+"]")+" · 右键编辑":"右键设置参数状态";
     }
   }
 }

@@ -75,7 +75,7 @@ def import_configurations(header, rows, lens, scale):
     return Optimization(limits=limits)
 
 
-def export_configurations(lens, configurations, scale, surfaces):
+def export_configurations(lens, configurations, scale, surfaces, controls):
     """解析拾取、镜组移动及求解，输出各结构实际参数。"""
     if not configurations:
         return []
@@ -92,6 +92,13 @@ def export_configurations(lens, configurations, scale, surfaces):
         nonlocal row
         if all(v == values[0] for v in values):
             return
+        if face:
+            power = param * (2 if surfaces[face]["TYPE"] == "EVENASPH" else 1)
+            field = {"THIC": "gap", "CRVT": "radius", "CONN": "conic", "PRAM": f"a{power}"}[key]
+            if field in controls[face]:
+                if lens.is_solved(face, field):
+                    return  # 已由镜头数据表中的求解联动，不能再由结构表重复控制。
+                raise ValueError(f"S{face}.{field} 同时是共享变量和变化的结构参数，请分开导出。")
         row += 1
         for j, value in enumerate(values, 1):
             records.append(f'{key} {face} {j} {value:.16E} 0 {param} 0 {j} {row} 1 0 0 "" 0')
@@ -104,8 +111,8 @@ def export_configurations(lens, configurations, scale, surfaces):
         emit("CRVT", i, [scale/s.radius if s.radius else 0 for s in group])
         emit("CONN", i, [s.conic for s in group])
         if any(s.asphere != group[0].asphere for s in group):
-            step = 1 if any(any(s.asphere[::2]) for s in group) else 2
             surface = surfaces[i]
+            step = 1 if surface["TYPE"] == "ODDASPHE" or any(any(s.asphere[::2]) for s in group) else 2
             surface["TYPE"] = "ODDASPHE" if step == 1 else "EVENASPH"
             for power in range(step, 11, step):
                 values = [getattr(s, f"a{power}", 0) * scale**(power-1) for s in group]

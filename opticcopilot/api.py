@@ -195,6 +195,7 @@ def export_project(project: Project, unit: zmx.ZmxUnit = "MM", base_only: bool =
         args = {"line": project.line, "unit": unit}
         if project.optimize:
             args["variables"] = project.optimize.variables
+            args["operands"] = project.optimize.limits.operands
             if not base_only:
                 args["configurations"] = project.optimize.limits.configurations
         return execute("zmx_export", args, project.lens)

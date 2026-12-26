@@ -26,6 +26,7 @@ function parsePlanRows(kind,text) {
       const value=cells[j];
       const fail=()=>{throw Error("第 "+(i+1)+" 行 · "+key+" 无效："+value);};
       const ray=kind==="operands"&&(cells[0].startsWith("REA")||["OPL","AOI"].includes(cells[0]));
+      if(kind==="variables" && (key==="lower" || key==="upper") && !value)return [key,undefined];
       if((type==="optional"||type==="surface")&&value==="")return [key,null];
       // 原操作数 API 使用 null 表示像面；编辑器显示为 image / 像面。
       if(type==="surface"&&["image","像面"].includes(value))return ray?[key,null]:fail();
@@ -223,7 +224,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     const parameter = select(row.insertCell(),surfaceParams,item.parameter,"参数");
     const value = row.insertCell();
     const keys = optimizing ? ["lower","upper"] : ["sigma","bias"];
-    const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),true));
+    const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),!optimizing));
+    if(optimizing) for(const input of row.querySelectorAll("input")) input.placeholder="优化前填写";
     let distribution, group;
     if (!optimizing) {
       distribution = select(row.insertCell(),[["normal","正态"],["uniform","均匀"],["triangular","三角"]],
@@ -403,6 +405,17 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     }
     const next = buildDraft(parameters);
     const submit = event.submitter?.value;
+    if(optimizing) {
+      const missing=parameters.findIndex((v,i)=>{
+        const needed=submit==="run" || (submit==="study" && variable()===i+1);
+        return (v.lower==null)!==(v.upper==null) || (needed && v.lower==null);
+      });
+      if(missing>=0){
+        $("planError").textContent="共享变量第 "+(missing+1)+" 行请补齐上下限。仅复算评价时可将两项同时留空。";
+        $("variables").rows[missing].querySelector("input").focus();
+        return;
+      }
+    }
     if (optimizing && submit==="run" && !hasDesignVariables(next)) {
       $("planError").textContent="请添加共享变量或结构独立变量。";
       return;

@@ -388,6 +388,13 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   }
   if(candidatePlan) {
     summary.append(" · 采用时同步更新优化方案及结构增量");
+    for(const [i,op] of (candidatePlan.limits?.operands??[]).entries()){
+      const label="评价行 "+(i+1)+" · "+op.metric;
+      const scope=[op.surface?"S"+op.surface:"",op.wavelength_nm?op.wavelength_nm+" nm":"",
+        op.field_deg!=null?op.field_deg+"°":""].filter(Boolean).join(" / ");
+      rows.push({category:"operand",label,key:op.metric,face:op.surface??null,
+        text:label+" "+op.relation+" "+op.target+" · "+scope+" · 权重 "+op.weight+" · 尺度 "+op.scale});
+    }
     for(const v of candidatePlan.variables??[]){
       const label="S"+v.surface+"."+v.parameter;
       rows.push({category:"structure",label,key:v.parameter,face:v.surface,lastFace:v.surface,
@@ -408,7 +415,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   }
   const category=document.createElement("select"),face=document.createElement("input"),query=document.createElement("input"),
     count=document.createElement("output"),list=document.createElement("div");
-  for(const [value,label] of [["","全部"],["system","系统参数"],["surface","镜面数据"],["structure","结构增量"]])
+  for(const [value,label] of [["","全部"],["system","系统参数"],["surface","镜面数据"],["structure","结构与变量"],["operand","评价行"]])
     category.add(new Option(label,value));
   face.type="number";face.min=1;face.step=1;face.placeholder="面号";face.setAttribute("aria-label","筛选面号");
   query.placeholder="搜索参数名";
@@ -560,7 +567,7 @@ async function chat(mode, input) {
   else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;
   else if(mode==="agent" && savedPlans.has("optimize")) {
     const saved=JSON.parse(savedPlans.get("optimize"));
-    if(saved.limits?.configurations?.length || saved.variables?.length)body.working_plan=saved;
+    if(saved.limits?.configurations?.length || saved.variables?.length || saved.limits?.operands?.length)body.working_plan=saved;
   }
   status("澄光正在处理…");
   return queueCalculation("agent", body, response => finishChat(mode, body, response));

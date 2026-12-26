@@ -215,7 +215,13 @@ ruff format --check opticcopilot tests
 - [x] ZMX 曲率、厚度、圆锥及非球面共享变量进出工作台、工程包与澄光。无上下限先保留变量，执行优化前须补齐。（design.py · Optimization.check_variables、api.py、tools.py、agent.py、static/plans.js，未运行测试）
 - [x] ZMX 转换核对显示原始记录、求解后数值和变量状态，可导出 CSV；标出未保留的关系。（static/zemax.js、zmx.py · convert，未运行测试）
 - [x] 近轴边缘光线出射斜率与 F 数反求曲率，工作台编辑、Optiland 残差复核、ZMX CURV 2 / 11 进出。（model.py · _marginal_curvature、optical_solves.py · solve_report、static/solves.js，未运行测试）
-- [ ] 扩展其他 ZMX 多重结构操作数、跨列拾取、其他求解、评价函数及公差转换，逐条报告未映射项。
+- [x] 评价函数增加入瞳直径、曲率、圆锥系数、实光线径向坐标和零权重监视行，接入编辑器、计算与优化。（design.py · Operand、_operand_values、optimize，static/studies.js，未运行测试）
+- [x] 顺序 ZMX 独立评价行双向转换，逐行换算视场、波长、参数单位与相对权重，复用现有追迹和评价引擎。（zmx_merit.py、zmx.py、zmx_export.py、tools.py、api.py，未运行测试）
+- [x] 在转换核对页复算并导出评价明细，标出未映射项，澄光与工程保留已采用的评价行。（static/zemax.js · reviewZmxMerit、static/collaboration.js、agent.py，未运行测试）
+- [x] 允许变量边界成对留空复算与保存评价表，优化和扫描时按所需行检查边界。（static/plans.js · openPlan，未运行测试）
+- [ ] 核对 ZMX 评价行在有限物高、跨单位往返、实光线和零权重下的数值，并在 OpticStudio 原生回读核对。（tests/test_zmx_merit.py，未运行测试）
+- [ ] 扩展分组质心参考、行间运算、负权重约束、结构专属评价行和公差转换，逐条报告未映射项。
+- [ ] 扩展其他 ZMX 多重结构操作数、跨列拾取及其他求解，逐条报告未映射项。
 - [ ] 将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
 - [ ] 导入热场和结构变形数据，完成坐标对齐、刚体运动分离、面形拟合与残差报告。

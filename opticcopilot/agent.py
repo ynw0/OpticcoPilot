@@ -70,6 +70,9 @@ def _brief(data):
                       assembly_surfaces=data["assembly_surfaces"], bore_count=data["bore_count"],
                       problems=[{k: r[k] for k in ("position", "drive", "state", "error", "violations") if k in r}
                                 for r in data["samples"] if r["state"] != "pass"][:12])
+    if "merit_count" in data:
+        report.update(merit_count=data["merit_count"], notes=data["notes"],
+                      skipped=[row for row in data["merit_rows"] if "reason" in row])
     if "lens" in data and "rows" in data:
         report["rows"] = data["rows"][:20]
     for key in ("possible_range", "wilson95"):
@@ -380,7 +383,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
                 "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
                 "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
-                "EFL/BFL/TTL/GAP/EDGE/CHIEF 为 mm，FNO 无量纲。hard=true 的不等式必须满足。"
+                "EPD/EFL/BFL/TTL/GAP/EDGE/CHIEF/REAR 为 mm，CURV 为 mm⁻¹，CONIC 和 FNO 无量纲。权重 0 仅监视。hard=true 的不等式必须满足。"
                 "有操作数时，目标为每个样本加权归一残差的平方和。"
                 "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
                 "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
@@ -393,7 +396,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
             "不得创建候选、执行优化或宣称完成改动。只有用户切换到设计模式后才能执行。"
         )
     else:
-        messages[0]["content"] += "当前为设计模式。用户要求导出时调用 zmx_export，说明依赖并提示使用对话中的下载按钮。"
+        messages[0]["content"] += "当前为设计模式。用户要求导出时调用 zmx_export，说明依赖和实际写出的评价行数，未写出时说明原因。提示使用对话中的下载按钮。"
     # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
     for turn in history:
         messages.append({"role": "user", "content": turn.task})
@@ -470,6 +473,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         args.setdefault("line", line)
                         if active_plan and (plan or "configurations" not in args):
                             args["configurations"] = active_plan.limits.model_dump()["configurations"]
+                        if active_plan and (plan or "operands" not in args):
+                            args["operands"] = active_plan.limits.model_dump()["operands"]
                         if active_plan and (plan or "variables" not in args):
                             args["variables"] = active_plan.model_dump()["variables"]
                         raw = json.dumps(args, ensure_ascii=False)

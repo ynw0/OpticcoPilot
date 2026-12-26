@@ -1,7 +1,7 @@
 "use strict";
 
 const metrics = {
-  REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
+  REAR:"光线径向坐标 mm",REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
   VCX:"X 渐晕压缩", VCY:"Y 渐晕压缩", VDX:"X 渐晕偏移", VDY:"Y 渐晕偏移", VIGN:"瞳遮挡面积比例",
   PUPX:"X 光瞳像差峰值 %", PUPY:"Y 光瞳像差峰值 %",
@@ -10,8 +10,8 @@ const metrics = {
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
-  EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
-  TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm",
+  EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
+  CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm",
 };
 
 function operandEditor(current, operands, number, select) {
@@ -43,7 +43,11 @@ function operandEditor(current, operands, number, select) {
     const relation = choice([["=", "="], ["<=", "≤"], [">=", "≥"]], op.relation ?? "=", "关系");
     const target = number(tr.insertCell(), "", op.target ?? 0, true);
     const scale = number(tr.insertCell(), "", op.scale ?? 1, true);
-    const weight = number(tr.insertCell(), "", op.weight ?? 1, true);
+    const weightCell=tr.insertCell();
+    const weight = number(weightCell, "", op.weight ?? 1, true);
+    const weightInput=weightCell.querySelector("input");
+    weightInput.min="0";
+    weightInput.title="权重为 0 时仅监视，不计入评价值";
     const hard = document.createElement("input");
     hard.type = "checkbox";
     hard.checked = op.hard ?? false;
@@ -57,20 +61,20 @@ function operandEditor(current, operands, number, select) {
     const refresh = () => {
       const key = metric.value;
       const ray = isRay(key);
-      surface.disabled = !ray && !["EDGE","GAP"].includes(key);
+      surface.disabled = !ray && !["CURV","CONIC","EDGE","GAP"].includes(key);
       surface.options[0].disabled = !ray;
       if (!ray && surface.value === "image") surface.value = "1";
       tr.cells[4].querySelector("input").disabled = !ray;
       tr.cells[5].querySelector("input").disabled = !ray;
-      wave.disabled = ["EDGE","GAP","TTL"].includes(key);
-      angle.disabled = wave.disabled || ["EFL", "BFL", "FNO"].includes(key);
+      wave.disabled = ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
+      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       term.disabled = term.hidden = key !== "ZERN";
       freqInput.parentElement.hidden = !term.hidden;
-      hard.disabled = relation.value === "=";
+      hard.disabled = relation.value === "=" || weight() === 0;
     };
-    metric.onchange = relation.onchange = refresh;
+    weightInput.oninput = metric.onchange = relation.onchange = refresh;
     refresh();
     tr.operand = () => ({
       metric: metric.value, relation: relation.value, target: target(),

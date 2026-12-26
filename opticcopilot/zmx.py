@@ -13,6 +13,7 @@ from .model import MAX_WAVELENGTHS, Environment, Lens, Model, glass_indices
 from .zemax_data import BUILTIN_COATING, coating_source, decode, files, film_stack, read
 from .zmx_configurations import import_configurations
 from .zmx_controls import RECORDS, bind_variables, glass_tokens, import_controls
+from .zmx_merit import MERIT_KEYS, import_merit
 
 
 ZmxUnit = Literal["MM", "CM", "IN", "METER"]
@@ -67,7 +68,12 @@ def _parse(text):
     global_keys = set("MODE UNIT NAME FTYP ENPD FNUM OBNA FLOA GFAC GCAT XFLN YFLN XFLD "
                       "YFLD FWGN VDXN VDYN VCXN VCYN VANN PWAV ENVD RAIM MNUM".split())
     surface_keys = set("COMM TYPE CURV DISZ GLAS STOP DIAM CONI COAT CLAP FLAP HIDE".split())
-    for line, raw in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    image_line = next((i for i in range(len(lines), 0, -1)
+                       if lines[i-1].lstrip()[:5].upper().strip() == "SURF"), len(lines))
+    non_merit = surface_keys | global_keys | RECORDS | {"POPS", "PARM", "BLNK"}
+    tail = False
+    for line, raw in enumerate(lines, 1):
         words = raw.split()
         if not words:
             continue
@@ -76,6 +82,13 @@ def _parse(text):
             raise ValueError(f"第 {line} 行 {key} 为结构或局部环境操作数，不能用全局 ENVD 代替。")
         if key in blocked:
             raise ValueError(f"第 {line} 行 {key} 暂无法转换，请使用原生工程分析。")
+        # 评价区位于像面数据之后、TOL/MNUM 之前。面内 PARM、POPS 等不属于评价行。
+        if key in ("TOL", "MNUM"):
+            tail = True
+        if line > image_line and not tail and key not in non_merit and (
+                key in MERIT_KEYS or len(args) == 10 or "merit" in header or not raw[0].isspace()):
+            header.setdefault("merit", []).append((line, key, args, raw.strip()))
+            continue
         if "mce" in header:
             if key in {"THIC", "CRVT", "CONN", "PRAM", "APER"}:
                 header["mce"].append((line, key, args))
@@ -369,11 +382,12 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     ]
     catalog_sources = [{k: v for k, v in s.items() if k != "materials"} for s in sources]
     notes = [
-        "保留已映射的求解和变量标记，固定半口径与膜层物理厚度。评价函数、公差与宏不迁移。",
+        "保留已映射的求解和变量标记，固定半口径与膜层物理厚度。公差与宏不迁移。",
         "使用无偏振光。裸界面采用 Fresnel，未计玻璃体吸收。光线瞄准按本地引擎重建。",
         "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，其次系统内置 AGF，同目录均无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
+    plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
     if variables:
         notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")
     for item in controls:
@@ -405,7 +419,7 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     return {
         "candidate": lens.model_dump(), "primary_line": primary,
         "candidate_plan": plan.model_dump() if plan else None,
-        "controls": controls,
+        "controls": controls, "merit_conversion": merit,
         "active_configuration": int(header["MNUM"][1]) if "mce" in header else 1,
         "source_unit": unit, "mm_per_unit": MM_PER_UNIT[unit],
         "source_environment": header.get("ENVD"),

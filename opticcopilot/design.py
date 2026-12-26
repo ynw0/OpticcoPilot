@@ -211,7 +211,9 @@ class FieldRmsLimit(Model):
     max_rms_um: Positive
 
 
-RAY_METRICS = {"REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
+MAX_OPERANDS = 80
+FACE_METRICS = {"EDGE", "GAP", "CURV", "CONIC"}
+RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
@@ -220,9 +222,9 @@ TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
-        "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
+        "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
-        "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "WFE", "STREHL",
+        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
@@ -234,7 +236,7 @@ class Operand(Model):
     relation: Literal["=", "<=", ">="] = "="
     target: float
     scale: Positive = 1
-    weight: Positive = 1
+    weight: float = Field(default=1, ge=0, description="零权重仅监视，不参与优化或约束")
     hard: bool = False
 
     @model_validator(mode="after")
@@ -248,12 +250,14 @@ class Operand(Model):
         if self.metric in RAY_METRICS:
             if self.px**2 + self.py**2 > 1:
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
-        elif (self.metric in ("EDGE", "GAP")) != (self.surface is not None) or self.px or self.py:
+        elif (self.metric in FACE_METRICS) != (self.surface is not None) or self.px or self.py:
             raise ValueError("请核对操作数的面号和瞳坐标。")
-        if self.metric in ("TTL", "EDGE", "GAP") and self.wavelength_nm is not None:
+        if self.metric in FACE_METRICS | {"TTL"} and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in ("TTL", "EDGE", "GAP", "EFL", "BFL", "FNO") and self.field_deg is not None:
+        if self.metric in FACE_METRICS | {"TTL", "EPD", "EFL", "BFL", "FNO"} and self.field_deg is not None:
             raise ValueError("结构和近轴量不指定视场。")
+        if self.hard and not self.weight:
+            raise ValueError("零权重仅监视，不能设为硬约束。")
         if self.hard and self.relation == "=":
             raise ValueError("硬约束请选择上限或下限，公差带请设两行。")
         return self
@@ -273,9 +277,13 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
     if key == "TTL":
         yield "首面至像面", sum(s.gap for s in lens.surfaces)
         return
-    if key in ("GAP", "EDGE"):
+    if key in FACE_METRICS:
         i = operand.surface
         s = lens.surfaces[i - 1]
+        if key in ("CURV", "CONIC"):
+            curvature = 1 / s.radius if s.radius else 0.0
+            yield f"面 {i}", curvature if key == "CURV" else s.conic
+            return
         distance = s.gap
         if key == "EDGE":
             following = lens.surfaces[i] if i < len(lens.surfaces) else None
@@ -286,6 +294,9 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
     for i, line in enumerate(rows):
         wave = line["wavelength_nm"]
         if operand.wavelength_nm not in (None, wave):
+            continue
+        if key == "EPD":
+            yield f"{wave:g} nm", line["epd_mm"]
             continue
         if key in ("EFL", "BFL", "FNO"):
             value = line["bfl_mm"] if key == "BFL" else line["efl_mm"]
@@ -308,7 +319,9 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                 hit = next((row for row in paths[ray] if row["surface"] == dest and row["passed"]), None)
                 if hit is None:
                     raise ValueError(f"{label} 光线未通过目标面。")
-                if key in TELECENTRIC_METRICS:
+                if key == "REAR":
+                    value = math.hypot(*hit["xyz_mm"][:2])
+                elif key in TELECENTRIC_METRICS:
                     # 仅对完整到达像面的中心瞳光线判定物方、像方远心偏差。
                     label = f"{wave:g} nm / {angle:g}° / " + ("物方" if key == "TCOB" else "像方")
                     value = (paths[ray][0] if key == "TCOB" else hit)["axis_angle_deg"]
@@ -412,7 +425,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
 
 class Limits(Model):
     configurations: list[Configuration] = Field(default_factory=list, max_length=30)
-    operands: list[Operand] = Field(default_factory=list, max_length=80)
+    operands: list[Operand] = Field(default_factory=list, max_length=MAX_OPERANDS)
     max_rms_um: Positive | None = None
     max_distortion_pct: Positive | None = Field(
         default=None, description="各离轴视场 f-tan 畸变绝对值上限，单位 %"
@@ -714,6 +727,8 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
 
 def optimize(lens: Lens, plan: Optimization):
     plan.limits.check_fields(lens)
+    if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
+        raise ValueError("评价表只有零权重监视行，优化前请设置正权重目标。")
     x, bounds = plan.bounds(lens)
     before = summary(lens, plan.limits)
     rng = np.random.default_rng(plan.seed)

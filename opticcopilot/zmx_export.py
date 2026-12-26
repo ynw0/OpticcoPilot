@@ -14,6 +14,7 @@ from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, ZmxUnit
 from .zmx_configurations import export_configurations
 from .zmx_controls import export_controls
+from .zmx_merit import export_merit
 
 
 def _text(lines):
@@ -112,7 +113,7 @@ def _film(layers, wave, index, materials, stacks):
     return name
 
 
-def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), variables=()):
+def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), variables=(), operands=()):
     from optiland.fileio.zemax.model import ZemaxDataModel
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
     from optiland.physical_apertures.radial import RadialAperture
@@ -132,7 +133,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
-    notes = ["保留可映射的参数关系。评价函数、公差和会话仅保留在本地工程。"]
+    notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
     if env:
         notes.append(f"全系统环境修正 {env.temperature_c:g} °C、{env.pressure_atm:g} atm。请核对目标目录的 TD 热色散数据。")
     if lens.aiming == "robust":
@@ -228,7 +229,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             for parameter, code in face.items():
                 if parameter.startswith("a") and not getattr(s, parameter):
                     lines.extend([f"  PARM {int(parameter[1:])//steps[index]} 0", "  "+code])
-    raw = _text(lines + config_records)
+    merit_records, merit_rows = export_merit(lens, operands, scale, line, configurations, notes)
+    raw = _text(lines + merit_records + config_records)
     if model.glass_catalogs:
         notes.append("请在目标软件确认 GCAT 目录版本与牌号。未附 AGF 的目录需由目标软件提供。")
     files = {vendor+".AGF": _text([line for rows in glasses.values() for line in rows])
@@ -241,6 +243,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             records.extend(["COAT "+name, *rows])
         files[dat] = _text(records)
     result = dict(zmx=b64encode(raw).decode(), catalogs=model.glass_catalogs, attachments=list(files),
+                  merit_rows=merit_rows, merit_count=len(merit_records),
                   configuration_count=1+len(configurations), controls={i: v for i, v in controls.items() if v},
                   unit=unit, primary_line=line, notes=notes, surfaces=len(lens.surfaces))
     if files:

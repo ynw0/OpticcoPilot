@@ -1,5 +1,51 @@
 "use strict";
 
+function reviewZmxMerit(report, adopt) {
+  const {rows,active,mapped,limit}=report.merit_conversion;
+  const group=document.createElement("details"), title=document.createElement("summary");
+  title.textContent="评价函数 · "+mapped+" / "+rows.length+" 行可转换 · "+(active?"已加入工程":"未自动采用");
+  group.open=!active;
+  const columns=["行号","原始操作数","本地指标","面","波长 nm","视场 °","Px","Py","关系","目标","尺度","权重","说明"];
+  const records=rows.map(({line,record,operand:o,reason})=>{
+    const ray=o&&(o.metric.startsWith("REA")||o.metric==="AOI");
+    return [line,record,o?.metric??"",o?.surface??(ray?"像面":""),o?.wavelength_nm??"",o?.field_deg??"",
+      ray?o.px:"",ray?o.py:"",o?.relation??"",o?.target??"",o?.scale??"",o?.weight??"",
+      reason??(o?.weight===0?"仅监视":"")];
+  });
+  const lens=report.candidate;
+  const tools=bar(control("导出评价行 CSV",()=>saveTableCsv(lens.name+"-评价转换",columns,records)));
+  const result=document.createElement("div");
+  if(mapped && mapped<=limit) {
+    const included=rows.filter(r=>r.operand);
+    const operands=included.map(r=>r.operand);
+    const compute=control("复算可转换行",async()=>{
+      compute.disabled=true;
+      result.textContent="复算中…";
+      try {
+        const data=await request("tool/merit",{lens,args:{operands}});
+        const labels=["原行号","指标","条件","关系","目标","实算","加权残差","贡献"];
+        const values=data.operands.map(r=>[included[r.number-1].line,r.metric,r.scope,r.relation,
+          r.target,r.value,r.residual,r.contribution]);
+        result.replaceChildren(bar("本地残差平方和 "+data.merit+" · "+(active?"完整评价表":"仅可转换行"),
+          control("导出复算 CSV",()=>saveTableCsv(lens.name+"-评价复算",labels,values))));
+        analysisTable(labels,values,result);
+      } catch(e) {result.textContent=e.message;}
+      finally {compute.disabled=false;}
+    });
+    tools.append(compute);
+    if(!active) tools.append(control("仅以这 "+mapped+" 行创建候选",()=>guard(async()=>{
+      const base=report.candidate_plan;
+      const args={...base,limits:{...base?.limits,operands}};
+      const plan=await request("plan/optimize",{lens,args});
+      adopt({...report,candidate_plan:plan,project:report.project&&{...report.project,optimize:plan},
+        notes:[...report.notes,"手动采用 "+mapped+" 行，其余行未参与评价。"]});
+    })));
+  }
+  group.append(title,tools,result);
+  analysisTable(columns,records,group);
+  return group;
+}
+
 function reviewZmx(report, name) {
   const panel = info((report.archive?"存档导入核对 · ":"ZMX 导入核对 · ") + name);
   const next = report.candidate;
@@ -62,22 +108,24 @@ function reviewZmx(report, name) {
   const accept = document.createElement("button");
   accept.className = "primary";
   accept.textContent = "保留为候选";
-  accept.onclick = () => guard(()=>{
+  function adopt(conversion) {
     lens=read();
     $("workspaceInfo").close();
-    record = {name:"zemax_import",lens,source:name,result:report};
-    setCandidate(next,report.candidate_plan,record);
+    record = {name:"zemax_import",lens,source:name,result:conversion};
+    setCandidate(next,conversion.candidate_plan,record);
     showSide(true);
     $("candidate").scrollIntoView({block:"nearest"});
     $("download").disabled = false;
-    $("log").textContent = report.notes.join("\n");
+    $("log").textContent = conversion.notes.join("\n");
     status("已创建候选。采用后会重新追迹，也可交由澄光继续分析。");
-  });
+  }
+  accept.onclick=()=>guard(()=>adopt(report));
   const save = document.createElement("button");
   save.textContent = "下载转换记录";
   save.onclick = () => download(report,next.name + ".conversion");
   panel.append(conditions,notes);
   if(report.archive) panel.append(archiveInventory(report.archive));
+  if(report.merit_conversion) panel.append(reviewZmxMerit(report,adopt));
   if(report.controls?.length) {
     const box=document.createElement("details"), label=document.createElement("summary");
     label.textContent="求解、拾取与变量 · "+report.controls.length+" 项";
@@ -228,7 +276,7 @@ async function importArchive(file, extension, entry=null) {
     panel.append(control("下载存档核对记录",()=>download(report,file.name+".archive")));
     return;
   }
-  panel.append("检测到多个处方，请选择需要导入的文本 ZMX。");
+  panel.append("检测到多个镜头，请选择需要导入的文本 ZMX。");
   for(const item of report.archive.designs) {
     const button=control(item.name+(item.supported?"":"（二进制 ZOS，需原生转换）"),
       ()=>guard(()=>importArchive(file,extension,item.name)));
@@ -262,7 +310,7 @@ async function exportReview(current,line,plan) {
     unit.disabled=scope.disabled=true;
     output.textContent="生成文件中…";
     try {
-      const args={line,unit:unit.value,variables:plan.variables??[],configurations:scope.value==="all"?configurations:[]};
+      const args={line,unit:unit.value,variables:plan.variables??[],operands:plan.limits?.operands??[],configurations:scope.value==="all"?configurations:[]};
       const report=await request("tool/zmx_export",{lens:current,args});
       const notes=document.createElement("p");
       notes.textContent=report.notes.join("\n");
@@ -270,6 +318,15 @@ async function exportReview(current,line,plan) {
       const controls=Object.entries(report.controls).flatMap(([i,items])=>
         Object.entries(items).map(([key,code])=>["S"+i,key,code]));
       if(controls.length)analysisTable(["面号","保留关系的参数","ZMX 控制记录或字段"],controls,output);
+      if(report.merit_rows.length){
+        const group=document.createElement("details"), label=document.createElement("summary");
+        label.textContent="评价表 · 写出 "+report.merit_count+" 行";
+        group.open=!report.merit_count;
+        group.append(label);
+        analysisTable(["原行","本地指标","ZMX 记录或未写出原因"],report.merit_rows.map(row=>[
+          row.number,row.metric,row.reason??(report.merit_count?row.records.join(" / "):"整表未写出")]),group);
+        output.append(group);
+      }
       if(report.attachments.length)output.append("ZIP 附件　"+report.attachments.join(" / "));
       output.append(zmxDownloads(report,current.name));
     } catch(e) {output.textContent=e.message;}

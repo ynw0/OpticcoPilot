@@ -331,7 +331,7 @@ function renderEngineeringReport(data) {
       article.append(reportElement("p",result.violations.join("；") || "未发现硬约束超限。"));
     }
     if(result.operands.length) article.append(reportTable(["行","指标","工况","实算","关系","目标","归一残差","贡献","硬约束","超限"],
-      result.operands.map(r=>[r.number,r.metric,r.scope,r.value,r.relation,r.target,r.residual,r.contribution,r.hard,r.violated])));
+      result.operands.map(r=>[r.number,r.metric,r.scope+(r.source_scope?" · "+r.source_scope:""),r.value,r.relation,r.target,r.residual,r.contribution,r.hard,r.violated])));
     const detail=document.createElement("details");
     detail.append(reportElement("summary","已求解镜头与逐面处方"),
       reportTable(["面号","曲率半径 mm","厚度 mm","材料","通光半径 mm","圆锥系数","面型系数","镀膜","光阑"],

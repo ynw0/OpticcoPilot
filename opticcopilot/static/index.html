@@ -469,6 +469,7 @@
             <strong>评价函数操作数</strong><button type="button" id="addOperand">添加操作数</button>
           </div>
           <p class="hint">未添加时优化综合 RMS。添加后按加权归一残差平方和优化，空白视场或谱线逐项展开。仅硬约束和上方设计约束参与合格判定。</p>
+          <p class="hint">组合运算引用同一结构中前行的实算值。多项结果先取行最大值或最小值。条件行满足自身目标时取 A，否则取 B。仅用作来源的行可设权重 0。</p>
           <table id="operandTable"><thead><tr>
             <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm 或 j</th>
             <th>关系</th><th>目标</th><th>尺度</th><th>权重</th><th>硬约束</th><th></th>

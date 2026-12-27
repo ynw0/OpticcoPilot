@@ -1,0 +1,12 @@
+{
+  "name": "对称中继镜 · 有限共轭 1∶1",
+  "object_distance_mm": 56, "epd": 9,
+  "fields": [0, 4, 8], "wavelengths": [546],
+  "surfaces": [
+    {"radius": null, "gap": 6, "n": 1.5, "clear": 12},
+    {"radius": -30, "gap": 15, "n": 1, "clear": 12},
+    {"radius": null, "gap": 15, "n": 1, "clear": 6, "stop": true},
+    {"radius": 30, "gap": 6, "n": 1.5, "clear": 12},
+    {"radius": null, "gap": 56, "n": 1, "clear": 12}
+  ]
+}

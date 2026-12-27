@@ -158,7 +158,8 @@ ruff format --check opticcopilot tests
 - [x] 评价函数支持实光线交点和方向余弦、RMS、MTF、波前、通光及几何约束。支持扫描、有界最小二乘、多起点、差分进化及联合复核。（design.py）
 - [ ] 优化向导根据设计要求生成可编辑的操作数、采样、权重、尺度及制造约束，保留用户已有行。
 - [x] 评价复核表逐行显示实际值、归一残差、约束状态与平方贡献。（static/configurations.js · operandReport，未运行测试）
-- [ ] 扩展操作数的行引用、组合运算、条件和结构选择。
+- [x] 扩展操作数的行引用、组合运算、条件和结构选择。（design.py · Limits、_combine_rows，static/studies.js，tests/test_merit_rows.py 覆盖前行实测值、单位、两种条件分支、结构筛选、变焦节点、优化和报告。HTTP、MCP stdio 和模拟模型调用实算通过，Chromium 验证极值来源与 CSV。组合行和限定结构行只保存在本地工程，不映射原生 ZMX。）
+- [x] 用双凸单透镜、胶合双片、双曲面单透镜、有限共轭中继镜、Cooke 三片镜和双高斯复算逐面主光线、光阑残差和组合评价，核对各自的独立参考量。（tests/test_lens_family.py · 29 个工况，五套无穷远处方逐色核对矩阵、Optiland、OS Optics 的 EFL/BFL，差值小于 1e-8 mm。两引擎逐色逐场配对 2 环实光线，最大落点差小于 1e-7 μm。另检验中继镜近轴倍率 −1 和双曲面轴上等光程 47.5 mm。调焦前后 12 环结果见 README「六种镜头调焦对照」。）
 - [x] 逐面显示分段与累计光程、局部入射角、入射轴夹角，支持 OPL、AOI 和物像方远心偏差 TCOB、TCIM 操作数。（aberrations.py · single_ray、model.py · sag_slope、design.py · _operand_values、static/diagnostics.js，未运行测试）
 - [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
 - [x] 复用有效入瞳和 Optiland 光瞳像差图计算 VCX、VCY、VDX、VDY、VIGN、PUPX、PUPY，工作台评价函数与澄光共用数值和失效条件。（pupil.py · pupil_aberrations、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）

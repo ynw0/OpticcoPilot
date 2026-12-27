@@ -85,7 +85,7 @@ def _clearance(lens):
     return best
 
 
-def _sample(lens, limits, spec, row):
+def _sample(lens, limits, spec, row, configuration):
     clearance = _clearance(lens)
     row.update(clearance=clearance, gaps_mm=[s.gap for s in lens.surfaces])
     if clearance["mm"] <= 0:
@@ -106,7 +106,8 @@ def _sample(lens, limits, spec, row):
         if spec.max_focus_error_mm is not None and abs(dz) > spec.max_focus_error_mm:
             row["violations"].append(f"{wave:g} nm 近轴焦面偏差超限")
     row.update(focus_error_mm=focus, worst_focus_mm=max(map(abs, focus)))
-    report = _single_summary(lens, limits, spec.rings, observation=spec.frequency_lp_mm)
+    report = _single_summary(lens, limits, spec.rings, observation=spec.frequency_lp_mm,
+                             configuration=configuration)
     row["violations"].extend(report["violations"])
     fields = []
     for line in report["lines"]:
@@ -245,7 +246,8 @@ def zoom_sweep(lens: Lens, spec: ZoomSweep):
             return row
         try:
             limits = endpoint.local_limits(spec.limits) if endpoint else spec.limits
-            _sample(current, limits, spec, row)
+            # 插值位置仅使用适用于全部结构的评价行。
+            _sample(current, limits, spec, row, endpoint.name.strip() if endpoint else None)
         except (ValueError, ArithmeticError, RuntimeError) as exc:
             row.update(state="unknown", error=str(exc)[:600])
         return row

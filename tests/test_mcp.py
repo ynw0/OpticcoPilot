@@ -74,14 +74,17 @@ def test_integrated_analysis_tools_stdio():
                     "operands": [
                         {"metric": "CHRD", "field_deg": 5, "target": 0},
                         {"metric": "AIMERR", "field_deg": 5, "target": 0},
+                        {"metric": "MAX", "row_a": 1, "configuration": "基准", "target": 0},
                     ]
                 },
                 lens,
             )
-            first, second, aim = merit["operands"]
+            first, second, aim, worst = merit["operands"]
             assert first["value"] == pytest.approx(0, abs=1e-9)
             assert aim["value"] == pytest.approx(0, abs=1e-6)
             assert second["value"] > 0
+            assert worst["value"] == second["value"]
+            assert worst["source_scope"] == second["scope"]
             wave = await call(
                 "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
             )

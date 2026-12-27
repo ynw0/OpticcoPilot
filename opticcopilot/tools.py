@@ -147,6 +147,8 @@ TOOLS = {
         Limits,
         (
             "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
+            "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
+            "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
             "CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
             "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。"
             "PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"

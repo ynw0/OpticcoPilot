@@ -6,7 +6,8 @@ const planTableFields={
   variables:[["surface","number"],["parameter","text"],["lower","number"],["upper","number"]],
   deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
   operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
-    ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"]]
+    ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
+    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"]]
 };
 function planRowsText(kind,rows) {
   const keys=planTableFields[kind].map(([key])=>key);
@@ -17,13 +18,16 @@ function parsePlanRows(kind,text) {
   const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(line=>line.trim());
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
-  if(split(lines[0]).join("\t")===keys.join("\t"))lines.shift();
+  const header=split(lines[0]).join("\t");
+  if(header===keys.join("\t") || (kind==="operands" && header===keys.slice(0,13).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
     const cells=split(line);
+    if(kind==="operands" && cells.length===13)cells.push("","","","");
     if(cells.length!==fields.length)throw Error("第 "+(i+1)+" 行应有 "+fields.length+" 列："+keys.join(" / "));
     return Object.fromEntries(fields.map(([key,type],j)=>{
       const value=cells[j];
+      if(type==="configuration")return [key,value || null];
       const fail=()=>{throw Error("第 "+(i+1)+" 行 · "+key+" 无效："+value);};
       const ray=kind==="operands"&&(cells[0].startsWith("REA")||["OPL","AOI"].includes(cells[0]));
       if(kind==="variables" && (key==="lower" || key==="upper") && !value)return [key,undefined];

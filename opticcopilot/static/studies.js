@@ -1,5 +1,9 @@
 "use strict";
 
+const rowMetrics = {
+  ADD:"行相加 A + B", SUB:"行相减 A − B", MUL:"行相乘 A × B", DIV:"行相除 A ÷ B",
+  MIN:"行最小值", MAX:"行最大值", IF:"条件选择 A 或 B",
+};
 const metrics = {
   REAR:"光线径向坐标 mm",REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
@@ -13,6 +17,7 @@ const metrics = {
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
   CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm",
+  ...rowMetrics,
 };
 
 function operandEditor(current, operands, number, select) {
@@ -25,6 +30,23 @@ function operandEditor(current, operands, number, select) {
     const choice = (pairs, value, title) =>
       select(tr.insertCell(), pairs, value ?? "", title);
     const metric = choice(Object.entries(metrics), op.metric, "评价指标");
+    const index = document.createElement("strong");
+    const config = select(tr.cells[0], [], "", "适用结构");
+    config.required = false;
+    tr.cells[0].insertBefore(index, config);
+    tr.referencesConfig = section => config.selectedOptions[0]?.section === section;
+    tr.refreshConfigs = () => {
+      const selected = config.selectedOptions[0];
+      config.replaceChildren(new Option("全部结构", ""), new Option("仅基准", "基准"));
+      for (const c of $("configs").children) {
+        const option = new Option(c.label(), c.label());
+        option.section = c;
+        config.add(option);
+        if (c === selected?.section) option.selected = true;
+      }
+      if (!selected?.section) config.value = selected?.value ?? op.configuration ?? "";
+    };
+    tr.refreshConfigs();
     const angle = choice(options(current.fields), op.field_deg, "视场");
     const wave = choice(options(current.wavelengths), op.wavelength_nm, "波长");
     for (const el of [angle, wave]) {
@@ -41,6 +63,33 @@ function operandEditor(current, operands, number, select) {
     const term = select(cell, Array.from({length:28}, (_,j) => [j, "j = "+j]),
       op.zernike_j ?? 4, "OSA/ANSI 序号 j");
     term.title = "OSA/ANSI 六阶拟合，保留活塞与倾斜";
+    const formula = document.createElement("div");
+    formula.className = "operandFormula";
+    tr.cells[1].append(formula);
+    function reference(title, value) {
+      const label = document.createElement("label");
+      label.textContent = title;
+      formula.append(label);
+      const field = select(label, [], "", title);
+      field.ref = value == null ? null : body.rows[value - 1];
+      field.onchange = () => { field.ref = body.rows[+field.value - 1]; };
+      return field;
+    }
+    const condition = reference("条件行", op.condition_row);
+    const a = reference("来源行 A", op.row_a), b = reference("来源行 B", op.row_b);
+    const refs = [condition, a, b];
+    tr.refreshRefs = () => {
+      index.textContent = "#" + (tr.sectionRowIndex + 1);
+      for (const field of refs) {
+        if (field.disabled) continue;
+        field.replaceChildren(new Option("选择行", ""));
+        for (let i = 0; i < tr.sectionRowIndex; i++) {
+          const row = body.rows[i];
+          field.add(new Option("#" + (i + 1) + " · " + row.cells[0].querySelector("select").value, i + 1));
+          if (field.ref === row) field.value = String(i + 1);
+        }
+      }
+    };
     const relation = choice([["=", "="], ["<=", "≤"], [">=", "≥"]], op.relation ?? "=", "关系");
     const target = number(tr.insertCell(), "", op.target ?? 0, true);
     const scale = number(tr.insertCell(), "", op.scale ?? 1, true);
@@ -57,12 +106,31 @@ function operandEditor(current, operands, number, select) {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "删除";
-    remove.onclick = () => tr.remove();
+    tr.references = row => refs.some(field => !field.disabled && field.ref === row);
+    remove.onclick = () => {
+      const dependent = Array.from(body.rows).find(other => other.references(tr));
+      if (dependent) {
+        $("planError").textContent = "第 " + (dependent.sectionRowIndex + 1) + " 行正在引用本行，请先修改引用。";
+        return;
+      }
+      tr.remove();
+      $("planError").textContent = "";
+      for (const row of body.rows) row.refreshRefs();
+    };
     tr.insertCell().append(remove);
     const refresh = () => {
       const key = metric.value;
       const ray = isRay(key);
       const chief = key === "CHRD";
+      const combined = Object.hasOwn(rowMetrics, key);
+      formula.hidden = !combined;
+      angle.hidden = combined;
+      tr.cells[1].colSpan = combined ? 6 : 1;
+      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined;
+      for (const field of refs) {
+        field.parentElement.hidden = field.disabled = !combined || (field === condition && key !== "IF")
+          || (field === b && ["MIN","MAX"].includes(key));
+      }
       const wasDisabled = surface.disabled;
       surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
@@ -76,7 +144,7 @@ function operandEditor(current, operands, number, select) {
         input.disabled = !ray;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
+      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
@@ -84,10 +152,18 @@ function operandEditor(current, operands, number, select) {
       freqInput.parentElement.hidden = !term.hidden;
       hard.disabled = relation.value === "=" || weight() === 0;
     };
-    weightInput.oninput = metric.onchange = relation.onchange = refresh;
+    weightInput.oninput = relation.onchange = refresh;
+    metric.onchange = () => {
+      refresh();
+      for (let row = tr; row; row = row.nextElementSibling) row.refreshRefs();
+    };
     refresh();
+    tr.refreshRefs();
     tr.operand = () => ({
       metric: metric.value, relation: relation.value, target: target(),
+      configuration: config.value || null,
+      row_a: a.disabled ? null : +a.value, row_b: b.disabled ? null : +b.value,
+      condition_row: condition.disabled ? null : +condition.value,
       scale: scale(), weight: weight(), hard: !hard.disabled && hard.checked,
       field_deg: !angle.disabled && angle.value !== "" ? +angle.value : null,
       wavelength_nm: !wave.disabled && wave.value ? +wave.value : null,

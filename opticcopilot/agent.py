@@ -476,6 +476,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "CHRD 取主光线到光轴的距离 mm，surface 留空逐面展开（不含像面）。AIMERR 取有效入瞳中心光线的光阑瞄准残差 μm，自动选光阑。两者均固定 px=py=0。"
         "EPD/EFL/BFL/TTL/GAP/EDGE/CHIEF/REAR 为 mm，CURV 为 mm⁻¹，CONIC 和 FNO 无量纲。权重 0 仅监视。hard=true 的不等式必须满足。"
         "有操作数时，目标为每个样本加权归一残差的平方和。"
+        "操作数 configuration 省略适用全部结构，或填写基准、已有结构名。行号从 1 开始，只能引用同结构中前行的原始值。"
+        "MIN/MAX 对 row_a 的全部样本取极值。ADD/SUB/MUL/DIV 对单值行 row_a 和 row_b 运算。IF 在条件行 condition_row 满足自身目标时取 A，否则取 B。"
+        "加减及 IF 的两项单位须相同，乘法至少一项无量纲，除法须同单位或分母无量纲。可用零权重监视行提供输入。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
         "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
     )

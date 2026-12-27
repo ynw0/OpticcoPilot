@@ -25,6 +25,13 @@ def check_chief_operands(page):
             row.get_by_label("关系").select_option("<=")
             row.locator("td:nth-child(9) input").fill("100")
             row.get_by_label("硬约束").check()
+    page.locator("#addOperand").click()
+    row = page.locator("#operands tr").last
+    row.get_by_label("评价指标").select_option("MAX")
+    row.get_by_label("来源行 A").select_option("1")
+    row.get_by_label("适用结构").select_option("基准")
+    page.locator("#operands tr").first.get_by_text("删除").click()
+    expect(page.locator("#planError")).to_contain_text("第 3 行正在引用")
     page.locator('#planForm button[value="merit"]').click()
     expect(page.locator("#diagnostic")).to_contain_text(
         "光阑中心瞄准残差", timeout=90000
@@ -33,9 +40,13 @@ def check_chief_operands(page):
         page.get_by_role("button", name="导出评价函数逐行 CSV", exact=True).click()
     with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
-    assert [r["指标"] for r in rows] == ["CHRD"] * 11 + ["AIMERR"]
-    assert abs(float(rows[5]["复核值"]) * 1000 - float(rows[-1]["复核值"])) < 1e-8
-    assert rows[-1]["硬约束状态"] == "超限"
+    assert [r["指标"] for r in rows] == ["CHRD"] * 11 + ["AIMERR", "MAX"]
+    assert abs(float(rows[5]["复核值"]) * 1000 - float(rows[-2]["复核值"])) < 1e-8
+    assert rows[-2]["硬约束状态"] == "超限"
+    worst = max(rows[:11], key=lambda r: float(r["复核值"]))
+    assert rows[-1]["复核值"] == worst["复核值"]
+    assert rows[-1]["复核值来源"] == worst["条件"]
+    assert rows[-1]["单位"] == "mm"
     page.locator("#aiming").select_option("iterative")
     expect(page.locator("#analysisValidity")).to_contain_text("过期")
 

@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .design import Limits, resolved_configurations, summary
+from .design import Limits, _single_summary, resolved_configurations
 from .jobs import progress
 from .model import Lens, Model, Positive
 
@@ -134,9 +134,7 @@ def professional_report(lens: Lens, spec: ReportSpec):
     for i, cfg in enumerate([None, *configs], 1):
         name = cfg.name if cfg else "基准"
         progress("工程报告 · " + name, i, len(configs) + 1)
-        local = (cfg.local_limits(limits) if cfg else limits).model_copy(
-            update={"configurations": []}
-        )
+        local = cfg.local_limits(limits) if cfg else limits
         state = {
             "name": name,
             "weight": cfg.weight if cfg else 1,
@@ -146,13 +144,14 @@ def professional_report(lens: Lens, spec: ReportSpec):
             evaluated = cfg.build(lens) if cfg else lens
             state["lens"] = evaluated.model_dump(mode="json")
             state["lens_sha256"] = fingerprint(evaluated)
-            data = summary(
+            data = _single_summary(
                 evaluated,
                 local,
                 spec.rings,
                 observation=spec.frequency_lp_mm,
                 grid=spec.grid,
                 report=True,
+                configuration=name.strip(),
             )
             if spec.limits is None:
                 # 缺少验收规范时保留实测量，不把优化器默认门限当作用户要求。

@@ -1,0 +1,8 @@
+{
+  "name": "平凸双曲面单透镜 · 轴上等光程",
+  "epd": 14, "fields": [0, 2, 5], "wavelengths": [632.8],
+  "surfaces": [
+    {"radius": null, "gap": 5, "n": 1.5, "clear": 9, "stop": true},
+    {"radius": -20, "conic": -2.25, "gap": 40, "n": 1, "clear": 9}
+  ]
+}

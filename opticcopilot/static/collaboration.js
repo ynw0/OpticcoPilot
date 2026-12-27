@@ -417,7 +417,9 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     summary.append(" · 采用时同步更新优化方案及结构增量");
     for(const [i,op] of (candidatePlan.limits?.operands??[]).entries()){
       const label="评价行 "+(i+1)+" · "+op.metric;
-      const scope=[op.surface?"S"+op.surface:"",op.wavelength_nm?op.wavelength_nm+" nm":"",
+      const scope=[op.configuration,op.condition_row?"条件 #"+op.condition_row:"",
+        op.row_a?"A #"+op.row_a:"",op.row_b?"B #"+op.row_b:"",
+        op.surface?"S"+op.surface:"",op.wavelength_nm?op.wavelength_nm+" nm":"",
         op.field_deg!=null?op.field_deg+"°":""].filter(Boolean).join(" / ");
       rows.push({category:"operand",label,key:op.metric,face:op.surface??null,
         text:label+" "+op.relation+" "+op.target+" · "+scope+" · 权重 "+op.weight+" · 尺度 "+op.scale});

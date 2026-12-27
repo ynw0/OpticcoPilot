@@ -1,0 +1,10 @@
+{
+  "name": "胶合双片 · N-BK7 / F2",
+  "epd": 16, "fields": [0, 3, 6],
+  "wavelengths": [486.1327, 587.5618, 656.2725],
+  "surfaces": [
+    {"radius": 60, "gap": 6, "n": "schott:N-BK7", "clear": 12, "stop": true},
+    {"radius": -36, "gap": 3, "n": "schott:F2", "clear": 12},
+    {"radius": -142, "gap": 96, "n": 1, "clear": 12}
+  ]
+}

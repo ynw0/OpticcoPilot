@@ -1,6 +1,7 @@
 """按镜头数据表的面号（从 1 开始）优化和抽样，始终保留原始设计。"""
 
 import math
+import operator
 from typing import Literal
 
 import numpy as np
@@ -217,6 +218,15 @@ RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
+ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
+OPERAND_UNITS = {
+    **dict.fromkeys(("GAP", "EDGE", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD",
+                     "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
+    **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
+    **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
+    **dict.fromkeys(("DIST", "PUPX", "PUPY"), "%"),
+    "CURV": "mm⁻¹", "WFE": "λ", "ZERN": "λ",
+}
 
 
 class Operand(Model):
@@ -224,6 +234,7 @@ class Operand(Model):
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
+        "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
         "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -238,9 +249,25 @@ class Operand(Model):
     scale: Positive = 1
     weight: float = Field(default=1, ge=0, description="零权重仅监视，不参与优化或约束")
     hard: bool = False
+    configuration: str | None = Field(default=None, min_length=1, max_length=60, pattern=r"\S",
+                                      description="留空适用全部结构，或填基准、附加结构名")
+    row_a: int | None = Field(default=None, ge=1, description="引用前行原始实算值，行号从 1 开始")
+    row_b: int | None = Field(default=None, ge=1, description="第二来源行，MIN/MAX 只填 row_a")
+    condition_row: int | None = Field(default=None, ge=1, description="仅 IF，条件行满足自身关系时选 A，否则选 B")
 
     @model_validator(mode="after")
     def check_scope(self):
+        if self.configuration is not None:
+            self.configuration = self.configuration.strip()
+        if self.metric in ROW_METRICS:
+            if self.row_a is None or (self.row_b is None) != (self.metric in ("MIN", "MAX")):
+                raise ValueError("MIN/MAX 只引用行 A，其他组合运算须指定行 A 和行 B。")
+            if (self.metric == "IF") != (self.condition_row is not None):
+                raise ValueError("仅 IF 必须指定条件行。")
+            if self.wavelength_nm is not None or self.field_deg is not None:
+                raise ValueError("组合运算的谱线和视场由来源行指定。")
+        elif any(ref is not None for ref in (self.row_a, self.row_b, self.condition_row)):
+            raise ValueError("仅组合运算可以引用评价行。")
         if (self.metric == "ZERN") != (self.zernike_j is not None):
             raise ValueError("仅 ZERN 需要指定 OSA/ANSI 序号 j（0 至 27）。")
         if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
@@ -268,8 +295,58 @@ class Operand(Model):
         return self
 
 
+def _row_unit(number, op, units):
+    if op.metric not in ROW_METRICS:
+        return OPERAND_UNITS.get(op.metric, "1")
+    a = units[op.row_a]
+    if op.metric in ("MIN", "MAX"):
+        return a
+    b = units[op.row_b]
+    if op.metric == "DIV":
+        if a == b:
+            return "1"
+        if b == "1":
+            return a
+    elif op.metric == "MUL":
+        if "1" in (a, b):
+            return b if a == "1" else a
+    elif a == b:
+        return a
+    raise ValueError(f"第 {number} 行 {op.metric} 的单位不兼容，行 {op.row_a} 为 {a}，行 {op.row_b} 为 {b}。")
+
+
+def _combine_rows(number, op, history):
+    """只读取本结构中前行的原始值，避免把残差或不同工况按顺序配对。"""
+    def scalar(ref):
+        samples = history[ref]
+        if len(samples) != 1:
+            raise ValueError(f"第 {number} 行引用的第 {ref} 行有 {len(samples)} 个结果，请限定工况或先取 MIN/MAX。")
+        return samples[0]
+
+    key = op.metric
+    if key in ("MIN", "MAX"):
+        select = min if key == "MIN" else max
+        item = select(history[op.row_a], key=lambda row: row["value"])
+        return f"{key}(#{op.row_a})", item["value"], item["scope"]
+    a, b = scalar(op.row_a)["value"], scalar(op.row_b)["value"]
+    if key == "IF":
+        test = scalar(op.condition_row)
+        value, target = test["value"], test["target"]
+        passed = {"=": value == target, "<=": value <= target, ">=": value >= target}[test["relation"]]
+        chosen = op.row_a if passed else op.row_b
+        return f"IF(#{op.condition_row}, #{op.row_a}, #{op.row_b})", a if passed else b, f"选用第 {chosen} 行"
+    if key == "DIV" and b == 0:
+        raise ValueError(f"第 {number} 行 DIV 的分母（第 {op.row_b} 行）为零。")
+    operation = {"ADD": operator.add, "SUB": operator.sub, "MUL": operator.mul, "DIV": operator.truediv}
+    return f"{key}(#{op.row_a}, #{op.row_b})", operation[key](a, b), None
+
+
 def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
     from .aberrations import Diffraction, Wavefront, diffraction, wavefront, zernike
+
+    # 极值来源和 CSV 用工况文字匹配，不能把相近的视场或波长舍入到同名。
+    def display(value):
+        return str(value).removesuffix(".0")
 
     key = operand.metric
     if key in ("POLYT", "POLYS"):
@@ -277,7 +354,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
         for angle in lens.fields:
             if operand.field_deg in (None, angle):
                 sample = combined[angle, freq]
-                yield f"多色 / {angle:g}° / {freq:g} lp/mm", sample[key[-1]][0]
+                yield f"多色 / {display(angle)}° / {display(freq)} lp/mm", sample[key[-1]][0]
         return
     if key == "TTL":
         yield "首面至像面", sum(s.gap for s in lens.surfaces)
@@ -301,17 +378,17 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
         if operand.wavelength_nm not in (None, wave):
             continue
         if key == "EPD":
-            yield f"{wave:g} nm", line["epd_mm"]
+            yield f"{display(wave)} nm", line["epd_mm"]
             continue
         if key in ("EFL", "BFL", "FNO"):
             value = line["bfl_mm"] if key == "BFL" else line["efl_mm"]
-            yield f"{wave:g} nm", abs(value) / line["epd_mm"] if key == "FNO" else value
+            yield f"{display(wave)} nm", abs(value) / line["epd_mm"] if key == "FNO" else value
             continue
         for f in line["fields"]:
             angle = f["field_deg"]
             if operand.field_deg not in (None, angle) or (key == "DIST" and not angle):
                 continue
-            label = f"{wave:g} nm / {angle:g}°"
+            label = f"{display(wave)} nm / {display(angle)}°"
             if key in RAY_METRICS or key in TELECENTRIC_METRICS or key == "CHRD":
                 from .aberrations import SingleRay, single_ray
 
@@ -331,7 +408,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                         yield f"{label} / S{face} / {lens.aiming} / mm", math.hypot(*path[face - 1]["xyz_mm"][:2])
                     continue
                 dest = operand.surface or "image"
-                label += f" / {dest} / P({operand.px:g},{operand.py:g})"
+                label += f" / {dest} / P({display(operand.px)},{display(operand.py)})"
                 hit = next((row for row in paths[ray] if row["surface"] == dest and row["passed"]), None)
                 if hit is None:
                     raise ValueError(f"{label} 光线未通过目标面。")
@@ -339,14 +416,14 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                     value = math.hypot(*hit["xyz_mm"][:2])
                 elif key in TELECENTRIC_METRICS:
                     # 仅对完整到达像面的中心瞳光线判定物方、像方远心偏差。
-                    label = f"{wave:g} nm / {angle:g}° / " + ("物方" if key == "TCOB" else "像方")
+                    label = f"{display(wave)} nm / {display(angle)}° / " + ("物方" if key == "TCOB" else "像方")
                     value = (paths[ray][0] if key == "TCOB" else hit)["axis_angle_deg"]
                 else:
                     group, axis = RAY_METRICS[key]
                     value = hit[group] if axis is None else hit[group][axis]
             elif key in ("MTFT", "MTFS"):
                 freq = operand.frequency_lp_mm
-                label += f" / {freq:g} lp/mm"
+                label += f" / {display(freq)} lp/mm"
                 value = next((s["value"] for s in f["mtf"][key[-1]]["samples"]
                               if s["frequency"] == freq), None)
             elif key == "DIST":
@@ -418,17 +495,25 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
 
 def _operand_report(lens, rows, operands, rings, grid=128):
     report = []
+    history, units = {}, {}
     combined, paths, analyses = {}, {}, {}
-    for op in operands:
+    for op in operands.values():
         if op.metric in ("POLYT", "POLYS"):
             for angle in lens.fields:
                 key = (angle, op.frequency_lp_mm)
                 if op.field_deg in (None, angle) and key not in combined:
                     combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
-    for number, operand in enumerate(operands, 1):
-        values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
+    for number, operand in operands.items():
+        unit = units[number] = _row_unit(number, operand, units)
+        source = None
+        if operand.metric in ROW_METRICS:
+            formula, value, source = _combine_rows(number, operand, history)
+            values = [(f"{formula} / {unit}", value)]
+        else:
+            values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
+        start = len(report)
         for label, value in values:
             if value is None or not math.isfinite(value):
                 raise ValueError(f"第 {number} 行 {operand.metric} 在 {label} 无有效数据。")
@@ -438,12 +523,16 @@ def _operand_report(lens, rows, operands, rings, grid=128):
             elif operand.relation == ">=":
                 error = min(error, 0)
             residual = error * math.sqrt(operand.weight) / operand.scale
+            if not math.isfinite(residual * residual):
+                raise ValueError(f"第 {number} 行 {operand.metric} 在 {label} 的平方贡献超出范围。")
             report.append({
                 "number": number, "metric": operand.metric, "scope": label,
+                "unit": unit, **({"source_scope": source} if source is not None else {}),
                 "value": value, "target": operand.target, "relation": operand.relation,
                 "residual": residual, "contribution": residual**2,
                 "hard": operand.hard, "violated": operand.hard and error != 0,
             })
+        history[number] = report[start:]
     return report
 
 
@@ -467,6 +556,19 @@ class Limits(Model):
     @model_validator(mode="after")
     def validate_limits(self):
         resolved_configurations(self.configurations)
+        names = {"基准", *(c.name.strip() for c in self.configurations)}
+        units = {}
+        for number, op in enumerate(self.operands, 1):
+            if op.configuration is not None and op.configuration not in names:
+                raise ValueError(f"第 {number} 行指定了不存在的结构 {op.configuration}。")
+            for ref in (op.row_a, op.row_b, op.condition_row):
+                if ref is None:
+                    continue
+                if ref >= number:
+                    raise ValueError(f"第 {number} 行只能引用前行，不能引用第 {ref} 行。")
+                if self.operands[ref - 1].configuration not in (None, op.configuration):
+                    raise ValueError(f"第 {number} 行与来源行 {ref} 的结构范围不匹配。")
+            units[number] = _row_unit(number, op, units)
         if len({item.field_deg for item in self.field_rms}) != len(self.field_rms):
             raise ValueError("同一视场不能重复指定 RMS 上限。")
         if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
@@ -624,8 +726,7 @@ class TrialReplay(Model):
     sample: int = Field(ge=1)
 
 
-def _evaluate(lens, limits, rings, observation=None, *, grid=128, report=False):
-    ops = limits.operands
+def _evaluate(lens, limits, ops, rings, observation=None, *, grid=128, report=False):
     freqs = sorted({o.frequency_lp_mm for o in ops if o.metric in ("MTFT", "MTFS")})
     if observation is not None and observation not in freqs:
         freqs.append(observation)
@@ -714,7 +815,8 @@ def summary(lens, limits, rings=12, *, observation=None, grid=128, report=False)
         except ValueError as exc:
             raise InvalidConfiguration(f"结构 {cfg.name} 无效，{exc}") from exc
         try:
-            state_report = _single_summary(variant, local, rings, observation, grid=grid, report=report)
+            state_report = _single_summary(variant, local, rings, observation, grid=grid, report=report,
+                                           configuration=cfg.name.strip())
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"结构 {cfg.name} 无法评价，{exc}") from exc
         states.append(dict(state_report, name=cfg.name, weight=cfg.weight, lens=variant.model_dump(),
@@ -728,11 +830,12 @@ def summary(lens, limits, rings=12, *, observation=None, grid=128, report=False)
                 violations=[r["name"]+" · "+v for r in states for v in r["violations"]])
 
 
-def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False):
+def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False, configuration="基准"):
     limits.check_fields(lens)
     lens = shared_aperture(lens)
-    values = _evaluate(lens, limits, rings, observation, grid=grid, report=report)
-    operands = _operand_report(lens, values, limits.operands, rings, grid)
+    active = {i: op for i, op in enumerate(limits.operands, 1) if op.configuration in (None, configuration)}
+    values = _evaluate(lens, limits, active.values(), rings, observation, grid=grid, report=report)
+    operands = _operand_report(lens, values, active, rings, grid)
     rms = [f["rms_um"] for v in values for f in v["fields"]]
     weights = np.outer(lens.wavelength_weights or [1]*len(values),
                        lens.field_weights or [1]*len(lens.fields)).ravel()
@@ -744,7 +847,7 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
         "violations": assess(values, limits, operands),
         "operands": operands,
         "merit": (sum(row["contribution"] for row in operands)
-                  if operands else weighted),
+                  if limits.operands else weighted),
         "weighted_rms_um": math.sqrt(weighted),
         "rms_um": float(np.sqrt(np.mean(np.square(rms)))),
     }

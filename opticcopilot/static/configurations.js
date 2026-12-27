@@ -23,6 +23,7 @@ function editConfigurations(current, configs, number, select, action) {
   const aperture=$("apertureType").selectedOptions[0].text;
   function refreshSources() {
     for(const s of box.children) for(const row of s.changes.children) row.refreshSources();
+    for(const row of $("operands").rows) row.refreshConfigs?.();
   }
   function add(spec) {
     const section=document.createElement("section");
@@ -107,7 +108,16 @@ function editConfigurations(current, configs, number, select, action) {
       control("上移",()=>{if(section.previousElementSibling) box.insertBefore(section,section.previousElementSibling);}),
       control("下移",()=>{if(section.nextElementSibling) box.insertBefore(section.nextElementSibling,section);}),
       control("复制",()=>add({...section.values(),name:name.value+" 副本"})),
-      control("删除",()=>{section.remove(); refreshSources();})),grid,offsets);
+      control("删除",()=>{
+        const dependent=Array.from($("operands").rows).find(row=>row.referencesConfig(section));
+        if(dependent){
+          $("planError").textContent="评价函数第 "+(dependent.sectionRowIndex+1)+" 行正在使用此结构，请先修改适用结构。";
+          return;
+        }
+        section.remove();
+        $("planError").textContent="";
+        refreshSources();
+      })),grid,offsets);
     box.append(section);
     refreshSources();
   }
@@ -192,7 +202,7 @@ function lineRows(s) {
 function showLines(s,detail) {
   analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);
 }
-const operandCsvHeader=["结构","行号","指标","条件","关系","目标","原值","复核值","归一残差","平方贡献","硬约束状态"];
+const operandCsvHeader=["结构","行号","指标","条件","关系","目标","原值","复核值","归一残差","平方贡献","硬约束状态","单位","原值来源","复核值来源"];
 function operandPairs(a,b) {
   const key=v=>JSON.stringify([v.number,v.metric,v.scope]);
   const originals=new Map();
@@ -208,13 +218,14 @@ function operandCsvRows(a,b) {
     b.name??"基准",v.number,v.metric,v.scope,v.relation,v.target,old?.value,v.value,
     v.residual,v.contribution,v.hard===true?(v.violated===true?"超限":v.violated===false?"通过":"未判定"):
       v.hard===false?"非硬约束":"",
+    v.unit,old?.source_scope,v.source_scope,
   ]);
 }
 function operandReport(a,b,container=$("diagnostic")) {
   container.append(bar(control("导出评价函数逐行 CSV",()=>saveTableCsv("评价函数-"+(b.name??"基准"),
     operandCsvHeader,operandCsvRows(a,b)))));
   analysisTable(["行","指标","条件","要求","原值","复核值","归一残差","平方贡献"],
-    operandPairs(a,b).map(([old,v])=>[v.number,metrics[v.metric],v.scope,
+    operandPairs(a,b).map(([old,v])=>[v.number,metrics[v.metric],v.scope+(v.source_scope?" · "+v.source_scope:""),
       v.relation+" "+v.target+(v.hard?" *":""),fmt(old?.value,6),
       fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.residual,6),fmt(v.contribution,6)]),container);
 }

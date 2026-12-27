@@ -141,6 +141,8 @@ def export_merit(lens, operands, scale, primary, configurations, notes):
     for i, op in enumerate(operands, 1):
         row = dict(number=i, metric=op.metric)
         try:
+            if op.configuration is not None or op.row_a is not None:
+                raise ValueError("结构专属评价行和行间运算仅保存在本地工程中")
             Limits(operands=[op]).check_fields(lens)
             lines = _encode(lens, op, scale, primary)
             records.extend(lines)

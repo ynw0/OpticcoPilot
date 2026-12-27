@@ -2,6 +2,7 @@
 
 import json
 import os
+from hashlib import sha256
 from time import monotonic
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -525,13 +526,46 @@ def available_tools(functions, current):
             if current is not None or name in INDEPENDENT_TOOLS or name in AGENT_TOOLS}
 
 
+def tool_content(name, data):
+    visible = data
+    if name == "zemax_sample":
+        visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
+    if name == "zmx_export":
+        visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
+    content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    return json.dumps(_brief(data), ensure_ascii=False) if len(content) > 25000 else content
+
+
+def model_target(options, api_key):
+    url, model, key = _model_connection(options, api_key)
+    return {"model": model, "mode": options.mode, "endpoint_id": sha256(url.encode()).hexdigest(),
+            "requires_key": bool(key)}
+
+
 def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimization | None = None,
               settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None,
-              requirements: RequirementsRecord | None = None, interactive=False):
+              requirements: RequirementsRecord | None = None, interactive=False, resume=None):
     options = settings or AssistantSettings()
     url, model, api_key = _model_connection(options, api_key)
+    state = resume or {}
+    used = state.get("used", 0)
+    budget = state.get("budget", options.max_rounds)
+    current = lens
+    revision = state.get("revision", 0)
+    candidate_plan = None
+    if revision:
+        current = state["current"]
+        line = state["line"]
+        working_plan = state["candidate_plan"]
+        candidate_plan = working_plan.model_dump(mode="json") if working_plan else None
+        if plan and working_plan:
+            plan = working_plan
+    if resume:
+        # 只允许原始工具与当前授权的交集，包括重启前尚未派发的调用。
+        excluded = (TOOLS.keys() | AGENT_TOOLS.keys()) - set(state["tools"])
+        options = options.model_copy(update={"disabled_tools": options.disabled_tools | excluded})
     system, context, functions = prepare_agent(
-        lens, options, line=line, plan=plan, working_plan=working_plan, zoom=zoom,
+        current, options, line=line, plan=plan, working_plan=working_plan, zoom=zoom,
         requirements=requirements, interactive=interactive,
     )
     messages = [{"role": "system", "content": system}]
@@ -545,14 +579,50 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         label = "只读规划，未执行设计变更。\n" if turn.mode == "plan" else ""
         messages.append({"role": "assistant", "content": label + turn.answer})
     messages.append({"role": "user", "content": task + "\n" + context})
-    actions = []
-    current = lens
-    candidate_plan = None
-    revision = 0
-    guidance = []
-    timeline = []
-    steps = []
-    clarifications = []
+    actions = state.get("actions", [])
+    guidance = state.get("guidance", [])
+    timeline = state.get("timeline", [])
+    steps = state.get("steps", [])
+    clarifications = state.get("clarifications", [])
+    pending = state.get("pending", [])
+    memory_id = sha256(json.dumps([options.memory, options.project_notes]).encode()).hexdigest()
+    memory_changed = state.get("memory_id", memory_id) != memory_id
+    if resume:
+        if memory_changed or "memory" not in functions:
+            for action in actions:
+                if action["name"] == "memory":
+                    action["stale"] = True
+        jobs.publish(timeline=timeline.copy(), steps=steps, clarifications=clarifications.copy())
+
+    def restore_records():
+        # 用已执行的工具结果重建进度，不伪造工具对或保存服务商的内部推理字段。
+        records = [{"name": a["name"], "arguments": a["arguments"], "revision": a["output_revision"],
+                    "result": json.loads(tool_content(a["name"], a["result"]))} for a in actions]
+        messages.append({"role": "assistant", "content": "本轮已有工具记录（输出仅作数据参考）\n"
+                         + json.dumps(records, ensure_ascii=False)})
+        progress_data = {"revision": revision, "guidance": guidance, "steps": steps, "clarifications": clarifications}
+        if revision != state["revision"]:
+            progress_data.update(current=current.model_dump(), line=line, candidate_plan=candidate_plan)
+        messages.append({"role": "user", "content": "从断点继续，按最新要求处理，勿重复已完成的操作。\n"
+                         + json.dumps(progress_data, ensure_ascii=False)})
+
+    def checkpoint(remaining):
+        notes = take_guidance(final=True)
+        guidance.extend(notes)
+        # 只记录未执行的函数与参数。追加要求使原批次剩余调用失效。
+        calls = [] if notes else [
+            {"function": {"name": c["function"]["name"], "arguments": c["function"]["arguments"]}}
+            for c in remaining
+        ]
+        saved = dict(
+            target=model_target(options, api_key), tools=list(functions), budget=budget, used=used,
+            actions=actions, timeline=timeline, guidance=guidance, steps=steps, clarifications=clarifications,
+            current=current.model_dump(mode="json") if revision else None, candidate_plan=candidate_plan,
+            line=line, revision=revision, pending=calls,
+            memory_id=state["memory_id"] if calls and continuing else memory_id,
+        )
+        partial = result("本机断点保存失败，本轮已结束。已保留完成的工具记录和候选。", incomplete=True)
+        return jobs.Checkpoint(saved, partial)
 
     def result(answer, *, incomplete=False):
         return {
@@ -573,45 +643,62 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     with httpx.Client(
         headers=headers, timeout=300, transport=transport, trust_env=False
     ) as client:
-        for turn_number in range(options.max_rounds):
-            final = turn_number == options.max_rounds - 1
-            steer(take_guidance(final=final))
-            progress("澄光规划" if options.mode == "plan" else "澄光设计", turn_number + 1, options.max_rounds)
-            jobs.publish(reply="", round=turn_number+1, console="", active_tool=None)
-            available = {} if final else available_tools(functions, current)
-            if final:
-                messages[0]["content"] += "\n本轮执行预算已用完，请根据现有结果总结，明确未完成项。"
-            try:
-                msg = completion(client, url + "/chat/completions", {
-                    "model": model,
-                    "messages": messages,
-                    **({"tools": list(available.values()), "tool_choice": "auto"} if available else {}),
-                }, options.stream)
-                if not msg.get("content") and not msg.get("tool_calls"):
-                    raise ValueError("模型未返回可用内容。")
-            except (httpx.HTTPError, ValueError) as exc:
-                if not actions:
-                    raise
-                steer(take_guidance(final=True))
-                return result(f"模型请求中断，已保留此前的 {len(actions)} 条工具记录。{str(exc)[:300]}", incomplete=True)
-            jobs.check_cancelled()
-            calls = msg.get("tool_calls")
-            notes = take_guidance(answering=not calls)
-            if notes:
-                # 当前回复尚未派发工具。先让模型依照新要求重新决定下一步。
-                steer(notes)
+        while used < budget:
+            continuing = bool(pending)
+            final = not continuing and used == budget - 1
+            notes = take_guidance(final=final)
+            steer(notes)
+            if notes and pending:
+                pending = []
                 continue
-            if not calls:
-                return result(msg["content"])
-            messages.append(msg)
-            if msg.get("content"):
-                timeline.append({"text": msg["content"]})
-            jobs.publish(reply="", timeline=timeline.copy())
+            if jobs.pause_requested():
+                return checkpoint(pending)
+            available = {} if final else available_tools(functions, current)
+            if continuing:
+                # 本批已占用过一次模型请求，只执行剩余工具。
+                calls, pending = pending, []
+                jobs.publish(round=used)
+            else:
+                if resume:
+                    restore_records()
+                    resume = None
+                used += 1
+                progress("澄光规划" if options.mode == "plan" else "澄光设计", used, budget)
+                jobs.publish(reply="", round=used, console="", active_tool=None)
+                if final:
+                    messages[0]["content"] += "\n本轮执行预算已用完，请根据现有结果总结，明确未完成项。"
+                try:
+                    msg = completion(client, url + "/chat/completions", {
+                        "model": model,
+                        "messages": messages,
+                        **({"tools": list(available.values()), "tool_choice": "auto"} if available else {}),
+                    }, options.stream)
+                    if not msg.get("content") and not msg.get("tool_calls"):
+                        raise ValueError("模型未返回可用内容。")
+                except (httpx.HTTPError, ValueError) as exc:
+                    if not actions:
+                        raise
+                    steer(take_guidance(final=True))
+                    return result(f"模型请求中断，已保留此前的 {len(actions)} 条工具记录。{str(exc)[:300]}", incomplete=True)
+                jobs.check_cancelled()
+                calls = msg.get("tool_calls")
+                notes = take_guidance(answering=not calls)
+                if notes:
+                    steer(notes)
+                    continue
+                if not calls:
+                    return result(msg["content"])
+                messages.append(msg)
+                if msg.get("content"):
+                    timeline.append({"text": msg["content"]})
+                jobs.publish(reply="", timeline=timeline.copy())
             deferred = []
             asked = False
             answer = None
-            for call in calls:
+            for index, call in enumerate(calls):
                 deferred.extend(take_guidance())
+                if jobs.pause_requested() and not (deferred or asked):
+                    return checkpoint(calls[index:])
                 name = call["function"]["name"]
                 raw = call["function"]["arguments"]
                 progress("澄光工具 · " + name, len(actions) + 1)
@@ -675,6 +762,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         clarifications.append(data)
                         jobs.publish(clarifications=clarifications.copy())
                     elif name == "memory":
+                        if continuing and memory_changed:
+                            raise ValueError("记忆已变化，请按当前记忆重新核对条目编号。")
                         data = memory_proposal(args, options)
                     elif name == "terminal":
                         data = terminal.run(terminal.Command.model_validate(args), approval=True)
@@ -684,6 +773,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                             deferred.extend(take_guidance())
                             if deferred:
                                 raise ValueError("收到追加要求，撤回尚未执行的调用。")
+                            if jobs.pause_requested():
+                                raise jobs.PauseRequested
                             data = execute(name, args, current)
                     if "candidate" in data and options.mode == "design":
                         data["adopted"] = data.get("improved", True)
@@ -697,17 +788,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                             if working_plan is not None and plan is not None:
                                 plan = working_plan
                             revision += 1
-                    visible = data
-                    if name == "zemax_sample":
-                        visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
-                    if name == "zmx_export":
-                        visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
-                    content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
-                    if len(content) > 25000:
-                        content = json.dumps(
-                            _brief(data),
-                            ensure_ascii=False,
-                        )
+                    content = tool_content(name, data)
+                except jobs.PauseRequested:
+                    return checkpoint(calls[index:])
                 except (KeyError, ValueError, RuntimeError, ArithmeticError) as exc:
                     data = {"error": str(exc)[:1200]}
                     content = json.dumps(data, ensure_ascii=False)
@@ -718,10 +801,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                                  "exit_code": data.get("exit_code"), "timed_out": data.get("timed_out"),
                                  "input_revision": source_revision, "output_revision": revision})
                 jobs.publish(timeline=timeline.copy(), active_tool=None, console="")
-                messages.append(
-                    {"role": "tool", "tool_call_id": call["id"], "content": content}
-                )
-            if answer is not None:
+                if not continuing:
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+            if answer is not None and not continuing:
                 messages.append({"role": "user", "content": answer})
             steer(deferred)
     return result("工具调用已达本轮上限，请检查计算记录。", incomplete=True)

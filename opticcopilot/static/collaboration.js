@@ -124,7 +124,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
         for(const action of calls)group.append(toolCard(action));
         target.append(group);
       }
-      for(const action of calls)if(action.name==="memory"&&action.result.proposal&&notes)
+      for(const action of calls)if(action.name==="memory"&&!action.stale&&action.result.proposal&&notes)
         target.append(memoryCard(action.result.proposal,notes));
     }else {
       actions.append(control("从这里分支",()=>forkChat(turn+1)));

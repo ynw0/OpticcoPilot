@@ -65,7 +65,7 @@ async function request(path, body, extraHeaders={}) {
           method: "POST",
           headers: {
             ...extraHeaders,
-            ...(["jobs/agent","jobs/requirements","requirements/extract"].includes(path) && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
+            ...((["jobs/agent","jobs/requirements","requirements/extract"].includes(path) || /^checkpoints\/[\w-]+\/resume$/.test(path)) && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
             "Content-Type": upload
               ? "application/octet-stream"
               : "application/json",

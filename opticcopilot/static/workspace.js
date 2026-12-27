@@ -887,7 +887,7 @@ const jobNames={terminal:"本机终端",standard_spot:"标准点列图 / 同瞳�
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",engineering:"工程分析",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
-const jobStateLabels={queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
+const jobStateLabels={pausing:"正在暂停",paused:"已暂停",queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
 // 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。
 const jobDetails=[];
 
@@ -917,8 +917,8 @@ function reconnectEntry(key) {
     throw Error("本机接回信息损坏。");
   return row;
 }
-function recordJobReconnect(detail) {
-  if(!jobReconnectEnabled()||!validReconnectId(detail.id))return;
+function recordJobReconnect(detail,checkpoint=false) {
+  if((!checkpoint&&!jobReconnectEnabled())||!validReconnectId(detail.id))return;
   const key=jobReconnectPrefix+detail.id;
   try{
     pruneReconnectEntries();
@@ -932,7 +932,7 @@ function recordJobReconnect(detail) {
     const row={format:"opticcopilot.job-reconnect/1",task_id:detail.id,name:detail.name,
       project_name:detail.owner.project_name,destination_title:detail.owner.destination_title,
       started_epoch:detail.startedEpoch,submitted_at:detail.submittedAt,model_task:detail.modelTask,
-      input,last_state:null,last_seen:null,server_missing:false};
+      input:checkpoint?null:input,last_state:checkpoint?"pausing":null,last_seen:null,server_missing:false};
     try{localStorage.setItem(key,JSON.stringify(row));}
     catch(error){
       // A full browser quota is visible; if possible keep just the handle,
@@ -941,7 +941,7 @@ function recordJobReconnect(detail) {
       localStorage.setItem(key,JSON.stringify(row));
       detail.reconnectError="空间不足；仅保存任务标识，原输入未保存。";
     }
-    detail.reconnectKey=key;
+    detail.reconnectKey=key;detail.persistedState=row.last_state;
   }catch(error){detail.reconnectError="本机接回登记失败："+detail.redact(error.message);}
 }
 function pruneReconnectEntries() {
@@ -955,13 +955,14 @@ function pruneReconnectEntries() {
   }
 }
 function updateJobReconnect(detail) {
-  if(!detail.reconnectKey||detail.persistedState===(detail.serverMissing?"missing":detail.state))return;
+  const state=detail.pauseRequested&&!detail.terminal?"pausing":detail.state;
+  if(!detail.reconnectKey||detail.persistedState===(detail.serverMissing?"missing":state))return;
   try{
     if(localStorage.getItem(detail.reconnectKey)===null){detail.reconnectKey=null;return;}
     const row=reconnectEntry(detail.reconnectKey);
-    row.last_state=detail.state;row.last_seen=detail.observedAt;row.server_missing=!!detail.serverMissing;
+    row.last_state=state;row.last_seen=detail.observedAt;row.server_missing=!!detail.serverMissing;
     localStorage.setItem(detail.reconnectKey,JSON.stringify(row));
-    detail.persistedState=detail.serverMissing?"missing":detail.state;
+    detail.persistedState=detail.serverMissing?"missing":state;
     if(detail.terminal)pruneReconnectEntries();
   }catch(error){detail.reconnectError="接回信息更新失败："+detail.redact(error.message);}
 }
@@ -981,8 +982,8 @@ function showReconnectJobs() {
   enabled.type="checkbox";enabled.checked=jobReconnectEnabled();
   label.append(enabled," 在本机浏览器登记新后台任务的接回信息");
   panel.append(bar(control("返回任务队列",()=>showJobDetails())),label,message,
-    "仅接回仍存在于同一服务端的原任务，不提交新计算，不进行数值断点续算，也不把旧工程结果自动写到当前工程。服务重启或记录过期可能无法获取。接回标识不进入任何工程/设置/会话 ZIP。关闭登记不会取消任务或删除已有信息。",
-    "本机仅保留任务标识、提交时间、工程标签及脱敏镜头/工具参数；不保存模型对话、服务配置或密钥。",list);
+    "接回只查询原任务，服务重启可能使运行记录丢失。手动暂停的澄光任务可在断点中继续。接回标识不会进入工程、设置或会话导出。关闭自动登记不影响已保存的信息。",
+    "浏览器登记仅含任务标识、提交时间、工程标签及脱敏镜头和工具参数。手动暂停时本机服务会另存对话与工具结果。",list);
   enabled.onchange=()=>{
     try{localStorage.setItem(jobReconnectPreference,String(enabled.checked));message.textContent="接回登记偏好已更新。";}
     catch(error){enabled.checked=jobReconnectEnabled();message.textContent=error.message;}
@@ -1003,6 +1004,9 @@ function showReconnectJobs() {
       tr.insertCell().textContent=row?.submitted_at??"—";
       tr.insertCell().textContent=row?.server_missing?"上次服务端无记录":row?.last_state?jobStateLabels[row.last_state]??row.last_state:"未核对";
       const actions=tr.insertCell();
+      if(row&&["pausing","paused"].includes(row.last_state)){
+        actions.append(control("管理断点",()=>showAgentCheckpoints(row.task_id)));
+      }
       if(row){
         const tracked=jobDetails.find(detail=>detail.id===row.task_id);
         actions.append(control(tracked?"查看本页任务":"查询并接回原任务",()=>guard(()=>{
@@ -1011,7 +1015,8 @@ function showReconnectJobs() {
         })));
       }
       actions.append(control("删除本机登记",()=>{
-        if(!confirm("删除这项本机接回记录？该操作不会取消服务端任务。"))return;
+        const paused=["pausing","paused"].includes(row?.last_state);
+        if(!confirm(paused?"仅移除浏览器登记？本机服务仍保留断点，没有任务 ID 将无法找回。":"删除这项本机接回记录？该操作不会取消服务端任务。"))return;
         try{
           localStorage.removeItem(key);
           for(const detail of jobDetails)if(detail.reconnectKey===key)detail.reconnectKey=null;
@@ -1065,6 +1070,7 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
     try{
       const state=await readJobStatus(detail.id);
       detail.accepting=state.accepting;
+      detail.pauseRequested=!!state.pause_requested&&!["done","failed","cancelled"].includes(state.state);
       if(detail.name==="agent"||detail.name==="terminal"){
         const {round,reply,console,truncated,timeline,approval,question,steps,clarifications}=state;
         detail.live={round,reply,console,truncated,timeline,approval,question,steps,clarifications};
@@ -1076,9 +1082,13 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       if(["running","queued","cancelling"].includes(state.state)){
         detail.timer=setTimeout(poll,detail.live&&state.state==="running"?300:850);return;
       }
-      if(!["done","failed","cancelled"].includes(state.state))throw Error("服务端返回未知任务状态："+String(state.state));
+      if(!["done","failed","cancelled","paused"].includes(state.state))throw Error("服务端返回未知任务状态："+String(state.state));
       detail.terminal=true;detail.endedAt=performance.now();
-      if(state.state==="done")finishResult(state.result);else onTerminal(state);
+      if(state.state==="done")finishResult(state.result);
+      else if(state.state==="paused"){
+        detail.archiveStatus="已在本机服务保存断点，原设计未改动。";
+        if(detail.session)pausedChat(detail);
+      }else onTerminal(state);
       detail.settle?.();onEnd();pruneJobDetails();
     }catch(error){
       if(error.httpStatus===404){
@@ -1111,7 +1121,9 @@ function jobLabel(detail){
   return (jobNames[detail.name]??detail.name)+" · "+(detail.reconnected?"原工程 ":"工程 "+detail.owner.project_id+" ")+detail.owner.project_name+" · "+detail.owner.destination_title;
 }
 function jobStateText(detail){
+  if(detail.checkpointClosed)return detail.archiveStatus;
   if(detail.serverMissing)return "服务端已无记录 · 最终状态未知";
+  if(detail.pauseRequested&&!detail.terminal)return jobStateLabels.pausing;
   const observed=detail.state==null?(detail.reconnected?"等待核对原任务":detail.terminal?"提交未成功":"提交中"):jobStateLabels[detail.state]??detail.state;
   if(detail.trackingStopped)return "停止跟踪（最后状态："+observed+"）";
   if(!detail.terminal&&detail.clientError)return "状态读取失败（最后状态："+observed+"）";
@@ -1211,7 +1223,7 @@ function pruneJobDetails(){
 }
 function showJobDetails(selection=null){
   const panel=info("后台任务队列与详情");
-  panel.append(bar(control("接回上一会话任务",showReconnectJobs)));
+  panel.append(bar(control("接回上一会话任务",showReconnectJobs),control("澄光断点",()=>showAgentCheckpoints())));
   if(!jobDetails.length){panel.append("本次页面会话尚未提交后台任务。");return;}
   const heading=document.createElement("p");
   heading.textContent="服务端最多接收 8 个未完成任务，现有计算线程串行执行。这里展示本页真实已提交任务、工程与窗口归属，不代表多线程数值并行。";
@@ -1308,7 +1320,7 @@ function refreshJobDetails(){
   view.exportButton.disabled=!detail.resultRecord;
   if(view.offlineButton)view.offlineButton.disabled=!detail.resultRecord;
 }
-async function queueCalculation(name, body, apply, replay=null, destination=null) {
+async function queueCalculation(name, body, apply, replay=null, destination=null, resumeKey=null) {
   const projectId=currentProjectTabId, ownerRecords=projectRecordsFor(projectId);
   const submitted=structuredClone(body),modelTask=["agent","requirements"].includes(name);
   const secret=modelTask?modelKey:"";
@@ -1332,7 +1344,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   refreshProjectJobs();
   let job;
   try{
-    job=await request("jobs/"+name,modelTask?{...submitted,settings:assistantOptions()}:submitted);
+    job=await request(resumeKey?"checkpoints/"+resumeKey+"/resume":"jobs/"+name,modelTask?{...submitted,settings:assistantOptions()}:submitted);
   }catch(err){
     detail.clientError="提交失败："+jobText(err.message,secret);
     detail.terminal=true;detail.endedAt=performance.now();
@@ -1340,6 +1352,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
     throw Error(detail.clientError);
   }
   detail.id=job.id;
+  if(resumeKey)forgetCheckpoint(resumeKey,"已恢复");
   recordJobReconnect(detail);
   if(!replay&&!destination)latest.set(target,detail.key);
   const ownerStillPresent=()=>ownerRecords!=null&&projectRecordsFor(projectId)===ownerRecords;

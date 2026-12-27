@@ -109,7 +109,7 @@ function expandable(title,body){
   return d;
 }
 function toolLabel(step){
-  const outcome=step.error?"失败":step.name==="memory"?"已提议":step.timed_out?"超时":step.exit_code!=null?"退出 "+step.exit_code:
+  const outcome=step.error?"失败":step.stale?"记忆建议已失效":step.name==="memory"?"已提议":step.timed_out?"超时":step.exit_code!=null?"退出 "+step.exit_code:
     step.output_revision!==step.input_revision?"候选 v"+step.output_revision:"完成";
   return step.name+" · "+outcome+" · "+step.elapsed_s+" s";
 }
@@ -299,6 +299,134 @@ function questionForm(d,prompt){
   };
   return form;
 }
+async function pauseAgent(d){
+  if(!confirm("在当前请求或工具结束后暂停？本机服务将保存镜头、对话、候选和工具记录（含终端输出）。本浏览器将保留恢复标识。"))return;
+  d.pauseRequested=true;
+  if(!d.reconnectKey)recordJobReconnect(d,true);
+  updateJobReconnect(d);refreshProjectJobs();
+  try{
+    await request("jobs/"+d.id+"/pause",{});
+    if(!d.reconnectKey||d.reconnectError)status("请在关闭页面前从任务详情另存任务 ID。",true);
+  }catch(error){
+    d.pauseRequested=false;updateJobReconnect(d);refreshProjectJobs();
+    status(error.message,true);
+  }
+}
+
+function pausedChat(d){
+  const tab=projectTabs.get(d.owner.project_id);
+  if(!tab)return;
+  const target=chatDestination(tab,d.session);
+  if(!target)return;
+  const card=document.createElement("section");
+  card.className="agentInterruption checkpoint";
+  d.checkpointButton=control("查看断点",()=>showAgentCheckpoints(d.id));
+  card.append(bar(reportElement("strong","已暂停"),d.checkpointButton),reportElement("p",d.question));
+  if(Array.isArray(target))target.push(card);else target.append(card);
+}
+
+function forgetCheckpoint(id,label){
+  const d=jobDetails.find(item=>item.id===id);
+  if(d){
+    d.reconnectKey=null;d.archiveStatus=label;d.checkpointClosed=true;
+    if(d.checkpointButton){
+      d.checkpointButton.disabled=true;d.checkpointButton.textContent=label;
+    }
+  }
+  try{localStorage.removeItem(jobReconnectPrefix+id);}
+  catch{status("无法移除本机的旧断点登记。",true);}
+}
+
+function showAgentCheckpoints(selectedId){
+  const panel=info("澄光 · 断点"),entries=new Map(),list=document.createElement("div");
+  try{
+    for(const {row} of listReconnectEntries()){
+      if(row&&["pausing","paused"].includes(row.last_state))
+        entries.set(row.task_id,row.project_name+" · "+row.submitted_at);
+    }
+  }catch{panel.append(reportElement("p","无法读取浏览器登记，仅显示本页断点。"));}
+  for(const d of jobDetails)if(d.state==="paused"&&!d.checkpointClosed)
+    entries.set(d.id,d.owner.project_name+" · "+d.submittedAt);
+  const input=document.createElement("input"),error=reportElement("p","");
+  input.placeholder="用任务 ID 找回断点";input.type="password";input.autocomplete="off";
+  error.className="error";
+  panel.append(list,bar(input,control("查找",notice(error,async()=>{
+    if(!validReconnectId(input.value.trim()))throw Error("请输入完整任务 ID。");
+    await load(input.value.trim());
+  }))),error);
+  if(!entries.size)list.append(reportElement("p","暂无本机登记的断点。"));
+  for(const [id,title] of entries){
+    const open=control("查看",notice(error,()=>load(id)));
+    list.append(bar(reportElement("strong",title),open));
+  }
+  if(selectedId)notice(error,()=>load(selectedId))();
+
+  async function load(id){
+    let saved;
+    try{saved=await request("checkpoints/"+id);}
+    catch(error){
+      const job=await readJobStatus(id);
+      if(job.state==="paused")throw error;
+      if(job.pause_requested)throw Error("当前步骤结束后保存断点，请稍后查看。");
+      throw Error("原任务"+(jobStateLabels[job.state]??job.state)+"，请在后台任务队列查询。");
+    }
+    if(!list.isConnected||!$("workspaceInfo").open)return;
+    const source=saved.source,actions=bar(),details=document.createElement("section");
+    details.className="checkpointSummary";
+    details.append(reportElement("strong",source.lens?.name??"新建设计"),
+      reportElement("p",source.task),
+      reportElement("div",[saved.mode==="plan"?"只读规划":"设计",saved.model,
+        "模型请求 "+saved.used+" / "+saved.budget,"工具记录 "+saved.actions.length,"工作版本 v"+saved.revision].join("　·　")));
+    for(const text of saved.guidance)details.append(reportElement("p","追加 · "+text));
+    if(saved.steps.length)details.append(planView(saved.steps,true));
+    if(saved.clarifications.length)details.append(clarificationView(saved.clarifications));
+    if(saved.remaining.length)details.append(reportElement("p","待执行　"+saved.remaining.join(" → ")));
+    details.append(expandable("原始输入",()=>JSON.stringify(source,null,2)));
+    if(saved.candidate)details.append(expandable("候选 v"+saved.revision,()=>JSON.stringify({
+      lens:saved.candidate,line:saved.line,optimize:saved.candidate_plan},null,2)));
+    if(saved.actions.length){
+      const records=document.createElement("details");
+      records.append(reportElement("summary","已执行的工具与结果"));
+      for(const action of saved.actions)records.append(toolCard(action));
+      records.append(control("导出计算记录 JSON",()=>download({lens:source.lens,line:source.line,
+        actions:saved.actions,candidate:saved.candidate,candidate_plan:saved.candidate_plan,
+        candidate_line:saved.line,revision:saved.revision},"澄光-断点计算记录")));
+      details.append(records);
+    }
+    const resume=control("在当前会话继续",()=>guard(()=>resumeAgent(id,saved,false)));
+    resume.className="primary";
+    if(saved.requires_key&&preferences.endpoint&&!modelKey)
+      actions.append("请重新填写模型密钥",control("模型设置",()=>settingsDialog("model")));
+    else actions.append(resume,control("在新标签继续",()=>guard(()=>resumeAgent(id,saved,true))));
+    actions.append(control("删除断点",notice(error,async()=>{
+        if(!confirm("永久删除本机服务中的这个断点和浏览器登记？"))return;
+        const response=await fetch("/api/checkpoints/"+id,{method:"DELETE"});
+        if(!response.ok&&response.status!==404)throw Error("删除断点失败，请检查本机服务。");
+        forgetCheckpoint(id,"已删除");showAgentCheckpoints();
+      })));
+    list.replaceChildren(bar(control("返回断点列表",()=>showAgentCheckpoints())),details,
+      reportElement("p","当前会话需匹配原输入。新标签按原输入打开，不带入其他工程的项目记忆。恢复入队后将移除断点。"),actions);
+  }
+}
+
+async function resumeAgent(id,saved,newTab){
+  const source=saved.source;
+  let mode=source.lens?"agent":"design";
+  if(newTab){
+    const zoom=source.zoom?{...source.zoom}:null;
+    if(zoom)delete zoom.limits;
+    await openProjectInTab({...initialTabData(source.lens??blankDesign),history:source.history,
+      line:source.line,requirements:source.requirements,optimize:source.plan??source.working_plan,
+      lock_plan:!!source.plan,zoom},true);
+  }else if(source.lens&&$("mode").value==="continue")mode="continue";
+  const body=newTab?source:agentRequest(mode,source.task);
+  $("agentMode").value=saved.mode;applyPreferences();
+  $("workspaceInfo").close();
+  if($("mode").value!==mode)selectMode(mode);else showSide(true);
+  await queueCalculation("agent",body,(result,notes)=>finishChat(mode,body,result,notes),null,null,id);
+  scrollChatEnd();
+}
+
 function refreshAgentLive(ownerJobs){
   const live=$("agentLive"),active=ownerJobs.filter(d=>d.name==="agent"&&d.session===conversation&&!d.reconnected);
   const ids=active.map(d=>String(d.key)),follow=atChatEnd();
@@ -310,20 +438,24 @@ function refreshAgentLive(ownerJobs){
     if(!row){
       row=document.createElement("section");row.dataset.key=d.key;
       const stage=reportElement("strong","");stage.className="grow";
+      const pause=control("暂停",()=>pauseAgent(d));
       const stop=control("停止",()=>cancelJobDetail(d));
       const review=control("审阅终端命令",()=>confirmCommand(d,d.live.approval));
       review.className="reviewCommand";
-      row.append(reportElement("p",d.question),bar(stage,stop),document.createElement("div"),
+      row.append(reportElement("p",d.question),bar(stage,pause,stop),document.createElement("div"),
         document.createElement("div"),document.createElement("div"),document.createElement("div"),
         review,document.createElement("div"));
       live.append(row);
     }
     const [,head,plan,trace,answers,reply,review,question]=row.children,s=d.live??{};
+    const pause=head.children[1];
+    pause.disabled=!jobCanCancel(d)||d.accepting===false||d.pauseRequested;
+    pause.textContent=d.pauseRequested?"正在暂停…":"暂停";
     const stage="#"+d.key+" · "+(d.clientError||d.progress?.stage||jobStateText(d))+(s.round?" · 第 "+s.round+" 轮":"");
     if(head.firstChild.textContent!==stage)head.firstChild.textContent=stage;
     head.lastChild.disabled=!jobCanCancel(d);
     const planKey=JSON.stringify(s.steps);
-    if(s.steps&&plan.dataset.value!==planKey){
+    if(s.steps?.length&&plan.dataset.value!==planKey){
       plan.replaceChildren(planView(s.steps,plan.firstChild?.open??true));plan.dataset.value=planKey;
     }
     const events=s.timeline??[];
@@ -343,8 +475,8 @@ function refreshAgentLive(ownerJobs){
       reply.replaceChildren();
       if(value)reply.append(s.console?reportElement("pre",value):agentMessage(value));
     }
-    review.hidden=!s.approval;
-    if(s.question){
+    review.hidden=!s.approval||d.pauseRequested;
+    if(s.question&&!d.pauseRequested){
       if(question.firstChild?.dataset.ticket!==s.question.ticket)question.replaceChildren(questionForm(d,s.question));
     }else if(question.firstChild)question.replaceChildren();
   }
@@ -446,4 +578,5 @@ function setupAgentPanel(){
   $("chatSessions").onclick=sessionManager;
   $("newChat").onclick=()=>switchChat();
   $("agentContext").onclick=()=>guard(previewAgent);
+  $("agentCheckpoints").onclick=()=>showAgentCheckpoints();
 }

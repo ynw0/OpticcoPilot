@@ -3,11 +3,14 @@
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import ContextVar
+from dataclasses import dataclass
 from secrets import token_urlsafe
 from threading import Event, Lock
 from time import monotonic
 
 import httpx
+
+from . import checkpoints
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="optical")
 _interactive = ThreadPoolExecutor(max_workers=4, thread_name_prefix="interactive")
@@ -31,6 +34,25 @@ def publish(**changes):
             job.update(changes)
 
 
+class PauseRequested(Exception):
+    """当前工具尚未执行，恢复时需要新的提问或授权。"""
+
+
+def request_pause(key):
+    with _lock:
+        job = _jobs[key]
+        if job["state"] not in ("queued", "running") or not job.get("accepting"):
+            raise ValueError("任务已结束、正在暂停或正在生成最后答复。")
+        job.update(pause_requested=True, accepting=False)
+        if "decision" in job:
+            job["decision"].set()
+
+
+def pause_requested():
+    job = _current.get()
+    return job is not None and job.get("pause_requested", False)
+
+
 def _wait_for_reply(kind, payload, seconds):
     """Wait outside the optical engine lock. A ticket belongs to exactly one prompt."""
     job = _current.get()
@@ -40,6 +62,8 @@ def _wait_for_reply(kind, payload, seconds):
     progress("等待确认终端命令" if kind == "approval" else "等待回答", 0)
     with _lock:
         check_cancelled()
+        if pause_requested():
+            raise PauseRequested
         if job["pending"]:
             raise ValueError("收到追加要求，请重新核对。")
         job[kind] = dict(payload, ticket=token_urlsafe(16))
@@ -52,6 +76,8 @@ def _wait_for_reply(kind, payload, seconds):
             job.pop(kind)
             job.pop("decision")
             answer = job.pop("decision_value", None)
+    if answer is None and pause_requested():
+        raise PauseRequested
     return answer
 
 
@@ -88,7 +114,13 @@ def progress(stage, count, total=None):
         job["progress"] = {"stage": stage, "count": count, "total": total}
 
 
-def _run(job, calculate, interactive):
+@dataclass
+class Checkpoint:
+    state: dict
+    partial: dict
+
+
+def _run(key, job, calculate, interactive):
     token = _current.set(job)
     with _lock:
         job["state"] = "running"
@@ -97,7 +129,18 @@ def _run(job, calculate, interactive):
         with nullcontext() if interactive else engine_lock:
             check_cancelled()
             result = calculate()
-        update = {"state": "done", "result": result}
+        if isinstance(result, Checkpoint):
+            check_cancelled()
+            progress("保存断点", 0)
+            try:
+                checkpoints.save(key, result.state)
+            except (OSError, TypeError, ValueError) as exc:
+                result.partial["answer"] += f"（{type(exc).__name__}）"
+                update = {"state": "done", "result": result.partial}
+            else:
+                update = {"state": "paused", "pause_requested": False, "active_tool": None, "progress": None}
+        else:
+            update = {"state": "done", "result": result}
     except CancelledError:
         update = {"state": "cancelled"}
     except (ValueError, ArithmeticError, RuntimeError, httpx.HTTPError, ImportError) as exc:
@@ -106,6 +149,8 @@ def _run(job, calculate, interactive):
         _current.reset(token)
     with _lock:
         if job["stop"].is_set():
+            if update["state"] == "paused":
+                checkpoints.path(key).unlink(missing_ok=True)
             update = {"state": "cancelled"}
         job.update(update, finished=monotonic())
 
@@ -144,7 +189,7 @@ def take_guidance(*, final=False, answering=False):
         return messages
 
 
-def submit(calculate, *, steerable=False, interactive=False):
+def submit(calculate, *, steerable=False, interactive=False, resume_key=None):
     key = token_urlsafe(24)
     job = {"state": "queued", "stop": Event(), "progress": None}
     if steerable:
@@ -155,6 +200,10 @@ def submit(calculate, *, steerable=False, interactive=False):
                 del _jobs[old]
         if sum("finished" not in j for j in _jobs.values()) >= 8:
             raise ValueError("任务队列已满，请等待当前计算结束。")
+        if resume_key is not None:
+            # 校验与队列容量检查通过后，只有成功取走断点的请求可以入队。
+            checkpoints.discard(resume_key)
+            _jobs.pop(resume_key, None)
         if len(_jobs) >= 32:
             oldest = min((k for k in _jobs if "finished" in _jobs[k]),
                          key=lambda k: _jobs[k]["finished"])
@@ -162,7 +211,7 @@ def submit(calculate, *, steerable=False, interactive=False):
         _jobs[key] = job
     interactive = interactive or steerable
     pool = _interactive if interactive else _pool
-    future = pool.submit(_run, job, calculate, interactive)
+    future = pool.submit(_run, key, job, calculate, interactive)
     future.add_done_callback(lambda f: _finish(job, f))
     return {"id": key}
 
@@ -170,7 +219,9 @@ def submit(calculate, *, steerable=False, interactive=False):
 def inspect(key, cancel=False):
     with _lock:
         job = _jobs.get(key)
-        if job is None:
+        if job is None or job["state"] == "paused":
+            if not cancel and checkpoints.path(key).is_file():
+                return {"state": "paused", "accepting": False}
             raise KeyError(key)
         if cancel and "finished" not in job:
             job["stop"].set()

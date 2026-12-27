@@ -7,8 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 
-from . import jobs, terminal, zmx
-from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, extract_requirements, prepare_agent, run_agent
+from . import checkpoints, jobs, terminal, zmx
+from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, extract_requirements, model_target, prepare_agent, run_agent
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
@@ -374,16 +374,93 @@ def requirements_extract(body: Task, x_model_key: str | None = Header(None)):
         raise HTTPException(422, str(exc)) from exc
 
 
+def submit_agent(body, api_key, *, key=None, state=None):
+    def calculate():
+        result = run_agent(
+            body.lens, body.task, line=body.line, history=body.history, plan=body.plan,
+            working_plan=body.working_plan, zoom=body.zoom, settings=body.settings,
+            api_key=api_key, requirements=body.requirements, interactive=True, resume=state,
+        )
+        if isinstance(result, jobs.Checkpoint):
+            result.state["source"] = body.model_dump(mode="json", exclude={"settings"})
+        return result
+
+    return jobs.submit(calculate, steerable=True, resume_key=key)
+
+
+@app.post("/api/jobs/{key}/pause")
+def pause_agent(key: str):
+    try:
+        jobs.request_pause(key)
+        return {"accepted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def read_checkpoint(key):
+    try:
+        return checkpoints.read(key)
+    except KeyError as exc:
+        raise HTTPException(404, "断点不存在，可能已恢复或删除。") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, "无法读取断点文件。") from exc
+
+
+@app.get("/api/checkpoints/{key}")
+def preview_checkpoint(key: str, response: Response):
+    state = read_checkpoint(key)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "source": state["source"], "model": state["target"]["model"], "mode": state["target"]["mode"],
+        "used": state["used"], "budget": state["budget"], "revision": state["revision"],
+        "steps": state["steps"], "guidance": state["guidance"], "clarifications": state["clarifications"],
+        "actions": state["actions"], "candidate": state["current"], "candidate_plan": state["candidate_plan"],
+        "line": state["line"], "requires_key": state["target"]["requires_key"],
+        "remaining": [c["function"]["name"] for c in state["pending"]],
+    }
+
+
+@app.post("/api/checkpoints/{key}/resume")
+def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None)):
+    state = read_checkpoint(key)
+    try:
+        if body.model_dump(mode="json", exclude={"settings"}) != state["source"]:
+            raise ValueError("当前镜头、方案、需求或会话已变化，请在新标签中按原输入继续。")
+        target = model_target(body.settings or AssistantSettings(), x_model_key)
+        if state["target"]["requires_key"] and not target["requires_key"]:
+            raise ValueError("原模型使用密钥，请先在模型设置中重新填写，或恢复服务端密钥配置。")
+        if any(target[field] != state["target"][field] for field in ("model", "mode", "endpoint_id")):
+            raise ValueError("请切回暂停前的模型、服务地址和规划或设计模式。")
+        # 在取走断点前解析工作副本，缺少材料库等问题可修复后继续。
+        if state["revision"]:
+            state["current"] = Lens.model_validate(state["current"])
+        if state["candidate_plan"]:
+            state["candidate_plan"] = Optimization.model_validate(state["candidate_plan"])
+        return submit_agent(body, x_model_key, key=key, state=state)
+    except KeyError as exc:
+        raise HTTPException(404, "断点已恢复或删除。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.delete("/api/checkpoints/{key}")
+def delete_checkpoint(key: str):
+    try:
+        checkpoints.discard(key)
+        return {"deleted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "断点不存在，可能已恢复或删除。") from exc
+
+
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
                             "through_focus", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):
-            return jobs.submit(lambda: run_agent(
-                body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key, requirements=body.requirements, interactive=True
-            ), steerable=True)
+            return submit_agent(body, x_model_key)
         if name == "requirements" and isinstance(body, Task):
             return jobs.submit(lambda: extract_requirements(
                 body.task, history=body.history, settings=body.settings, api_key=x_model_key

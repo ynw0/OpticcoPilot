@@ -320,7 +320,9 @@ ruff format --check opticcopilot tests
 - [ ] 澄光生成多套初始方案，在相同预算和评价条件下比较，保留每个候选及调用记录。
 - [ ] 澄光根据逐面光线、像差贡献和灵敏度定位问题，提出材料、面型和结构调整并复算。
 - [ ] 澄光按预算执行优化、诊断、再优化和公差复核，遇到锁定条件或不可行目标时给出依据。
-- [ ] 长任务支持暂停、断点续算和候选并行比较，恢复后保留输入版本、随机状态及已用预算。
+- [x] 澄光后台任务可在模型请求与工具调用之间手动暂停。断点保留原输入、候选版本、已用请求数、计划、问答、工具记录和待执行调用，服务重启后可审阅、导出结果、删除或在原会话及新标签续算。恢复重新核对模型和权限，终端重新申请授权。（agent.py · run_agent，jobs.py · request_pause / submit，checkpoints.py · save / read，api.py · preview_checkpoint / resume_agent，static/agent-panel.js · showAgentCheckpoints / resumeAgent，未运行测试）
+- [ ] 验证同批多工具中途暂停、终端与提问等待、追加撤回、取消、重启后恢复、密钥缺失、禁用工具、记忆变更、队列已满、重复恢复及磁盘写入失败。核对候选版本、模型请求计数、原会话隔离和导出内容。
+- [ ] 数值求解器支持迭代中暂停及断点续算，保留输入版本、随机状态和已用计算预算。实现候选并行比较。
 - [x] 项目记忆关联设计决策、适用范围和记录版本，支持人工修订、删除和跨工程隔离。澄光按启用范围提出全局或项目条目的增删改，手工审阅、检查原条目冲突后保存。（agent.py · memory_proposal，static/settings.js · projectMemoryEditor / assistantOptions，static/agent-panel.js · memoryCard，未运行测试）
 - [x] 澄光多会话、会话搜索和工程持久化，运行中可切换会话，迟到回复归原会话，保留工作版本、工具用时和参数，Markdown 表格及代码块本地渲染。（api.py · SavedChat，static/agent-panel.js · switchChat / deliverChatReply / toolCard，static/collaboration.js · logTurn，static/project.js，未运行测试）
 - [x] 流式对话与工具参数合并、任务进度和取消、模型请求上限与历史窗口、系统提示词补充和本轮上下文预览、按条件查看及引用可用工具。（agent_stream.py · completion，agent.py · prepare_agent / run_agent，api.py · agent_context，static/agent-panel.js · previewAgent / refreshAgentLive，未运行测试）

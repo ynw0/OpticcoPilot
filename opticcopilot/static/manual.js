@@ -202,7 +202,7 @@ function pinReport() {
   const view = $("view").value;
   const source = $(view === "quality" ? "standard" : "diagnostic");
   const title=activeAnalysis.lens.name+" · "+$("view").selectedOptions[0].text+" · "+
-    (view === "spot_matrix" ? "全波长" : (view === "standard_spot" || energyViews.has(view)) ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
+    (view === "spot_matrix" ? "全波长" : (view === "standard_spot" || view === "axial_color" || energyViews.has(view)) ? (activeAnalysis.result.wavelengths_nm??[activeAnalysis.result.wavelength_nm]).join(" / ")+" nm" : view === "study" ? "" : $("line").selectedOptions[0]?.text ?? "");
   return pinAnalysisReport(source,activeAnalysis,title,view);
 }
 function pinAnalysisReport(source,entry,heading,view) {

@@ -103,6 +103,80 @@ def aberrations(lens: Lens, spec: Aberrations):
     }
 
 
+SEIDEL_TERMS = ("SI", "SII", "SIII", "SIV", "SV")
+
+
+def seidel_contributions(lens, coefficients):
+    """Optiland SI–SV，先按项汇总，保留相消前的逐面有符号量。"""
+    terms = np.asarray(coefficients, dtype=float)
+    if not np.isfinite(terms).all():
+        raise ValueError("三级像差系数无效，请检查像方近轴边缘光线斜率和共轭。")
+    totals = {}
+    for key, values in zip(SEIDEL_TERMS, terms, strict=True):
+        peak = int(np.argmax(np.abs(values)))
+        totals[key] = dict(
+            sum_mm=math.fsum(values),
+            positive_mm=math.fsum(v for v in values if v > 0),
+            negative_mm=math.fsum(v for v in values if v < 0),
+            peak_surface=peak + 1 if values[peak] else None,
+            peak_mm=float(values[peak]),
+        )
+    note = "Optiland 三级近似 · SI 球差、SII 彗差、SIII 像散、SIV Petzval、SV 畸变。正负贡献可抵消，峰值按同项绝对值选取。"
+    odd = [f"S{i}" for i, s in enumerate(lens.surfaces, 1) if any(s.asphere[::2])]
+    if odd:
+        note += " " + "、".join(odd) + " 为奇次非球面，Optiland 0.7.0 三级展开未计入这些面的多项式项。"
+    return dict(note=note, field_deg=lens.fields[-1], totals=totals,
+                surfaces=[dict(surface=i, **dict(zip(SEIDEL_TERMS, row, strict=True)))
+                          for i, row in enumerate(terms.T.tolist(), 1)])
+
+
+def yni_contributions(lens, line, system):
+    """OpticStudio 19.4 帮助 §YNI 贡献。采用 Optiland 近轴角约定 i = u_in + cy。"""
+    y, u = system.paraxial.marginal_ray()
+    heights, slopes = np.ravel(y), np.ravel(u)
+    values = []
+    for k, surface in enumerate(lens.surfaces, 1):
+        before = 1.0 if k == 1 else lens.surfaces[k - 2].index(line)
+        height = float(heights[k])
+        incidence = float(slopes[k - 1]) + (height / surface.radius if surface.radius else 0)
+        yni = height * before * incidence
+        if not math.isfinite(yni):
+            raise ValueError(f"S{k} 近轴边缘光线无效，无法计算 YNI。")
+        values.append(dict(surface=k, y_mm=height, n_in=before, i_rad=incidence, yni_mm=yni))
+    return values
+
+
+def axial_color(lens, line, rings):
+    """各谱线在标称像面坐标中独立追迹。相减只匹配同一归一化瞳带。"""
+    from optiland.analysis.longitudinal_aberration import LongitudinalAberration
+
+    if len(lens.wavelengths) < 2:
+        raise ValueError("轴向色焦移至少需要两条谱线。")
+    lens = shared_aperture(lens)
+    rows = []
+    for j, wavelength in enumerate(lens.wavelengths):
+        progress("色焦移 · 追迹瞳带", j, len(lens.wavelengths))
+        system = optic(lens, j)
+        y, u = system.paraxial.marginal_ray()
+        slope = float(np.ravel(u)[-1])
+        focus = -float(np.ravel(y)[-1]) / slope if slope else None
+        analysis = LongitudinalAberration(system, num_points=rings).data
+        rows.append(dict(wavelength_nm=wavelength, epd_mm=float(np.asarray(system.paraxial.EPD()).item()),
+                         paraxial_mm=focus if focus is not None and math.isfinite(focus) else None,
+                         crossings_mm=_values(np.ravel(analysis["delta_z"][0]))))
+
+    def shift(a, b):
+        return None if a is None or b is None else 1000 * (a - b)
+
+    reference = rows[line]
+    for row in rows:
+        row["paraxial_shift_um"] = shift(row["paraxial_mm"], reference["paraxial_mm"])
+        row["shifts_um"] = [shift(a, b) for a, b in zip(row["crossings_mm"], reference["crossings_mm"], strict=True)]
+    return dict(reference_nm=lens.wavelengths[line], wavelengths_nm=lens.wavelengths,
+                zones=np.ravel(analysis["Py"]).tolist(), lines=rows,
+                note="像面为零，沿 +Z 为正。各色减参考谱线。近轴焦点由边缘光线斜率求得，实光线按归一化瞳带交轴，截光或无有限交点时留空。")
+
+
 def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     from optiland.psf.fft import FFTPSF
 

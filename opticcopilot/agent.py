@@ -13,6 +13,7 @@ from pydantic import Field
 from . import jobs, terminal
 from .agent_stream import completion
 from .design import Optimization
+from .diagnosis import DiagnosticSettings
 from .jobs import progress, take_guidance
 from .model import Lens, Model
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
@@ -22,7 +23,7 @@ from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
     "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
-    "merit", "professional_report", "version_compare", "scan", "sensitivity", "engineering",
+    "merit", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
@@ -392,6 +393,8 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
+    tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
+                         "只试调已设上下限的变量并复核全部工况。")
     tools["update_plan"] = AGENT_TOOLS["update_plan"]
     if interactive:
         tools["ask_user"] = AGENT_TOOLS["ask_user"]
@@ -498,7 +501,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
         "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
         "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
-        "CHRD 取主光线到光轴的距离 mm，surface 留空逐面展开（不含像面）。AIMERR 取有效入瞳中心光线的光阑瞄准残差 μm，自动选光阑。两者均固定 px=py=0。"
+        "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 取主光线到光轴的距离 mm，surface 留空逐面展开（不含像面）。AIMERR 取有效入瞳中心光线的光阑瞄准残差 μm，自动选光阑。两者均固定 px=py=0。"
         "EPD/EFL/BFL/TTL/GAP/EDGE/CHIEF/REAR 为 mm，CURV 为 mm⁻¹，CONIC 和 FNO 无量纲。权重 0 仅监视。hard=true 的不等式必须满足。"
         "有操作数时，目标为每个样本加权归一残差的平方和。"
         "操作数 configuration 省略适用全部结构，或填写基准、已有结构名。行号从 1 开始，只能引用同结构中前行的原始值。"
@@ -524,6 +527,11 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     )
     if plan is not None:
         system += "手工方案已锁定。严格沿用方案中的变量、边界与评价函数，不要另建或替换镜头。"
+    if "diagnose" in functions:
+        system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 看最低 FFT MTF。"
+                   "引用最差结构、谱线、视场、方向和截光证据。区分三级项的正负抵消与试调后的实测收益。"
+                   "YNI 仅用于近轴冷反射分析。建议只针对已复算的试步，说明硬约束和新最差工况。"
+                   "试调不修改工作版本，未找到改善不能推出目标不可行。")
     if "candidate_study" in functions:
         system += ("\n多方案比较使用 candidate_study，从空白开始时先用 propose 建立基准。"
                    "省略 plan 沿用当前工作方案。生成起点需要已知变量边界，不能自行放宽。"
@@ -559,6 +567,33 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "diagnose" and "evidence" in data:
+        evidence = data["evidence"]
+        rays = [dict(px=r["px"], py=r["py"], error=r.get("error"), last=r["path"][-1] if "path" in r else None)
+                for r in evidence["rays"]]
+        visible = {k: data[k] for k in ("metric", "sampling", "worst", "merit", "recommended", "skipped")}
+        visible.update(
+            violations=data["violations"][:6], violation_count=len(data["violations"]), rays=rays,
+            seidel=({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
+                    if "seidel" in evidence else evidence["seidel_error"]),
+            max_abs_yni=max(evidence["yni"], key=lambda row: abs(row["yni_mm"])),
+            trial_count=len(data["trials"]), trial_errors=sum("error" in t for t in data["trials"]),
+            note="试步按全局收益节选，recommended 是建议复核的 index。完整光线、试步和失败原因在诊断窗口。",
+            trials=[dict(index=i, **{k: v for k, v in t.items() if k != "violations"},
+                         violations=t.get("violations", [])[:3])
+                    for i, t in sorted(enumerate(data["trials"]),
+                                       key=lambda pair: (pair[0] != data["recommended"],
+                                                         -pair[1].get("gain", float("-inf"))))[:8]],
+        )
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "engineering" and "seidel" in data:
+        visible = dict(wavelength_nm=data["wavelength_nm"], **data["seidel"])
+    if name == "engineering" and data.get("kind") == "axial_color":
+        visible = dict(reference_nm=data["reference_nm"], note=data["note"],
+                       edge_py=data["zones"][-1], zone_count=len(data["zones"]),
+                       lines=[dict(wavelength_nm=r["wavelength_nm"], paraxial_shift_um=r["paraxial_shift_um"],
+                                   edge_shift_um=r["shifts_um"][-1], missing_zones=r["shifts_um"].count(None))
+                              for r in data["lines"]])
     if name == "candidate_study" and "scores" in data:
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
     if name == "zemax_sample":
@@ -566,6 +601,9 @@ def tool_content(name, data):
     if name == "zmx_export":
         visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
     content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if len(content) > 25000 and "seidel" in data:
+        visible.pop("surfaces")
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     return json.dumps(_brief(data), ensure_ascii=False) if len(content) > 25000 else content
 
 
@@ -751,6 +789,12 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
                         raw = json.dumps(args, ensure_ascii=False)
+                    if name == "diagnose":
+                        if "plan" in args:
+                            raise ValueError("诊断只能沿用当前方案，请勿传入 plan。")
+                        if active_plan:
+                            args["plan"] = active_plan.model_dump(mode="json")
+                            raw = json.dumps(args, ensure_ascii=False)
                     if name == "candidate_study":
                         if plan and set(args) - {"generated"}:
                             raise ValueError("方案已锁定，只能指定 generated 数量。")

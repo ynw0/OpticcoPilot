@@ -28,6 +28,7 @@ from .design import (
     Limits, Optimization, Scan, Sensitivity, Tolerance,
     optimize, scan, sensitivity, summary, tolerance,
 )
+from .diagnosis import Diagnosis, diagnose
 from .engines import (
     compare,
     ghosts,
@@ -150,7 +151,7 @@ TOOLS = {
             "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
             "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
-            "CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
+            "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
             "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。"
             "PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"
         ),
@@ -162,7 +163,9 @@ TOOLS = {
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
     "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何；可指定 optimization 对原材料和各替换候选按同一方案真实重优化。material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅返回满足全部条件且相对同条件原材料改善或解除材料限制的候选。"),
-    "engineering": (Engineering, "系统工程分析。vignetting 按 line 谱线计算所有视场的有效入瞳边缘、瞄准残差 μm 和渐晕因子，pupil_spokes 是方位数，rings 为径向分段，pupil_tolerance 为归一化半径容差。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。huygens_focus_mtf、huygens_field_mtf 分别计算惠更斯离焦、随视场 MTF，frequency 为频率上限 lp/mm，huygens_all=false 仅用 line，huygens_pupil、huygens_image 为瞳面与像面每轴点数，huygens_pitch_um=0 自动采样，field_points=0 使用原场点。diffraction_energy、geometric_energy 为多色圈入能量与线扩散，line 为参考谱线（或 energy_reference=centroid）；energy_radius_um、energy_bins 控制计算半径和采样，source_width_um 为局部像面等效均匀线源宽度。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
+    "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最差 RMS，指定 frequency_lp_mm 改查最低 FFT MTF。"
+                 "列出该工况的实光线、三级贡献和近轴 YNI。仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
+    "engineering": (Engineering, "系统工程分析。seidel 按最大场给出逐面三级系数和正负贡献，yni 为近轴冷反射指标，axial_color 逐色算近轴及实光线交轴色焦移（line 为参考，rings 为瞳带数）。vignetting 按 line 谱线计算所有视场的有效入瞳边缘、瞄准残差 μm 和渐晕因子，pupil_spokes 是方位数，rings 为径向分段，pupil_tolerance 为归一化半径容差。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。huygens_focus_mtf、huygens_field_mtf 分别计算惠更斯离焦、随视场 MTF，frequency 为频率上限 lp/mm，huygens_all=false 仅用 line，huygens_pupil、huygens_image 为瞳面与像面每轴点数，huygens_pitch_um=0 自动采样，field_points=0 使用原场点。diffraction_energy、geometric_energy 为多色圈入能量与线扩散，line 为参考谱线（或 energy_reference=centroid）；energy_radius_um、energy_bins 控制计算半径和采样，source_width_um 为局部像面等效均匀线源宽度。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
@@ -265,6 +268,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return sensitivity(lens, params)
     if name == "substitute":
         return substitute(lens, params)
+    if name == "diagnose":
+        return diagnose(lens, params)
     if name == "engineering":
         return engineering(lens, params, detail)
     if name == "field_survey":

@@ -13,12 +13,12 @@ _FACE = {prefix+suffix: (metric, relation)
          for prefix, metric in _DIMENSIONS.items() for suffix, relation in _RELATIONS.items()}
 _RAYS = {"REAX": "REAX", "REAY": "REAY", "REAR": "REAR", "REAA": "REAA",
          "REAB": "REAB", "REAC": "REAC", "RAID": "AOI"}
-_CODES = {**_RAYS, "EFFL": "EFL", "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD"}
+_CODES = {**_RAYS, "YNIP": "YNIP", "EFFL": "EFL", "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD"}
 MERIT_KEYS = set(_CODES) | set(_FACE) | {"DMFS", "CONF"}
 
 
 def _factor(metric, scale):
-    if metric in ("GAP", "TTL", "EFL", "EPD", "REAX", "REAY", "REAR"):
+    if metric in ("GAP", "TTL", "YNIP", "EFL", "EPD", "REAX", "REAY", "REAR"):
         return scale
     return 1/scale if metric == "CURV" else 1.0
 
@@ -55,7 +55,13 @@ def _decode(lens, code, args, scale, primary):
         metric = _CODES[code]
     if code in ("ISFN", "EPDI"):
         params["wavelength_nm"] = lens.wavelengths[primary]
-    if code in _RAYS or code == "EFFL":
+    if code == "YNIP":
+        if not 1 <= face <= len(lens.surfaces):
+            raise ValueError(f"YNIP 需要指定光学面，当前 S{face}")
+        if hx or hy or px or py:
+            raise ValueError("YNIP 未映射额外的非零参数")
+        params["surface"] = face
+    if code in _RAYS or code in ("EFFL", "YNIP"):
         if not 1 <= wave <= len(lens.wavelengths):
             raise ValueError(f"需明确指定有效谱线，当前 Wave={wave}")
         params["wavelength_nm"] = lens.wavelengths[wave-1]
@@ -122,7 +128,7 @@ def _encode(lens, op, scale, primary):
         raise ValueError("目标值或权重超出输出单位可表示范围")
     waves, fields = [0], [0]
     face = op.surface or 0
-    if code in _RAYS or code == "EFFL":
+    if code in _RAYS or code in ("EFFL", "YNIP"):
         waves = [i for i, w in enumerate(lens.wavelengths, 1) if op.wavelength_nm in (None, w)]
     if code in _RAYS:
         face = op.surface or len(lens.surfaces)+1

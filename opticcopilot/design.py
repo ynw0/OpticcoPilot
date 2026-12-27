@@ -220,7 +220,7 @@ RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 OPERAND_UNITS = {
-    **dict.fromkeys(("GAP", "EDGE", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD",
+    **dict.fromkeys(("GAP", "EDGE", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
     **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
@@ -233,7 +233,7 @@ class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
-        "CHRD", "AIMERR", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
+        "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
         "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "CURV", "CONIC", "WFE", "STREHL",
     ]
@@ -282,11 +282,11 @@ class Operand(Model):
         elif self.metric in RAY_METRICS:
             if self.px**2 + self.py**2 > 1:
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
-        elif (self.metric in FACE_METRICS) != (self.surface is not None) or self.px or self.py:
+        elif (self.metric in FACE_METRICS | {"YNIP"}) != (self.surface is not None) or self.px or self.py:
             raise ValueError("请核对操作数的面号和瞳坐标。")
         if self.metric in FACE_METRICS | {"TTL"} and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in FACE_METRICS | {"TTL", "EPD", "EFL", "BFL", "FNO"} and self.field_deg is not None:
+        if self.metric in FACE_METRICS | {"TTL", "EPD", "EFL", "BFL", "FNO", "YNIP"} and self.field_deg is not None:
             raise ValueError("结构和近轴量不指定视场。")
         if self.hard and not self.weight:
             raise ValueError("零权重仅监视，不能设为硬约束。")
@@ -342,7 +342,7 @@ def _combine_rows(number, op, history):
 
 
 def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
-    from .aberrations import Diffraction, Wavefront, diffraction, wavefront, zernike
+    from .aberrations import Diffraction, Wavefront, diffraction, wavefront, yni_contributions, zernike
 
     # 极值来源和 CSV 用工况文字匹配，不能把相近的视场或波长舍入到同名。
     def display(value):
@@ -376,6 +376,11 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
     for i, line in enumerate(rows):
         wave = line["wavelength_nm"]
         if operand.wavelength_nm not in (None, wave):
+            continue
+        if key == "YNIP":
+            if (key, i) not in analyses:
+                analyses[key, i] = yni_contributions(lens, i, optic(lens, i))
+            yield f"{display(wave)} nm / S{operand.surface}", analyses[key, i][operand.surface - 1]["yni_mm"]
             continue
         if key == "EPD":
             yield f"{display(wave)} nm", line["epd_mm"]

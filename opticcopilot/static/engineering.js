@@ -2,7 +2,8 @@
 const engineeringGroups = {
   "光线与场": {
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
-    vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔三级像差",
+    vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔逐面贡献",
+    yni:"YNI 冷反射贡献", axial_color:"多波长轴向色焦移",
     spectrum:"RMS、MTF 与透过通量随波长", rms_field:"RMS 光斑随视场", wave_field:"RMS 波前随视场",
     wave_rms_spectrum:"波前 RMS 随波长", wave_rms_focus:"波前 RMS 离焦", wave_rms_map:"波前 RMS 二维场分布",
   },
@@ -89,6 +90,8 @@ function engineeringParams(view) {
   const args = {kind:view, line:+$("line").value, rings:$("rings").valueAsNumber, grid:+$("grid").value};
   if (view==="vignetting" || view==="pupil" || huygensViews.includes(view)) delete args.grid;
   if (view==="pupil" || view==="huygens") delete args.rings;
+  if (["seidel","yni","axial_color"].includes(view)) delete args.grid;
+  if (view==="seidel" || view==="yni") delete args.rings;
   if (!$("angle").hidden) args.field_deg = +$("angle").value;
   if (!$("footLabel").hidden) args.surface = +$("footSurface").value;
   if (!$("spanLabel").hidden) args.half_span_mm = $("span").valueAsNumber;
@@ -135,6 +138,12 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
   if (data.kind==="field_map") return drawFieldMap(panel,data);
   if (data.kind.startsWith("wave_rms_")) return drawWaveDistribution(panel,data);
   if (["poly_focus_mtf","geometric_focus_mtf","mtf3d",...huygensScans].includes(data.kind)) return drawTransferAnalysis(panel,data);
+  if (data.kind==="axial_color") return drawAxialColor(panel,data);
+  if (data.kind==="yni") {
+    chart("近轴 YNI mm / 面号",data.yni.map(r=>r.surface),[{name:"YNI",y:data.yni.map(r=>r.yni_mm)}],panel);
+    return showYniTable(panel,data.yni,data.wavelength_nm);
+  }
+  if (data.seidel) showSeidelTable(panel,data.seidel,data.wavelength_nm);
   if (data.pupil_peaks) {
     const valid=n=>n+" / "+data.section_points;
     analysisTable(["视场 °","PUPX %","X 有效点","PUPY %","Y 有效点"],

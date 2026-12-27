@@ -10,7 +10,15 @@ dialog table{margin:12px 0}
 dialog p{margin:10px 0;color:var(--dim)}
 dialog .bar{gap:10px}
 dialog pre{max-height:52vh;overflow:auto}
-#workspaceInfo:has(.candidateStudy){width:min(1120px,96vw)}
+#workspaceInfo:has(.candidateStudy,.opticalDiagnosis){width:min(1120px,96vw)}
+.opticalDiagnosis section{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.opticalDiagnosis button[aria-pressed=true]{background:var(--blue);color:white}
+.opticalResults{max-height:46vh;overflow:auto;margin:8px 0 16px;font-variant-numeric:tabular-nums}
+.opticalResults table{margin:0;width:100%}
+.opticalResults th{position:sticky;top:0;background:#e4eef6}
+.opticalResults td,.opticalResults th{white-space:nowrap;text-align:right}
+.opticalResults td:first-child,.opticalResults th:first-child{text-align:left}
+.opticalResults td:last-child{white-space:normal}
 .candidateStudy td{font-variant-numeric:tabular-nums}
 .candidateStudy button[aria-pressed=true]{background:var(--blue);color:white}
 .candidateStudy tr[data-state=pass] td:last-child{color:#13745b}

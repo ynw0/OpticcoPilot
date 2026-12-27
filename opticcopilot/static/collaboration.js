@@ -144,6 +144,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     for (const action of response.actions) {
       if (action.name==="zmx_export" && action.result.zmx)
         target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
+      if(action.name==="diagnose"&&action.result.worst)
+        target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="candidate_study"&&action.result.scores)
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
       if (action.name !== "optimize" || action.result.error) continue;
@@ -602,10 +604,7 @@ function agentRequest(mode, task) {
   if (body.lens && $("lockPlan").checked)
     body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));
   else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;
-  else if(mode==="agent" && savedPlans.has("optimize")) {
-    const saved=JSON.parse(savedPlans.get("optimize"));
-    if(saved.limits?.configurations?.length || saved.variables?.length || saved.limits?.operands?.length)body.working_plan=saved;
-  }
+  else if(mode==="agent" && savedPlans.has("optimize")) body.working_plan=JSON.parse(savedPlans.get("optimize"));
   return body;
 }
 async function chat(mode,input) {

@@ -48,7 +48,7 @@ const ribbonPages = {
     光路:"二维布局:lens:layout2 三维布局:cube:layout3 有效入瞳:spot:/vignetting",
     像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     惠更斯:"PSF·/MTF:psf:/huygens 离焦·MTF:graph:/huygens_focus_mtf 视场·MTF:graph:/huygens_field_mtf",
-    像差:"光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
+    像差:"像质诊断:search:diagnoseDesign 逐面贡献:grid:/seidel 色焦移:graph:/axial_color 光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd 逐面光线:grid:/ray",
     更多:"分析目录:search:analysisList 分析预设:save:analysisPresets 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
@@ -450,6 +450,7 @@ function setupRibbon() {
   $("history").onclick = versionDialog;
   $("candidateArchive").onclick=()=>candidateArchiveDialog();
   $("candidateStudy").onclick=()=>guard(candidateStudyDialog);
+  $("diagnoseDesign").onclick=()=>guard(diagnosisDialog);
   $("archiveCandidate").onclick=()=>candidateArchiveDialog(true);
   $("agentSettings").onclick = $("preferences").onclick = () => settingsDialog("model");
   $("zoomSweep").onclick=()=>guard(zoomDialog);

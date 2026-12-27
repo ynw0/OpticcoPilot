@@ -7,7 +7,7 @@ const rowMetrics = {
 const metrics = {
   REAR:"光线径向坐标 mm",REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
-  CHRD:"主光线离轴距离 mm", AIMERR:"光阑中心瞄准残差 μm",
+  YNIP:"近轴 YNI mm", CHRD:"主光线离轴距离 mm", AIMERR:"光阑中心瞄准残差 μm",
   VCX:"X 渐晕压缩", VCY:"Y 渐晕压缩", VDX:"X 渐晕偏移", VDY:"Y 渐晕偏移", VIGN:"瞳遮挡面积比例",
   PUPX:"X 光瞳像差峰值 %", PUPY:"Y 光瞳像差峰值 %",
   ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
@@ -132,7 +132,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP"].includes(key);
+      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -145,7 +145,7 @@ function operandEditor(current, operands, number, select) {
         if (chief || key === "AIMERR") input.value = "0";
       }
       wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
-      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO"].includes(key);
+      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       term.disabled = term.hidden = key !== "ZERN";

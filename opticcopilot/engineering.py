@@ -7,7 +7,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from .aberrations import Diffraction, _values, diffraction
+from .aberrations import Diffraction, _values, axial_color, diffraction, seidel_contributions, yni_contributions
 from .advanced_analysis import (
     HUYGENS_SCANS, TRANSFER_KINDS, WAVE_KINDS, huygens_image, transfer_analysis, wave_distribution,
 )
@@ -21,7 +21,7 @@ class Engineering(Diffraction):
     kind: Literal[
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
-        "pupil", "vignetting", "angle_height", "jones", "seidel", "yybar", "focus_spots",
+        "pupil", "vignetting", "angle_height", "jones", "seidel", "yni", "axial_color", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field", "field_map",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
@@ -256,7 +256,7 @@ def psf_metrics(lens, spec, detail):
     return result
 
 
-def diagrams(o, spec, detail):
+def diagrams(o, spec, detail, lens):
     from optiland.analysis.angle_vs_height import PupilIncidentAngleVsHeight
     from optiland.analysis.grid_distortion import GridDistortion
     from optiland.analysis.jones_pupil import JonesPupil
@@ -287,7 +287,12 @@ def diagrams(o, spec, detail):
         result.update(section_points=instance.num_points, pupil_peaks=peaks,
                       note="光阑处相对近轴基准的光瞳像差 · 截面缺点时不报告该轴峰值。")
     else:
+        if spec.kind == "seidel" and not np.ravel(o.paraxial.marginal_ray()[1])[-1]:
+            raise ValueError("像方近轴边缘光线平行于轴，三级像差系数无定义。")
         instance = factories[spec.kind]()
+        if spec.kind == "seidel":
+            result["seidel"] = seidel_contributions(lens, instance.data["per_surface"])
+            result["note"] = result["seidel"]["note"]
     if spec.kind == "wave_field":
         result["rms_waves"] = _values(np.ravel(instance._series))
     if spec.kind == "focus_spots":
@@ -420,6 +425,14 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
         raise ValueError("离焦范围不得超过像距。")
     progress("工程分析 · " + spec.kind, 0, 1)
+    if spec.kind in ("yni", "axial_color"):
+        if spec.kind == "yni":
+            result = dict(yni=yni_contributions(lens, spec.line, optic(lens, spec.line)),
+                          note="近轴边缘光线 · YNI = y × n入 × (u入 + y/R)。用于冷反射的一阶分析，不能直接给出杂散光功率。")
+        else:
+            result = axial_color(lens, spec.line, spec.rings)
+        progress("完成", 1, 1)
+        return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind == "vignetting":
         from .pupil import pupil_boundary
 
@@ -490,7 +503,11 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
                     if key in ("T", "S") else v[key] for v in rows]
             result["curves"].append(curve(key+" / 波长 nm", axis, **series))
     else:
-        result = diagrams(optic(lens, spec.line), spec, detail)
+        result = diagrams(optic(lens, spec.line), spec, detail, lens)
+        if spec.kind == "seidel":
+            progress("完成", 1, 1)
+            return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
+                        field_deg=lens.fields[-1])
         if spec.kind == "pupil":
             for angle, row in zip(lens.fields, result["pupil_peaks"], strict=True):
                 row["field_deg"] = angle

@@ -164,6 +164,9 @@ def pupil_boundary(lens, line, angles, *, spokes=48, rings=12, tolerance=1e-5):
             raise ValueError("光阑瞄准基准无效。")
         for angle in angles:
             try:
+                # Optiland 的稳健瞄准会沿用邻场的初值。逐场独立起算，和单场评价复核一致。
+                if rows and lens.aiming == "robust":
+                    system = optic(lens, line)
                 rows.append(_boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, tolerance))
             except (ValueError, ArithmeticError, UserWarning) as exc:
                 rows.append(dict(field_deg=angle, error=str(exc), edges=[], factors=None, area_fraction=None))

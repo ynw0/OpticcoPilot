@@ -162,7 +162,7 @@ ruff format --check opticcopilot tests
 - [x] 逐面显示分段与累计光程、局部入射角、入射轴夹角，支持 OPL、AOI 和物像方远心偏差 TCOB、TCIM 操作数。（aberrations.py · single_ray、model.py · sag_slope、design.py · _operand_values、static/diagnostics.js，未运行测试）
 - [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
 - [x] 复用有效入瞳和 Optiland 光瞳像差图计算 VCX、VCY、VDX、VDY、VIGN、PUPX、PUPY，工作台评价函数与澄光共用数值和失效条件。（pupil.py · pupil_aberrations、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
-- [ ] 增加主光线逐面偏离光轴的距离及光阑中心瞄准残差操作数，复用逐面光线与有效入瞳数据。
+- [x] 增加主光线逐面偏离光轴的距离及光阑中心瞄准残差操作数，复用逐面光线与有效入瞳数据。（design.py · _operand_values、pupil.py · pupil_boundary、static/studies.js · operandEditor。CHRD 按指定面或全部处方面取距离 mm，AIMERR 取有效入瞳中心残差 μm。tests/test_chief_operands.py 的 6 项回归通过，12 mm 平板两色 Snell 对照容差 1e-9 mm、1e-6 μm，覆盖截光、硬约束、优化和多结构复核。双高斯 546.074 nm、15° 三种瞄准经 HTTP 与有效入瞳对照。Chromium 验证工程往返、改参失效、逐行 CSV 及平板优化候选采用与撤销。Python 3.12 全量 142 项通过，缺授权 ZAR 样本跳过 1 项。MCP stdio 和澄光模拟协议调用真实计算通过。）
 - [ ] 增加材料、最小边厚、全口径间隙、装配包络、成本和公差灵敏度操作数。
 - [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · solverReport，未运行测试）
 - [x] 实现有界正交下降优化，按净位移旋转正交基，记录各方向区间、实测代价、接受步与原单位增量。（orthogonal.py · orthogonal_descent、design.py · _solve、static/studies.js · solverReport，未运行测试）

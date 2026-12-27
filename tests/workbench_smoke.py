@@ -7,6 +7,39 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_chief_operands(page):
+    page.get_by_role("button", name="优化", exact=True).click()
+    page.locator("#ribbon").get_by_role("button", name="评价函数", exact=True).click()
+    for metric in ("CHRD", "AIMERR"):
+        page.locator("#addOperand").click()
+        row = page.locator("#operands tr").last
+        row.get_by_label("评价指标").select_option(metric)
+        row.get_by_label("视场").select_option("15")
+        for column in (5, 6):
+            expect(row.locator(f"td:nth-child({column}) input")).to_be_disabled()
+        if metric == "CHRD":
+            expect(row.get_by_label("面号")).to_have_value("all")
+        else:
+            expect(row.get_by_label("面号")).to_be_disabled()
+            expect(row.get_by_label("面号")).to_have_value("6")
+            row.get_by_label("关系").select_option("<=")
+            row.locator("td:nth-child(9) input").fill("100")
+            row.get_by_label("硬约束").check()
+    page.locator('#planForm button[value="merit"]').click()
+    expect(page.locator("#diagnostic")).to_contain_text(
+        "光阑中心瞄准残差", timeout=90000
+    )
+    with page.expect_download() as download:
+        page.get_by_role("button", name="导出评价函数逐行 CSV", exact=True).click()
+    with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert [r["指标"] for r in rows] == ["CHRD"] * 11 + ["AIMERR"]
+    assert abs(float(rows[5]["复核值"]) * 1000 - float(rows[-1]["复核值"])) < 1e-8
+    assert rows[-1]["硬约束状态"] == "超限"
+    page.locator("#aiming").select_option("iterative")
+    expect(page.locator("#analysisValidity")).to_contain_text("过期")
+
+
 def smoke(url, chromium):
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chromium, headless=True)
@@ -117,9 +150,10 @@ def smoke(url, chromium):
                 page.locator("#workspaceInfo table").filter(has_text="N-BK7").first
             ).to_be_visible(timeout=90000)
             page.locator("#closeInfo").click()
+            check_chief_operands(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search"
+                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, chief ray operands"
             )
         finally:
             browser.close()

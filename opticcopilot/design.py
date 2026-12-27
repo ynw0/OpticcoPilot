@@ -223,7 +223,7 @@ class Operand(Model):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
-        "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
+        "CHRD", "AIMERR", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -247,7 +247,12 @@ class Operand(Model):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
             raise ValueError("多色 MTF 使用镜头数据的全部谱线。")
-        if self.metric in RAY_METRICS:
+        if self.metric in ("CHRD", "AIMERR"):
+            if self.px or self.py:
+                raise ValueError(f"{self.metric} 固定使用瞳中心光线，瞳坐标须为 (0, 0)。")
+            if self.metric == "AIMERR" and self.surface is not None:
+                raise ValueError("AIMERR 自动使用当前光阑，请勿指定面号。")
+        elif self.metric in RAY_METRICS:
             if self.px**2 + self.py**2 > 1:
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
         elif (self.metric in FACE_METRICS) != (self.surface is not None) or self.px or self.py:
@@ -307,13 +312,24 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
             if operand.field_deg not in (None, angle) or (key == "DIST" and not angle):
                 continue
             label = f"{wave:g} nm / {angle:g}°"
-            if key in RAY_METRICS or key in TELECENTRIC_METRICS:
+            if key in RAY_METRICS or key in TELECENTRIC_METRICS or key == "CHRD":
                 from .aberrations import SingleRay, single_ray
 
                 ray = (i, angle, operand.px, operand.py)
                 if ray not in paths:
                     spec = SingleRay(line=i, field_deg=angle, px=operand.px, py=operand.py)
                     paths[ray] = single_ray(lens, spec)["path"]
+                if key == "CHRD":
+                    # 按处方面数展开，不能因主光线中途被挡而漏掉后续约束。
+                    path = paths[ray]
+                    faces = (operand.surface,) if operand.surface else range(1, len(lens.surfaces) + 1)
+                    for face in faces:
+                        if face > len(path) or not path[face - 1]["passed"]:
+                            raise ValueError(
+                                f"{label} · CHRD 主光线未通过 S{path[-1]['surface']}，无法评价 S{face}。"
+                            )
+                        yield f"{label} / S{face} / {lens.aiming} / mm", math.hypot(*path[face - 1]["xyz_mm"][:2])
+                    continue
                 dest = operand.surface or "image"
                 label += f" / {dest} / P({operand.px:g},{operand.py:g})"
                 hit = next((row for row in paths[ray] if row["surface"] == dest and row["passed"]), None)
@@ -339,17 +355,25 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                     value = abs(value)
             elif key in ("CHIEF", "CRA"):
                 value = f["chief"] and f["chief"]["angle_deg" if key == "CRA" else "height_mm"]
-            elif key in ("VCX", "VCY", "VDX", "VDY", "VIGN"):
+            elif key in ("VCX", "VCY", "VDX", "VDY", "VIGN", "AIMERR"):
                 from .pupil import pupil_boundary
 
                 scope = ("vignetting", i, angle)
                 if scope not in analyses:
-                    analyses[scope] = pupil_boundary(lens, i, [angle], rings=rings)["fields"][0]
-                pupil = analyses[scope]
-                label += f" / 48 方位 × {rings} 环"
+                    analyses[scope] = pupil_boundary(lens, i, [angle], rings=rings)
+                boundary = analyses[scope]
+                pupil = boundary["fields"][0]
+                if key == "AIMERR":
+                    label += f" / 光阑 S{boundary['stop']} / {boundary['aiming']} / μm"
+                else:
+                    label += f" / 48 方位 × {rings} 环"
                 if "error" in pupil:
                     raise ValueError(f"{label} · {key} 求解失败，{pupil['error']}")
-                if key == "VIGN":
+                if key == "AIMERR":
+                    if pupil["center"] is None:
+                        raise ValueError(f"{label} · AIMERR 瞳中心光线未到达像面，无法评价。")
+                    value = pupil["center"]["aim_error_um"]
+                elif key == "VIGN":
                     value = 1 - pupil["area_fraction"]
                 elif pupil["simple"]:
                     value = pupil["factors"][key.lower()]

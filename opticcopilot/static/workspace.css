@@ -22,7 +22,7 @@ dialog pre{max-height:52vh;overflow:auto}
 #planForm td input:not([type=checkbox]),#planForm td select{width:100%;min-width:73px}
 #planForm td{padding:4px}
 #variableHeader th:first-child{width:13%}
-#operandTable td:first-child select{min-width:134px}
+#operandTable td:first-child select{min-width:12em}
 #planError{margin:8px 0}
 #nativeOp{width:100%}
 #nativeForm .bar{justify-content:flex-end}

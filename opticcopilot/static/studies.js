@@ -3,6 +3,7 @@
 const metrics = {
   REAR:"光线径向坐标 mm",REAX:"光线 X mm",REAY:"光线 Y mm",REAZ:"光线 Z mm",
   REAA:"方向余弦 L",REAB:"方向余弦 M",REAC:"方向余弦 N",
+  CHRD:"主光线离轴距离 mm", AIMERR:"光阑中心瞄准残差 μm",
   VCX:"X 渐晕压缩", VCY:"Y 渐晕压缩", VDX:"X 渐晕偏移", VDY:"Y 渐晕偏移", VIGN:"瞳遮挡面积比例",
   PUPX:"X 光瞳像差峰值 %", PUPY:"Y 光瞳像差峰值 %",
   ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
@@ -30,8 +31,8 @@ function operandEditor(current, operands, number, select) {
       if (el.selectedIndex === -1) throw Error("操作数指定的视场或波长已变更，请核对参数框。");
       el.required = false;
     }
-    const surface = choice([["image","像面"],...current.surfaces.map((_,i)=>[i+1,i+1])],
-      op.surface ?? (isRay(op.metric) ? "image" : 1),"面号");
+    const surface = choice([["image","像面"],["all","全部"],...current.surfaces.map((_,i)=>[i+1,i+1])],
+      op.surface ?? (op.metric === "CHRD" ? "all" : isRay(op.metric) ? "image" : 1),"面号");
     const px = number(tr.insertCell(),"",op.px ?? 0,true);
     const py = number(tr.insertCell(),"",op.py ?? 0,true);
     const cell = tr.insertCell();
@@ -61,11 +62,20 @@ function operandEditor(current, operands, number, select) {
     const refresh = () => {
       const key = metric.value;
       const ray = isRay(key);
-      surface.disabled = !ray && !["CURV","CONIC","EDGE","GAP"].includes(key);
-      surface.options[0].disabled = !ray;
+      const chief = key === "CHRD";
+      const wasDisabled = surface.disabled;
+      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP"].includes(key);
+      surface.options[0].hidden = surface.options[0].disabled = !ray;
+      surface.options[1].hidden = surface.options[1].disabled = !chief;
+      if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
+      if (!chief && surface.value === "all") surface.value = ray ? "image" : "1";
       if (!ray && surface.value === "image") surface.value = "1";
-      tr.cells[4].querySelector("input").disabled = !ray;
-      tr.cells[5].querySelector("input").disabled = !ray;
+      if (key === "AIMERR") surface.value = String(current.surfaces.findIndex(s => s.stop) + 1);
+      for (const cell of [tr.cells[4], tr.cells[5]]) {
+        const input = cell.querySelector("input");
+        input.disabled = !ray;
+        if (chief || key === "AIMERR") input.value = "0";
+      }
       wave.disabled = ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
@@ -81,7 +91,7 @@ function operandEditor(current, operands, number, select) {
       scale: scale(), weight: weight(), hard: !hard.disabled && hard.checked,
       field_deg: !angle.disabled && angle.value !== "" ? +angle.value : null,
       wavelength_nm: !wave.disabled && wave.value ? +wave.value : null,
-      surface: surface.disabled || surface.value === "image" ? null : +surface.value,
+      surface: surface.disabled || ["image","all"].includes(surface.value) ? null : +surface.value,
       px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
       zernike_j: term.disabled ? null : +term.value,

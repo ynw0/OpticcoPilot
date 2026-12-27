@@ -143,7 +143,15 @@ TOOLS = {
     "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，工作 F/# 系统以镜头的 working_fno_line 为准，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
-    "merit": (Limits, "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"),
+    "merit": (
+        Limits,
+        (
+            "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
+            "CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
+            "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。"
+            "PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"
+        ),
+    ),
     "professional_report": (ReportSpec, "按同一采样逐结构追迹，输出镜头版本指纹、RMS/MTF 等最差工况、评价函数、约束与复算数据。"),
     "version_compare": (VersionCompareSpec, "比较两份镜头几何及逐面差异，采用参考镜头共同工况和同一约束、采样复算。"),
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),

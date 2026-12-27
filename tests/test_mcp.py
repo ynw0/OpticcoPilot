@@ -68,6 +68,20 @@ def test_integrated_analysis_tools_stdio():
             )
             assert spot["fields"][0]["arrived"] == len(spot["fields"][0]["spots_mm"])
             assert spot["engine"].endswith("SpotDiagram")
+            merit = await call(
+                "merit",
+                {
+                    "operands": [
+                        {"metric": "CHRD", "field_deg": 5, "target": 0},
+                        {"metric": "AIMERR", "field_deg": 5, "target": 0},
+                    ]
+                },
+                lens,
+            )
+            first, second, aim = merit["operands"]
+            assert first["value"] == pytest.approx(0, abs=1e-9)
+            assert aim["value"] == pytest.approx(0, abs=1e-6)
+            assert second["value"] > 0
             wave = await call(
                 "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
             )

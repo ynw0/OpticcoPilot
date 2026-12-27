@@ -473,6 +473,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
         "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
         "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
+        "CHRD 取主光线到光轴的距离 mm，surface 留空逐面展开（不含像面）。AIMERR 取有效入瞳中心光线的光阑瞄准残差 μm，自动选光阑。两者均固定 px=py=0。"
         "EPD/EFL/BFL/TTL/GAP/EDGE/CHIEF/REAR 为 mm，CURV 为 mm⁻¹，CONIC 和 FNO 无量纲。权重 0 仅监视。hard=true 的不等式必须满足。"
         "有操作数时，目标为每个样本加权归一残差的平方和。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"

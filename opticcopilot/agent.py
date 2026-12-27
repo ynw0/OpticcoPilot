@@ -161,6 +161,23 @@ def _brief(data):
         report.update(kind=data["kind"], reference=data["reference"], reference_nm=data["reference_nm"],
                       radius_um=data["radius_um"], source_width_um=data["source_width_um"],
                       summary=data["summary"], sources=data["sources"], note=data["note"])
+    if data.get("kind") == "huygens":
+        report.update(kind=data["kind"], sampling=data["sampling"], note=data["note"])
+    if data.get("kind") in ("huygens_focus_mtf", "huygens_field_mtf"):
+        samples = data["samples"]
+        axis = data["sweep"]
+        report.update(kind=data["kind"], sweep=axis, field_deg=data["field_deg"],
+                      wavelengths_nm=data["wavelengths_nm"], polarization=data["polarization"],
+                      pupil_grid=data["pupil_grid"], image_grid=data["image_grid"], note=data["note"],
+                      frequency_lp_mm=data["frequencies_lp_mm"][-1],
+                      sampled_extremum=data["sampled_extrema"][-1],
+                      criterion="仅比较有效且无混叠预警的采样。" + (
+                          "取 min(T, S) 最小的场点。" if axis == "field_deg" else "取 min(T, S) 最大的离焦样点。"
+                      ),
+                      columns=[axis, "MTF_T", "MTF_S", "nyquist_lp_mm", "undersampled"],
+                      values=[[r[axis], r["mtf"]["T"][-1], r["mtf"]["S"][-1],
+                               r.get("nyquist_lp_mm"), r.get("undersampled")] for r in samples],
+                      errors=[{axis: r[axis], "error": r["error"]} for r in samples if "error" in r][:8])
     if data.get("kind") in ("poly_focus_mtf", "geometric_focus_mtf", "mtf3d"):
         report.update(kind=data["kind"], reference=data["reference"],
                       frequencies_lp_mm=data["frequencies_lp_mm"], note=data["note"])

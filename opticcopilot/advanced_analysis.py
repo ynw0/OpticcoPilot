@@ -3,12 +3,13 @@
 import numpy as np
 
 from .aberrations import Diffraction, diffraction, wavefront_pupil
-from .imaging import normalized_field, optic
+from .imaging import field_axis, normalized_field, optic
 from .jobs import progress
 from .model import Lens
 
 WAVE_KINDS = {"wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"}
-TRANSFER_KINDS = {"poly_focus_mtf", "geometric_focus_mtf", "mtf3d"}
+HUYGENS_SCANS = {"huygens_focus_mtf", "huygens_field_mtf"}
+TRANSFER_KINDS = {"poly_focus_mtf", "geometric_focus_mtf", "mtf3d"} | HUYGENS_SCANS
 
 
 def _shifted(lens, dz):
@@ -164,13 +165,56 @@ def wave_distribution(lens, spec):
     )
 
 
-def _spectral_sources(lens, spec, diffraction_mode):
-    """Generate ray samples and optional Fourier PSFs for common-image transfer."""
+def huygens_image(system, field, spec):
+    """Optiland integrates the actual exit pupil. Pitch is in mm internally."""
+    from optiland.psf.huygens_fresnel import HuygensPSF
+    from optiland.utils import get_working_FNO
+
+    psf = HuygensPSF(
+        system, field, "primary", num_rays=spec.huygens_pupil,
+        image_size=spec.huygens_image, strategy="chief_ray", remove_tilt=False,
+        pixel_pitch=spec.huygens_pitch_um / 1000 or None, oversample=2,
+    )
+    image = np.asarray(psf.psf, dtype=float)
+    pitch = float(psf.pixel_pitch)
+    if not np.isfinite(pitch) or pitch <= 0 or not np.isfinite(image).all() or image.sum() <= 0:
+        raise ValueError("惠更斯积分未得到有效的像面间距或能量。")
+    pupil = np.asarray(psf.get_data(field, system.primary_wavelength).intensity)
+    arrived = int(np.count_nonzero(pupil > 0))
+    if not arrived:
+        raise ValueError("惠更斯积分没有有效出瞳采样。")
+    nyquist = 0.5 / pitch
+    # 自动间距使用 Optiland 的 oversample=2。手动间距下单独计算参考截止频率。
+    cutoff = nyquist / 2
+    if spec.huygens_pitch_um:
+        fno = float(get_working_FNO(system, field, system.primary_wavelength))
+        cutoff = 1000 / (fno * system.primary_wavelength)
+    edge = image[[0, -1], :].sum() + image[1:-1, [0, -1]].sum()
+    return image, {
+        "integrator": type(psf).__name__,
+        "pupil_grid": spec.huygens_pupil, "image_grid": spec.huygens_image,
+        "pupil_arrived": arrived, "pupil_launched": int(pupil.size),
+        "pixel_um": [pitch * 1000] * 2, "window_um": pitch * 1000 * spec.huygens_image,
+        "edge_fraction": float(edge / image.sum()),
+        "nyquist_lp_mm": nyquist, "reference_cutoff_lp_mm": float(cutoff),
+        "undersampled": bool(nyquist < cutoff),
+        "frequency_step_lp_mm": 1 / (pitch * spec.huygens_image),
+    }
+
+
+def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, position_count=1):
+    """Generate ray samples and physical PSFs for common-image transfer."""
+    huygens = spec.kind in HUYGENS_SCANS
     sources = []
     payload = []
     reference = None
     error = None
-    for line, wave in enumerate(lens.wavelengths):
+    lines = [spec.line] if huygens and not spec.huygens_all else range(len(lens.wavelengths))
+    for line in lines:
+        wave = lens.wavelengths[line]
+        if huygens:
+            progress(f"惠更斯积分 · {spec.field_deg:g}° · {wave:g} nm",
+                     position_index * len(lines) + len(sources), position_count * len(lines))
         source = {
             "wavelength_nm": wave,
             "spectral_weight": (
@@ -216,12 +260,15 @@ def _spectral_sources(lens, spec, diffraction_mode):
                 image_y_mm=float(center[1]),
             )
             if diffraction_mode:
-                report = diffraction(
-                    lens,
-                    Diffraction(line=line, field_deg=spec.field_deg, grid=spec.grid),
-                    True,
-                )
-                image = np.asarray(report["intensity"], dtype=float)
+                if huygens:
+                    image, report = huygens_image(system, field, spec)
+                    source.update(report)
+                else:
+                    report = diffraction(
+                        lens, Diffraction(line=line, field_deg=spec.field_deg, grid=spec.grid), True,
+                    )
+                    image = np.asarray(report["intensity"], dtype=float)
+                    source["fft_grid"] = report["fft_grid"]
                 pitch = np.asarray(report["pixel_um"], dtype=float) / 1000
                 source.update(
                     nyquist_x=float(0.5 / pitch[0]),
@@ -231,7 +278,6 @@ def _spectral_sources(lens, spec, diffraction_mode):
                     pupil_arrived=report["pupil_arrived"],
                     pupil_launched=report["pupil_launched"],
                     pupil_grid=report["pupil_grid"],
-                    fft_grid=report["fft_grid"],
                 )
                 # The PSF uses a chief-ray-centered reference. Align every color in common
                 # physical image coordinates before taking the modulus of its summed OTF.
@@ -316,6 +362,28 @@ def _surface_png(frequency, values):
     return b64encode(stream.getvalue()).decode("ascii")
 
 
+def _sampled_extrema(samples, frequency, by_field):
+    """Compare the weaker direction at actual samples, excluding aliased data."""
+    extrema = []
+    for i, f in enumerate(frequency):
+        valid = []
+        for j, row in enumerate(samples):
+            t, s = row["mtf"]["T"][i], row["mtf"]["S"][i]
+            if t is not None and s is not None and not row.get("undersampled"):
+                valid.append((j, min(t, s)))
+        point = {"frequency_lp_mm": float(f), "valid": len(valid), "index": None}
+        if f > 0 and valid:
+            # Ties favour the nominal plane or the smaller field.
+            if by_field:
+                j, value = min(valid, key=lambda v: v[1])
+            else:
+                j, value = max(valid, key=lambda v: (v[1], -abs(samples[v[0]]["dz_mm"])))
+            point.update(index=j, mtf=value, field_deg=samples[j]["field_deg"], dz_mm=samples[j]["dz_mm"],
+                         at_scan_limit=not by_field and j in (0, len(samples)-1))
+        extrema.append(point)
+    return extrema
+
+
 def transfer_analysis(lens, spec, detail):
     geometric = spec.kind == "geometric_focus_mtf"
     spatial = spec.kind == "mtf3d"
@@ -341,23 +409,35 @@ def transfer_analysis(lens, spec, detail):
     else:
         frequency = np.linspace(0, spec.frequency, spec.frequency_samples)
         samples = []
-        for dz in _focus_positions(spec):
-            progress(
-                "几何离焦 MTF" if geometric else "多色衍射离焦 MTF",
-                len(samples),
-                2 * spec.steps + 1,
-            )
-            row = {"dz_mm": float(dz)}
+        by_field = spec.kind == "huygens_field_mtf"
+        huygens = spec.kind in HUYGENS_SCANS
+        if by_field:
+            positions = field_axis(lens, spec.field_points) if spec.field_points else lens.fields
+            if len(positions) < 2:
+                raise ValueError("惠更斯随视场 MTF 需要至少一个非零视场。")
+        else:
+            positions = _focus_positions(spec)
+            stage = "几何离焦 MTF" if geometric else "多色衍射离焦 MTF"
+        for position in positions:
+            if not huygens:
+                progress(stage, len(samples), len(positions))
+            dz = 0.0 if by_field else float(position)
+            angle = float(position) if by_field else spec.field_deg
+            row = {"dz_mm": dz, "field_deg": angle}
             try:
                 shifted = _shifted(lens, dz)
+                local = spec.model_copy(update={"field_deg": angle}) if by_field else spec
                 sources, payload, error = _spectral_sources(
-                    shifted, spec, not geometric
+                    shifted, local, not geometric, position_index=len(samples), position_count=len(positions),
                 )
                 row["sources"] = sources
                 if error:
                     row["error"] = error
                 else:
                     row["mtf"] = _transfer_axes(payload, frequency, not geometric)
+                    if huygens:
+                        row["nyquist_lp_mm"] = min(item[0]["nyquist_lp_mm"] for item in payload)
+                        row["undersampled"] = any(item[0]["undersampled"] for item in payload)
             except (ArithmeticError, ValueError) as exc:
                 row["error"] = str(exc)
             if "mtf" not in row:
@@ -377,6 +457,19 @@ def transfer_analysis(lens, spec, detail):
                 "超出任一有效谱线 Nyquist 范围的样点留空。"
             ),
         }
+        if huygens:
+            lines = list(range(len(lens.wavelengths))) if spec.huygens_all else [spec.line]
+            result.update(
+                sweep="field_deg" if by_field else "dz_mm", rings=spec.rings,
+                sampled_extrema=_sampled_extrema(samples, frequency, by_field),
+                pupil_grid=spec.huygens_pupil, image_grid=spec.huygens_image,
+                requested_pitch_um=spec.huygens_pitch_um, polarization=lens.polarization,
+                wavelengths_nm=[lens.wavelengths[i] for i in lines],
+                wavelength_weights=[lens.wavelength_weights[i] if lens.wavelength_weights else 1.0 for i in lines],
+                note="Optiland 惠更斯直接积分。各色 PSF 在有限像面窗口内归一，保留主光线像移，"
+                     "按谱线权重与透过通量叠加复 OTF 后取模。超过共同奈奎斯特频率的点留空。",
+            )
+            return result
     return dict(
         result,
         rings=spec.rings,

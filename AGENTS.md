@@ -131,7 +131,8 @@ ruff format --check opticcopilot tests
 - [x] OPD 独立十字采样覆盖两轴瞳边，截面沿用全瞳去项平面。保留只提取六角环轴点的接口模式。（aberrations.py · wavefront、static/diagnostics.js，未运行测试）
 - [ ] 增加干涉图、傅科分析和对比度损失图，明确参考球和去项方式。
 - [ ] 分别实现 Fringe、Standard、Annular Zernike，显示编号、归一化、遮拦比、拟合残差与系数随视场变化。
-- [ ] 增加惠更斯离焦与随视场 MTF，记录像面间距、积分采样及频率上限。
+- [x] 惠更斯离焦与随视场 MTF，记录像面间距、积分采样和频率上限。支持单色与多色、监测频率下的离散极值、双向曲线、逐色 CSV 和澄光摘要。（advanced_analysis.py · huygens_image / transfer_analysis，engineering.py · engineering，static/engineering.js · drawTransferAnalysis，agent.py · _brief，未运行测试）
+- [ ] 核对惠更斯扫描。对同场同色零离焦的原生频率点，与单独计算的二维 PSF 分别沿 X、Y 积分后得到的归一化傅里叶模值对照，检查 MTF(0) = 1（绝对误差 ≤ 1e-8）。指定 2 μm 间距时，检查 250 lp/mm 以上留空。固定物距、入瞳、谱线、偏振和采样，与 OpticStudio 对照离焦及随视场双向曲线和多色像移，记录差异。
 - [x] 增加多色离焦 MTF、三维空间频率 MTF 和几何离焦 MTF，保留谱线权重、透过通量与共用像面参考下的像移。（advanced_analysis.py · transfer_analysis；真实两色追迹及复 OTF，验证中心截面、零频、Nyquist 边界、离焦与真实落点，Chromium 验证及数据导出）
 - [x] 补齐波前 RMS 随波长、离焦和二维视场的分布，逐点报告有效光瞳采样。（advanced_analysis.py · wave_distribution、aberrations.py · wavefront_pupil；两色、截光、去项及零离焦和轴上交叉验证，Chromium 工作台）
 - [x] 多色衍射与几何圈入能量、S/T 线扩散及局部均匀非相干线源能量。复用 Optiland 逐色真实光线和原生 FFT PSF，按谱线权重及透过通量加权，共同参考保留横向色差；支持指定参考谱线主光线/能量质心、圈半径和分箱、R50–R99、条带能量、入射归一圈内能量、FFT 有限窗口及像素守恒重分箱。扩展线源按像面等效宽度与局部点响应卷积，不冒称跨场扩展源。HTTP/MCP/澄光、工作台 CSV/JSON、报告和副窗。（energy_analysis.py · energy_analysis，真实 Cooke Triplet 480/550/650 nm、14°、FFT 64/六角 6 环、权重 1/3/2、100 μm 圈、25 μm 线源，直接原生 PSF/落点积分圈内比例至 1e-8、线扩散密度至 1e-9 /μm、参考切换和截光共 5 项回归；MCP stdio、Chromium 实际 Cooke/双高斯工作台设置、CSV、快照、HTML 报告、编辑失效验证；全量 100 项通过，含真实 ZAR 回归）

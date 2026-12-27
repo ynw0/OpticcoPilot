@@ -8,7 +8,9 @@ import numpy as np
 from pydantic import Field
 
 from .aberrations import Diffraction, _values, diffraction
-from .advanced_analysis import TRANSFER_KINDS, WAVE_KINDS, transfer_analysis, wave_distribution
+from .advanced_analysis import (
+    HUYGENS_SCANS, TRANSFER_KINDS, WAVE_KINDS, huygens_image, transfer_analysis, wave_distribution,
+)
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, shared_aperture, trace
 from .jobs import progress
@@ -22,7 +24,7 @@ class Engineering(Diffraction):
         "pupil", "vignetting", "angle_height", "jones", "seidel", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field", "field_map",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
-        "poly_focus_mtf", "geometric_focus_mtf", "mtf3d",
+        "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
         "diffraction_energy", "geometric_energy",
     ]
     surface: int = Field(default=1, ge=1)
@@ -45,6 +47,11 @@ class Engineering(Diffraction):
     energy_bins: int = Field(default=401, ge=21, le=2001)
     source_width_um: float = Field(default=0, ge=0, description="像面等效均匀线源宽 μm，0 点源")
     remove_tilt: bool = False
+    huygens_pupil: int = Field(default=48, ge=8, le=256, description="惠更斯积分瞳面每轴采样点数")
+    huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
+    huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面采样间距 μm，0 按各色工作 F/# 自动确定")
+    huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
+    field_points: int = Field(default=0, ge=0, le=100, description="惠更斯随视场 MTF，0 使用镜头场点，2 至 100 等间隔采样")
     frequency_samples: int = Field(default=51, ge=3, le=201, description="频率采样点数，三维 MTF 须为奇数")
 
 
@@ -202,23 +209,24 @@ def ray_distribution(lens, spec, detail):
 
 def psf_metrics(lens, spec, detail):
     if spec.kind == "huygens":
-        from optiland.psf.huygens_fresnel import HuygensPSF
-
         o = optic(lens, spec.line)
         if chief_ray(o, spec.field_deg) is None:
             raise ValueError("主光线未到达像面。")
         field = (0, normalized_field(o, spec.field_deg))
-        psf = HuygensPSF(o, field, "primary", num_rays=48, image_size=96, oversample=2)
-        image = np.asarray(psf.psf)
-        pitch = [float(psf.pixel_pitch)*1000]*2
-        note = "惠更斯积分 · 瞳面 48，像面 96 × 96"
+        image, sampling = huygens_image(o, field, spec)
+        pitch = sampling["pixel_um"]
+        note = (f"惠更斯积分 · 瞳面 {spec.huygens_pupil} × {spec.huygens_pupil}，"
+                f"像面 {spec.huygens_image} × {spec.huygens_image}，"
+                f"奈奎斯特频率 {sampling['nyquist_lp_mm']:.5g} lp/mm")
+        if sampling["undersampled"]:
+            note += "。参考截止频率高于采样上限，存在混叠风险"
     else:
         data = diffraction(lens, spec, True)
         image = np.asarray(data["intensity"])
         pitch = data["pixel_um"]
         note = f"FFT 衍射 · 引擎采样参数 {spec.grid}"
-    if not np.isfinite(image).all() or image.max() <= 0 or min(pitch) <= 0:
-        raise ValueError("PSF 或像面采样间距无效。")
+        if not np.isfinite(image).all() or image.max() <= 0 or min(pitch) <= 0:
+            raise ValueError("PSF 或像面采样间距无效。")
     image = image / image.sum()
     ny, nx = image.shape
     iy, ix = np.unravel_index(image.argmax(), image.shape)
@@ -239,6 +247,8 @@ def psf_metrics(lens, spec, detail):
     curves.append(curve("衍射包围能量 / 距峰值半径 μm", edges[1:], EE=counts.cumsum()))
     result = dict(note=note+" · 按有限像面窗口内能量归一。MTF 由同一 PSF 积分并变换。",
                   curves=curves, pixel_um=pitch)
+    if spec.kind == "huygens":
+        result["sampling"] = sampling
     if detail:
         result["image"] = (image/image.max()).tolist()
         result["frequency_pitch"] = [1000/(nx*pitch[0]), 1000/(ny*pitch[1])]
@@ -403,6 +413,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):
         raise ValueError("面号超出镜头数据。")
+    if spec.kind == "huygens_field_mtf" and spec.field_points == 1:
+        raise ValueError("视场采样点数应为 0（镜头场点）或 2 至 100。")
     if spec.kind == "mtf3d" and spec.frequency_samples % 2 != 1:
         raise ValueError("三维 MTF 频率采样点数须为奇数。")
     if spec.kind == "focus_spots" and spec.half_span_mm >= lens.surfaces[-1].gap:
@@ -483,6 +495,10 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             for angle, row in zip(lens.fields, result["pupil_peaks"], strict=True):
                 row["field_deg"] = angle
     progress("完成", 1, 1)
+    if spec.kind in HUYGENS_SCANS:
+        return dict(result, kind=spec.kind,
+                    wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,
+                    field_deg=None if spec.kind == "huygens_field_mtf" else spec.field_deg)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)
 

@@ -22,6 +22,7 @@ from .aberrations import (
     single_ray,
     wavefront,
 )
+from .candidate_study import CandidateStudy, candidate_study
 from .design import (
     MAX_OPERANDS, Configuration, Operand, Parameter, Variable, Substitution, substitute, TrialReplay, replay_trial,
     Limits, Optimization, Scan, Sensitivity, Tolerance,
@@ -196,6 +197,12 @@ TOOLS = {
         Empty,
         "用近轴矩阵、OS Optics 和 Optiland 复核当前镜头的有效焦距与后焦距。",
     ),
+    "candidate_study": (
+        CandidateStudy,
+        "多方案同条件比较。当前镜头也参加，generated 与 alternatives 合计 1–8 个额外起点。"
+        "同一 plan 有变量则各自独立优化，无变量则只复核。保留每项 12 环复核和调用记录。"
+        "只对通过硬约束的结果按评价函数排序，improved 表示相对原始输入改善。",
+    ),
     "optimize": (
         Optimization,
         "在给定边界内优化并加密复算。variables 设置共享变量，结构 offsets 指定 lower 与 upper 后作为独立变量。采用时同时保存 candidate 和 candidate_plan。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。method=dls 使用有界阻尼最小二乘，initial_damping 控制初始阻尼，difference_step 为变量区间的差分比例。预算含差分和拒步，至少为变量总数加 2。method=orthogonal 为无导数正交下降，direction_step 和 direction_tolerance 按变量区间归一化。method=hammer 使用本地多起点扰动、拉丁超立方与 DLS 重优化，starts 最少 2，默认 6，hammer_radius 按变量区间归一。runs 记录各起点的停止原因和试步，Hammer 的 alternative 是该起点复核合格的设计，仅 improved 表示改善。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。",
@@ -286,6 +293,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return ghosts(lens, detail=detail, **params.model_dump())
     if name == "compare":
         return {"checks": compare(lens)}
+    if name == "candidate_study":
+        return candidate_study(lens, params)
     if name == "optimize":
         return optimize(lens, params)
     if name == "tolerance_replay":

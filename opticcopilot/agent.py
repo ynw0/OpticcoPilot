@@ -124,6 +124,17 @@ def _brief(data):
             for row, run in zip(report["runs"], data["runs"], strict=True):
                 row.update(origin=run["origin"]["kind"], incumbent=run["incumbent"],
                            verified_merit=run["alternative"]["merit"] if run["alternative"] else None)
+    if data.get("kind") == "candidate_study":
+        report.update({k: data[k] for k in (
+            "kind", "complete", "best_number", "starts", "max_evaluations", "rings",
+            "original_merit", "adopted",
+        ) if k in data})
+        if "original_violations" in data:
+            report["original_violations"] = data["original_violations"][:5]
+        report["scores"] = [
+            {**row, "violations": row["violations"][:5], "violation_count": len(row["violations"])}
+            if "violations" in row else row for row in data["scores"]
+        ]
     if "all_sampled_pass" in data:
         report.update(counts=data["counts"], positions=data["positions"], all_sampled_pass=data["all_sampled_pass"],
                       nodes=data["nodes"], interpolation=data["interpolation"], compensation=data["compensation"],
@@ -442,6 +453,19 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         context += "\n锁定的优化方案\n" + plan.model_dump_json()
     for name in options.disabled_tools:
         functions.pop(name, None)
+    if "optimize" not in functions:
+        functions.pop("candidate_study", None)
+    if "candidate_study" in functions:
+        study = functions["candidate_study"]["function"]
+        if "propose" not in functions:
+            study["parameters"]["properties"].pop("alternatives")
+            study["parameters"]["required"] = ["generated"]
+            study["description"] = "仅在变量边界内生成多个初始方案，分别优化并按同一评价函数复核。"
+        if plan:
+            study["parameters"] = {"type": "object", "additionalProperties": False,
+                                   "properties": {"generated": study["parameters"]["properties"]["generated"]},
+                                   "required": ["generated"]}
+            study["description"] = "只提交 generated 数量，严格按锁定方案生成初始设计、优化和比较。"
     if options.mode == "plan":
         functions = {key: value for key, value in functions.items() if key in PLAN_TOOLS}
     if options.instructions:
@@ -500,6 +524,13 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     )
     if plan is not None:
         system += "手工方案已锁定。严格沿用方案中的变量、边界与评价函数，不要另建或替换镜头。"
+    if "candidate_study" in functions:
+        system += ("\n多方案比较使用 candidate_study，从空白开始时先用 propose 建立基准。"
+                   "省略 plan 沿用当前工作方案。生成起点需要已知变量边界，不能自行放宽。"
+                   "报告各方案的最差工况、超限与失败，区分求解收敛和硬约束通过。"
+                   "best_number 只在已复核通过的方案中排名，complete=false 时说明哪些方案未完成。"
+                   "注意实际入瞳与通光差异，未约束的指标不能推断为满足要求。"
+                   "只有 adopted=true 才继续使用该候选，工程采用由用户决定。")
     if "update_plan" in functions:
         system += ("\n复杂的多步任务先用 update_plan 展示简短计划，阶段切换或受阻时更新。"
                    "计划不证明工具执行或设计达标。只对实际完成的步骤标记完成。简单问题直接回答。")
@@ -528,6 +559,8 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "candidate_study" and "scores" in data:
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
     if name == "zemax_sample":
         visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
     if name == "zmx_export":
@@ -717,6 +750,14 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "candidate_study":
+                        if plan and set(args) - {"generated"}:
+                            raise ValueError("方案已锁定，只能指定 generated 数量。")
+                        if "alternatives" in args and "propose" not in available:
+                            raise ValueError("没有提交其他镜头的权限。")
+                        if active_plan and "plan" not in args:
+                            args["plan"] = active_plan.model_dump(mode="json")
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "zmx_export" and isinstance(args, dict):
                         args.setdefault("line", line)

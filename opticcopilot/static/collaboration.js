@@ -144,6 +144,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     for (const action of response.actions) {
       if (action.name==="zmx_export" && action.result.zmx)
         target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
+      if(action.name==="candidate_study"&&action.result.scores)
+        target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
       if (action.name !== "optimize" || action.result.error) continue;
       const edit = document.createElement("button");
       edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
@@ -188,12 +190,33 @@ function candidateArchiveSource(next,plan,item,time=null) {
       const run=item.result?.runs?.find(run=>same(run.alternative?.lens,run.alternative?.candidate_plan));
       if(run)return structuredClone({tool:"optimize",time,input_lens:item.lens??null,arguments:item.args??null,result:run});
     }
-    for(const action of [...(item.result?.actions??[])].reverse())
+    for(const action of [...(item.result?.actions??[])].reverse()){
+      if(action.name==="candidate_study"&&same(action.result?.candidate,action.result?.candidate_plan)){
+        const data=action.result;
+        return structuredClone({...studyProvenance(data,data.trials[data.best_number-1]),time,input_revision:action.input_revision});
+      }
       if(["optimize","substitute","propose"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan))
         return structuredClone({tool:action.name,time,input_revision:action.input_revision??null,
           input_lens:null,arguments:action.arguments??null,result:action.result});
+    }
   }
   return null;
+}
+
+function storeCandidate(name,description,copy){
+  const id=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
+  candidateArchive.push({id,name,description,saved_at:new Date().toISOString(),...structuredClone(copy)});
+}
+
+function reviewStoredCandidate(name,next,plan,source){
+  const current=read();
+  if(candidate&&!confirm("替换当前待审阅候选？工作镜头保持不变。"))return;
+  lens=current;
+  setCandidate(structuredClone(next),structuredClone(plan));
+  candidateProvenance=structuredClone(source);
+  $("workspaceInfo").close();showSide(true);refreshProjectState();
+  status("已载入 "+name+" 供审阅，尚未采用。");
+  return true;
 }
 
 function candidateArchiveDialog(addCurrent=false) {
@@ -224,15 +247,7 @@ function candidateArchiveDialog(addCurrent=false) {
           if(!next)throw Error("候选名称不能为空。");
           entry.name=next;entry.description=desc.value.trim();refreshProjectState();refresh();
         })),
-        control("载入候选审阅",()=>guard(()=>{
-          const current=read();
-          if(candidate&&!confirm("将此档案载入候选审阅，替换当前未采用候选？镜头处方不会改变。"))return;
-          lens=current;
-          setCandidate(structuredClone(entry.lens),structuredClone(entry.plan));
-          candidateProvenance=structuredClone(entry.source);
-          $("workspaceInfo").close();showSide(true);refreshProjectState();
-          status("已载入档案 "+entry.name+" 供审阅，尚未采用。");
-        })),
+        control("载入候选审阅",()=>guard(()=>reviewStoredCandidate(entry.name,entry.lens,entry.plan,entry.source))),
         control("导出档案 JSON",()=>download({format:"opticcopilot.candidate-archive/1",entries:[entry]},entry.name+"-候选档案")),
         control("删除档案",()=>{
           if(!confirm("删除此候选档案？当前镜头与候选不会更改。"))return;
@@ -251,9 +266,7 @@ function candidateArchiveDialog(addCurrent=false) {
     form.append("收藏当前待审阅候选",bar(name),desc,bar(control("确认收藏",notice(error,()=>{
       if(!name.value.trim())throw Error("候选名称不能为空。");
       if(candidateArchive.length>=30)throw Error("每个工程最多收藏 30 个候选，请先导出或删除不需要的档案。");
-      const id=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
-      candidateArchive.push({id,name:name.value.trim(),description:desc.value.trim(),
-        saved_at:new Date().toISOString(),...structuredClone(copy)});
+      storeCandidate(name.value.trim(),desc.value.trim(),copy);
       refreshProjectState();refresh();status("已收藏候选档案");
     }))));
     panel.append(form);
@@ -263,7 +276,7 @@ function candidateArchiveDialog(addCurrent=false) {
     if(!candidateArchive.length){error.textContent="没有可导出的候选档案。";return;}
     download({format:"opticcopilot.candidate-archive/1",entries:candidateArchive},"工程候选档案");
   })),list);
-  panel.append(bar(control("多候选同工况复算",()=>candidateCompareDialog())));
+  panel.append(bar(control("多候选同工况复算",()=>candidateCompareDialog()),control("多方案比较",()=>guard(candidateStudyDialog))));
   refresh();
 }
 

@@ -10,6 +10,14 @@ dialog table{margin:12px 0}
 dialog p{margin:10px 0;color:var(--dim)}
 dialog .bar{gap:10px}
 dialog pre{max-height:52vh;overflow:auto}
+#workspaceInfo:has(.candidateStudy){width:min(1120px,96vw)}
+.candidateStudy td{font-variant-numeric:tabular-nums}
+.candidateStudy button[aria-pressed=true]{background:var(--blue);color:white}
+.candidateStudy tr[data-state=pass] td:last-child{color:#13745b}
+.candidateStudy tr:is([data-state=fail],[data-state=error]) td:last-child{color:#a54b16}
+.candidateStudy section{border-top:1px solid var(--line);padding-top:12px}
+.candidateStudy figure{margin:10px auto;max-width:720px}
+.candidateStudy canvas{width:100%;height:auto}
 #infoContent{white-space:pre-line;overflow-wrap:anywhere}
 #infoContent form,#infoContent .bar,#infoContent table{white-space:normal}
 #infoTitle{overflow-wrap:anywhere}

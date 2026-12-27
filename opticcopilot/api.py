@@ -455,7 +455,7 @@ def delete_checkpoint(key: str):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
+def start_job(name: Literal["candidate_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
                             "through_focus", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:

@@ -317,7 +317,8 @@ ruff format --check opticcopilot tests
 - [x] 导出可复核的专业报告，包含镜头版本指纹、采样设置、最差工况、约束判定及数据附件。（reporting.py · professional_report、static/manual.js；逐结构真实复算、最差条件和未决判断，独立 HTML/完整 JSON/工况 CSV、浏览器打印；Chromium 实际生成及导出）
 - [x] 澄光把需求整理成带单位的指标、硬约束和可调变量，保留原文证据并标出缺失或冲突条件，用户审阅后传给后续模型，随工程保存。（agent.py · extract_requirements、requirements.py · validate_requirements、static/collaboration.js；4 项协议/单位/冲突/工程回归及 Chromium；使用真实配置模型入口，测试模型响应为协议模拟，未验证远端模型提取质量）
 - [x] 澄光区分只读规划与设计执行，可独立配置规划模型，按当前工程和对话任务追加要求，保留已完成计算，未派发的旧调用交由模型重新决定。（agent.py · run_agent、jobs.py · guide / take_guidance、static/collaboration.js · setupAgentGuidance，未运行测试）
-- [ ] 澄光生成多套初始方案，在相同预算和评价条件下比较，保留每个候选及调用记录。
+- [x] 澄光与工作台用同一工具生成多套初始方案。按变量边界分层采样或提供完整镜头，当前设计一同参加。共用系统工况、求解设置、结构和评价函数，分别复核并保留逐项输入、求解记录、失败原因和候选。支持按结构、波长看曲线，导出、收藏及转入澄光继续设计。（candidate_study.py · candidate_study，reporting.py · on_reference_conditions，tools.py · execute，agent.py · prepare_agent / run_agent，static/candidate-study.js · candidateStudyDialog / candidateStudyPanel，未运行测试）
+- [ ] 核对多方案生成的同种子复现、结构独立增量和跨结构拾取、逐色折射率冲突、无效初值、全超限和并列排名。逐项对照独立 optimize / merit 返回值，复查锁定方案、禁用工具、历史复算、候选档案恢复及曲线导出。
 - [ ] 澄光根据逐面光线、像差贡献和灵敏度定位问题，提出材料、面型和结构调整并复算。
 - [ ] 澄光按预算执行优化、诊断、再优化和公差复核，遇到锁定条件或不可行目标时给出依据。
 - [x] 澄光后台任务可在模型请求与工具调用之间手动暂停。断点保留原输入、候选版本、已用请求数、计划、问答、工具记录和待执行调用，服务重启后可审阅、导出结果、删除或在原会话及新标签续算。恢复重新核对模型和权限，终端重新申请授权。（agent.py · run_agent，jobs.py · request_pause / submit，checkpoints.py · save / read，api.py · preview_checkpoint / resume_agent，static/agent-panel.js · showAgentCheckpoints / resumeAgent，未运行测试）

@@ -207,7 +207,7 @@ function showHistoricalInput(item,time) {
 async function rerunHistoricalCalculation(item,time) {
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["candidate_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -401,6 +401,12 @@ function showRecords() {
         }));
       if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
       if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
+      if (item.name==="candidate_study")
+        row.append(control("查看多方案比较",()=>candidateStudyPanel(item.result)));
+      for(const action of item.result?.actions??[]){
+        if(action.name==="candidate_study"&&action.result?.scores)
+          row.append(control("多方案比较 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
+      }
       if (item.name==="candidate_comparison" && item.result?.format==="opticcopilot.candidate-comparison/1")
         row.append(control("查看多候选复算",()=>candidateComparisonPanel(item.result)));
       if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
@@ -883,7 +889,7 @@ function jobContext(target) {
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
-const jobNames={terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
+const jobNames={candidate_study:"多方案比较",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",engineering:"工程分析",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};

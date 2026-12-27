@@ -268,22 +268,28 @@ def _changes(before: Lens, after: Lens):
     return {"surface_match": "position", "system": system, "surfaces": surfaces}
 
 
-def version_compare(lens: Lens, spec: VersionCompareSpec):
-    """参考版本给出共同对象、波长、视场、孔径、采样与约束。"""
-    other = spec.other
+def on_reference_conditions(lens: Lens, other: Lens):
+    """统一系统工况，保留各自的面序、光阑位置与求解。"""
     if other.wavelengths != lens.wavelengths and any(
         isinstance(s.n, list) for s in other.surfaces
     ):
         raise ValueError(
             "两个版本的波长表不同，比较版本含逐波长折射率；不能将折射率数组解释为另一组波长。"
         )
-    common = {k: lens.model_dump(mode="json")[k] for k in _CONDITIONS}
+    common = lens.model_dump(mode="json", include=set(_CONDITIONS))
     data = other.model_dump(mode="json")
     data.update(common)
     try:
         compared = Lens.model_validate(data)
     except ValueError as exc:
         raise ValueError(f"比较版本不能在参考版本工况下复算：{exc}") from exc
+    return compared, common
+
+
+def version_compare(lens: Lens, spec: VersionCompareSpec):
+    """参考版本给出共同对象、波长、视场、孔径、采样与约束。"""
+    other = spec.other
+    compared, common = on_reference_conditions(lens, other)
     before = professional_report(lens, spec.report)
     after = professional_report(
         compared, spec.report.model_copy(update={"version": spec.other_version})

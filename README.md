@@ -494,6 +494,37 @@ FFT MTF 分别在子午 T 和弧矢 S 的频率轴上插值，超出范围时返
 
 `optimize` 的 `variable_order` 先列共享变量，再按结构和增量行顺序列独立变量。结构变量发生变化时，基准镜头可能完全相同。检查 `improved` 与复核结果，采用时一并保存 `candidate` 和 `candidate_plan`。工作台会在候选区列出增量与边界，支持导出、保留到工程以及继续对话。采用时同步更新优化方案，原有公差表独立保留，需要同步时使用 **公差 → 复制约束**。只导出基准镜头会丢失多重结构。
 
+### 多方案比较
+
+在 **优化 → 变量编辑** 保留变量边界和评价函数，再打开 **优化 → 多方案比较**。当前设计固定为第 1 项，另可生成或从候选档案勾选合计 1 至 8 个初始方案。生成时用 SciPy 拉丁超立方在共享变量与结构独立增量的边界内分层采样，按原有求解和拾取关系构建镜头。无效点保留错误，不重抽。方案没有变量时可勾选档案，仅按公共约束做 12 环复核。
+
+各方案共用当前镜头的波长、视场、权重、物距、孔径定义、偏振、环境和瞄准方式。档案保留自身曲面、光阑位置和求解，统一使用本次方案的结构表、变量与面号，按顺序对应。含逐色折射率的镜头不能套用另一张波长表。焦距和实际入瞳可能随结构变化，请核对各方案的范围，需要固定时在评价表中添加相应约束。
+
+有变量时对每个方案独立运行同一优化器，共用方法、种子、起点数和每起点评价设置。搜索用 6 环，复核用 12 环。实际调用次数允许因提前收敛等原因不同，SciPy 最小二乘的数值求导与末点复核另计。只有通过已设硬约束的结果才按评价值升序排名，同值并列，第一名并列时按输入顺序取首项。求解收敛、约束通过、相对未改动镜头改善分别显示。输入镜头无法复核时不判断改善。各方案串行使用数值引擎，取消可在计算步骤之间生效，澄光暂停需等到整次工具调用结束。
+
+点击方案名查看初始设计、求解过程和逐色逐场指标。可切换结构、波长和指标查看 RMS、通光比例及相对通量。评价方案包含畸变或单色 MTF 计算时可对比畸变和对应频率的 T/S 曲线。缺测点留空。支持导出比较表与曲线 CSV、完整记录 JSON，批量收藏通过方案，或选一项 **与澄光继续设计**。手动采用前工作镜头保持不变。
+
+澄光可调用 `candidate_study`，省略 `plan` 时沿用已有工作方案。锁定后只接受 `generated` 数量，关闭提交镜头权限后不能传入其他镜头，关闭优化权限或切换到只读规划后不提供该工具。只在找到通过约束且优于原输入的方案时更新澄光工作副本。完整调用记录中 `trials` 保留每项结果，`scores` 列出最差工况及排名。若有未完成项，`complete` 为 false。
+
+以 [双凸透镜](examples/singlet.json) 为基准，可将以下参数作为工具的 `args`。另可通过 `alternatives` 提交完整镜头数组。
+
+```json
+{
+  "generated": 3,
+  "plan": {
+    "method": "dls",
+    "seed": 42,
+    "starts": 1,
+    "max_evaluations": 40,
+    "variables": [
+      {"surface": 1, "parameter": "radius", "lower": 45, "upper": 55},
+      {"surface": 2, "parameter": "gap", "lower": 46, "upper": 52}
+    ],
+    "limits": {"efl_mm": 51, "efl_tolerance_mm": 2, "min_ray_fraction": 1}
+  }
+}
+```
+
 ### 变焦行程
 
 在 **系统设置 → 多重结构** 中保留至少一个机械位置，再打开 **优化 → 变焦行程**。勾选要扫描的位置，选择运动曲线、像面补偿和采样方式。**保留设置** 可将参数写入当前工程，**扫描行程** 会保留设置并启动可取消的后台任务。保存完整工程后可恢复行程。更名、删除或调整结构顺序后请核对节点表。
@@ -702,7 +733,7 @@ with httpx.Client(base_url="http://127.0.0.1:8765/api/", timeout=120, trust_env=
 
 工作台用 `POST /api/plan/optimize` 或 `POST /api/plan/tolerance` 校验当前镜头、结构和参数，正文包含 `lens` 与 `args`。该接口不启动求解。
 
-长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。用 `GET /api/jobs/{id}` 读取进度和结果，`DELETE /api/jobs/{id}` 请求在计算步骤之间取消。单进程队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
+长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`candidate_study`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。用 `GET /api/jobs/{id}` 读取进度和结果，`DELETE /api/jobs/{id}` 请求在计算步骤之间取消。单进程队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
 
 MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilot-mcp`，也可以用该环境的 Python 执行 `-m opticcopilot.mcp_server`，无需启动网页服务。
 
@@ -719,6 +750,7 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `spot_matrix` | `lens`、`args` | `rings`、`configurations`、`defocus_mm` 数组和 `reference`（`centroid`、`chief`、`common_centroid`、`common_chief`）。公共参考谱线 `line` 从 0 开始。HTTP 返回落点，澄光和 MCP 返回逐格指标 |
 | `zoom_sweep` | `lens`、`args` | 凸轮运动、像面补偿、加密扫描、外径和镜筒间隙、通光、RMS 与 FFT MTF |
 | `merit`、`scan`、`sensitivity`、`substitute` | `lens`、`args` | 评价函数、单变量扫描、逐项 ±σ 灵敏度、玻璃替换与求解复核 |
+| `candidate_study` | `lens`、`args` | [多方案比较](#多方案比较)，公共方案用 `plan`，额外起点用 `generated` 或 `alternatives` |
 | `optimize`、`tolerance`、`tolerance_replay` | `lens`、`args` | 优化候选、公差分析和指定样本复算 |
 | `ghosts` | `lens`、`args` | 按谱线计算当前镜头的二阶或四阶鬼像，`line` 从 0 开始 |
 | `propose` | `args` | 以完整镜头数据为输入，计算并返回候选 |

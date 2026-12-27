@@ -152,15 +152,14 @@ function editCompensation(current,plan,number,select,action) {
     compensator:enable.checked ? {...parameter(),span:span(),steps:steps()} : null});
 }
 
-function configurationReport(before,after) {
+function configurationReport(before,after,panel=$("diagnostic")) {
   if (!after.configurations) return;
   const states=after.configurations;
-  const panel=$("diagnostic");
   panel.append("逐结构复核 · 每一项硬约束分别判断");
   analysisTable(["结构","权重","原评价值","评价值","加权 RMS μm","判定"],states.map((s,i)=>[
     s.name,s.weight,fmt(before?.configurations?.find(x=>x.name===s.name)?.merit,6),fmt(s.merit,6),fmt(s.weighted_rms_um,5),
     s.violations.join("，") || "通过"
-  ]));
+  ]),panel);
   const table=panel.lastElementChild;
   const pick=document.createElement("select");
   states.forEach((s,i)=>pick.add(new Option(s.name,i)));

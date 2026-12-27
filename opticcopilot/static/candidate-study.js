@@ -1,0 +1,197 @@
+"use strict";
+
+function candidateStudyDialog(){
+  const current=read(),plan=JSON.parse(savedPlans.get("optimize")??"{}"),refine=hasDesignVariables(plan);
+  const panel=info("多方案比较 · "+current.name),error=reportElement("p","");
+  error.className="error";
+  const generated=document.createElement("input");
+  const missingBounds=plan.variables?.some(v=>v.lower==null||v.upper==null);
+  Object.assign(generated,{type:"number",min:0,max:8,step:1,value:refine?3:0,disabled:!refine,required:true});
+  generated.setAttribute("aria-label","生成初始方案数");
+  const count=reportElement("output","");
+  panel.append(bar(reportElement("strong",refine?"独立优化与复核":"固定设计复核"),count),
+    reportElement("p","当前镜头始终参加。档案镜头沿用当前系统工况和公共方案，保留各自的曲面、光阑位置与求解。面号按顺序对应。"),
+    bar("边界内分层采样",generated,"个初始方案",control("编辑变量与评价函数",()=>guard(()=>{
+      $("workspaceInfo").close();openPlan("optimize");
+    }))));
+  if(refine){
+    panel.append(reportElement("p",(plan.method??"least_squares")+"　每方案 "+(plan.starts??(plan.method==="hammer"?6:1))+" 个起点　每起点评价设置 "+
+      (plan.max_evaluations??40)+"　种子 "+(plan.seed??42)+"　搜索 6 环，复核 12 环"));
+  }else{
+    panel.append(reportElement("p","未设置变量。可勾选档案镜头做 12 环复核，或先在变量编辑器保留带上下限的方案。"));
+  }
+  panel.append(expandable("公共方案与约束",()=>JSON.stringify(plan,null,2)));
+  const options=candidateArchive.map(entry=>{
+    const check=document.createElement("input"),label=document.createElement("label");
+    check.type="checkbox";check.onchange=update;
+    label.append(check," "+entry.name+" · "+entry.lens.surfaces.length+" 面");
+    panel.append(bar(label));
+    return {entry,check};
+  });
+  const selected=()=>options.filter(o=>o.check.checked);
+  const start=control(refine?"执行多方案优化":"复核所选方案",()=>guard(async()=>{
+    const alternatives=selected().map(({entry})=>({...entry.lens,name:entry.name}));
+    const body={lens:current,args:{plan,generated:+generated.value,alternatives}};
+    $("workspaceInfo").close();
+    await queueCalculation("candidate_study",body,result=>{
+      record={name:"candidate_study",...body,result};
+      $("download").disabled=false;
+      if(!$("workspaceInfo").open)candidateStudyPanel(result);
+      status("多方案比较完成 · 结果已存入计算记录");
+    });
+  }));
+  start.className="primary";
+  function update(){
+    const n=+generated.value+selected().length;
+    count.textContent="共 "+(n+1)+" 个方案 · 含当前镜头";
+    start.disabled=!!missingBounds||!generated.checkValidity()||n<1||n>8;
+    error.textContent=missingBounds?"请先补齐优化变量上下限，再保留方案。":
+      start.disabled?"请生成或勾选合计 1 至 8 个初始方案。":"";
+  }
+  generated.oninput=update;update();
+  panel.append(error,bar(start,control("候选档案",()=>candidateArchiveDialog())));
+}
+
+function studyProvenance(data,trial){
+  return {tool:"candidate_study",number:trial.number,origin:trial.origin,point:trial.point,
+    overrides:trial.overrides,input_lens:trial.initial,arguments:trial.initial_plan,
+    score:data.scores[trial.number-1],result:trial.result};
+}
+
+function studyCurves(panel,trials){
+  const measured=trials.filter(t=>t.result);
+  if(!measured.length)return;
+  const states=t=>t.result.after.configurations??[t.result.after];
+  const config=document.createElement("select"),wave=document.createElement("select"),
+    metric=document.createElement("select"),plot=document.createElement("div");
+  config.setAttribute("aria-label","比较结构");wave.setAttribute("aria-label","比较波长");
+  metric.setAttribute("aria-label","比较指标");
+  states(measured[0]).forEach((s,i)=>config.add(new Option(s.name??"基准",i)));
+  states(measured[0])[0].lines.forEach((l,i)=>wave.add(new Option(l.wavelength_nm+" nm",i)));
+  const fields=t=>states(t)[+config.value].lines[+wave.value].fields;
+  function draw(){
+    const samples=measured.flatMap(fields);
+    const values=new Map([
+      ["RMS 半径 μm",f=>f.rms_um],["通光比例",f=>f.arrived/f.launched],["相对通量",f=>f.mean_intensity]
+    ]);
+    if(samples.some(f=>f.distortion_pct!=null))values.set("畸变 %",f=>f.distortion_pct);
+    const frequencies=new Set();
+    for(const f of samples)if(f.mtf){
+      frequencies.add(f.mtf.T.at_lp_mm);
+      for(const item of f.mtf.T.samples??[])frequencies.add(item.frequency);
+    }
+    for(const freq of frequencies)for(const axis of ["T","S"]){
+      values.set("FFT MTF "+axis+" · "+freq+" lp/mm",f=>{
+        const point=f.mtf?.[axis];
+        return point?.at_lp_mm===freq?point.value:point?.samples?.find(x=>x.frequency===freq)?.value??null;
+      });
+    }
+    const selected=metric.value;
+    metric.replaceChildren(...Array.from(values.keys(),key=>new Option(key,key)));
+    if(values.has(selected))metric.value=selected;
+    const value=values.get(metric.value),angles=fields(measured[0]).map(f=>f.field_deg);
+    const series=measured.map(t=>({name:"#"+t.number+" "+t.name,y:fields(t).map(value)}));
+    plot.replaceChildren();
+    chart(metric.value+" / 物方半视场 °",angles,series,plot);
+    plot.append(control("导出当前曲线 CSV",()=>saveTableCsv("多方案-"+metric.value.replaceAll("/","-"),
+      ["结构","波长 nm","视场 °","指标",...series.map(s=>s.name)],
+      angles.map((angle,i)=>[config.selectedOptions[0].text,states(measured[0])[0].lines[+wave.value].wavelength_nm,
+        angle,metric.value,...series.map(s=>s.y[i])]))));
+  }
+  config.onchange=wave.onchange=metric.onchange=draw;
+  panel.append(bar("结构",config,"波长",wave,"指标",metric),plot);
+  draw();
+}
+
+function candidateStudyPanel(data){
+  const panel=info("多方案比较 · 12 环复核"),detail=document.createElement("section");
+  panel.classList.add("candidateStudy");
+  const names={pass:"通过",fail:"超限",error:"未完成"};
+  const passed=data.scores.filter(s=>s.state==="pass");
+  const summary=data.best_number==null?"无通过方案":
+    "通过方案中评价值最低　"+passed.filter(s=>s.rank===1).map(s=>"#"+s.number).join("、");
+  panel.append(bar(reportElement("strong",summary),"通过 "+passed.length+" / "+data.scores.length,
+    data.complete?"":"部分方案未完成"),
+    reportElement("p",data.method?data.method+"　每方案 "+data.starts+" 个起点　每起点评价设置 "+data.max_evaluations+
+      "　种子 "+data.seed+"　搜索 6 环，复核 12 环":"固定设计复核 · 未执行优化"));
+  const change=data.original_merit==null?"原始输入未能复核，无法判断改善":
+    data.improved?"#"+data.best_number+" 相对原始输入改善":"未找到相对原始输入改善的通过方案";
+  panel.append(reportElement("p",change+"。通过仅指满足本次设置的硬约束。"));
+  const table=reportTable(["序号","方案","排名","初始评价","复核评价","加权 RMS μm","最差 RMS μm","约束"],
+    data.scores.map(s=>[s.number,s.name,s.rank,s.initial_merit,s.merit,s.weighted_rms_um,s.worst_rms?.rms_um,names[s.state]]));
+  const buttons=[];
+  for(const s of data.scores){
+    const row=table.tBodies[0].rows[s.number-1];
+    const pick=control(s.name,()=>inspect(s.number));
+    row.cells[1].replaceChildren(pick);row.dataset.state=s.state;
+    buttons.push(pick);
+  }
+  const archiveAll=control("收藏通过方案",archivePassingDesigns);
+  archiveAll.disabled=!passed.length;
+  const note=reportElement("p","");
+  function archivePassingDesigns(){
+    if(candidateArchive.length+passed.length>30){
+      note.textContent="收藏后将超过 30 项，请先整理候选档案。";return;
+    }
+    for(const s of passed){
+      const trial=data.trials[s.number-1],r=trial.result;
+      storeCandidate(s.name,"多方案比较 · #"+s.number+" · 复核评价 "+s.merit,
+        {lens:r.candidate,plan:r.candidate_plan,source:studyProvenance(data,trial)});
+    }
+    archiveAll.disabled=true;
+    note.textContent="已收藏 "+passed.length+" 项，请保存工程。";refreshProjectState();
+  }
+  function exportScores(){
+    saveTableCsv("多方案比较",["序号","方案","来源","排名","状态","初始评价","复核评价","加权 RMS μm",
+      "最差 RMS μm","最差结构","最差 λ nm","最差视场 °","最小通光比例","最小入瞳 mm","最大入瞳 mm","最小焦距 mm","最大焦距 mm",
+      "搜索次数","无效搜索","额外复核次数","求解收敛","原因"],data.scores.map(s=>[
+      s.number,s.name,s.origin,s.rank,names[s.state],s.initial_merit,s.merit,s.weighted_rms_um,s.worst_rms?.rms_um,
+      s.worst_rms?.configuration,s.worst_rms?.wavelength_nm,s.worst_rms?.field_deg,s.min_ray_fraction,
+      s.epd_range_mm?.[0],s.epd_range_mm?.[1],s.efl_range_mm?.[0],s.efl_range_mm?.[1],
+      s.evaluations,s.invalid,s.verification_evaluations,s.converged,
+      s.error??s.violations.join("、")]));
+  }
+  panel.append(table,bar(archiveAll,control("比较表 CSV",exportScores),
+    control("完整记录 JSON",()=>download(data,"多方案比较")),control("候选档案",()=>candidateArchiveDialog())),note);
+  studyCurves(panel,data.trials);
+  panel.append(detail);
+  function inspect(number){
+    const t=data.trials[number-1],s=data.scores[number-1],r=t.result;
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===number-1)));
+    detail.replaceChildren(reportElement("h3","#"+number+"　"+t.name+" · "+names[s.state]));
+    if(t.point)detail.append(reportElement("p","初始变量　"+t.point.join(" / ")));
+    if(t.overrides&&Object.keys(t.overrides).length)
+      detail.append(expandable("统一工况前的档案参数",()=>JSON.stringify(t.overrides,null,2)));
+    if(t.original)detail.append(expandable("原始备选镜头",()=>JSON.stringify(t.original,null,2)));
+    if(t.initial)detail.append(expandable("初始设计与方案",()=>JSON.stringify({lens:t.initial,plan:t.initial_plan},null,2)));
+    if(s.state==="error"){detail.append(reportElement("p",s.error));return;}
+    const w=s.worst_rms;
+    detail.append(reportElement("p","最差 RMS　"+w.configuration+" · "+w.wavelength_nm+" nm · "+w.field_deg+"° · "+
+      fmt(w.rms_um,5)+" μm　最低通光 "+fmt(s.min_ray_fraction*100,3)+"%"));
+    detail.append(reportElement("p","实际入瞳 "+s.epd_range_mm.map(v=>fmt(v,4)).join(" 至 ")+" mm　焦距 "+
+      s.efl_range_mm.map(v=>fmt(v,4)).join(" 至 ")+" mm"));
+    for(const v of s.violations)detail.append(reportElement("p",v));
+    const actions=bar(control("导出方案 JSON",()=>download(t,"方案-"+number)));
+    if(s.state==="pass"){
+      const review=()=>reviewStoredCandidate("方案 #"+number,r.candidate,r.candidate_plan,studyProvenance(data,t));
+      actions.prepend(control("送入候选区",()=>guard(review)),control("与澄光继续设计",()=>guard(()=>{
+        if(!review())return;
+        selectMode("continue");$("args").focus();
+      })));
+    }
+    detail.append(actions);
+    if(r.runs){
+      detail.append(reportElement("p","求解器"+(r.converged?"已收敛":"未收敛")+"　搜索 "+r.evaluations+" 次 · 无效 "+
+        r.invalid+" 次 · 额外复核 "+r.verification_evaluations+" 次"));
+      if(["dls","orthogonal","hammer"].includes(r.method))solverReport(r,detail,{args:t.initial_plan},true);
+      else detail.append(reportTable(["起点","停止状态","评价次数","求解收敛","改善"],
+        r.runs.map((run,i)=>[i+1,run.solver_status,run.evaluations,run.converged?"是":"否",run.improved?"是":"否"])));
+    }
+    if(r.after.configurations)configurationReport(r.before,r.after,detail);
+    else {
+      showLines(r.after,detail);
+      if(r.after.operands.length)operandReport(r.before,r.after,detail);
+    }
+  }
+  inspect(data.best_number??1);
+}

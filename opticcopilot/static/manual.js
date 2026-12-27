@@ -288,6 +288,7 @@ function renderEngineeringReport(data) {
     reportElement("h3","系统与采样"),
     reportTable(["项目","数值"], [
       ["物距 mm",input.object_distance_mm ?? "无穷远"],["孔径",input.aperture_type+" / "+(input.epd ?? input.aperture_value ?? "随光阑")],
+      ...(input.aperture_type==="workingFNO"?[["工作 F/# 参考波长 nm",input.wavelengths[input.working_fno_line]]]:[]),
       ["视场 °",input.fields],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
       ["波长权重",input.wavelength_weights ?? "等权"],["环境",input.environment ?? "未声明温压"],
       ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["瞳面采样","六角环 "+data.sampling.rings],
@@ -302,6 +303,13 @@ function renderEngineeringReport(data) {
       [r.configuration,r.wavelength_nm,r.field_deg,...Object.keys(reportMetrics).map(k=>r[k]),r.arrived+"/"+r.launched])),
     reportElement("h3","硬约束判定 · "+reportStatus[data.constraints_status]),
     reportElement("p",data.complete ? "已完成各声明工况复算。" : "未完成全部工况；不可据局部结果宣称通过。"));
+  if(data.mtf_coverage) {
+    const {measured,expected,missing}=data.mtf_coverage;
+    article.append(reportElement("p",(data.execution_complete?"结构计算结束":"部分结构计算失败")+
+      " · MTF 有效观测 "+measured+" / "+expected+"（逐色、逐场、T/S）"));
+    if(missing.length)article.append(reportTable(["结构","波长 nm","视场 °","方向","频段 lp/mm","缺测原因"],
+      missing.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,r.axis,r.range_lp_mm?.join(" – "),r.reason])));
+  }
   if(args.project_requirements) {
     const requirement=document.createElement("details");
     requirement.append(reportElement("summary","项目需求原始记录（验收以所选方案约束为准）"),
@@ -495,9 +503,10 @@ function reportData(data) {
 
 function reportCsv(data) {
   saveTableCsv(data.input.lens.name+"-engineering",
-    ["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达","发射"],
+    ["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达","发射","观察频率 lp/mm","MTF 有效方向数","MTF 应测方向数","报告完整"],
     data.conditions.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,
-      ...Object.keys(reportMetrics).map(k=>r[k]),r.arrived,r.launched]));
+      ...Object.keys(reportMetrics).map(k=>r[k]),r.arrived,r.launched,data.sampling.frequency_lp_mm,
+      data.mtf_coverage?.measured,data.mtf_coverage?.expected,data.complete?"是":"否"]));
 }
 
 function reportLayout(data=null) {
@@ -517,7 +526,7 @@ function reportLayout(data=null) {
     return queueCalculation("professional_report",body,r=>{
       record={name:"professional_report",...body,result:r};
       $("download").disabled=false;
-      status("专业工程报告已完成 · "+reportStatus[r.constraints_status]);
+      status((r.complete?"专业工程报告已完成":"专业工程报告有缺测")+" · "+reportStatus[r.constraints_status],!r.complete);
       reportLayout(r);
     });
   }));
@@ -569,7 +578,7 @@ function reportLayout(data=null) {
     for (let i = 0; i < reportPages.length; i+=count)
       pages.push("<section>" + reportPages.slice(i,i+count).map(block => block.outerHTML).join("") + "</section>");
     // JSON 内的 '<' 作 unicode 转义，镜头名称或说明不会被解析成 HTML。
-    const raw=JSON.stringify(payload).replace(/</g,"\\u003c");
+    const raw=JSON.stringify(payload,exportValue).replace(/</g,"\\u003c");
     const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>OpticcoPilot · 光学分析报告</title>
     <style>body{background:white;color:#20384c;font:14px system-ui;margin:2%}
     section{display:grid;gap:15px;grid-template-columns:repeat(${count===9?3:2},minmax(0,1fr));margin-bottom:15px}

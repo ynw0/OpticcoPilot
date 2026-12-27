@@ -526,6 +526,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         "wavelength_nm": lens.wavelengths[lines[0]] if len(lines) == 1 else None,
         "wavelengths_nm": [lens.wavelengths[i] for i in lines],
         "reference_nm": lens.wavelengths[reference_line],
+        "epd_mm": float(np.asarray(system.paraxial.EPD()).item()),
         "reference": spec.reference,
         "distribution": spec.distribution,
         "sampling": spec.sampling,

@@ -383,7 +383,7 @@ async function importFiles(design,attached) {
 
 function setupZemaxLibrary() {
   $("writeZmx").onclick=()=>guard(async()=>{
-    const current=read(), line=+$("line").value;
+    const current=read(), line=current.aperture_type==="workingFNO"?current.working_fno_line:+$("line").value;
     await exportReview(current,line,JSON.parse(savedPlans.get("optimize")||"{}"));
   });
   $("zemaxLibrary").onclick = () => guard(showZemaxLibrary);

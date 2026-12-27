@@ -187,6 +187,7 @@ def _spectral_sources(lens, spec, diffraction_mode):
         sources.append(source)
         try:
             system = optic(lens, line)
+            source["epd_mm"] = float(np.asarray(system.paraxial.EPD()).item())
             field = (0.0, normalized_field(system, spec.field_deg))
             xy, power, launched = _rays(system, field, spec.rings)
             flux = float(power.sum() / launched)

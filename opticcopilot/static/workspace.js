@@ -650,6 +650,7 @@ function chooseGlass() {
       catalog.value=[...catalog.options].some(o=>o.value===old)&&old?old:
         [...catalog.options].find(o=>o.value.toLowerCase()===prefix.toLowerCase())?.value??"";
       sources.replaceChildren(sourceTitle);
+      for(const message of Object.values(r.conflicts))sources.append(reportElement("p",message));
       sourceRows.splice(0,sourceRows.length,...r.catalogs.map(c=>[c.id,c.origin==="builtin"?"系统内置 · "+c.source:c.origin==="imported"?"已导入 AGF":c.source,c.count,c.usable_count??"—",c.unavailable_count??"—",c.catalog_version??c.package_version??"未注明",
         c.sha256??"逐材料校验",c.modified_utc??"—"]));
       analysisTable(["来源/厂商","类型","材料数","代表波长通过","未通过","目录记录/包版本","SHA-256","文件修改 UTC"],sourceRows,sources);
@@ -869,11 +870,17 @@ function archive(item,target=records) {
   if (target.length > 12) target.pop();
 }
 
-function jobContext() {
-  const state = Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
-  return JSON.stringify([state,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),candidate,candidatePlan, conversation.length, requirementsRecord, projectMemory, [...savedPlans],
-    $("lockPlan").checked, $("args").value, $("view").value, [...windowSampling], liveAnalysisSequence, $("spotAiry").checked, $("spotCompare").checked,$("spotSymbols").checked,
-    ...["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotWave","spotField","spotColor","spotRefWave","spotScale","frequency","grid","rings","line","angle","span","steps","footSurface",...Object.keys(engineeringInputs)].map(id => $(id).value)]);
+function jobContext(target) {
+  if(target==="analysis"){
+    const view=$("view").value;
+    return JSON.stringify([liveAnalysisSequence,view,analysisRequest(view).args,read()]);
+  }
+  if(target==="requirements")return JSON.stringify([conversation,requirementsRecord]);
+  const inputs=Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
+  const design=[inputs,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),
+    candidate,candidatePlan,[...savedPlans],$("lockPlan").checked];
+  if(target==="agent")return JSON.stringify([...design,requirementsRecord,projectMemory,$("line").value]);
+  return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
 const jobNames={standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
@@ -883,7 +890,7 @@ const jobNames={standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点�
 const jobStateLabels={queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
 // 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。
 const jobDetails=[];
-const latestWorkspaceJob=new Map();
+
 let jobSequence=0,latestJobDetail=null,jobDetailView=null,selectedJobKey="";
 function jobText(value, secret=""){
   let text=String(value??"");
@@ -914,6 +921,7 @@ function recordJobReconnect(detail) {
   if(!jobReconnectEnabled()||!validReconnectId(detail.id))return;
   const key=jobReconnectPrefix+detail.id;
   try{
+    pruneReconnectEntries();
     const original=JSON.parse(detail.input);
     // Deliberately keep only the already redacted numeric request inputs.
     // Model conversation, enabled memory, service configuration and keys
@@ -936,13 +944,25 @@ function recordJobReconnect(detail) {
     detail.reconnectKey=key;
   }catch(error){detail.reconnectError="本机接回登记失败："+detail.redact(error.message);}
 }
+function pruneReconnectEntries() {
+  let kept=0;
+  for(const {row,key} of listReconnectEntries()){
+    if(!row)continue;
+    if(row.server_missing || (["done","failed","cancelled"].includes(row.last_state)&&++kept>32)){
+      localStorage.removeItem(key);
+      for(const detail of jobDetails)if(detail.reconnectKey===key)detail.reconnectKey=null;
+    }
+  }
+}
 function updateJobReconnect(detail) {
-  if(!detail.reconnectKey)return;
+  if(!detail.reconnectKey||detail.persistedState===(detail.serverMissing?"missing":detail.state))return;
   try{
     if(localStorage.getItem(detail.reconnectKey)===null){detail.reconnectKey=null;return;}
     const row=reconnectEntry(detail.reconnectKey);
     row.last_state=detail.state;row.last_seen=detail.observedAt;row.server_missing=!!detail.serverMissing;
     localStorage.setItem(detail.reconnectKey,JSON.stringify(row));
+    detail.persistedState=detail.serverMissing?"missing":detail.state;
+    if(detail.terminal)pruneReconnectEntries();
   }catch(error){detail.reconnectError="接回信息更新失败："+detail.redact(error.message);}
 }
 function listReconnectEntries() {
@@ -1285,11 +1305,13 @@ function refreshJobDetails(){
 }
 async function queueCalculation(name, body, apply, replay=null, destination=null) {
   const projectId=currentProjectTabId, ownerRecords=projectRecordsFor(projectId);
-  const context=replay||destination?null:jobContext(), prior=record;
   const submitted=structuredClone(body),modelTask=["agent","requirements"].includes(name);
   const secret=modelTask?modelKey:"";
   const baseWindow=!replay&&!destination?(modelTask?$("assistant"):
     ["standard_spot","spot_matrix","through_focus","engineering"].includes(name)?$("analysis"):null):null;
+  const target=modelTask?name:baseWindow?.id??"workspace";
+  const latest=projectTabs.get(projectId).latestJobs,session=conversation;
+  const context=replay||destination?null:jobContext(target);
   const targetWindow=baseWindow?.tab?.isConnected?baseWindow:null,windowGeneration=targetWindow?.jobGeneration??0;
   const owner={project_id:projectId,project_name:projectTabs.get(projectId)?.name??submitted.lens?.name??$("name").value??"未命名",
     window_id:destination?.metadata?.id??targetWindow?.id??null,
@@ -1311,7 +1333,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   }
   detail.id=job.id;
   recordJobReconnect(detail);
-  if(!replay&&!destination)latestWorkspaceJob.set(projectId,detail.key);
+  if(!replay&&!destination)latest.set(target,detail.key);
   const ownerStillPresent=()=>ownerRecords!=null&&projectRecordsFor(projectId)===ownerRecords;
   const ownerActive=()=>ownerStillPresent()&&currentProjectTabId===projectId;
   detail.settle=()=>{
@@ -1322,21 +1344,29 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
     }
   };
   function finishResult(result){
-    const provenance={...owner,task_id:detail.id,submitted_at:detail.submittedAt};
+    const provenance={...owner,submitted_at:detail.submittedAt};
     const raw={name,...submitted,result,job_owner:provenance,
       ...(replay?{replay_of:replay}:{}),...(destination?{analysis_window:destination.metadata}:{})};
     let entry=raw,applied=false;
     try{
-      if(!detail.noApply&&ownerActive()&&!busy&&!replay){
+      if(!detail.noApply&&ownerActive()&&!replay){
         if(destination){
           if(destination.canApply?.()!==false){
             destination.complete(raw);applied=true;
           }
-        }else if(latestWorkspaceJob.get(projectId)===detail.key&&record===prior&&context===jobContext()&&
-          (!targetWindow||targetWindow.tab?.isConnected&&(targetWindow.jobGeneration??0)===windowGeneration)){
-          apply(result);
-          if(record&&record!==prior){record.job_owner=provenance;entry=record;}
-          applied=true;
+        }else {
+          const current=!busy&&latest.get(target)===detail.key&&(!modelTask||session===conversation)&&
+            (!targetWindow||targetWindow.tab?.isConnected&&(targetWindow.jobGeneration??0)===windowGeneration)&&
+            context===jobContext(target);
+          if(current&&(name!=="agent"||submitted.history.length===conversation.length)){
+            const prior=record;
+            apply(result);
+            if(record&&record!==prior){record.job_owner=provenance;entry=record;}
+            applied=true;
+          }else if(name==="agent"&&session===conversation){
+            logTurn(submitted.task,result);
+            detail.replyOnly=true;
+          }
         }
       }
     }catch(error){detail.clientError="结果已完成，显示或上下文检查失败："+jobText(error.message,secret);}
@@ -1344,8 +1374,8 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
     detail.ownerArchiveOnly=!applied;
     if(ownerStillPresent()){
       archive(entry,ownerRecords);
-      detail.archiveStatus=applied?"已更新所属实时结果并归档":"仅保存到所属工程记录，未更改当前设计或窗口";
-      if(ownerActive()&&!applied&&!busy)status("后台任务完成，仅归档到所属工程记录。");
+      detail.archiveStatus=applied?"已更新所属实时结果并归档":detail.replyOnly?"已追加回复。原输入已变化或窗口忙，候选仅归档。":"仅保存到所属工程记录，未更改当前设计或窗口";
+      if(ownerActive()&&!applied&&!busy)status(detail.archiveStatus);
     }else detail.archiveStatus="原工程已关闭或替换；仅在任务详情中保留可下载结果";
   }
   startJobPolling(detail,finishResult,state=>{

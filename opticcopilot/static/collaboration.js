@@ -1,6 +1,6 @@
 "use strict";
 
-const conversation = [];
+let conversation = [];
 const chatModes = ["agent", "design", "continue"];
 
 // 只导出已显示的对话正文；不从计算记录、模型设置或请求对象取值。
@@ -68,7 +68,7 @@ function clearChat(clearProject=false) {
     requirementsRecord = null;
     refreshRequirementsState();
   }
-  conversation.length = 0;
+  conversation = [];
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
   refreshConversationExports();
@@ -135,8 +135,6 @@ function logTurn(task, response) {
   $("chat").scrollTop = $("chat").scrollHeight;
   refreshConversationExports();
   refreshChatSearch(!!$("chatSearch").value.trim());
-  delete $("chat").dataset.draft;
-  $("args").value = "";
 }
 
 let candidatePlan=null;
@@ -367,7 +365,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     rows.push({category,label,key,face,text:label+"　"+JSON.stringify(a??null)+" → "+JSON.stringify(b??null)});
   }
   for (const [key, label] of [
-    ["name","镜头名称"],["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],
+    ["name","镜头名称"],["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],["working_fno_line","工作 F/# 参考谱线（从 0 起）"],
     ["agf_absorption","AGF 体吸收"], ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
     ["wavelength_weights","谱线权重"], ["aiming", "瞄准方式"], ["object_distance_mm", "物距 mm"],
     ["wavelengths", "波长 nm"], ["fields", "视场 °"], ["solves","参数求解"],
@@ -448,6 +446,7 @@ async function reviewCandidate() {
     baseline.object_distance_mm !== candidate.object_distance_mm ||
     ["agf_absorption","polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
       k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
+    (baseline.working_fno_line??0)!==(candidate.working_fno_line??0) ||
     baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )
     throw Error("两份镜头数据的物距、瞄准方式、孔径、视场、偏振、环境、权重或波长不同，无法按相同条件比较。");
@@ -577,11 +576,16 @@ function finishChat(mode, body, response) {
   record = { name: mode, ...body, result: response };
   $("download").disabled = false;
   logTurn(task, response);
+  const editingChat=chatModes.includes($("mode").value);
+  if(editingChat && $("args").value.trim()===task)$("args").value="";
+  if($("chat").dataset.draft?.trim()===task)delete $("chat").dataset.draft;
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
     setCandidate(response.candidate,response.candidate_plan,record);
-    $("mode").value = "continue";
-    updateMode();
+    if(editingChat&&!$("args").value.trim()){
+      $("mode").value = "continue";
+      updateMode();
+    }
   }
   $("log").replaceChildren();
   status("本轮完成 · " + response.actions.length + " 次工具调用");

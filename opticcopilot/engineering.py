@@ -10,7 +10,7 @@ from pydantic import Field
 from .aberrations import Diffraction, _values, diffraction
 from .advanced_analysis import TRANSFER_KINDS, WAVE_KINDS, transfer_analysis, wave_distribution
 from .energy_analysis import ENERGY_KINDS, energy_analysis
-from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, trace
+from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, shared_aperture, trace
 from .jobs import progress
 from .model import Lens, Positive
 
@@ -415,6 +415,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
                                 rings=spec.rings, tolerance=spec.pupil_tolerance)
         progress("完成", 1, 1)
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
+    if spec.kind in WAVE_KINDS | ENERGY_KINDS | TRANSFER_KINDS | {"poly_mtf", "spectrum", "rms_field", "mtf_field"}:
+        lens = shared_aperture(lens)
     if spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)
     elif spec.kind in ENERGY_KINDS:
@@ -439,8 +441,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         axis = np.linspace(0, spec.frequency, 101)
         data = polychromatic(lens, spec.field_deg, axis, spec.rings, spec.grid)
         result = {"note": "多色非相干成像 · 各谱线按设定权重与透过通量的乘积加权。以首条谱线的主光线为参考。超过任一谱线采样上限的位置留空。",
-                  "columns": ["波长 nm", "主光线偏移 μm", "通量", "合成权重"],
-                  "rows": [[s["wavelength_nm"], s["dy_um"], s["flux"], s["weight"]]
+                  "columns": ["波长 nm", "主光线偏移 μm", "通量", "合成权重", "入瞳直径 mm"],
+                  "rows": [[s["wavelength_nm"], s["dy_um"], s["flux"], s["weight"], s["epd_mm"]]
                            for s in data["sources"]],
                   "curves": [{"title": "多色 MTF / lp/mm", "x": axis.tolist(),
                               "series": [{"name": k, "y": v} for k,v in data["mtf"].items()]}]}

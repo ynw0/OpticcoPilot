@@ -7,7 +7,7 @@ import numpy as np
 from pydantic import Field
 
 from .design import Configuration, resolved_configurations
-from .imaging import chief_ray, distortion, field_axis, normalized_field, optic
+from .imaging import chief_ray, distortion, field_axis, normalized_field, optic, shared_aperture
 from .jobs import progress
 from .model import Lens, Model
 
@@ -312,6 +312,7 @@ def field_survey(lens: Lens, spec: FieldSurvey):
 
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出当前设计。")
+    lens = shared_aperture(lens)
     angles = field_axis(lens, spec.points)
     lines = []
     for i, wave in enumerate(lens.wavelengths):
@@ -381,7 +382,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
-    data = lens.model_dump(exclude={"solves"})
+    data = shared_aperture(lens).model_dump(exclude={"solves"})
     data["wavelengths"] = [lens.wavelengths[spec.line]]
     data["wavelength_weights"] = None
     for s, surface in zip(data["surfaces"], lens.surfaces, strict=True):
@@ -502,12 +503,13 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
             data = base.model_dump(exclude={"solves"})
             data["surfaces"][-1]["gap"] += dz
             try:
-                current = Lens.model_validate(data)
+                current = shared_aperture(Lens.model_validate(data))
             except ValueError as exc:
                 raise ValueError(f"结构 {name} 离焦 {dz:g} mm 无效，{exc}") from exc
-            block = []
+            block, diameters = [], []
             for i, wave in enumerate(current.wavelengths):
                 system = optic(current, i)
+                diameters.append(float(np.asarray(system.paraxial.EPD()).item()))
                 fields = []
                 for angle in current.fields:
                     progress(f"点列矩阵 · {name} · {wave:g} nm", count, total)
@@ -536,6 +538,7 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                                 reference_rms_um=float(np.sqrt(np.mean(np.sum(offsets**2, axis=1)))))
                     if detail:
                         cell["spots_um"] = offsets.tolist()
-                lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], fields=rows))
+                lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], epd_mm=diameters[i], fields=rows))
     return dict(lines=lines, extent_um=extent, reference=spec.reference,
+                aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.aperture_type == "workingFNO" else None,
                 reference_nm=lens.wavelengths[spec.line] if common else None, rings=spec.rings)

@@ -72,7 +72,7 @@ def agf_provenance(source):
 
 def _agf_meta(code):
     _, vendor, name = code.split(":")
-    source = agf.catalogs().get(vendor.casefold())
+    source = agf.catalogs([vendor]).get(vendor.casefold())
     if source is None:
         raise ValueError(f"未找到 {vendor}.AGF。")
     record = agf._records(source).get(name.casefold())
@@ -289,7 +289,7 @@ def material_properties(
     return result
 
 
-def _inventory(include_codes=False):
+def _inventory(include_codes=False, *, conflicts=None):
     from optiland.materials import MaterialRegistry
 
     registry = MaterialRegistry.instance()
@@ -307,7 +307,7 @@ def _inventory(include_codes=False):
                 **({"codes": codes} if include_codes else {}),
             }
         )
-    for source in agf.catalogs().values():
+    for source in agf.catalogs(conflicts=conflicts).values():
         meta = agf_provenance(source)
         codes = [
             f"agf:{agf.catalog_code(source)}:{r['NM'][0]}" for r in agf._records(source).values()
@@ -326,13 +326,15 @@ def _inventory(include_codes=False):
 
 def glass_catalog(spec: GlassCatalog):
     settings = spec.model_dump()
+    conflicts = {}
     if spec.operation == "catalogs":
         return {
             "operation": spec.operation,
             "settings": settings,
-            "catalogs": _inventory(),
+            "catalogs": _inventory(conflicts=conflicts),
+            "conflicts": conflicts,
         }
-    inventory = _inventory(True) if spec.operation != "compare" else []
+    inventory = _inventory(True, conflicts=conflicts) if spec.operation != "compare" else []
     if spec.operation == "compare":
         codes = spec.materials
         if not codes:
@@ -343,7 +345,7 @@ def glass_catalog(spec: GlassCatalog):
                 x for x in inventory if x["id"].casefold() == spec.catalog.casefold()
             ]
             if not inventory:
-                raise ValueError("未找到指定目录。")
+                raise ValueError(conflicts.get(spec.catalog.casefold().removeprefix("agf:"), "未找到指定目录。"))
         if spec.operation == "diagram" and not spec.catalog:
             raise ValueError("请先选择需要绘制玻璃图的目录。")
         q = spec.query.casefold().strip()

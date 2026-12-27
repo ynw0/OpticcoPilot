@@ -165,11 +165,12 @@ function drawSpotMatrix(data, panel) {
   const reference={centroid:"各色质心",chief:"各色主光线",common_centroid:"公共质心",common_chief:"公共主光线"}[data.reference];
   const description=document.createElement("p");
   description.textContent=reference+(data.reference_nm==null?"":" · "+data.reference_nm+" nm")+
+    (data.aperture_reference_nm==null?"":" · 工作 F/# 参考 "+data.aperture_reference_nm+" nm")+
     " · "+data.rings+" 环 · 统一 X/Y 范围 ±"+Number(limit.toPrecision(5))+" μm · ΔY 为质心相对参考点的偏移";
   const csv=control("导出点列指标 CSV",()=>saveTableCsv("点列矩阵",
-    ["结构","离焦 mm","波长 nm","视场 °","参考","参考谱线 nm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
+    ["结构","离焦 mm","波长 nm","视场 °","参考","参考谱线 nm","工作 F/# 参考 nm","入瞳 mm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
     spectralLines.flatMap(l=>l.fields.map(f=>[l.configuration,l.dz_mm,l.wavelength_nm,f.field_deg,
-      reference,data.reference_nm,f.rms_um,f.reference_rms_um,f.centroid_offset_um?.[0],f.centroid_offset_um?.[1],
+      reference,data.reference_nm,data.aperture_reference_nm,l.epd_mm,f.rms_um,f.reference_rms_um,f.centroid_offset_um?.[0],f.centroid_offset_um?.[1],
       f.arrived,f.launched,f.error]))));
   const table = document.createElement("table");
   table.className = "spot-matrix";
@@ -189,6 +190,7 @@ function drawSpotMatrix(data, panel) {
     wave.scope = "row";
     wave.append(line.configuration,document.createElement("br"),"Δz "+line.dz_mm+" mm",
       document.createElement("br"),line.wavelength_nm+" nm");
+    if(line.epd_mm!=null)wave.append(document.createElement("br"),"入瞳 "+fmt(line.epd_mm,5)+" mm");
     row.append(wave);
     line.fields.forEach(field => {
       const cell = row.insertCell();
@@ -232,6 +234,7 @@ function drawStandardSpot(data, panel) {
   description.textContent=data.engine+" · "+waves.join(" / ")+" nm · "+
     (data.reference==="chief_ray"?"主光线参考 "+(data.reference_nm??data.wavelength_nm)+" nm":"全部选中色加权质心")+
     " · "+({hexapolar:data.sampling+" 环六角采样",uniform:data.sampling+" 点/轴均匀方格",random:data.sampling+" 等效环随机采样"}[data.distribution])+
+    (data.epd_mm==null?"":" · 入瞳 "+fmt(data.epd_mm,5)+" mm")+
     " · 每视场发射 "+data.launched_per_field+" 条 · 图格宽 "+fmt(data.plot_scale_um,3)+" μm。";
   panel.append(description);
   if (data.png) {

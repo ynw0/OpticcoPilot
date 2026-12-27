@@ -119,7 +119,7 @@ function projectRecordsFor(id) {
 }
 function newProjectTabMeta() {
   const id=++nextProjectTabId;
-  const tab={id,name:"新工程",dirty:false,state:null,version:{active:null,checkout:null}};
+  const tab={id,name:"新工程",dirty:false,state:null,latestJobs:new Map(),version:{active:null,checkout:null}};
   projectTabs.set(id,tab);
   return tab;
 }
@@ -171,26 +171,17 @@ function initialTabData(nextLens=blankDesign) {
   return {...structuredClone(initialProjectInput),lens:structuredClone(nextLens),line:0};
 }
 
-// Switches preserve valid edits and the actual last rendered graphs and result
-// objects; no model or optical tool is run to recreate a tab.
-async function suspendProjectTab() {
+// 标签切换只挂起编辑器。校验失败或断网时保留上一次有效恢复草稿。
+function suspendProjectTab() {
   const tab=projectTabs.get(currentProjectTabId);
-  const signature=projectSignature();
-  const input=JSON.parse(signature), data=await captureProject(input);
-  if(projectSignature()!==signature)throw Error("工程在校验期间发生修改，请核对后再次切换。");
-  const dirty=signature!==savedProjectSignature;
+  let signature=null;
+  try{signature=projectSignature();}catch{/* 未完成的编辑只保留在当前页面。 */}
+  const dirty=signature===null||signature!==savedProjectSignature;
   clearTimeout(projectStateTimer);cancelRecoveryWrite();
-  if(dirty&&recoveryKey&&recoverySuppressedSignature!==signature){
-    try {
-      const time=new Date().toISOString();
-      localStorage.setItem(recoveryKey,JSON.stringify({format:"opticcopilot.recovery/1",time,data}));
-      recoveryWritten=true;recoveryAttempt=signature;
-      recoveryState("草稿已保存 "+new Date(time).toLocaleTimeString(),"切换标签前保存的独立草稿。");
-      refreshRecoveryButton();
-    }catch(e){
-      recoveryAttempt=null;recoveryState("自动保存失败",e.message+"；工程仍留在当前会话的标签中。",true);
-    }
-  }
+  clearTimeout(refreshTimer);++solveRevision;
+  // 浏览器将未完成的指数等显示为非空，但 value 为空，必须保留原控件。
+  const incomplete=[...$("system").querySelectorAll('input[type="number"]')].filter(el=>el.validity.badInput);
+  for(const el of incomplete)el.replaceWith(el.cloneNode());
   const nodes=Object.fromEntries(projectTabContents.filter(id=>$(id)).map(id=>[id,[...$(id).childNodes]]));
   const windows=captureProjectWindows(),dynamic=[...$("desktop").children].filter(win=>!fixedProjectWindows.includes(win.id)),
     tray=[...$("tray").children];
@@ -198,8 +189,8 @@ async function suspendProjectTab() {
     const canvas=$(id);
     return [id,canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height)];
   })):{};
-  tab.name=input.lens.name;tab.dirty=dirty;
-  tab.state={project:data,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
+  tab.name=$("name").value;tab.dirty=dirty;
+  tab.state={conversation,incomplete,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
     lens,lines,selected,candidate,candidatePlan,candidateArchive,candidateProvenance,projectMemory,requirementsRecord,
     record,activeAnalysis,staleLiveAnalysis,liveAnalysisSequence,previous,future,records,offlineCalculationRecords,reportPages,latestJobDetail,
     recordFilters:{...recordFilters},plans:[...savedPlans],sampling:[...windowSampling],
@@ -208,7 +199,7 @@ async function suspendProjectTab() {
     solves:structuredClone($("rows").solves??[]),sheet:$("sheetTabs").querySelector(".active")?.dataset.sheet??"surfaces",
     chatDraft:$("chat").dataset.draft,chatScroll:$("chat").scrollTop,surfaceScroll:$("surfaceGrid").scrollTop,
     samplingLabel:$("spotSamplingLabel").firstChild.textContent,
-    recovery:{savedProjectSignature,currentSignature:signature,recoveryKey,recoveryAttempt,recoveryWritten,recoverySuppressedSignature,
+    recovery:{savedProjectSignature,currentSignature:signature,recoveryKey,recoveryAttempt:recoveryWritten?lastWrittenSignature:null,recoveryWritten,recoverySuppressedSignature,
       label:$("autosaveState").textContent,detail:$("autosaveState").title,error:$("autosaveState").classList.contains("error")}};
   // Keep event handlers and bitmap nodes alive only in their owner tab.
   for(const id of Object.keys(nodes))$(id).replaceChildren();
@@ -248,7 +239,8 @@ function restoreProjectTabState(tab) {
   const state=tab.state;
   if(!state)throw Error("该工程标签没有可恢复的会话状态。");
   currentProjectTabId=tab.id;
-  restoreProject(state.project,false,true);
+  clearProjectTabSession();
+  conversation=state.conversation;
   // Install the owner arrays before showing any record/panel.
   records=state.records;offlineCalculationRecords=state.offlineCalculationRecords;reportPages=state.reportPages;
   latestJobDetail=state.latestJobDetail;jobDetailView=null;Object.assign(recordFilters,state.recordFilters);
@@ -262,9 +254,13 @@ function restoreProjectTabState(tab) {
   Object.assign(layoutMeasurement,state.layoutMeasurement);Object.assign(spaceInspection,state.spaceInspection);
   hiddenFields.clear();for(const field of state.hiddenFields)hiddenFields.add(field);
   applyProjectControls(state.controls);
+  for(const el of state.incomplete)$(el.id).replaceWith(el);
   for(const [id,nodes] of Object.entries(state.nodes))$(id).replaceChildren(...nodes);
   // Dynamically created engineering labels have no IDs of their own; restore their visibility from this tab’s actual analysis type.
   engineeringOptions($("view").value);
+  edgeRows();
+  $("count").textContent=$("rows").rows.length+" 个面";
+  $("apertureUnit").textContent=$("apertureType").selectedOptions[0].text;
   $("rows").solves=state.solves;surfaceRange=state.surfaceRange;lastSurfaceParameter=state.lastSurfaceParameter;
   $("spotSamplingLabel").firstChild.textContent=state.samplingLabel;
   if(state.chatDraft!==undefined)$("chat").dataset.draft=state.chatDraft;else delete $("chat").dataset.draft;
@@ -279,7 +275,7 @@ function restoreProjectTabState(tab) {
   highlight();variableLabels();paintSurfaceRange();refreshRequirementsState();refreshConversationExports();refreshChatSearch();
   const recovery=state.recovery;
   savedProjectSignature=recovery.savedProjectSignature;recoveryKey=recovery.recoveryKey;
-  recoveryAttempt=recovery.recoveryAttempt;recoveryWritten=recovery.recoveryWritten;recoverySuppressedSignature=recovery.recoverySuppressedSignature;
+  lastWrittenSignature=recoveryAttempt=recovery.recoveryAttempt;recoveryWritten=recovery.recoveryWritten;recoverySuppressedSignature=recovery.recoverySuppressedSignature;
   recoveryState(recovery.label,recovery.detail,recovery.error);
   if(recoveryWritten){
     try{
@@ -290,6 +286,7 @@ function restoreProjectTabState(tab) {
     }catch(e){recoveryState("草稿存储不可用",e.message,true);}
   }
   renderProjectTabs();refreshProjectState();refreshIndependentAnalyses();tab.state=null;
+  if($("rows").querySelector(".solved.pending"))refreshSolves();
   status("已切换工程 · "+$("name").value);
 }
 async function switchProjectTab(id) {
@@ -298,7 +295,7 @@ async function switchProjectTab(id) {
   const target=projectTabs.get(id);
   if(!target?.state)throw Error("目标工程标签不存在。");
   const previous=projectTabs.get(currentProjectTabId);
-  await suspendProjectTab();
+  suspendProjectTab();
   try{restoreProjectTabState(target);}
   catch(e){
     for(const win of target.state?.dynamic??[]){win.tab.remove();win.remove();}
@@ -308,7 +305,7 @@ async function switchProjectTab(id) {
 async function openProjectInTab(data,recovered=false) {
   ensureProjectSwitchAllowed();
   const prior=projectTabs.get(currentProjectTabId);
-  if(prior)await suspendProjectTab();
+  if(prior)suspendProjectTab();
   const tab=newProjectTabMeta();currentProjectTabId=tab.id;
   try{
     restoreProject(data,recovered);
@@ -326,20 +323,8 @@ async function closeProjectTab(id) {
   const tab=projectTabs.get(id);
   if(!tab)return;
   const active=id===currentProjectTabId,dirty=active?hasUnsavedProject():tab.dirty;
-  if(dirty&&!confirm("关闭「"+(active?$("name").value:tab.name)+"」？有未保存修改；已有有效恢复草稿若存在则保留，不会改写任何已导出的工程。"))return;
-  if(active){
-    try{
-      await suspendProjectTab();
-      if(dirty&&(!tab.state.recovery.recoveryWritten||tab.state.recovery.recoveryAttempt!==tab.state.recovery.currentSignature)&&!confirm("当前修改未保存为恢复草稿。仍关闭此标签并放弃会话中的修改？")){
-        restoreProjectTabState(tab);return;
-      }
-    }
-    catch(e){
-      if(!confirm("无法保存当前完整草稿："+e.message+"。是否放弃未完成的编辑并关闭标签？上次有效草稿仍保留。"))return;
-      cancelRecoveryWrite();
-    }
-  }
-  if(!active&&dirty&&(!tab.state?.recovery.recoveryWritten||tab.state.recovery.recoveryAttempt!==tab.state.recovery.currentSignature)&&!confirm("该标签的当前修改未保存为恢复草稿。仍关闭并放弃会话中的修改？"))return;
+  if(dirty&&!confirm("关闭「"+(active?$("name").value:tab.name)+"」并放弃未保存的修改？上次有效恢复草稿仍保留。"))return;
+  if(active)suspendProjectTab();
   for(const win of tab.state?.dynamic??[])if(win.independentAnalysis)win.independentAnalysis.closed=true;
   const ids=[...projectTabs.keys()],index=ids.indexOf(id);
   projectTabs.delete(id);
@@ -358,8 +343,6 @@ async function closeProjectTab(id) {
 let savedProjectSignature=null, projectStateTimer=null;
 function projectSignature() {
   // 无法组成有效工程数据时，仍当作未保存修改，而不是遗漏无效输入。
-  if ([...$("editor").querySelectorAll('input[type="number"]')].some(input=>input.validity.badInput))
-    throw Error("镜头或采样数值尚未填写完整。");
   return JSON.stringify(projectInput());
 }
 
@@ -415,7 +398,7 @@ function observeProjectChanges() {
 // 自动保存只采用完整工程接口校验后的对象，不包含模型设置、密钥或工具日志。
 // 每个工作副本使用独立键；切换设计不会重写另一份草稿或用户磁盘上的工程。
 const recoveryPrefix="optic.projectRecovery.";
-let recoveryKey=null, recoveryTimer=null, recoveryRevision=0,
+let recoveryKey=null, recoveryTimer=null, recoveryRevision=0, lastWrittenSignature=null,
   recoveryAttempt=null, recoveryWritten=false, recoveryAvailable=true, recoverySuppressedSignature=null;
 
 function recoveryState(label,detail="",error=false) {
@@ -511,7 +494,7 @@ function scheduleProjectRecovery(signature,dirty) {
       if(!stillCurrent()) return;
       const time=new Date().toISOString();
       localStorage.setItem(key,JSON.stringify({format:"opticcopilot.recovery/1",time,data}));
-      recoveryWritten=true;
+      recoveryWritten=true;lastWrittenSignature=signature;
       recoveryState("草稿已保存 "+new Date(time).toLocaleTimeString(),"仅保存在本浏览器；工程文件未被修改。");
       refreshRecoveryButton();
     } catch(e) {
@@ -647,12 +630,10 @@ function showProjectRecovery() {
   draw();
 }
 
-function restoreProject(data,recovered=false,tabSwitch=false) {
-  if(!tabSwitch){
-    ensureProjectReplacementAllowed();
-    const tab=projectTabs.get(currentProjectTabId);
-    if(tab)tab.version={active:null,checkout:null};
-  }
+function restoreProject(data,recovered=false) {
+  ensureProjectReplacementAllowed();
+  const tab=projectTabs.get(currentProjectTabId);
+  if(tab)tab.version={active:null,checkout:null};
   clearProjectTabSession();
   clearChat(true); clearPlans();
   projectMemory=structuredClone(data.project_memory ?? emptyProjectMemory());
@@ -678,7 +659,6 @@ function restoreProject(data,recovered=false,tabSwitch=false) {
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
   status("已载入工程 · "+lens.name);
-  if(tabSwitch)return;
   if(recovered){
     beginProjectRecovery();
     savedProjectSignature=""; // 恢复的是尚未保存的工作副本，不能标作已保存工程。
@@ -854,7 +834,7 @@ function projectFiles() {
 // They are historical evidence, not executable project input or server task IDs.
 function workspaceRecord(item) {
   const result=structuredClone(item);
-  if(result.job_owner&&typeof result.job_owner==="object")delete result.job_owner.task_id;
+  if(result.job_owner)result.job_owner=exportValue("job_owner",result.job_owner);
   return result;
 }
 function workspaceSnapshot(win) {

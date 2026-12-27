@@ -393,6 +393,7 @@ class Lens(Model):
     aperture_type: Literal["EPD", "imageFNO", "objectNA", "float_by_stop_size",
                            "workingFNO", "objectCone"] = "EPD"
     aperture_value: Positive | None = None
+    working_fno_line: int = Field(default=0, ge=0, description="近轴工作 F/# 定义谱线，从 0 开始")
     agf_absorption: bool = False
     environment: Environment | None = None
     polarization: Literal["ignore", "unpolarized", "H", "V", "L+45", "L-45", "RCP", "LCP"] = "ignore"
@@ -414,6 +415,10 @@ class Lens(Model):
 
     @model_validator(mode="after")
     def validate_geometry(self):
+        if self.aperture_type != "workingFNO":
+            self.working_fno_line = 0
+        elif self.working_fno_line >= len(self.wavelengths):
+            raise ValueError("工作 F/# 参考谱线超出波长表。")
         if self.aperture_type != "EPD":
             self.epd = None
         if self.aperture_type in ("EPD", "float_by_stop_size"):

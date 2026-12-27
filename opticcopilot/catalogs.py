@@ -61,15 +61,30 @@ def builtin_catalogs():
         }
 
 
-def catalogs():
+@lru_cache(maxsize=128)
+def _catalog_digest(source):
+    return hashlib.sha256(read(source)).digest()
+
+
+def catalogs(required=(), *, conflicts=None):
+    """Only a conflicting catalog actually requested by the caller blocks lookup."""
     from optiland.materials.agf import agf_search_dirs
 
-    result = {}
+    required = {key.casefold() for key in required}
+    result, issues = {}, {}
+
+    def add(key, source):
+        if key in issues:
+            return
+        previous = result.get(key)
+        if previous is None:
+            result[key] = source
+        elif previous != source and _catalog_digest(previous) != _catalog_digest(source):
+            del result[key]
+            issues[key] = f"同名 AGF 目录 {key} 内容不同，请为不同版本使用独立目录名。"
+
     for name, source in files("Glasscat").items():
-        key = Path(name).stem.casefold()
-        if key in result:
-            raise ValueError(f"AGF 目录 {key} 重复。")
-        result[key] = source
+        add(Path(name).stem.casefold(), source)
     managed = imported_catalog_dir()
     directories = [Path(folder) for folder in agf_search_dirs()]
     if managed.exists():
@@ -80,17 +95,18 @@ def catalogs():
         for file in sorted(directory.iterdir()):
             if file.suffix.lower() != ".agf" or not file.is_file():
                 continue
-            key = file.stem.casefold()
-            if key in result and (result[key][3] is not None or result[key][0].resolve() != file.resolve()):
-                raise ValueError(f"存在同名 AGF 目录 {file.stem}，请保留一个来源。")
             st = file.stat()
-            result[key] = (file, st.st_size, st.st_mtime_ns, None)
-    # Keep local and bundled data distinct, even where a manufacturer/name
-    # overlaps. Existing project codes are never redirected to another version.
+            add(file.stem.casefold(), (file, st.st_size, st.st_mtime_ns, None))
     for key, source in builtin_catalogs().items():
-        if key in result:
-            raise ValueError(f"AGF 目录 {key} 与保留的内置目录代码冲突。")
-        result[key] = source
+        if key in result or key in issues:
+            result.pop(key, None)
+            issues[key] = f"AGF 目录 {key} 与保留的内置目录代码冲突。"
+        else:
+            result[key] = source
+    if conflicts is not None:
+        conflicts.update(issues)
+    for key in sorted(required & issues.keys()):
+        raise ValueError(issues[key])
     return result
 
 
@@ -134,7 +150,7 @@ def _parse_records(raw, filename):
 
 
 def search_agf(query, allowed=None):
-    for key, source in catalogs().items():
+    for key, source in catalogs(allowed or ()).items():
         if allowed is not None and key not in allowed:
             continue
         for record in _records(source).values():
@@ -145,7 +161,7 @@ def search_agf(query, allowed=None):
 
 def entry(code):
     _, catalog, glass = code.split(":")
-    path = catalogs().get(catalog.casefold())
+    path = catalogs([catalog]).get(catalog.casefold())
     if path is None:
         raise ValueError(f"未找到 {catalog}.AGF，请配置 OPTILAND_AGF_PATH。")
     record = _records(path).get(glass.casefold())
@@ -283,7 +299,7 @@ def import_agf(filename: str, raw: bytes):
 
     digest = hashlib.sha256(raw).hexdigest()
     with _import_lock:
-        existing = catalogs().get(stem.casefold())
+        existing = catalogs([stem]).get(stem.casefold())
         if existing is not None:
             if read(existing) != raw:
                 raise ValueError(f"已存在不同内容的 {stem}.AGF；拒绝覆盖现有镜头使用的目录。"

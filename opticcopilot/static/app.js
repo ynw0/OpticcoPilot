@@ -28,9 +28,14 @@ function status(s, error = false) {
   document.body.classList.toggle("failed",error);
   $("status").className = error ? "error" : "";
 }
+function exportValue(key,value) {
+  if(key!=="job_owner"||!value?.task_id)return value;
+  const {task_id,...owner}=value;
+  return owner;
+}
 function download(obj, name) {
   saveBlob(
-    new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(obj, exportValue, 2)], { type: "application/json" }),
     name + ".json",
   );
 }
@@ -115,9 +120,13 @@ function resetResults() {
 function refreshSystem() {
   edgeRows();
   $("apertureUnit").textContent = $("apertureType").selectedOptions[0].text;
-  const last = $("line").value;
-  $("line").replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
-  if (last && +last < $("line").length) $("line").value = last;
+  const reference=$("workingFnoLine");
+  $("workingFnoLabel").hidden=$("apertureType").value!=="workingFNO";
+  for(const select of [reference,$("line")]){
+    const prior=select.value;
+    select.replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
+    if(prior && +prior<select.length)select.value=prior;
+  }
   if (!$("sheetBody").hidden && !$("sheetBody").contains(document.activeElement))
     switchSheet($("sheetTabs").querySelector(".active").dataset.sheet);
 }
@@ -216,6 +225,7 @@ function editor() {
   });
   updateSolvedCells(lens);
   refreshSystem();
+  $("workingFnoLine").value=lens.working_fno_line??0;
   variableLabels();
   highlight();
   $("undo").disabled = !previous.length;
@@ -235,6 +245,8 @@ function highlight() {
   );
 }
 function read() {
+  if([...$("system").querySelectorAll('input[type="number"]')].some(input=>input.validity.badInput))
+    throw Error("镜头或采样数值尚未填写完整。");
   const surfaces = Array.from($("rows").rows, (tr) => {
     let vals = Array.from(tr.querySelectorAll("[data-param]"));
     const material = vals[2].value.trim();
@@ -254,6 +266,7 @@ function read() {
   const result = {
     name: $("name").value,
     aperture_type: $("apertureType").value,
+    working_fno_line: $("apertureType").value==="workingFNO"?+$("workingFnoLine").value:0,
     aperture_value: ["EPD","float_by_stop_size"].includes($("apertureType").value) ? null : $("epd").valueAsNumber,
     epd: $("apertureType").value === "EPD" ? $("epd").valueAsNumber : null,
     environment: $("temperature").value === "" ? null : {
@@ -615,20 +628,9 @@ for (const id of ["add", "remove","moveUp","moveDown"])
   $(id).onclick=()=>guard(()=>editSurfaceOrder(id));
 $("solveReport").onclick=()=>guard(showSolveReport);
 $("solve").onclick=()=>guard(()=>solveDialog(selected));
-for (const el of [
-  $("rows"),
-  $("name"),
-  $("epd"), $("apertureType"), $("temperature"), $("pressure"),
-  $("polarization"), $("agfAbsorption"), $("fieldWeights"), $("waveWeights"),
-  $("aiming"),
-  $("objectDistance"),
-  $("waves"),
-  $("fields"),
-  $("frequency"),
-  $("grid"),
-  $("rings"),
-])
-  el.addEventListener("input", () => {
+for (const el of [$("rows"),$("name"),$("system")])
+  el.addEventListener("input", event => {
+    if(event.target.id==="line")return;
     future = [];
     $("redo").disabled = true;
     resetResults();

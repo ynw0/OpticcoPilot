@@ -38,6 +38,15 @@ def _set_aperture(o, lens):
         raise ValueError("当前孔径定义无法得到有限正入瞳直径。")
 
 
+def shared_aperture(lens: Lens):
+    """Freeze the working F/# pupil after solves, before tracing different colors."""
+    if lens.aperture_type != "workingFNO" or len(lens.wavelengths) == 1:
+        return lens
+    reference = optic(lens, lens.working_fno_line)
+    diameter = float(np.asarray(reference.paraxial.EPD()).item())
+    return lens.model_copy(update={"aperture_type": "EPD", "epd": diameter, "aperture_value": None, "working_fno_line": 0})
+
+
 def spectral_material(lens, ns, ks):
     """Use Optiland's owned dispersion data at the lens's declared wavelengths."""
     from optiland.materials import DataMaterial, IdealMaterial
@@ -58,6 +67,9 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
     from optiland.optic import Optic
     from optiland.physical_apertures.radial import RadialAperture
 
+    # 单色工具也按镜头定义的工作 F/# 入瞳发射。参考谱线本身直接求解。
+    if lens.aperture_type == "workingFNO" and line != lens.working_fno_line:
+        lens = shared_aperture(lens)
     o = Optic()
     o.surfaces.add(index=0, thickness=lens.object_distance_mm or np.inf)
     before = IdealMaterial(1)
@@ -211,6 +223,7 @@ def trace(
     extra_frequencies=(),
     with_chief=False,
 ):
+    lens = shared_aperture(lens)
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
@@ -331,6 +344,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
     from .aberrations import Diffraction, diffraction
     from .jobs import progress
 
+    lens = shared_aperture(lens)
     f = np.asarray(frequencies, dtype=float)
     otf = np.zeros((2, len(f)), dtype=complex)
     valid = np.ones(otf.shape, dtype=bool)
@@ -363,6 +377,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
             otf[axis] += weight*(np.exp(-2j*np.pi*np.outer(f, positions)) @ (lsf/lsf.sum()))
         total += weight
         sources.append({"wavelength_nm": wave, "dy_um": offset*1000,
+                        "epd_mm": float(np.asarray(o.paraxial.EPD()).item()),
                         "weight": weight, "flux": flux})
     curves = {}
     for i, key in enumerate(("S", "T")):

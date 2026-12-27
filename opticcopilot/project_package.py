@@ -151,7 +151,8 @@ def build_package(project, workspace=None):
         raise ValueError("工程数据超过 64 MiB。")
     entries, attachments = [], {}
     references = _references(project)
-    catalogs = agf.catalogs() if any(key.startswith("agf:") for key in references) else {}
+    vendors = [key[4:] for key in references if key.startswith("agf:")]
+    catalogs = agf.catalogs(vendors) if vendors else {}
     for key, codes in references.items():
         entry = {"key": key, "codes": codes}
         if key.startswith("agf:"):
@@ -284,12 +285,15 @@ def _live_lenses(project):
 def inspect_package(raw, *, restore=False, expected_package=None, expected_plan=None, validate=None):
     project, entries, attachments, workspace = _read_package(raw)
     rows, rewrites = [], {}
-    catalogs = agf.catalogs() if any(entry["kind"] in ("agf", "builtin_agf") for entry in entries) else {}
+    conflicts = {}
+    catalogs = agf.catalogs(conflicts=conflicts) if any(entry["kind"] in ("agf", "builtin_agf") for entry in entries) else {}
     for entry in entries:
         key, kind, digest = entry["key"], entry["kind"], entry["sha256"]
         row = dict(entry)
         try:
             if kind in ("agf", "builtin_agf"):
+                if key[4:] in conflicts:
+                    raise ValueError(conflicts[key[4:]])
                 source = catalogs.get(key[4:])
                 if source is None:
                     if kind == "builtin_agf":

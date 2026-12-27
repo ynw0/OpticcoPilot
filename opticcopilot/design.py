@@ -9,7 +9,7 @@ from scipy.optimize import differential_evolution, least_squares
 
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
-from .imaging import optic, polychromatic, trace
+from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
 
@@ -706,6 +706,7 @@ def summary(lens, limits, rings=12, *, observation=None, grid=128, report=False)
 
 def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False):
     limits.check_fields(lens)
+    lens = shared_aperture(lens)
     values = _evaluate(lens, limits, rings, observation, grid=grid, report=report)
     operands = _operand_report(lens, values, limits.operands, rings, grid)
     rms = [f["rms_um"] for v in values for f in v["fields"]]

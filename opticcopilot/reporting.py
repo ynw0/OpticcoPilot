@@ -62,7 +62,7 @@ def _mtf_at(item, frequency):
 
 
 def _condition_rows(name, lines, frequency):
-    rows = []
+    rows, missing = [], []
     for line in lines:
         for field in line["fields"]:
             rows.append(
@@ -89,7 +89,16 @@ def _condition_rows(name, lines, frequency):
                     "mtf_s": _mtf_at(field["mtf"]["S"], frequency),
                 }
             )
-    return rows
+            for axis in ("T", "S"):
+                if rows[-1]["mtf_" + axis.lower()] is None:
+                    bounds = field["mtf"][axis]["range_lp_mm"]
+                    missing.append({
+                        "configuration": name, "field_deg": field["field_deg"],
+                        "wavelength_nm": line["wavelength_nm"], "axis": axis,
+                        "range_lp_mm": bounds,
+                        "reason": "主光线未通过" if field["chief"] is None else "观察频率超出采样范围",
+                    })
+    return rows, missing
 
 
 def _worst(rows):
@@ -121,7 +130,7 @@ def professional_report(lens: Lens, spec: ReportSpec):
     """同一采样条件下逐结构追迹、评价函数、约束核算与最差工况汇总。"""
     limits = spec.limits or Limits()
     configs = resolved_configurations(limits.configurations)
-    states, rows = [], []
+    states, rows, missing = [], [], []
     for i, cfg in enumerate([None, *configs], 1):
         name = cfg.name if cfg else "基准"
         progress("工程报告 · " + name, i, len(configs) + 1)
@@ -148,7 +157,8 @@ def professional_report(lens: Lens, spec: ReportSpec):
             if spec.limits is None:
                 # 缺少验收规范时保留实测量，不把优化器默认门限当作用户要求。
                 data["requirements"], data["violations"] = {}, []
-            conditions = _condition_rows(name, data["lines"], spec.frequency_lp_mm)
+            conditions, gaps = _condition_rows(name, data["lines"], spec.frequency_lp_mm)
+            missing.extend(gaps)
             rows.extend(conditions)
             state.update(
                 evaluation=data,
@@ -165,9 +175,12 @@ def professional_report(lens: Lens, spec: ReportSpec):
             state.update(constraints_status="not_evaluated", error=str(exc))
         states.append(state)
 
+    executed = not any("error" in s for s in states)
+    expected = 2 * len(states) * len(lens.fields) * len(lens.wavelengths)
+    measured = 2 * len(rows) - len(missing)
     status = (
         "not_evaluated"
-        if any("error" in s for s in states)
+        if not executed
         else "not_declared"
         if spec.limits is None
         else "violated"
@@ -195,7 +208,9 @@ def professional_report(lens: Lens, spec: ReportSpec):
             "spot_reference": "centroid",
         },
         "constraints_status": status,
-        "complete": not any("error" in s for s in states),
+        "execution_complete": executed,
+        "mtf_coverage": {"measured": measured, "expected": expected, "missing": missing},
+        "complete": executed and measured == expected,
         "states": states,
         "conditions": rows,
         "worst": _worst(rows),
@@ -207,6 +222,7 @@ _CONDITIONS = (
     "epd",
     "aperture_type",
     "aperture_value",
+    "working_fno_line",
     "environment",
     "polarization",
     "agf_absorption",

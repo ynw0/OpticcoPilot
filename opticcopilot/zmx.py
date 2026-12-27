@@ -169,7 +169,9 @@ def _glass_catalogs(declared, catalog_aliases=None):
 
     order = list(dict.fromkeys(name.casefold() for name in declared))
     aliases = catalog_aliases or {}
-    external = catalogs()
+    required = [aliases.get(name, name) for name in order]
+    required.extend(BUILTIN_CATALOG_PREFIX + name for name in order if name not in aliases)
+    external = catalogs(required)
     registry = MaterialRegistry.instance()
     native = {name.casefold(): name for name in registry.list_catalogs("glass")}
     def resolved_name(name):
@@ -352,6 +354,7 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, fields=field,
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
                 wavelengths=waves, wavelength_weights=weights, surfaces=surfaces, solves=rules,
+                working_fno_line=primary,
                 polarization="unpolarized", aiming=aiming, environment=environment, **_aperture(header, scale))
     for entry in controls:
         face, key = entry["surface"], entry["parameter"]

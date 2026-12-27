@@ -120,6 +120,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
 
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
+    requested_line = line
+    if lens.aperture_type == "workingFNO":
+        line = lens.working_fno_line
     scale = MM_PER_UNIT[unit]
     env = lens.environment
     distance = lens.object_distance_mm / scale if lens.object_distance_mm else None
@@ -134,6 +137,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
     notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
+    if line != requested_line:
+        notes.append(f"为保留工作 F/#，主波长采用孔径参考谱线 {lens.wavelengths[line]:g} nm。")
     if env:
         notes.append(f"全系统环境修正 {env.temperature_c:g} °C、{env.pressure_atm:g} atm。请核对目标目录的 TD 热色散数据。")
     if lens.aiming == "robust":

@@ -588,18 +588,23 @@ async function runPlugin(plugin) {
 
 // 本地版本树：快照不可变，分支是指向快照的引用，历史恢复不会移动分支头。
 const versionFormat="opticcopilot.versions/2";
+function versionId() {
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&15)|64;
+  bytes[8]=(bytes[8]&63)|128;
+  return Array.from(bytes,(n,i)=>([4,6,8,10].includes(i)?"-":"")+n.toString(16).padStart(2,"0")).join("");
+}
 function readVersionTree() {
   const raw=JSON.parse(localStorage.getItem("optic.versions") || "[]");
   let state=raw;
   if(Array.isArray(raw)){
     state={format:versionFormat,branches:[{name:"main",head:null}],active:"main",checkout:null,items:[]};
-    // 迁移旧快照（旧版倒序保存）并保留处方、方案、对话、时间和说明。
+    // 旧版按倒序保存。首次修改前仅读取，避免页面初始化覆盖其他页面的写入。
     for(const item of [...raw].reverse()) {
-      const id=crypto.randomUUID();
+      const id="legacy-"+state.items.length;
       state.items.unshift({...item,id,parent:state.branches[0].head,branch:"main"});
       state.branches[0].head=state.checkout=id;
     }
-    localStorage.setItem("optic.versions",JSON.stringify(state));
   }
   const tab=projectTabs.get(currentProjectTabId);
   if(tab){
@@ -609,8 +614,25 @@ function readVersionTree() {
   }
   return state;
 }
-function persistVersionTree(state) {
-  localStorage.setItem("optic.versions",JSON.stringify(state));
+function withVersionLock(write) {
+  if(navigator.locks)return navigator.locks.request("optic.versions",write);
+  // 普通 HTTP 无 Web Locks，用同一对象仓库的读写事务串行进入写入段。
+  // 版本仍只存入原有 localStorage，不复制工程数据。
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open("optic.version-lock",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("lock");
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction("lock","readwrite");
+      tx.onabort=()=>reject(tx.error);
+      tx.objectStore("lock").get(0).onsuccess=()=>{
+        try{write();resolve();}catch(error){reject(error);}
+      };
+      db.close();
+    };
+  });
+}
+function checkoutVersion(state) {
   const tab=projectTabs.get(currentProjectTabId);
   if(tab)tab.version={active:state.active,checkout:state.checkout};
 }
@@ -680,7 +702,25 @@ function versionComparisonPanel(data) {
 }
 function versionDialog() {
   const panel=info("版本管理 · 分支与快照");
-  const state=readVersionTree(), list=document.createElement("div"), error=document.createElement("p");
+  let state=readVersionTree();
+  const owner=currentProjectTabId;
+  async function commitTree(base,next) {
+    function write() {
+      if(owner!==currentProjectTabId)throw Error("工程已切换，请重新打开版本管理。");
+      const latest=readVersionTree();
+      if(state!==base || latest.revision!==base.revision){
+        state=latest;
+        draw();
+        throw Error("版本库已更改，列表已刷新。请核对分支后再操作，或新建分支保存当前修改。");
+      }
+      next.revision=versionId();
+      localStorage.setItem("optic.versions",JSON.stringify(next));
+      state=next;
+      checkoutVersion(state);
+    }
+    await withVersionLock(write);
+  }
+  const list=document.createElement("div"), error=document.createElement("p");
   const note=document.createElement("textarea"), branchName=document.createElement("input"), branch=document.createElement("select"),
     target=document.createElement("select"), constraints=document.createElement("select");
   for(const [v,label] of [["auto","参考版本已保存约束（优先优化）"],["optimize","参考版本优化约束"],["tolerance","参考版本公差约束"],["none","不声明验收要求"]])
@@ -692,24 +732,27 @@ function versionDialog() {
   const short=id=>id ? id.slice(0,8) : "无";
   const itemById=id=>state.items.find(v=>v.id===id);
   const save=control("保存当前版本",notice(error,async()=>{
+    const base=state;
     const activeBranch=state.branches.find(b=>b.name===state.active);
     if(!activeBranch || activeBranch.head!==state.checkout)
       throw Error("当前标签尚未关联可保存的分支头，请新建空分支或从所选版本创建分支，再保存。");
     const reason=note.value.trim();
     if(!reason) throw Error("填写本次修改原因后再保存。");
     const input=projectInput(),signature=JSON.stringify(input);
-    const data=await captureProject(input),id=crypto.randomUUID();
-    state.items.unshift({id,parent:state.checkout,branch:activeBranch.name,time:new Date().toISOString(),note:reason,data});
-    activeBranch.head=state.checkout=id;
-    persistVersionTree(state); markProjectSaved(signature); note.value=""; draw();
+    const data=await captureProject(input),id=versionId();
+    const item={id,parent:base.checkout,branch:activeBranch.name,time:new Date().toISOString(),note:reason,data};
+    await commitTree(base,{...base,checkout:id,items:[item,...base.items],
+      branches:base.branches.map(b=>b===activeBranch?{...b,head:id}:b)});
+    markProjectSaved(signature); note.value=""; draw();
   }));
   save.className="primary";
   async function restore(item, name=null) {
     if(!item) throw Error("该分支没有保存的版本。");
     const restored=await request("project",item.data);
+    if(owner!==currentProjectTabId)throw Error("工程已切换，请重新打开版本管理。");
     if(!confirm((hasUnsavedProject()?"当前工程有未保存的修改。":"")+"恢复此版本会替换当前编辑内容及对话。继续？")) return false;
-    restoreProject(restored); state.checkout=item.id; state.active=name;
-    persistVersionTree(state);
+    restoreProject(restored); state={...state,checkout:item.id,active:name};
+    checkoutVersion(state);
     status("已恢复版本 "+short(item.id)+(name?" · "+name:" · 历史检出"));
     draw();
     return true;
@@ -718,44 +761,47 @@ function versionDialog() {
     const selectedBranch=state.branches.find(b=>b.name===branch.value);
     if(selectedBranch.head) await restore(itemById(selectedBranch.head),selectedBranch.name);
     else {
-      state.active=selectedBranch.name;state.checkout=null;
-      persistVersionTree(state);draw();
+      state={...state,active:selectedBranch.name,checkout:null};
+      checkoutVersion(state);draw();
     }
   }));
-  const createEmpty=control("新建空分支用于当前工程",notice(error,()=>{
+  const createEmpty=control("新建空分支用于当前工程",notice(error,async()=>{
     const name=branchName.value.trim();
     if(!name||state.branches.some(b=>b.name===name))throw Error("填写尚未存在的分支名称。");
-    state.branches.push({name,head:null});state.active=name;state.checkout=null;
-    persistVersionTree(state);branchName.value="";draw();
+    await commitTree(state,{...state,branches:[...state.branches,{name,head:null}],active:name,checkout:null});
+    branchName.value="";draw();
     status("已为当前工程创建独立空分支，尚未保存版本。");
   }));
   const fork=async(item)=>{
+    const base=state;
     const name=branchName.value.trim();
     if(!name || state.branches.some(b=>b.name===name)) throw Error("填写尚未存在的分支名称。");
     const restored=await request("project",item.data);
     if(!confirm((hasUnsavedProject()?"当前工程有未保存的修改。":"")+"创建分支并恢复所选版本会替换当前编辑内容及对话。继续？")) return;
+    ensureProjectReplacementAllowed();
+    await commitTree(base,{...base,branches:[...base.branches,{name,head:item.id}],active:name,checkout:item.id});
     restoreProject(restored);
-    state.branches.push({name,head:item.id});state.active=name;state.checkout=item.id;
-    persistVersionTree(state);branchName.value="";draw();
+    checkoutVersion(state);branchName.value="";draw();
     status("已从 "+short(item.id)+" 创建分支 "+name);
   };
-  const removeBranch=control("删除所选分支",notice(error,()=>{
+  const removeBranch=control("删除所选分支",notice(error,async()=>{
     const name=branch.value;
     if(name===state.active || state.branches.length===1 || [...projectTabs.values()].some(tab=>tab.version.active===name)) throw Error("不能删除任何已打开工程检出的分支或唯一分支。");
     if(!confirm("删除分支引用？快照仍保留。")) return;
-    state.branches=state.branches.filter(b=>b.name!==name);persistVersionTree(state);draw();
+    await commitTree(state,{...state,branches:state.branches.filter(b=>b.name!==name)});draw();
   }));
   const upload=document.createElement("input");upload.type="file";upload.accept=".json";
   const importTree=control("导入版本树",()=>upload.click());
   upload.hidden=true;
   upload.onchange=notice(error,async()=>{
     if(!upload.files.length) return;
+    const base=state;
     const tree=validateVersionTree(JSON.parse(await upload.files[0].text()));
     upload.value="";
     if(!confirm("导入版本树将替换本浏览器的现有版本列表。先导出旧版本树可备份。继续？")) return;
     // 当前编辑器未恢复导入版本，故检出状态设为独立工作副本。
     tree.checkout=null;tree.active=null;
-    persistVersionTree(tree);
+    await commitTree(base,tree);
     for(const tab of projectTabs.values())tab.version={active:null,checkout:null};
     versionDialog();
   });
@@ -820,17 +866,17 @@ function versionDialog() {
         $("workspaceInfo").close();
         return queueCalculation("version_compare",body,r=>{
           record={name:"version_compare",...body,result:r};
-          $("download").disabled=false;status("两版本同工况复算完成");
+          $("download").disabled=false;status(r.complete?"两版本同工况复算完成":"复算有缺测，请查看工程报告。",!r.complete);
           versionComparisonPanel(r);
         });
       })));
       const restoreButton=control("恢复",notice(error,()=>restore(item,state.branches.find(b=>b.head===id&&b.name===state.active)?.name ??
         state.branches.find(b=>b.head===id)?.name ?? null)));
-      const remove=control("删除",notice(error,()=>{
+      const remove=control("删除",notice(error,async()=>{
         if(state.checkout===id || [...projectTabs.values()].some(tab=>tab.version.checkout===id) || state.branches.some(b=>b.head===id) || state.items.some(v=>v.parent===id))
           throw Error("快照被分支、当前检出或后续版本引用，不能删除。");
         if(confirm("删除此本地快照？")) {
-          state.items=state.items.filter(v=>v.id!==id);persistVersionTree(state);draw();
+          await commitTree(state,{...state,items:state.items.filter(v=>v.id!==id)});draw();
         }
       }));
       const heads=state.branches.filter(b=>b.head===id).map(b=>b.name);

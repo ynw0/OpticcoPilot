@@ -18,7 +18,7 @@ function agentMessage(text){
   return body;
 }
 
-// Only conversation text is portable. Keep live tool cards and unfinished edits in this tab.
+// Preserve interactive cards and drafts only in the live tab.
 let savedChats=[], chatTitle="";
 const chatViews=new WeakMap();
 function currentChatName(){
@@ -33,7 +33,7 @@ function composeAgent(text){
 function switchChat(index=-1){
   const next=index<0?null:savedChats.splice(index,1)[0];
   const log=$("chat"),draft=$("args").value;
-  if(conversation.length||draft.trim()||jobDetails.some(d=>d.session===conversation&&jobPending(d))){
+  if(conversation.length||log.childElementCount||draft.trim()||jobDetails.some(d=>d.session===conversation&&jobPending(d))){
     savedChats.unshift({title:currentChatName(),history:conversation});
     chatViews.set(conversation,{nodes:[...log.childNodes],draft});
   }
@@ -47,18 +47,34 @@ function switchChat(index=-1){
     }else for(const turn of next.history)logTurn(turn.task,{...turn,actions:[]});
   }
   refreshConversationExports();refreshChatSearch();refreshProjectState();refreshProjectJobs();
-  log.scrollTop=log.scrollHeight;$("args").focus();
+  scrollChatEnd();$("args").focus();
+}
+function chatDestination(tab,session){
+  if(session===conversation)return $("chat");
+  if(tab.state?.conversation===session)return tab.state.nodes.chat;
+  if((tab.state?.savedChats??savedChats).some(t=>t.history===session))return chatViews.get(session).nodes;
+}
+function interruptedChat(tab,d){
+  const target=chatDestination(tab,d.session);
+  if(!target)return;
+  const notice=document.createElement("section");
+  notice.className="agentInterruption";
+  notice.append(reportElement("strong",d.state==="cancelled"?"任务已停止":"任务失败"),
+    reportElement("p",d.question));
+  if(d.error)notice.append(reportElement("p",d.error));
+  if(d.live?.clarifications?.length)notice.append(clarificationView(d.live.clarifications));
+  if(d.live?.reply)notice.append(expandable("未完成的回复",()=>d.redact(d.live.reply)));
+  notice.append(control("取回提问",()=>composeAgent(d.question)));
+  if(Array.isArray(target))target.push(notice);else target.append(notice);
 }
 function deliverChatReply(tab,session,task,response,notes){
-  const state=tab.state;
-  // A late reply may append to its own transcript, never to the current lens or another chat.
-  const current=state?.conversation===session;
-  const view=chatViews.get(session);
-  if(!current&&!(state?.savedChats??savedChats).some(t=>t.history===session))return false;
-  const nodes=current?state.nodes.chat:view.nodes,fragment=document.createDocumentFragment();
+  // A late reply belongs only to its original transcript. Never apply it to the active lens.
+  const nodes=chatDestination(tab,session);
+  if(!nodes)return false;
+  const fragment=document.createDocumentFragment();
   logTurn(task,response,notes,session,fragment);
   nodes.push(...fragment.childNodes);
-  if(state){tab.dirty=true;renderProjectTabs();}
+  if(tab.state){tab.dirty=true;renderProjectTabs();}
   return true;
 }
 function sessionManager(){
@@ -71,10 +87,10 @@ function sessionManager(){
     list.replaceChildren();
     savedChats.forEach((chat,index)=>{
       const q=query.value.trim().toLowerCase();
-      if(q&&![chat.title,...chat.history.flatMap(t=>[t.task,t.answer])].some(t=>t.toLowerCase().includes(q)))return;
+      if(q&&![chat.title,...chat.history.flatMap(t=>[t.task,t.answer,...(t.steps??[]).map(s=>s.text),...(t.clarifications??[]).flatMap(c=>[c.question,c.answer])])].some(t=>t.toLowerCase().includes(q)))return;
       const name=reportElement("span",chat.title);name.className="grow";
       const running=jobDetails.find(d=>d.session===chat.history&&jobPending(d));
-      const state=running?(running.live?.approval?"等待确认":"运行中"):chat.history.length+" 轮";
+      const state=running?(running.live?.approval?"等待确认":running.live?.question?"等待回答":"运行中"):chat.history.length+" 轮";
       list.append(bar(name,state,control("打开",()=>{
         $("workspaceInfo").close();switchChat(index);
       }),control("删除",()=>{
@@ -119,7 +135,7 @@ async function previewAgent(){
     control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
   panel.append(expandable("系统提示词",()=>preview.system),
     expandable("镜头、需求与启用记忆",()=>preview.context),
-    expandable("携带的历史对话",()=>turns.map(t=>t.task+"\n"+t.answer).join("\n\n")),
+    expandable("携带的历史对话",()=>turns.map(t=>[t.task,...t.clarifications.flatMap(c=>[c.question,c.answer]),t.answer].join("\n")).join("\n\n")),
     expandable("当前输入",()=>task||"尚未输入"));
   const query=document.createElement("input"),list=document.createElement("div");
   query.placeholder="筛选本轮可用工具";query.type="search";
@@ -208,32 +224,132 @@ function confirmCommand(detail,command){
     }))),error);
   $("workspaceInfo").addEventListener("close",()=>{key.value="";},{once:true});
 }
+function atChatEnd(){
+  const feed=$("chatFeed");
+  return feed.scrollHeight-feed.scrollTop-feed.clientHeight<48;
+}
+function scrollChatEnd(){
+  const feed=$("chatFeed");
+  feed.scrollTop=feed.scrollHeight;$("jumpChat").hidden=true;
+}
+function forkChat(count,draft=""){
+  const priorMode=conversation[draft?count:count-1]?.mode;
+  const history=structuredClone(conversation.slice(0,count));
+  const title=Array.from(currentChatName()).slice(0,90).join("")+" · 分支 "+(savedChats.length+1);
+  switchChat();
+  chatTitle=title;
+  if(priorMode){$("agentMode").value=priorMode;applyPreferences();}
+  for(const turn of history)logTurn(turn.task,{...turn,actions:[]});
+  composeAgent(draft);
+  refreshConversationExports();refreshProjectState();scrollChatEnd();
+  status("已从第 "+(draft?count+1:count)+" 轮分支，后续计算使用当前选择的设计。");
+}
+const stepLabels={completed:"完成",in_progress:"进行中",pending:"待办",blocked:"受阻"};
+function planView(steps,open){
+  const box=document.createElement("details"),list=document.createElement("ol");
+  box.className="agentPlan";box.open=open;
+  const done=steps.filter(s=>s.status==="completed").length;
+  const active=steps.find(s=>s.status==="in_progress"||s.status==="blocked");
+  box.append(reportElement("summary","执行计划 · "+done+" / "+steps.length+(active?"　"+active.text:"")));
+  for(const step of steps){
+    const row=document.createElement("li");
+    row.dataset.phase=step.status;
+    row.dataset.chatText=stepLabels[step.status]+" "+step.text;
+    row.append(reportElement("span",stepLabels[step.status]),step.text);list.append(row);
+  }
+  box.append(list);
+  box.title="步骤由澄光更新，数值与达标判定请查看工具记录。";
+  return box;
+}
+function clarificationView(items){
+  const box=document.createElement("div");box.className="agentClarifications";
+  for(const c of items){
+    for(const [label,content] of [["澄光",c.question],["我",c.answer]]){
+      const line=document.createElement("p");line.dataset.chatText=content;
+      line.append(reportElement("b",label),content);box.append(line);
+    }
+  }
+  return box;
+}
+function questionForm(d,prompt){
+  const form=document.createElement("form"),input=document.createElement("textarea"),error=reportElement("p","");
+  const choices=bar(),send=document.createElement("button");
+  form.className="agentQuestion";form.dataset.ticket=prompt.ticket;
+  input.rows=2;input.maxLength=2000;input.required=true;input.placeholder="填写回答或选择一项后修改";
+  input.setAttribute("aria-label",prompt.question);
+  if(d.answerDraft?.ticket===prompt.ticket)input.value=d.answerDraft.value;
+  input.oninput=()=>{d.answerDraft={ticket:prompt.ticket,value:input.value};};
+  for(const choice of prompt.choices)choices.append(control(choice,()=>{
+    input.value=choice;input.oninput();input.focus();
+  }));
+  error.className="error";send.className="primary";send.type="submit";send.textContent="回答并继续";
+  form.append(reportElement("strong",prompt.question),choices,input,error,bar("等待回答 · 最长 10 分钟",send));
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const message=input.value.trim();
+    if(!message||send.disabled)return;
+    send.disabled=input.disabled=true;error.textContent="";
+    try{
+      await request("jobs/"+d.id+"/answer",{ticket:prompt.ticket,message});
+      delete d.answerDraft;
+      form.replaceChildren("已回答 · "+message);d.poll();
+    }catch(e){
+      error.textContent=e.message;send.disabled=input.disabled=false;
+    }
+  };
+  return form;
+}
 function refreshAgentLive(ownerJobs){
   const live=$("agentLive"),active=ownerJobs.filter(d=>d.name==="agent"&&d.session===conversation&&!d.reconnected);
-  const ids=active.map(d=>String(d.key));
+  const ids=active.map(d=>String(d.key)),follow=atChatEnd();
   live.hidden=!active.length;
+  $("agentWelcome").hidden=!!$("chat").childElementCount||!!active.length;
   for(const el of [...live.children])if(!ids.includes(el.dataset.key))el.remove();
-  for(const d of active){
+  for(const d of active.slice().reverse()){
     let row=live.querySelector('[data-key="'+d.key+'"]');
     if(!row){
       row=document.createElement("section");row.dataset.key=d.key;
       const stage=reportElement("strong","");stage.className="grow";
-      row.append(bar(stage,control("停止",()=>cancelJobDetail(d))),reportElement("small",d.question),
-        reportElement("div",""),reportElement("pre",""),control("审阅终端命令",()=>confirmCommand(d,d.live.approval)));
+      const stop=control("停止",()=>cancelJobDetail(d));
+      const review=control("审阅终端命令",()=>confirmCommand(d,d.live.approval));
+      review.className="reviewCommand";
+      row.append(reportElement("p",d.question),bar(stage,stop),document.createElement("div"),
+        document.createElement("div"),document.createElement("div"),document.createElement("div"),
+        review,document.createElement("div"));
       live.append(row);
     }
-    const [head,,trace,reply,review]=row.children,s=d.live??{};
-    head.firstChild.textContent="#"+d.key+" · "+(d.clientError||d.progress?.stage||jobStateText(d))+(s.round?" · "+s.round+" 轮":"");
+    const [,head,plan,trace,answers,reply,review,question]=row.children,s=d.live??{};
+    const stage="#"+d.key+" · "+(d.clientError||d.progress?.stage||jobStateText(d))+(s.round?" · 第 "+s.round+" 轮":"");
+    if(head.firstChild.textContent!==stage)head.firstChild.textContent=stage;
     head.lastChild.disabled=!jobCanCancel(d);
-    const steps=d.redact((s.timeline??[]).map(t=>t.text??toolLabel(t)).join("\n"));
-    if(trace.textContent!==steps){trace.textContent=steps;trace.scrollTop=trace.scrollHeight;}
+    const planKey=JSON.stringify(s.steps);
+    if(s.steps&&plan.dataset.value!==planKey){
+      plan.replaceChildren(planView(s.steps,plan.firstChild?.open??true));plan.dataset.value=planKey;
+    }
+    const events=s.timeline??[];
+    if(events.length!==Number(trace.dataset.count??0)){
+      trace.dataset.count=events.length;
+      const lines=events.filter(t=>t.text||t.error||!["ask_user","update_plan"].includes(t.name));
+      trace.className="agentTrace";
+      trace.replaceChildren(...lines.map(t=>reportElement("div",d.redact(t.text??toolLabel(t)))));
+    }
+    if(s.clarifications?.length&&answers.dataset.count!==String(s.clarifications.length)){
+      answers.dataset.count=s.clarifications.length;
+      answers.replaceChildren(clarificationView(s.clarifications));
+    }
     const value=d.redact(s.reply||s.console||"");
-    if(reply.textContent!==value){
-      const follow=reply.scrollTop+reply.clientHeight>=reply.scrollHeight-15;
-      reply.textContent=value;if(follow)reply.scrollTop=reply.scrollHeight;
+    if(row.lastReply!==value){
+      row.lastReply=value;
+      reply.replaceChildren();
+      if(value)reply.append(s.console?reportElement("pre",value):agentMessage(value));
     }
     review.hidden=!s.approval;
+    if(s.question){
+      if(question.firstChild?.dataset.ticket!==s.question.ticket)question.replaceChildren(questionForm(d,s.question));
+    }else if(question.firstChild)question.replaceChildren();
   }
+  if(follow)scrollChatEnd();
+  else $("jumpChat").hidden=atChatEnd();
 }
 
 // Manual commands have no model connection. Sending output to a model is a separate user action.
@@ -294,6 +410,35 @@ async function terminalDialog(){
 }
 function setupAgentPanel(){
   refreshConversationExports();
+  $("chatFeed").onscroll=()=>{$("jumpChat").hidden=atChatEnd();};
+  $("jumpChat").onclick=scrollChatEnd;
+  $("chatManageToggle").onclick=()=>{
+    const box=$("chatManage");
+    box.hidden=!box.hidden;$("agentRequirementsPanel").hidden=true;
+    $("chatManageToggle").setAttribute("aria-expanded",String(!box.hidden));
+    if(!box.hidden)$("chatSearch").focus();
+  };
+  $("agentRequirements").onclick=()=>{
+    $("chatManage").hidden=true;$("chatManageToggle").setAttribute("aria-expanded","false");
+    $("agentRequirementsPanel").hidden=!$("agentRequirementsPanel").hidden;
+  };
+  $("mentionSurface").onclick=async()=>{
+    await guard(()=>{
+      const s=read().surfaces[selected];
+      if(!s)throw Error("请先在镜头表选择一个面。");
+      const input=$("args");
+      input.setRangeText(" @S"+(selected+1)+(s.comment?"（"+s.comment+"）":"")+" ",input.selectionStart,input.selectionEnd,"end");
+      input.dispatchEvent(new Event("input"));
+    });
+    $("args").focus();
+  };
+  for(const [label,mode,message] of [
+    ["设计新镜头","design","请帮我设计一支镜头。先核对用途、波段、焦距、孔径和尺寸要求，缺少必要条件时向我提问。"],
+    ["诊断当前像质","agent","请用真实追迹检查当前设计各视场的点列图和 MTF，找出最弱场点并解释可能原因。"],
+    ["拟定优化计划","agent","请先核对现有设计的约束和求解，提出可调变量、优化步骤和复核方法。"]
+  ])$("agentStarters").append(control(label,()=>{
+    selectMode(mode);$("agentMode").value=mode==="design"?"design":"plan";applyPreferences();composeAgent(message);
+  }));
   $("agentConfig").onclick=()=>settingsDialog("agent");
   $("agentTools").onclick=()=>settingsDialog("tools");
   $("agentNotes").onclick=()=>settingsDialog("projectMemory");

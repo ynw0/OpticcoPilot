@@ -5,14 +5,18 @@ const chatModes = ["agent", "design", "continue"];
 
 // 只导出已显示的对话正文；不从计算记录、模型设置或请求对象取值。
 function exportConversation(format) {
-  const turns=conversation.map(({task,answer})=>({task,answer}));
+  const turns=conversation.map(({task,answer,steps,clarifications})=>({task,answer,steps,clarifications}));
   if (!turns.length) return;
   if (format==="json") return download({turns},"澄光对话");
-  const markdown=turns.map(({task,answer},i)=>
-    "## 第 "+(i+1)+" 轮 · 我\n\n"+task+"\n\n## 澄光\n\n"+answer).join("\n\n");
+  const markdown=turns.map(({task,answer,steps,clarifications},i)=>
+    ["## 第 "+(i+1)+" 轮 · 我",task,
+      ...(steps.length?["## 执行计划",steps.map(s=>"- "+stepLabels[s.status]+" · "+s.text).join("\n")]:[]),
+      ...clarifications.flatMap(c=>["## 澄光",c.question,"## 我",c.answer]),
+      "## 澄光",answer].join("\n\n")).join("\n\n");
   saveBlob(new Blob([markdown+"\n"],{type:"text/markdown;charset=utf-8"}),"澄光对话.md");
 }
 function refreshConversationExports() {
+  $("agentWelcome").hidden=!!conversation.length||!$("agentLive").hidden;
   $("chatSessions").textContent="会话 · "+(savedChats.length+1);
   $("chatSessions").title=currentChatName();
   $("chatTitleLine").textContent=currentChatName()+" · "+conversation.length+" 轮";
@@ -29,7 +33,11 @@ function setupChatSearch() {
     const active=matches[current];
     if (active) {
       active.classList.add("chatSearchHit");
-      if(scroll) active.scrollIntoView({block:"nearest"});
+      if(scroll){
+        const plan=active.closest(".agentPlan");
+        if(plan)plan.open=true;
+        active.scrollIntoView({block:"nearest"});
+      }
     }
     previous.disabled=next.disabled=!matches.length;
     count.textContent=input.value.trim()?
@@ -37,10 +45,8 @@ function setupChatSearch() {
   }
   refreshChatSearch=(scroll=false, reset=false)=>{
     const active=reset?null:matches[current], q=input.value.trim().toLocaleLowerCase();
-    const articles=[...$("chat").querySelectorAll(":scope > article")];
-    matches=q?conversation.flatMap(({task,answer},i)=>
-      [task,answer].map((text,j)=>String(text).toLocaleLowerCase().includes(q)?articles[2*i+j]:null)
-    ).filter(Boolean):[];
+    matches=q?[...$("chat").querySelectorAll("[data-chat-text]")].filter(el=>
+      el.dataset.chatText.toLocaleLowerCase().includes(q)):[];
     current=matches.length?Math.max(0,matches.indexOf(active)):-1;
     paint(scroll);
   };
@@ -83,7 +89,9 @@ function clearChat(clearProject=false) {
 
 function logTurn(task, response, notes, history=conversation, target=$("chat")) {
   if (response.guidance?.length) task += "\n"+response.guidance.map(t=>"追加 · "+t).join("\n");
-  history.push({ task, answer: response.answer, mode:response.mode??"design" });
+  const steps=response.steps??[],clarifications=response.clarifications??[],turn=history.length;
+  const follow=history===conversation&&atChatEnd();
+  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications});
   for (const [who, message] of [
     ["我", task],
     [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
@@ -91,6 +99,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     const entry = document.createElement("article");
     const author = document.createElement("strong");
     author.textContent = who;
+    entry.dataset.chatText=message;
     entry.className=who==="我"?"agentUser":"agentAnswer";
     const actions=bar();
     entry.append(author,who==="我"?document.createTextNode(message):agentMessage(message),actions);
@@ -100,14 +109,27 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     actions.append(control("项目记忆",()=>settingsDialog("projectMemory",message)));
     actions.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
     if(who==="我"){
-      actions.append(control("重新编辑",()=>composeAgent(message)));
+      actions.append(control("编辑分支",()=>forkChat(turn,message)));
+      actions.append(control("再次提问",()=>composeAgent(message)));
       target.append(entry);
-      for(const action of response.actions) {
-        target.append(toolCard(action));
-        if(action.name==="memory" && action.result.proposal && notes)
-          target.append(memoryCard(action.result.proposal,notes));
+      if(steps.length)target.append(planView(steps,false));
+      if(clarifications.length)target.append(clarificationView(clarifications));
+      const calls=response.actions.filter(a=>a.result.error||!["ask_user","update_plan"].includes(a.name));
+      if(calls.length){
+        const group=document.createElement("details");
+        group.className="toolGroup";
+        const failures=calls.filter(a=>a.result.error||a.result.timed_out||a.result.exit_code).length;
+        group.append(reportElement("summary",calls.length+" 次工具调用"+(failures?" · "+failures+" 项异常":"")+
+          " · "+calls.reduce((sum,a)=>sum+a.elapsed_s,0).toFixed(1)+" s"));
+        for(const action of calls)group.append(toolCard(action));
+        target.append(group);
       }
-    }else target.append(entry);
+      for(const action of calls)if(action.name==="memory"&&action.result.proposal&&notes)
+        target.append(memoryCard(action.result.proposal,notes));
+    }else {
+      actions.append(control("从这里分支",()=>forkChat(turn+1)));
+      target.append(entry);
+    }
   }
   if (response.mode==="plan") {
     target.append(control("转入设计",()=>{
@@ -139,7 +161,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     }
   }
   if(history!==conversation)return;
-  $("chat").scrollTop = $("chat").scrollHeight;
+  if(follow)scrollChatEnd();
   refreshConversationExports();
   refreshChatSearch(!!$("chatSearch").value.trim());
 }
@@ -537,20 +559,16 @@ async function reviewCandidate() {
 
 function setupAgentGuidance() {
   $("agentMode").onchange=()=>applyPreferences();
-  $("guideJob").onchange=()=>{$("guideText").value="";};
-  $("guideForm").onsubmit=async event=>{
+  $("guideForm").onsubmit=event=>{
     event.preventDefault();
-    const box=$("guideText"), text=box.value.trim(), id=$("guideJob").value;
-    if(!text || !id) return;
-    box.disabled=true;
-    try {
-      await request("jobs/"+id+"/guide",{message:text});
-      if ($("guideJob").value===id) {
-        box.value="";
-        status("已追加到当前对话任务");
-      }
-    } catch (err) { if ($("guideJob").value===id) status(err.message,true); }
-    finally { box.disabled=false; }
+    guard(async()=>{
+      const box=$("args"),message=box.value.trim(),id=$("guideJob").value;
+      if(!message||!id)throw Error("请输入追加要求并选择任务。");
+      if(message.length>2000)throw Error("追加要求最多 2000 字。");
+      await request("jobs/"+id+"/guide",{message});
+      box.value="";delete $("chat").dataset.draft;
+      status("已追加到当前任务");
+    });
   };
 }
 
@@ -580,7 +598,9 @@ async function chat(mode,input) {
   if(!task)throw Error("请先输入设计或分析要求。");
   const body=agentRequest(mode,task);
   status("澄光正在处理…");
-  return queueCalculation("agent", body, (response,notes)=>finishChat(mode,body,response,notes));
+  await queueCalculation("agent", body, (response,notes)=>finishChat(mode,body,response,notes));
+  $("args").value="";delete $("chat").dataset.draft;
+  scrollChatEnd();
 }
 function finishChat(mode, body, response, notes) {
   const task = body.task;
@@ -588,8 +608,7 @@ function finishChat(mode, body, response, notes) {
   $("download").disabled = false;
   logTurn(task, response, notes);
   const editingChat=chatModes.includes($("mode").value);
-  if(editingChat && $("args").value.trim()===task)$("args").value="";
-  if($("chat").dataset.draft?.trim()===task)delete $("chat").dataset.draft;
+
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
     setCandidate(response.candidate,response.candidate_plan,record);
@@ -798,7 +817,8 @@ function setupRequirementsReview() {
   const group = bar(
     control("整理设计需求",()=>guard(async ()=>{
       const input = $("args").value.trim();
-      const task = input || conversation.at(-1)?.task;
+      const last=conversation.at(-1);
+      const task=input||(last&&[last.task,...last.clarifications.map(c=>c.answer)].join("\n"));
       if (!task) throw Error("请先输入光学设计需求。");
       const body = {task,history:input?conversation.slice():conversation.slice(0,-1)};
       status("澄光正在整理需求…");
@@ -812,12 +832,12 @@ function setupRequirementsReview() {
       });
     })),
     control("需求审阅",()=>openRequirementsReview(requirementsRecord || {
-      source_text:[...conversation.map(t=>t.task),$("args").value.trim()].filter(Boolean).join("\n"),
+      source_text:[...conversation.flatMap(t=>[t.task,...t.clarifications.map(c=>c.answer)]),$("args").value.trim()].filter(Boolean).join("\n"),
       confirmed:false,draft:{purpose:"",requirements:[],variables:[],missing:[],conflicts:[]},
     }))
   );
   const state = document.createElement("small");
   state.id = "requirementsState";
-  $("chatBlock").append(group,state);
+  $("agentRequirementsPanel").append(group,state);
   refreshRequirementsState();
 }

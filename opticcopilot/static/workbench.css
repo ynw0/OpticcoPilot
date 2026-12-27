@@ -67,7 +67,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .compareHalf .windowTitle{padding-left:6px}
 .compareHalf .windowTitle > button{width:clamp(24px,4vw,36px);flex:none}
 #analysis{top:19%;left:38%;width:min(60%,810px);height:79%}
-#assistant{top:1%;left:calc(100% - 460px);width:460px;height:98%}
+#assistant{top:1%;left:max(0px,100% - 510px);width:min(100%,510px);height:98%}
 .snapshot{left:2%;top:3%;width:min(54%,740px)}
 .windowTitle{display:flex;align-items:center;flex:none;cursor:move;user-select:none;touch-action:none;background:#e4ebf1;min-height:34px;padding-left:12px}
 .front .windowTitle{background:#d4e5f2}
@@ -130,4 +130,4 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #cutPoints{width:65px}
 
 #goSurface{width:64px}
-#chat article.chatSearchHit{outline:2px solid var(--blue);outline-offset:-2px}
+#chat .chatSearchHit{outline:2px solid var(--blue);outline-offset:-2px}

@@ -73,7 +73,7 @@ function captureProjectControls() {
   const roots=["system",...fixedProjectWindows].map(id=>$(id));
   const elements=[...roots.flatMap(root=>[...root.querySelectorAll("[id]")]),$("editor"),$("name"),$("advanced"),$("goSurface"),$("surfaceGrid"),$("sheetBody")];
   // 站点级模型设置、分析更新偏好和显示列偏好继续共用；不从其他工程复制这些值。
-  return [...new Set(elements)].filter(el=>el&& !["model","agentLive","guideJob","guideText","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
+  return [...new Set(elements)].filter(el=>el&& !["model","agentLive","guideJob","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
     !content.some(root=>root!==el&&root.contains(el))).map(el=>({
       id:el.id,attributes:projectTabAttributes(el),value:"value" in el?el.value:undefined,
       checked:"checked" in el?el.checked:undefined,
@@ -197,7 +197,7 @@ function suspendProjectTab() {
     viewport:{...viewport},camera:{...camera},layoutMeasurement:{...layoutMeasurement},spaceInspection:{...spaceInspection},
     hiddenFields:[...hiddenFields],surfaceRange:surfaceRange?structuredClone(surfaceRange):null,lastSurfaceParameter,
     solves:structuredClone($("rows").solves??[]),sheet:$("sheetTabs").querySelector(".active")?.dataset.sheet??"surfaces",
-    chatDraft:$("chat").dataset.draft,chatScroll:$("chat").scrollTop,surfaceScroll:$("surfaceGrid").scrollTop,
+    chatDraft:$("chat").dataset.draft,chatScroll:$("chatFeed").scrollTop,surfaceScroll:$("surfaceGrid").scrollTop,
     samplingLabel:$("spotSamplingLabel").firstChild.textContent,
     recovery:{savedProjectSignature,currentSignature:signature,recoveryKey,recoveryAttempt:recoveryWritten?lastWrittenSignature:null,recoveryWritten,recoverySuppressedSignature,
       label:$("autosaveState").textContent,detail:$("autosaveState").title,error:$("autosaveState").classList.contains("error")}};
@@ -270,7 +270,7 @@ function restoreProjectTabState(tab) {
   for(const win of state.dynamic)$("desktop").append(win);
   $("tray").append(...state.tray);applyProjectWindows(state.windows);refreshDockLayout();
   for(const win of $("desktop").children)if(!win.hidden)fitWindow(win);
-  $("chat").scrollTop=state.chatScroll;$("surfaceGrid").scrollTop=state.surfaceScroll;
+  $("chatFeed").scrollTop=state.chatScroll;$("surfaceGrid").scrollTop=state.surfaceScroll;
   $("undo").disabled=!previous.length;$("redo").disabled=!future.length;
   highlight();variableLabels();paintSurfaceRange();refreshRequirementsState();refreshConversationExports();refreshChatSearch();
   const recovery=state.recovery;
@@ -655,7 +655,7 @@ function restoreProject(data,recovered=false) {
   $("line").value = $("spotRefWave").value = data.line;
   $("lockPlan").checked = data.lock_plan && hasDesignVariables(data.optimize);
   chatTitle=data.chat_title??"";savedChats=structuredClone(data.saved_chats??[]);
-  for (const {task,answer,mode} of data.history) logTurn(task,{answer,mode,actions:[]});
+  for (const turn of data.history) logTurn(turn.task,{...turn,actions:[]});
   refreshConversationExports();
   setCandidate(data.candidate,data.candidate_plan);
   $("mode").value = data.candidate ? "continue" : "agent";

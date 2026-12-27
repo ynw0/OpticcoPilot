@@ -657,8 +657,11 @@ function versionContext(project) {
   const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
   const saved=item&&{...item.data,project_memory:item.data.project_memory??emptyProjectMemory(),
     candidate_archive:item.data.candidate_archive??[],saved_chats:item.data.saved_chats??[],chat_title:item.data.chat_title??""};
+  // Early conversation records have no plan or in-turn answers.
+  const signature=data=>JSON.stringify(data,(key,value)=>
+    (key==="steps"||key==="clarifications")&&Array.isArray(value)&&!value.length?undefined:value);
   return {id:item?.id ?? null,branch:state.active,reason:item?.note ?? null,
-    state:item?(JSON.stringify(saved)===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
+    state:item?(signature(saved)===signature(project)?"saved":"dirty"):"unsaved"};
 }
 function validateVersionTree(tree) {
   if(tree.format!==versionFormat || !Array.isArray(tree.items) || !Array.isArray(tree.branches) || !tree.branches.length)

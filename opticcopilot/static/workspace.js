@@ -1066,8 +1066,8 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       const state=await readJobStatus(detail.id);
       detail.accepting=state.accepting;
       if(detail.name==="agent"||detail.name==="terminal"){
-        const {round,reply,console,truncated,timeline,approval}=state;
-        detail.live={round,reply,console,truncated,timeline,approval};
+        const {round,reply,console,truncated,timeline,approval,question,steps,clarifications}=state;
+        detail.live={round,reply,console,truncated,timeline,approval,question,steps,clarifications};
       }
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();
       const p=state.progress;
@@ -1142,10 +1142,10 @@ function refreshProjectJobs(){
     const previous=guide.value;
     guide.replaceChildren(...targets.map(d=>new Option("#"+d.key+" · "+d.submittedAt,d.id)));
     if(targets.some(d=>d.id===previous)) guide.value=previous;
-    else $("guideText").value="";
   }
   guide.hidden=targets.length<2;
   $("guideForm").hidden=!targets.length;
+  if(chatModes.includes($("mode").value))$("launch").textContent=targets.length?"另发":"发送";
   $("jobBar").hidden=!pending.length;
   const picker=$("jobPick");
   const values=pending.map(d=>String(d.key));
@@ -1390,6 +1390,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   }
   startJobPolling(detail,finishResult,state=>{
     detail.ownerArchiveOnly=!ownerActive();
+    if(name==="agent"&&ownerStillPresent())interruptedChat(projectTabs.get(projectId),detail);
     if(ownerActive()&&!busy){
       if(state.state==="failed")status((jobNames[name]??name)+"失败："+(detail.error||"服务端未提供失败原因")+"（详情见工具 → 后台任务详情）",true);
       else status("后台任务已取消。");

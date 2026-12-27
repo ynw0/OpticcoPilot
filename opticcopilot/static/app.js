@@ -417,7 +417,8 @@ function updateMode() {
   if (!$("assistant").hidden) showSide(true);
   variableLabels();
   $("editPlan").hidden = !["optimize", "tolerance"].includes(mode);
-  $("launch").textContent = isChat ? "发送" : "执行任务";
+  $("launch").textContent = isChat ? ($("guideForm").hidden?"发送":"另发") : "执行任务";
+  $("mentionSurface").hidden=mode!=="agent";
   if (mode === "optimize" || mode === "tolerance")
     $("desc").textContent +=
       ' 可在 limits 中添加 "field_rms": [{"field_deg": 0, "max_rms_um": 20}]，限制指定视场的 RMS 半径。';
@@ -535,7 +536,7 @@ for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface"
 $("recalculate").onclick = () => guard(showAnalysis);
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
 $("clearChat").onclick = () => {
-  if (conversation.length && confirm("清空当前会话？已保存的其他会话和记忆将保留。")) {
+  if ($("chat").childElementCount && confirm("清空当前会话？已保存的其他会话和记忆将保留。")) {
     clearChat();refreshProjectState();
   }
 };

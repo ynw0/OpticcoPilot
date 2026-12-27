@@ -31,36 +31,51 @@ def publish(**changes):
             job.update(changes)
 
 
-def ask_terminal(command):
+def _wait_for_reply(kind, payload, seconds):
+    """Wait outside the optical engine lock. A ticket belongs to exactly one prompt."""
     job = _current.get()
     if not job or "pending" not in job:
-        raise ValueError("终端命令需要在工作台后台对话中确认。")
-    ticket = token_urlsafe(16)
+        raise ValueError("此操作需要工作台后台对话。")
     ready = Event()
-    progress("等待确认终端命令", 0)
+    progress("等待确认终端命令" if kind == "approval" else "等待回答", 0)
     with _lock:
-        if job["pending"]:
-            raise ValueError("收到追加要求，请重新核对命令。")
-        job.update(approval=dict(command, ticket=ticket), decision=ready, approved=False)
-    try:
-        replied = ready.wait(120)
         check_cancelled()
-        if not replied or not job["approved"]:
-            raise ValueError("命令未执行。用户拒绝、追加了要求或确认已超时。请勿自动重试。")
+        if job["pending"]:
+            raise ValueError("收到追加要求，请重新核对。")
+        job[kind] = dict(payload, ticket=token_urlsafe(16))
+        job["decision"] = ready
+    try:
+        ready.wait(seconds)
+        check_cancelled()
     finally:
         with _lock:
-            for key in ("approval", "decision", "approved"):
-                job.pop(key)
+            job.pop(kind)
+            job.pop("decision")
+            answer = job.pop("decision_value", None)
+    return answer
+
+
+def ask_terminal(command):
+    if not _wait_for_reply("approval", command, 120):
+        raise ValueError("命令未执行。用户拒绝、追加了要求或确认已超时。请勿自动重试。")
+
+
+def ask_user(question):
+    return _wait_for_reply("question", question, 600)
+
+
+def respond(key, kind, ticket, value):
+    with _lock:
+        job = _jobs[key]
+        if (job.get(kind, {}).get("ticket") != ticket or job["decision"].is_set()
+                or job["state"] != "running"):
+            raise ValueError("这条请求已处理或已过期。")
+        job["decision_value"] = value
+        job["decision"].set()
 
 
 def decide_terminal(key, ticket, allow):
-    with _lock:
-        job = _jobs[key]
-        if (job.get("approval", {}).get("ticket") != ticket or job["decision"].is_set()
-                or job["state"] != "running"):
-            raise ValueError("这条命令已处理或已过期。")
-        job["approved"] = allow
-        job["decision"].set()
+    respond(key, "approval", ticket, allow)
 
 
 def progress(stage, count, total=None):
@@ -111,8 +126,8 @@ def guide(key, message):
         if job["state"] not in ("queued", "running") or not job.get("accepting"):
             raise ValueError("该任务已结束或不接受追加要求，请另发一轮。")
         job["pending"].append(message)
-        if "decision" in job:
-            job["approved"] = False
+        if "decision" in job and ("approval" in job or not job["decision"].is_set()):
+            job.pop("decision_value", None)
             job["decision"].set()
         return {"queued": len(job["pending"])}
 
@@ -162,4 +177,4 @@ def inspect(key, cancel=False):
             job["state"] = "cancelling"
             if "decision" in job:
                 job["decision"].set()
-        return {k: v for k, v in job.items() if k not in ("stop", "finished", "pending", "decision", "approved")}
+        return {k: v for k, v in job.items() if k not in ("stop", "finished", "pending", "decision", "decision_value")}

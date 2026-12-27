@@ -3,7 +3,7 @@
 import json
 import os
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -20,7 +20,7 @@ from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
-    "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
+    "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
     "merit", "professional_report", "version_compare", "scan", "sensitivity", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
@@ -52,7 +52,30 @@ class MemoryEdit(Model):
     text: str = Field(default="", max_length=12000, description="完整的新记忆正文")
 
 
+class Step(Model):
+    text: str = Field(pattern=r"\S", max_length=180)
+    status: Literal["pending", "in_progress", "completed", "blocked"]
+
+
+class UpdatePlan(Model):
+    steps: list[Step] = Field(min_length=1, max_length=12, description="按顺序给出所有步骤及当前状态")
+
+
+class Question(Model):
+    question: str = Field(pattern=r"\S", max_length=800)
+    choices: list[Annotated[str, Field(pattern=r"\S", max_length=200)]] = Field(
+        default_factory=list, max_length=5, description="可选的完整答复，用户也能自行输入",
+    )
+
+
+class Clarification(Model):
+    question: str
+    answer: str
+
+
 AGENT_TOOLS = {
+    "update_plan": (UpdatePlan, "展示或更新多步任务的完整执行计划，最多一项进行中。用于记录进度，不执行计算。"),
+    "ask_user": (Question, "缺少决定性设计条件时单独发起一个问题，等待用户回答后再选择后续工具。"),
     "memory": (MemoryEdit, "提议新增、修改、删除长期记忆。每次只处理一条，须用户确认保存。"),
     "terminal": (terminal.Command, "在工作台本机运行一条 Shell 命令，必须等待用户逐条批准。返回退出码和输出。"),
 }
@@ -74,6 +97,8 @@ class Exchange(Model):
     mode: Literal["design", "plan"] = "design"
     task: str
     answer: str
+    steps: list[Step] = Field(default_factory=list, max_length=12)
+    clarifications: list[Clarification] = Field(default_factory=list)
 
 
 def _brief(data):
@@ -305,7 +330,11 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
     """Ask the configured model for evidence-linked requirements, then validate locally."""
     options = settings or AssistantSettings()
     url, model, api_key = _model_connection(options, api_key)
-    source_text = "\n".join([turn.task for turn in history] + [task])
+    statements = []
+    for turn in history:
+        statements.append(turn.task)
+        statements.extend(item.answer for item in turn.clarifications)
+    source_text = "\n".join([*statements, task])
     if not source_text.strip():
         raise ValueError("请输入光学设计需求。")
     instructions = (
@@ -351,6 +380,9 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
+    tools["update_plan"] = AGENT_TOOLS["update_plan"]
+    if interactive:
+        tools["ask_user"] = AGENT_TOOLS["ask_user"]
     if options.memory_scopes:
         tools["memory"] = AGENT_TOOLS["memory"]
     config = terminal.configuration() if interactive and not plan and options.terminal else None
@@ -423,6 +455,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "把每个波长、视场和方向分别与要求比较，缺失值不能视为合格。不要修改用户给定的要求。"
         "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原设计保持不变。"
         "单条镜头数据的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
+        "用户引用的 @S 加数字表示本轮镜头中从 1 起算的面号，先核对引用是否仍与当前镜头匹配。"
         "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
         "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
         "核实材料和适用条件后用 propose 提交完整镜头数据。"
@@ -462,6 +495,13 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     )
     if plan is not None:
         system += "手工方案已锁定。严格沿用方案中的变量、边界与评价函数，不要另建或替换镜头。"
+    if "update_plan" in functions:
+        system += ("\n复杂的多步任务先用 update_plan 展示简短计划，阶段切换或受阻时更新。"
+                   "计划不证明工具执行或设计达标。只对实际完成的步骤标记完成。简单问题直接回答。")
+    if "ask_user" in functions:
+        system += ("\n影响方案选择的关键条件无法从工程或现有工具确认时，单独调用 ask_user。"
+                   "问题说明为什么需要决定，选项写清单位和取舍。不为例行步骤征求许可，不提前派发依赖答案的工具。"
+                   "答复仅用于当前设计，不能替代终端授权。")
     if "memory" in functions:
         system += ("\n\n## 记忆\n已启用 " + "、".join(sorted(options.memory_scopes)) +
                    "。用户要求记住、纠正或忘记时调用 memory。通用偏好存 global，工程约束或决定存 project。"
@@ -478,7 +518,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
 
 def available_tools(functions, current):
     return {name: tool for name, tool in functions.items()
-            if current is not None or name in INDEPENDENT_TOOLS or name in ("terminal", "memory")}
+            if current is not None or name in INDEPENDENT_TOOLS or name in AGENT_TOOLS}
 
 
 def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimization | None = None,
@@ -495,6 +535,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
     for turn in history:
         messages.append({"role": "user", "content": turn.task})
+        for item in turn.clarifications:
+            messages.extend(({"role": "assistant", "content": item.question},
+                             {"role": "user", "content": item.answer}))
         label = "只读规划，未执行设计变更。\n" if turn.mode == "plan" else ""
         messages.append({"role": "assistant", "content": label + turn.answer})
     messages.append({"role": "user", "content": task + "\n" + context})
@@ -504,11 +547,13 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     revision = 0
     guidance = []
     timeline = []
+    steps = []
+    clarifications = []
 
     def result(answer, *, incomplete=False):
         return {
             "answer": answer, "mode": options.mode, "guidance": guidance, "incomplete": incomplete,
-            "actions": actions, "timeline": timeline,
+            "actions": actions, "timeline": timeline, "steps": steps, "clarifications": clarifications,
             "candidate": current.model_dump() if current != lens or candidate_plan else None,
             "candidate_plan": candidate_plan,
         }
@@ -559,6 +604,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 timeline.append({"text": msg["content"]})
             jobs.publish(reply="", timeline=timeline.copy())
             deferred = []
+            asked = False
+            answer = None
             for call in calls:
                 deferred.extend(take_guidance())
                 name = call["function"]["name"]
@@ -568,8 +615,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 started = monotonic()
                 jobs.publish(active_tool=name, console="")
                 try:
-                    if deferred:
-                        raise ValueError("收到追加要求，本次调用未执行，请按新要求决定是否继续。")
+                    if asked or deferred:
+                        raise ValueError("本批调用未执行。请根据最新用户输入重新选择后续工具。")
                     args = json.loads(raw) if isinstance(raw, str) else raw
                     if not isinstance(args, dict):
                         raise ValueError("工具参数必须为 JSON 对象。")
@@ -603,7 +650,27 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if plan is not None and name == "version_compare":
                         args = {**args, "report": {**args.get("report", {}), "limits": plan.limits.model_dump()}}
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name == "memory":
+                    if name == "update_plan":
+                        update = UpdatePlan.model_validate(args)
+                        if sum(step.status == "in_progress" for step in update.steps) > 1:
+                            raise ValueError("请仅将当前一步标记为进行中。")
+                        steps = update.model_dump()["steps"]
+                        jobs.publish(steps=steps)
+                        data = {"steps": steps}
+                    elif name == "ask_user":
+                        prompt = Question.model_validate(args)
+                        asked = True
+                        answer = jobs.ask_user(prompt.model_dump())
+                        if answer is None:
+                            deferred.extend(take_guidance())
+                            if not deferred:
+                                steer(take_guidance(final=True))
+                                return result("等待回答已超时，本轮已停止。\n\n" + prompt.question, incomplete=True)
+                            raise ValueError("用户已调整要求，原问题已撤回。")
+                        data = {"question": prompt.question, "answer": answer}
+                        clarifications.append(data)
+                        jobs.publish(clarifications=clarifications.copy())
+                    elif name == "memory":
                         data = memory_proposal(args, options)
                     elif name == "terminal":
                         data = terminal.run(terminal.Command.model_validate(args), approval=True)
@@ -650,5 +717,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": content}
                 )
+            if answer is not None:
+                messages.append({"role": "user", "content": answer})
             steer(deferred)
     return result("工具调用已达本轮上限，请检查计算记录。", incomplete=True)

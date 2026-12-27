@@ -283,75 +283,94 @@
           </div>
         </section>
       <section class="card side" id="assistant">
-        <div class="bar identity"><span class="orb"><i></i></span><b>澄光</b><small id="model"></small><span class="grow"></span><button id="agentSettings">模型</button><button id="agentConfig">智能体</button></div>
-        <div class="panel">
-          <select id="mode" aria-label="设计工具">
-            <option value="agent">分析与优化当前设计</option>
-            <option value="design">从需求新建设计</option>
-            <option value="continue" hidden>继续优化候选设计</option>
-            <option value="optimize">多变量优化</option>
-            <option value="tolerance">蒙特卡洛公差</option>
-            <option value="illuminate">照明与遮挡</option>
-            <option value="ghosts">当前镜头的鬼像</option>
-            <option value="search">检索离线镜头数据</option>
-            <option value="reference">OS Optics 案例与鬼像</option>
-          </select>
-          <div id="sourceBlock" hidden>
-            <select id="source" aria-label="离线案例"></select>
-          </div>
-          <p class="hint" id="desc"></p>
+        <div class="agentHeader">
+          <span class="orb"><i></i></span>
+          <div class="agentTitle"><b>澄光</b><small id="chatTitleLine"></small></div>
+          <button id="chatSessions">会话</button>
+          <button id="newChat" title="保留当前会话，开启新对话">＋ 新对话</button>
+          <button id="agentConfig">设置</button>
+        </div>
+        <div class="panel assistantMain">
           <div id="chatBlock">
-            <div id="chatTitleLine"></div>
-            <div class="bar agentNav">
-              <button id="chatSessions">会话</button><button id="newChat">＋ 新对话</button>
-              <button id="agentContext">本轮上下文</button><button id="agentTools">工具</button>
+            <div class="agentNav">
+              <button id="agentContext">上下文</button><button id="agentTools">工具</button>
               <button id="agentNotes">记忆</button><button id="agentShell">终端</button>
+              <button id="agentRequirements">需求</button>
+              <button id="chatManageToggle" aria-expanded="false">查找与导出</button>
             </div>
-            <div class="bar">
-              <select id="agentMode" aria-label="澄光权限">
-                <option value="design">设计 · 可生成候选</option>
-                <option value="plan">规划 · 只读分析</option>
-              </select>
+            <div id="chatManage" hidden>
+              <div class="bar">
+                <input id="chatSearch" type="search" placeholder="查找对话正文" aria-label="查找对话正文">
+                <button id="chatSearchPrevious" disabled>上一条</button>
+                <button id="chatSearchNext" disabled>下一条</button>
+                <button id="clearChatSearch">清除</button>
+                <output id="chatSearchCount" aria-live="polite"></output>
+              </div>
+              <div class="bar">
+                <button id="clearChat">清空本次对话</button>
+                <button id="exportChatMarkdown" disabled>导出 Markdown</button>
+                <button id="exportChatJson" disabled>导出 JSON</button>
+              </div>
             </div>
-            <label id="lockLabel" hidden
-              ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
-            >
-            <details class="chatManage">
-              <summary>查找与导出</summary><div class="bar">
-              <input id="chatSearch" type="search" placeholder="查找对话正文" aria-label="查找对话正文">
-              <button id="chatSearchPrevious" disabled>上一条</button>
-              <button id="chatSearchNext" disabled>下一条</button>
-              <button id="clearChatSearch">清除</button>
-              <output id="chatSearchCount" aria-live="polite"></output>
+            <div id="agentRequirementsPanel" hidden></div>
+            <div id="chatFeed">
+              <div id="agentWelcome">
+                <div class="welcomeLens" aria-hidden="true">
+                  <svg viewBox="0 0 160 72" fill="none" stroke="currentColor" stroke-width="1.35">
+                    <path d="M9 36H151" stroke-dasharray="3 4" opacity=".45"/>
+                    <path d="M54 5Q32 36 54 67Q74 36 54 5ZM90 11Q76 36 90 61H96V11Z" fill="currentColor" fill-opacity=".08"/>
+                    <path d="M9 16H46L59 17L85 22L96 26L149 41M9 56H46L59 55L85 50L96 46L149 31"/>
+                    <path d="M9 26H44L62 27L83 30L96 31L149 38M9 46H44L62 45L83 42L96 41L149 34" opacity=".55"/>
+                  </svg>
+                </div>
+                <h3>从哪里开始？</h3>
+                <div id="agentStarters"></div>
+              </div>
+              <div id="chat" role="log" aria-label="设计对话"></div>
+              <div id="agentLive" hidden></div>
             </div>
-            <div class="bar">
-              <button id="clearChat">清空本次对话</button>
-              <button id="exportChatMarkdown" disabled>导出 Markdown</button>
-              <button id="exportChatJson" disabled>导出 JSON</button>
-            </div>
-            </details>
-            <div id="chat" role="log" aria-label="设计对话"></div>
-            <div id="agentLive" hidden></div>
-            <form class="bar" id="guideForm" hidden>
-              <select id="guideJob" aria-label="追加要求的任务"></select>
-              <input id="guideText" aria-label="本轮追加要求" maxlength="2000" placeholder="追加要求，保留当前计算" required>
-              <button type="submit">追加</button>
-            </form>
+            <button id="jumpChat" hidden>↓ 回到最新</button>
           </div>
-          <button id="editPlan" hidden>编辑变量与约束</button>
-          <textarea
-            rows="6"
-            id="args"
-            spellcheck="false"
-            aria-label="任务或计算参数"
-          ></textarea>
-          <button class="primary" id="launch">执行任务</button>
+          <div class="agentComposer">
+            <select id="mode" aria-label="设计工具">
+              <option value="agent">分析与优化当前设计</option>
+              <option value="design">从需求新建设计</option>
+              <option value="continue" hidden>继续优化候选设计</option>
+              <option value="optimize">多变量优化</option>
+              <option value="tolerance">蒙特卡洛公差</option>
+              <option value="illuminate">照明与遮挡</option>
+              <option value="ghosts">当前镜头的鬼像</option>
+              <option value="search">检索离线镜头数据</option>
+              <option value="reference">OS Optics 案例与鬼像</option>
+            </select>
+            <div id="sourceBlock" hidden>
+              <select id="source" aria-label="离线案例"></select>
+            </div>
+            <p class="hint" id="desc"></p>
+            <button id="editPlan" hidden>编辑变量与约束</button>
+            <div class="agentScope">
+              <select id="agentMode" aria-label="澄光权限">
+                <option value="design">设计</option>
+                <option value="plan">规划 · 只读</option>
+              </select>
+              <label id="lockLabel" hidden><input type="checkbox" id="lockPlan">锁定优化方案</label>
+              <button id="mentionSurface" title="引用镜头表当前选中面">＠ 选中面</button>
+            </div>
+            <textarea rows="3" id="args" spellcheck="false" aria-label="任务或计算参数"></textarea>
+            <div class="agentSend">
+              <button id="agentSettings" title="模型设置"><span id="model"></span> ⌄</button>
+              <form id="guideForm" hidden>
+                <select id="guideJob" aria-label="追加要求的任务"></select>
+                <button type="submit" title="把输入框内容追加到已有任务">追加</button>
+              </form>
+              <button class="primary" id="launch">执行任务</button>
+            </div>
+          </div>
         </div>
-        <div class="bar">
-          <strong>计算记录</strong
-          ><button id="download" disabled>导出结果</button>
+        <div class="agentFooter">
+          <div id="status" role="status"></div>
+          <button id="download" disabled>导出结果</button>
         </div>
-        <div id="status" role="status"></div>
         <div id="log"></div>
         <div class="panel" id="candidate" hidden>
           <div id="changes"></div>

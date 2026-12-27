@@ -324,6 +324,9 @@ ruff format --check opticcopilot tests
 - [x] 澄光多会话、会话搜索和工程持久化，运行中可切换会话，迟到回复归原会话，保留工作版本、工具用时和参数，Markdown 表格及代码块本地渲染。（api.py · SavedChat，static/agent-panel.js · switchChat / deliverChatReply / toolCard，static/collaboration.js · logTurn，static/project.js，未运行测试）
 - [x] 流式对话与工具参数合并、任务进度和取消、模型请求上限与历史窗口、系统提示词补充和本轮上下文预览、按条件查看及引用可用工具。（agent_stream.py · completion，agent.py · prepare_agent / run_agent，api.py · agent_context，static/agent-panel.js · previewAgent / refreshAgentLive，未运行测试）
 - [x] 手动本机终端、后台设计对话逐条申请命令、确认或拒绝、追加要求撤回、超时与停止、输出查看和复用。仅显式配置后启用，工作目录不提供沙箱隔离。（terminal.py · run，jobs.py · ask_terminal / decide_terminal，api.py · start_terminal，static/agent-panel.js · terminalDialog / confirmCommand，未运行测试）
+- [x] 澄光多步任务显示执行计划和实际工具活动，缺少关键条件时原地提问，回答后以相同工作副本继续。计划及答复随会话保存。（agent.py · UpdatePlan / Question / run_agent，jobs.py · ask_user / respond，api.py · answer_agent，static/agent-panel.js · planView / questionForm，未运行测试）
+- [x] 对话工作区统一滚动与输入，支持从历史轮次分支、引用选中面、执行中追加或另发、回到最新消息和中断后取回问题。（static/agent-panel.js · forkChat / refreshAgentLive / interruptedChat，static/collaboration.js · logTurn / setupAgentGuidance，static/index.html、workspace.css，未运行测试）
+- [ ] 验证澄光提问时切换会话、追加撤回、超时、停止和重复回答，核对回答前后候选版本及调用顺序。检查旧工程打开、问答导出、分支历史隔离及窄窗滚动。
 - [ ] 澄光联调验证。核对真实流式模型的分段工具参数、断流后已完成结果、跨工程跨会话迟到回复、旧工程恢复、记忆冲突与禁用、锁定方案和权限全关。分平台核对终端批准与拒绝、超时、取消及子进程回收，确认口令不进入模型和存档。
 
 ### 待验证事项

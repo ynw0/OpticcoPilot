@@ -395,6 +395,18 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/api/jobs/{key}/answer")
+def answer_agent(key: str, ticket: str = Body(min_length=1),
+                 message: str = Body(min_length=1, max_length=2000, pattern=r"\S")):
+    try:
+        jobs.respond(key, "question", ticket, message.strip())
+        return {"accepted": True}
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @app.post("/api/jobs/{key}/guide")
 def guide_agent(key: str, message: str = Body(embed=True, min_length=1, max_length=2000, pattern=r"\S")):
     try:

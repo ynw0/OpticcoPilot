@@ -7,8 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 
-from . import jobs, zmx
-from .agent import AssistantSettings, Exchange, extract_requirements, run_agent
+from . import jobs, terminal, zmx
+from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, extract_requirements, prepare_agent, run_agent
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
@@ -74,6 +74,11 @@ class CandidateArchiveEntry(Model):
     source: dict | None = None
 
 
+class SavedChat(Model):
+    title: str = Field(pattern=r"\S", max_length=120)
+    history: list[Exchange]
+
+
 class Project(Model):
     format: Literal["opticcopilot.project/1"]
     lens: Lens
@@ -89,6 +94,8 @@ class Project(Model):
     line: int = Field(default=0, ge=0)
     project_memory: ProjectMemory = Field(default_factory=ProjectMemory)
     candidate_archive: list[CandidateArchiveEntry] = Field(default_factory=list, max_length=30)
+    saved_chats: list[SavedChat] = Field(default_factory=list)
+    chat_title: str = Field(default="", max_length=120)
 
 
 @app.post("/api/project")
@@ -268,14 +275,15 @@ def validate(lens: Lens):
 
 
 @app.get("/api/tools")
-def schemas():
+def schemas(agent: bool = False):
+    catalog = TOOLS | AGENT_TOOLS if agent else TOOLS
     return {
         k: {
             "description": v[1],
             "parameters": v[0].model_json_schema(),
-            "requires_lens": k not in INDEPENDENT_TOOLS,
+            "requires_lens": k not in INDEPENDENT_TOOLS and k not in AGENT_TOOLS,
         }
-        for k, v in TOOLS.items()
+        for k, v in catalog.items()
     }
 
 
@@ -295,6 +303,49 @@ def tool(name: str, body: Request):
         return execute(name, body.args, body.lens, detail=True)
     except (ValueError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/agent/context")
+def agent_context(body: Task):
+    """Preview the same prompt and initial permissions as the background agent."""
+    options = body.settings or AssistantSettings()
+    try:
+        system, context, functions = prepare_agent(
+            body.lens, options, line=body.line, plan=body.plan, working_plan=body.working_plan,
+            zoom=body.zoom, requirements=body.requirements, interactive=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"system": system, "context": context,
+            "tools": [v["function"] for v in available_tools(functions, body.lens).values()]}
+
+
+@app.get("/api/terminal")
+def terminal_info():
+    return terminal.configuration()
+
+
+@app.post("/api/terminal")
+def start_terminal(body: terminal.Command, x_terminal_key: str = Header("")):
+    if not terminal.authorized(x_terminal_key):
+        raise HTTPException(403, "终端令牌无效。")
+    try:
+        return jobs.submit(lambda: terminal.run(body), interactive=True)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/jobs/{key}/terminal")
+def decide_terminal(key: str, ticket: str = Body(), allow: bool = Body(), x_terminal_key: str = Header("")):
+    if allow and not terminal.authorized(x_terminal_key):
+        raise HTTPException(403, "终端令牌无效。命令尚未执行。")
+    try:
+        jobs.decide_terminal(key, ticket, allow)
+        return {"approved": allow}
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/agent")
@@ -331,7 +382,7 @@ def start_job(name: Literal["optimize", "tolerance", "scan", "zoom_sweep", "sens
         if name == "agent" and isinstance(body, Task):
             return jobs.submit(lambda: run_agent(
                 body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key, requirements=body.requirements
+                settings=body.settings, api_key=x_model_key, requirements=body.requirements, interactive=True
             ), steerable=True)
         if name == "requirements" and isinstance(body, Task):
             return jobs.submit(lambda: extract_requirements(

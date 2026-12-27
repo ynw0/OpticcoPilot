@@ -283,7 +283,7 @@
           </div>
         </section>
       <section class="card side" id="assistant">
-        <div class="bar identity"><span class="orb"><i></i></span><b>澄光</b><small id="model"></small><span class="grow"></span><button id="agentSettings">模型设置</button></div>
+        <div class="bar identity"><span class="orb"><i></i></span><b>澄光</b><small id="model"></small><span class="grow"></span><button id="agentSettings">模型</button><button id="agentConfig">智能体</button></div>
         <div class="panel">
           <select id="mode" aria-label="设计工具">
             <option value="agent">分析与优化当前设计</option>
@@ -301,6 +301,12 @@
           </div>
           <p class="hint" id="desc"></p>
           <div id="chatBlock">
+            <div id="chatTitleLine"></div>
+            <div class="bar agentNav">
+              <button id="chatSessions">会话</button><button id="newChat">＋ 新对话</button>
+              <button id="agentContext">本轮上下文</button><button id="agentTools">工具</button>
+              <button id="agentNotes">记忆</button><button id="agentShell">终端</button>
+            </div>
             <div class="bar">
               <select id="agentMode" aria-label="澄光权限">
                 <option value="design">设计 · 可生成候选</option>
@@ -310,24 +316,27 @@
             <label id="lockLabel" hidden
               ><input type="checkbox" id="lockPlan" />锁定手工优化方案</label
             >
-            <div class="bar">
+            <details class="chatManage">
+              <summary>查找与导出</summary><div class="bar">
               <input id="chatSearch" type="search" placeholder="查找对话正文" aria-label="查找对话正文">
               <button id="chatSearchPrevious" disabled>上一条</button>
               <button id="chatSearchNext" disabled>下一条</button>
               <button id="clearChatSearch">清除</button>
               <output id="chatSearchCount" aria-live="polite"></output>
             </div>
-            <div id="chat" role="log" aria-label="设计对话"></div>
-            <form class="bar" id="guideForm" hidden>
-              <select id="guideJob" aria-label="追加要求的任务"></select>
-              <input id="guideText" aria-label="本轮追加要求" maxlength="2000" placeholder="追加要求，保留当前计算" required>
-              <button type="submit">追加</button>
-            </form>
             <div class="bar">
               <button id="clearChat">清空本次对话</button>
               <button id="exportChatMarkdown" disabled>导出 Markdown</button>
               <button id="exportChatJson" disabled>导出 JSON</button>
             </div>
+            </details>
+            <div id="chat" role="log" aria-label="设计对话"></div>
+            <div id="agentLive" hidden></div>
+            <form class="bar" id="guideForm" hidden>
+              <select id="guideJob" aria-label="追加要求的任务"></select>
+              <input id="guideText" aria-label="本轮追加要求" maxlength="2000" placeholder="追加要求，保留当前计算" required>
+              <button type="submit">追加</button>
+            </form>
           </div>
           <button id="editPlan" hidden>编辑变量与约束</button>
           <textarea
@@ -468,6 +477,8 @@
     <script src="/solves.js"></script>
     <script src="/plans.js"></script>
     <script src="/collaboration.js"></script>
+    <script src="/markdown-it.min.js"></script>
+    <script src="/agent-panel.js"></script>
     <script src="/project.js"></script>
     <script src="/workspace.js"></script>
     <script src="/engineering.js"></script>

@@ -42,10 +42,6 @@ dialog pre{max-height:52vh;overflow:auto}
 #assistant #status,#log{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 #log button,#log input{max-width:100%;white-space:normal}
 #chat{overflow:auto;max-height:42vh;margin:10px 0}
-#chat article{background:var(--wash);padding:9px 12px;margin:8px 0;border-left:3px solid #b2c3d3}
-#chat article+article{border-color:var(--blue)}
-#chat strong{display:block;margin-bottom:5px}
-#chat article button{display:block;margin:6px 0 0 auto;font-size:.85em}
 #chat details{padding:8px;font-size:.92em}
 #candidate{border-top:2px solid var(--blue)}
 #changes,#comparison{margin:8px 0;overflow-wrap:anywhere}
@@ -93,3 +89,39 @@ dialog pre{max-height:52vh;overflow:auto}
 .zoomSetup [data-adaptive]{background:var(--pale);padding:2px 12px;margin-top:8px}
 .zoomSetup .error{color:#a93c30}
 .zoomSetup>.bar:last-child{justify-content:flex-end}
+
+/* 澄光 — 对话、工具与本机终端 */
+#assistant .agentNav{display:flex;gap:3px;flex-wrap:wrap;padding:4px 0;border-block:1px solid var(--line)}
+#assistant .agentNav button,#chat article button{margin:0;background:transparent;border:1px solid transparent;padding:3px 6px;color:var(--blue);font-size:.91em}
+#assistant .agentNav button:hover,#chat article button:hover{background:var(--pale);border-color:var(--line)}
+#assistant #agentMode{flex:1}
+.chatManage summary{font-size:.88em;color:var(--dim);margin:6px 0}
+#chat article{margin:8px 0;border:1px solid var(--line);border-radius:7px;line-height:1.7}
+#chat .agentUser{margin-left:8%;background:var(--pale);border-color:transparent}
+#chat .agentAnswer{margin-right:2%;background:white;border-left:3px solid var(--blue)}
+#chat article .bar{margin:5px 0 0;gap:0;justify-content:flex-end}
+#chat article>strong{display:block;font-size:.9em;color:var(--dim);margin-bottom:3px}
+#chat .agentTool{padding:5px 8px;margin:3px 0;background:var(--wash);border-radius:4px}
+#chat .agentTool pre{max-height:32vh;overflow:auto;font-size:.95em}
+#chat .agentMemory,#agentLive section{padding:9px 10px;margin:6px 0;border:1px solid var(--border);border-radius:6px;background:var(--wash)}
+#chat .agentMemory input,#chat .agentMemory textarea,.commandInput{width:100%;margin:4px 0}
+#chat .agentMemory p{margin:6px 0;color:var(--dim)}
+#agentLive small,#agentLive section>div:not(.bar){display:block;max-height:92px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);font-size:.9em}
+#agentLive section>div:not(.bar){color:var(--blue);margin:5px 0}
+#agentLive pre{max-height:24vh;overflow:auto;margin:6px 0;font:inherit;line-height:1.65}
+#agentLive button:not(.bar button){border-color:#ba7512;color:#7d4e07}
+#agentLive pre:empty,#agentLive div:empty{display:none}
+#guideText{flex:1;min-width:130px}
+.terminalLog section{margin:12px 0;border:1px solid var(--border);border-radius:5px;padding:8px}
+.terminalLog pre,.commandInput{font:13px/1.55 ui-monospace,Consolas,monospace;background:#172b3d;color:#deedf8;margin:0;padding:10px;max-height:32vh;overflow:auto}
+.terminalLog pre:first-child{color:#87ddbd;padding-bottom:0}
+.commandInput::placeholder{color:#a6bece}
+#chatTitleLine{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9em;color:var(--dim)}
+.agentMarkdown{white-space:normal;overflow-x:auto;line-height:1.7}
+.agentMarkdown p,.agentMarkdown ol,.agentMarkdown ul,.agentMarkdown table{margin:.45em 0}
+.agentMarkdown :is(h1,h2,h3,h4){display:block;font-size:1.04em;margin:.7em 0 .25em}
+.agentMarkdown ol,.agentMarkdown ul{padding-inline-start:1.6em}
+.agentMarkdown :is(th,td){padding:4px 7px;white-space:nowrap;font-size:.93em}
+.agentMarkdown pre{overflow:auto;padding:8px;background:var(--wash);border-radius:4px}
+.agentMarkdown code{font: .94em ui-monospace,Consolas,monospace;background:var(--wash)}
+.agentMarkdown a{color:var(--blue)}

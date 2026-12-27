@@ -302,7 +302,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 68 多工程独立标签页：启动空白单标签，新建、打开工程/镜头、样例及恢复草稿进入独立新标签；切换时本地挂起编辑器、保留未完成输入和上次有效恢复草稿，恢复真实原有编辑节点、光路与分析数据/像素、窗口及记录、报告、候选、对话、撤销栈、独立采样和项目记忆，不隐式追迹。版本库共享但分支检出属于标签，明确关闭与未保存提示；本项先禁止后台任务期间切换/替换/关闭所属标签，后续 70 扩展并行任务。（static/project.js · projectTabs、suspendProjectTab、restoreProjectTabState、openProjectInTab、closeProjectTab，static/app.js、desktop/UI、ribbon.js、settings.js、workspace.js、manual.js、index.html、workbench.css；人工复核工程标签动态分析参数可见性；未运行测试）
 - [x] 工作台 69 可移植工程包：完整验证工程及候选档案打包 ZIP，逐项登记实际 AGF/膜系原始字节和摘要，内置 AGF / Optiland 按原材料文件摘要与版本验证；导入先预览、校验成员/附件/工程 SHA-256 和身份，拒绝冲突 AGF，内容寻址恢复膜系并明确列出全局膜材同字节别名转换，确认后再次验证原工程。（project_package.py、api.py · project-package，catalogs.py、archive_import.py、zemax_data.py，static/project.js、ribbon.js；人工复核复用代表波长色散及膜常数校验；未运行测试）
 - [x] 工作台 70 后台多任务队列管理与结果归属：提交多个真实后台任务，逐项显示服务端状态、进度、取消和异常后重试、停止跟踪；捕获稳定工程 ID、独立记录集合及分析窗口，工程切换后只归档至所属工程，关闭/替换原工程不污染当前设计，结果仍可在任务详情导出；只在当前所属工程和原上下文仍匹配时更新实时界面，切换标签保存各自主窗关闭序号及实时分析序列。现有服务端单线程串行。（static/workspace.js · queueCalculation、refreshProjectJobs、showJobDetails、projectHasJobs，static/project.js、desktop.js、index.html；未运行测试）
-- [ ] 主引擎后续（工作台 70 的数值依赖）：真实数值任务并行执行；当前 jobs.py 明确使用单工作线程，须先确认 Optiland 等引擎线程安全、全局状态隔离、进程/线程调度及资源预算，再增加并行执行能力，不能将多任务排队视为数值并行。
+- [ ] 主引擎后续（工作台 70 的数值依赖）：真实数值任务并行执行；当前 jobs.py 用单工作线程与共用引擎锁串行调度后台数值任务，模型等待与终端单独调度，须先确认 Optiland 等引擎线程安全、全局状态隔离、进程/线程调度及资源预算，再增加并行执行能力，不能将多任务排队视为数值并行。
 - [x] 工作台 71 完整工程工作会话归档：既有可移植 ZIP 可选当前标签的真实计算记录、离线记录、固定快照、当前/过期分析图及报告附件，清单单独校验 workspace.json SHA-256；导入预览验证原记录、PNG 与数量，新标签离线恢复，原工程及其他工程保持不变，不重放结果；不存后台任务访问标识。（project_package.py · build_package、inspect_package，api.py · WorkspacePackageRequest，static/project.js · captureWorkspaceArchive、prepareWorkspaceArchive、restoreWorkspaceArchive，desktop.js、manual.js、ribbon.js；未运行测试）
 - [x] 工作台 72 独立实时分析窗会话恢复：可移植会话保存各独立实时窗实际工具、编辑参数、显示条件、原结果、可见图文和停靠/几何状态；导入按真实工具入口、参数字段及窗口状态核对，执行仍由原引擎校验，在新标签建立可再次计算的独立窗口，旧记录明示过期，未完成任务不再提交，不互相覆盖（static/diagnostics.js · analysisToolName，desktop.js · createIndependentAnalysis、captureIndependentSession、validateIndependentSessions、restoreIndependentSession，project.js、project_package.py；未运行测试）
 - [x] 工作台 73 后台任务断线接回：浏览器本地可关闭的任务接回登记保留服务端真实任务 ID、提交时间、原工程及脱敏镜头/工具参数，不保存模型对话、设置或密钥；刷新后显式查询同一任务，复用逐任务轮询、取消、导出和原结果离线查看，未结束/已完成/服务端无记录明确区分，不重放或自动采用旧结果；不改变串行调度（static/workspace.js · recordJobReconnect、showReconnectJobs、attachRecoveredJob、startJobPolling；已通过实际标准点列任务完成、刷新页面、接回及结果一致的浏览器回归）
@@ -320,7 +320,11 @@ ruff format --check opticcopilot tests
 - [ ] 澄光根据逐面光线、像差贡献和灵敏度定位问题，提出材料、面型和结构调整并复算。
 - [ ] 澄光按预算执行优化、诊断、再优化和公差复核，遇到锁定条件或不可行目标时给出依据。
 - [ ] 长任务支持暂停、断点续算和候选并行比较，恢复后保留输入版本、随机状态及已用预算。
-- [ ] 项目记忆关联设计决策、适用范围和结果版本，支持人工修订、删除和跨项目隔离。
+- [x] 项目记忆关联设计决策、适用范围和记录版本，支持人工修订、删除和跨工程隔离。澄光按启用范围提出全局或项目条目的增删改，手工审阅、检查原条目冲突后保存。（agent.py · memory_proposal，static/settings.js · projectMemoryEditor / assistantOptions，static/agent-panel.js · memoryCard，未运行测试）
+- [x] 澄光多会话、会话搜索和工程持久化，运行中可切换会话，迟到回复归原会话，保留工作版本、工具用时和参数，Markdown 表格及代码块本地渲染。（api.py · SavedChat，static/agent-panel.js · switchChat / deliverChatReply / toolCard，static/collaboration.js · logTurn，static/project.js，未运行测试）
+- [x] 流式对话与工具参数合并、任务进度和取消、模型请求上限与历史窗口、系统提示词补充和本轮上下文预览、按条件查看及引用可用工具。（agent_stream.py · completion，agent.py · prepare_agent / run_agent，api.py · agent_context，static/agent-panel.js · previewAgent / refreshAgentLive，未运行测试）
+- [x] 手动本机终端、后台设计对话逐条申请命令、确认或拒绝、追加要求撤回、超时与停止、输出查看和复用。仅显式配置后启用，工作目录不提供沙箱隔离。（terminal.py · run，jobs.py · ask_terminal / decide_terminal，api.py · start_terminal，static/agent-panel.js · terminalDialog / confirmCommand，未运行测试）
+- [ ] 澄光联调验证。核对真实流式模型的分段工具参数、断流后已完成结果、跨工程跨会话迟到回复、旧工程恢复、记忆冲突与禁用、锁定方案和权限全关。分平台核对终端批准与拒绝、超时、取消及子进程回收，确认口令不进入模型和存档。
 
 ### 待验证事项
 

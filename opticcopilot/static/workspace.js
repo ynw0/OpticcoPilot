@@ -883,7 +883,7 @@ function jobContext(target) {
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
-const jobNames={standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
+const jobNames={terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",engineering:"工程分析",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
@@ -1065,12 +1065,16 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
     try{
       const state=await readJobStatus(detail.id);
       detail.accepting=state.accepting;
+      if(detail.name==="agent"||detail.name==="terminal"){
+        const {round,reply,console,truncated,timeline,approval}=state;
+        detail.live={round,reply,console,truncated,timeline,approval};
+      }
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();
       const p=state.progress;
       detail.progress=p?{...p,stage:detail.redact(p.stage)}:null;
       detail.error=state.error?detail.redact(state.error):"";detail.clientError="";
       if(["running","queued","cancelling"].includes(state.state)){
-        detail.timer=setTimeout(poll,850);return;
+        detail.timer=setTimeout(poll,detail.live&&state.state==="running"?300:850);return;
       }
       if(!["done","failed","cancelled"].includes(state.state))throw Error("服务端返回未知任务状态："+String(state.state));
       detail.terminal=true;detail.endedAt=performance.now();
@@ -1131,7 +1135,8 @@ function refreshProjectJobs(){
   activeJob=ownerJobs[0]?(ownerJobs[0].id??"submitting"):null;
   latestJobDetail=jobDetails.find(d=>d.owner.project_id===currentProjectTabId)??null;
   agentBusy(ownerJobs.some(d=>d.modelTask));
-  const targets=ownerJobs.filter(d=>d.name==="agent" && !d.reconnected && d.accepting!==false && jobCanCancel(d));
+  refreshAgentLive(ownerJobs);
+  const targets=ownerJobs.filter(d=>d.name==="agent" && d.session===conversation && !d.reconnected && d.accepting!==false && jobCanCancel(d));
   const guide=$("guideJob");
   if(targets.map(d=>d.id).join()!==Array.from(guide.options,o=>o.value).join()){
     const previous=guide.value;
@@ -1307,6 +1312,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   const projectId=currentProjectTabId, ownerRecords=projectRecordsFor(projectId);
   const submitted=structuredClone(body),modelTask=["agent","requirements"].includes(name);
   const secret=modelTask?modelKey:"";
+  const notes=name==="agent"?agentMemorySnapshot():null;
   const baseWindow=!replay&&!destination?(modelTask?$("assistant"):
     ["standard_spot","spot_matrix","through_focus","engineering"].includes(name)?$("analysis"):null):null;
   const target=modelTask?name:baseWindow?.id??"workspace";
@@ -1320,6 +1326,8 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   const input=JSON.stringify(JSON.parse(historyToolArgs(visibleInput)),(key,value)=>typeof value==="string"?jobText(value,secret):value,2);
   const detail={key:++jobSequence,name,owner,modelTask,input,redact:value=>jobText(value,secret),startedAt:performance.now(),startedEpoch:Date.now(),
     submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null,terminal:false};
+  if(name==="agent")Object.assign(detail,{question:detail.redact(submitted.task),session,
+    modelTarget:$("model").textContent+" · "+(preferences.endpoint?new URL(preferences.endpoint).origin:"服务端配置")});
   jobDetails.unshift(detail);selectedJobKey=String(detail.key);latestJobDetail=detail;
   refreshProjectJobs();
   let job;
@@ -1349,7 +1357,9 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
       ...(replay?{replay_of:replay}:{}),...(destination?{analysis_window:destination.metadata}:{})};
     let entry=raw,applied=false;
     try{
-      if(!detail.noApply&&ownerActive()&&!replay){
+      if(!detail.noApply&&name==="agent"&&ownerStillPresent()&&session!==conversation){
+        detail.replyOnly=deliverChatReply(projectTabs.get(projectId),session,submitted.task,result,notes);
+      }else if(!detail.noApply&&ownerActive()&&!replay){
         if(destination){
           if(destination.canApply?.()!==false){
             destination.complete(raw);applied=true;
@@ -1360,11 +1370,11 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
             context===jobContext(target);
           if(current&&(name!=="agent"||submitted.history.length===conversation.length)){
             const prior=record;
-            apply(result);
+            if(name==="agent")apply(result,notes);else apply(result);
             if(record&&record!==prior){record.job_owner=provenance;entry=record;}
             applied=true;
           }else if(name==="agent"&&session===conversation){
-            logTurn(submitted.task,result);
+            logTurn(submitted.task,result,notes);
             detail.replyOnly=true;
           }
         }

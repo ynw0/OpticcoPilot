@@ -5,7 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
-  analysisPresets:[],
+  analysisPresets:[], stream:true, terminal:false, system_prompt:"", max_rounds:16, history_turns:0,
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={
@@ -56,20 +56,24 @@ function handleWorkbenchShortcut(e){
   e.preventDefault();
   button.click();
 }
-function assistantOptions() {
-  const {endpoint,model,instructions,disabled_tools,memory,useMemory} = preferences;
+function assistantOptions(memory=preferences.memory,project=projectMemory) {
+  const {endpoint,model,instructions,disabled_tools,useMemory} = preferences;
 
   const active=useMemory ? memory.filter(m=>m.on).map(m=>m.text):[];
-  if(projectMemory.enabled) {
-    for(const item of projectMemory.entries.filter(m=>m.on)) {
+  const project_notes=[];
+  if(project.enabled) {
+    for(const item of project.entries.filter(m=>m.on)) {
       const reference=item.version ? "；记录版本 "+item.version.id+"（"+item.version.branch+" · "+item.version.lens_name+"）" : "";
-      active.push("【项目记忆，适用："+item.scope+reference+"】"+item.text);
+      project_notes.push("【项目记忆，适用："+item.scope+reference+"】"+item.text);
     }
   }
-  if(active.length>40 || active.reduce((n,m)=>n+m.length,0)>12000)
+  if(active.length+project_notes.length>40 || active.concat(project_notes).reduce((n,m)=>n+m.length,0)>12000)
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
   const mode=$("agentMode").value;
-  return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active};
+  return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active,
+    project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
+    stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
+    max_rounds:preferences.max_rounds,history_turns:preferences.history_turns};
 }
 function agentBusy(yes) {
   document.body.classList.toggle("thinking",yes);
@@ -177,7 +181,7 @@ function settingsBackupPanel(form,error) {
       throw Error("不是本工作台导出的设置备份。");
     let tools=null;
     if(Object.hasOwn(incoming.settings,"permissions")){
-      try {tools=await request("tools");} catch { /* 仍可迁移不依赖工具目录的设置组。 */ }
+      try {tools=await request("tools?agent=true");} catch { /* 仍可迁移不依赖工具目录的设置组。 */ }
     }
     if(version!==serial||!form.isConnected)return;
     const current=workbenchSettingsBackup().settings,choices=[];
@@ -237,7 +241,7 @@ async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
   const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
+  for (const [key,title] of Object.entries({model:"模型",agent:"智能体",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
     const item=control(title,()=>settingsDialog(key));
     if (page===key) item.className="primary";
     tabs.append(item);
@@ -274,6 +278,19 @@ async function settingsDialog(page,initial="") {
       modelKey=endpoint ? f.secret.value.trim() : "";
     };
     $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});
+  } else if (page==="agent") {
+    form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI 兼容 SSE）</label>'+
+      '<label>每次任务最多请求模型的轮数，最后一轮总结<input type="number" name="max_rounds" min="2" max="64" required></label>'+
+      '<label>携带最近几轮对话（0 为全部，保留完整会话记录）<input type="number" name="history_turns" min="0" max="200" required></label>'+
+      '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
+      '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
+      '<label class="inline"><input type="checkbox" name="terminal">允许澄光在设计模式申请终端命令</label>'+
+      '<p>仅服务端已配置且未锁定手工方案时可用。每条命令单独确认。批准后，输出会发给当前模型。终端拥有服务进程的本机权限，工作目录不构成隔离。</p>';
+    const f=form.elements;
+    for(const key of ["stream","terminal"]) f[key].checked=p[key];
+    for(const key of ["max_rounds","history_turns","system_prompt"]) f[key].value=p[key];
+    save=()=>storePreferences({stream:f.stream.checked,terminal:f.terminal.checked,system_prompt:f.system_prompt.value.trim(),
+      max_rounds:f.max_rounds.valueAsNumber,history_turns:f.history_turns.valueAsNumber});
   } else if (page==="personal") {
     form.innerHTML='<label>主题色<select name="accent"><option value="blue">光谱蓝</option><option value="jade">孔雀青</option><option value="indigo">靛青</option></select></label>'+
       '<label>表格密度<select name="density"><option value="normal">标准</option><option value="compact">紧凑</option><option value="airy">宽松</option></select></label>'+
@@ -355,7 +372,7 @@ async function settingsDialog(page,initial="") {
     save=projectMemoryEditor(form,error,initial);
   } else if (page==="tools") {
     form.append("允许澄光调用的工具。手动设计仍可使用全部工具。");
-    const tools=await request("tools").catch(e=>{error.textContent=e.message;});
+    const tools=await request("tools?agent=true").catch(e=>{error.textContent=e.message;});
     if (!tools || !form.isConnected) return;
     const list=document.createElement("div"), search=document.createElement("input"),count=document.createElement("output");
     list.className="toolList";search.placeholder="按工具名称或中文说明搜索";
@@ -638,8 +655,10 @@ function checkoutVersion(state) {
 }
 function versionContext(project) {
   const state=readVersionTree(), item=state.items.find(v=>v.id===state.checkout);
+  const saved=item&&{...item.data,project_memory:item.data.project_memory??emptyProjectMemory(),
+    candidate_archive:item.data.candidate_archive??[],saved_chats:item.data.saved_chats??[],chat_title:item.data.chat_title??""};
   return {id:item?.id ?? null,branch:state.active,reason:item?.note ?? null,
-    state:item?(JSON.stringify({...item.data,project_memory:item.data.project_memory??emptyProjectMemory(),candidate_archive:item.data.candidate_archive??[]})===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
+    state:item?(JSON.stringify(saved)===JSON.stringify(project)?"saved":"dirty"):"unsaved"};
 }
 function validateVersionTree(tree) {
   if(tree.format!==versionFormat || !Array.isArray(tree.items) || !Array.isArray(tree.branches) || !tree.branches.length)

@@ -56,7 +56,7 @@ function saveBlob(blob, filename) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-async function request(path, body) {
+async function request(path, body, extraHeaders={}) {
   const upload = body instanceof File;
   const res = await fetch(
     "/api/" + path,
@@ -64,6 +64,7 @@ async function request(path, body) {
       ? {
           method: "POST",
           headers: {
+            ...extraHeaders,
             ...(["jobs/agent","jobs/requirements","requirements/extract"].includes(path) && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
             "Content-Type": upload
               ? "application/octet-stream"
@@ -533,7 +534,11 @@ for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface"
   $(id).onchange = () => analysisConditionChanged("视场或分析条件已改变",true);
 $("recalculate").onclick = () => guard(showAnalysis);
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
-$("clearChat").onclick = clearChat;
+$("clearChat").onclick = () => {
+  if (conversation.length && confirm("清空当前会话？已保存的其他会话和记忆将保留。")) {
+    clearChat();refreshProjectState();
+  }
+};
 $("discard").onclick = () => setCandidate(null);
 $("reviewCandidate").onclick = () => guard(reviewCandidate);
 $("discuss").onclick = () => selectMode("continue");
@@ -658,6 +663,7 @@ $("properties").onclick = () => guard(surfaceProperties);
 projectFiles();
 setupRequirementsReview();
 setupAgentGuidance();
+setupAgentPanel();
 setupSpace();
 setupWorkspace();
 setupEngineering();

@@ -1,6 +1,7 @@
 """单机工作台长计算。每个任务独立持有请求，串行使用数值引擎。"""
 
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import ContextVar
 from secrets import token_urlsafe
 from threading import Event, Lock
@@ -9,9 +10,57 @@ from time import monotonic
 import httpx
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="optical")
+_interactive = ThreadPoolExecutor(max_workers=4, thread_name_prefix="interactive")
+engine_lock = Lock()
 _jobs = {}
 _lock = Lock()
 _current = ContextVar("optical_job", default=None)
+
+
+def check_cancelled():
+    job = _current.get()
+    if job is not None and job["stop"].is_set():
+        raise CancelledError
+
+
+def publish(**changes):
+    """Replace the visible live state. Never publish provider credentials or reasoning."""
+    job = _current.get()
+    if job is not None:
+        with _lock:
+            job.update(changes)
+
+
+def ask_terminal(command):
+    job = _current.get()
+    if not job or "pending" not in job:
+        raise ValueError("终端命令需要在工作台后台对话中确认。")
+    ticket = token_urlsafe(16)
+    ready = Event()
+    progress("等待确认终端命令", 0)
+    with _lock:
+        if job["pending"]:
+            raise ValueError("收到追加要求，请重新核对命令。")
+        job.update(approval=dict(command, ticket=ticket), decision=ready, approved=False)
+    try:
+        replied = ready.wait(120)
+        check_cancelled()
+        if not replied or not job["approved"]:
+            raise ValueError("命令未执行。用户拒绝、追加了要求或确认已超时。请勿自动重试。")
+    finally:
+        with _lock:
+            for key in ("approval", "decision", "approved"):
+                job.pop(key)
+
+
+def decide_terminal(key, ticket, allow):
+    with _lock:
+        job = _jobs[key]
+        if (job.get("approval", {}).get("ticket") != ticket or job["decision"].is_set()
+                or job["state"] != "running"):
+            raise ValueError("这条命令已处理或已过期。")
+        job["approved"] = allow
+        job["decision"].set()
 
 
 def progress(stage, count, total=None):
@@ -24,13 +73,15 @@ def progress(stage, count, total=None):
         job["progress"] = {"stage": stage, "count": count, "total": total}
 
 
-def _run(job, calculate):
+def _run(job, calculate, interactive):
     token = _current.set(job)
     with _lock:
         job["state"] = "running"
     try:
         progress("准备计算", 0)
-        result = calculate()
+        with nullcontext() if interactive else engine_lock:
+            check_cancelled()
+            result = calculate()
         update = {"state": "done", "result": result}
     except CancelledError:
         update = {"state": "cancelled"}
@@ -60,6 +111,9 @@ def guide(key, message):
         if job["state"] not in ("queued", "running") or not job.get("accepting"):
             raise ValueError("该任务已结束或不接受追加要求，请另发一轮。")
         job["pending"].append(message)
+        if "decision" in job:
+            job["approved"] = False
+            job["decision"].set()
         return {"queued": len(job["pending"])}
 
 
@@ -75,7 +129,7 @@ def take_guidance(*, final=False, answering=False):
         return messages
 
 
-def submit(calculate, *, steerable=False):
+def submit(calculate, *, steerable=False, interactive=False):
     key = token_urlsafe(24)
     job = {"state": "queued", "stop": Event(), "progress": None}
     if steerable:
@@ -91,7 +145,9 @@ def submit(calculate, *, steerable=False):
                          key=lambda k: _jobs[k]["finished"])
             del _jobs[oldest]
         _jobs[key] = job
-    future = _pool.submit(_run, job, calculate)
+    interactive = interactive or steerable
+    pool = _interactive if interactive else _pool
+    future = pool.submit(_run, job, calculate, interactive)
     future.add_done_callback(lambda f: _finish(job, f))
     return {"id": key}
 
@@ -104,4 +160,6 @@ def inspect(key, cancel=False):
         if cancel and "finished" not in job:
             job["stop"].set()
             job["state"] = "cancelling"
-        return {k: v for k, v in job.items() if k not in ("stop", "finished", "pending")}
+            if "decision" in job:
+                job["decision"].set()
+        return {k: v for k, v in job.items() if k not in ("stop", "finished", "pending", "decision", "approved")}

@@ -36,7 +36,7 @@ function currentAnalysis() {
 function projectInput() {
   return {
     format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
-    history:conversation, requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
+    history:conversation, chat_title:chatTitle,saved_chats:savedChats,requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
@@ -73,7 +73,7 @@ function captureProjectControls() {
   const roots=["system",...fixedProjectWindows].map(id=>$(id));
   const elements=[...roots.flatMap(root=>[...root.querySelectorAll("[id]")]),$("editor"),$("name"),$("advanced"),$("goSurface"),$("surfaceGrid"),$("sheetBody")];
   // 站点级模型设置、分析更新偏好和显示列偏好继续共用；不从其他工程复制这些值。
-  return [...new Set(elements)].filter(el=>el&& !["model","guideJob","guideText","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
+  return [...new Set(elements)].filter(el=>el&& !["model","agentLive","guideJob","guideText","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
     !content.some(root=>root!==el&&root.contains(el))).map(el=>({
       id:el.id,attributes:projectTabAttributes(el),value:"value" in el?el.value:undefined,
       checked:"checked" in el?el.checked:undefined,
@@ -190,7 +190,7 @@ function suspendProjectTab() {
     return [id,canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height)];
   })):{};
   tab.name=$("name").value;tab.dirty=dirty;
-  tab.state={conversation,incomplete,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
+  tab.state={conversation,chatTitle,savedChats,incomplete,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
     lens,lines,selected,candidate,candidatePlan,candidateArchive,candidateProvenance,projectMemory,requirementsRecord,
     record,activeAnalysis,staleLiveAnalysis,liveAnalysisSequence,previous,future,records,offlineCalculationRecords,reportPages,latestJobDetail,
     recordFilters:{...recordFilters},plans:[...savedPlans],sampling:[...windowSampling],
@@ -240,7 +240,7 @@ function restoreProjectTabState(tab) {
   if(!state)throw Error("该工程标签没有可恢复的会话状态。");
   currentProjectTabId=tab.id;
   clearProjectTabSession();
-  conversation=state.conversation;
+  conversation=state.conversation;chatTitle=state.chatTitle;savedChats=state.savedChats;
   // Install the owner arrays before showing any record/panel.
   records=state.records;offlineCalculationRecords=state.offlineCalculationRecords;reportPages=state.reportPages;
   latestJobDetail=state.latestJobDetail;jobDetailView=null;Object.assign(recordFilters,state.recordFilters);
@@ -654,7 +654,9 @@ function restoreProject(data,recovered=false) {
   updateSelectors(lens);
   $("line").value = $("spotRefWave").value = data.line;
   $("lockPlan").checked = data.lock_plan && hasDesignVariables(data.optimize);
+  chatTitle=data.chat_title??"";savedChats=structuredClone(data.saved_chats??[]);
   for (const {task,answer,mode} of data.history) logTurn(task,{answer,mode,actions:[]});
+  refreshConversationExports();
   setCandidate(data.candidate,data.candidate_plan);
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();

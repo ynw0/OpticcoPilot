@@ -13,6 +13,9 @@ function exportConversation(format) {
   saveBlob(new Blob([markdown+"\n"],{type:"text/markdown;charset=utf-8"}),"澄光对话.md");
 }
 function refreshConversationExports() {
+  $("chatSessions").textContent="会话 · "+(savedChats.length+1);
+  $("chatSessions").title=currentChatName();
+  $("chatTitleLine").textContent=currentChatName()+" · "+conversation.length+" 轮";
   for (const id of ["exportChatMarkdown","exportChatJson"]) $(id).disabled=!conversation.length;
 }
 
@@ -63,22 +66,24 @@ function clearChat(clearProject=false) {
     discardLiveAnalysisState();
     closeIndependentAnalyses();
     windowSampling.clear();
+    savedChats=[];
     projectMemory = emptyProjectMemory();
     candidateArchive = [];
     requirementsRecord = null;
     refreshRequirementsState();
   }
-  conversation = [];
+  conversation = [];chatTitle="";
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
   refreshConversationExports();
   $("chatSearch").value="";refreshChatSearch();
   if (chatModes.includes($("mode").value)) $("args").value = "";
+  refreshProjectJobs();
 }
 
-function logTurn(task, response) {
+function logTurn(task, response, notes, history=conversation, target=$("chat")) {
   if (response.guidance?.length) task += "\n"+response.guidance.map(t=>"追加 · "+t).join("\n");
-  conversation.push({ task, answer: response.answer, mode:response.mode??"design" });
+  history.push({ task, answer: response.answer, mode:response.mode??"design" });
   for (const [who, message] of [
     ["我", task],
     [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
@@ -86,36 +91,37 @@ function logTurn(task, response) {
     const entry = document.createElement("article");
     const author = document.createElement("strong");
     author.textContent = who;
-    entry.append(author, document.createTextNode(message));
+    entry.className=who==="我"?"agentUser":"agentAnswer";
+    const actions=bar();
+    entry.append(author,who==="我"?document.createTextNode(message):agentMessage(message),actions);
     const pin = document.createElement("button");
-    pin.textContent = "存入全局记忆";
+    pin.textContent = "全局记忆";
     pin.onclick = () => settingsDialog("memory",message);
-    entry.append(control("存入项目记忆",()=>settingsDialog("projectMemory",message)));
-    entry.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
-    $("chat").append(entry);
+    actions.append(control("项目记忆",()=>settingsDialog("projectMemory",message)));
+    actions.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
+    if(who==="我"){
+      actions.append(control("重新编辑",()=>composeAgent(message)));
+      target.append(entry);
+      for(const action of response.actions) {
+        target.append(toolCard(action));
+        if(action.name==="memory" && action.result.proposal && notes)
+          target.append(memoryCard(action.result.proposal,notes));
+      }
+    }else target.append(entry);
   }
   if (response.mode==="plan") {
-    const turn=conversation.length;
-    $("chat").append(control("转入设计",()=>{
+    target.append(control("转入设计",()=>{
       if ($("agentMode").disabled) return;
       $("agentMode").value="design";
       applyPreferences();
-      if (!$("args").value.trim())
-        $("args").value="请先核对当前镜头和锁定条件，再根据第 "+turn+" 轮规划执行并复核。";
+      composeAgent("请先核对当前镜头和锁定条件，再执行并复核以下规划。\n"+response.answer);
       $("args").focus();
     }));
   }
   if (response.actions.length) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = response.actions.map((a) => a.name).join(" → ");
-    const data = document.createElement("pre");
-    data.textContent = JSON.stringify(response.actions, (k,v)=>["zmx","zip"].includes(k)?"见下载文件":v, 2);
-    details.append(summary, data);
-    $("chat").append(details);
     for (const action of response.actions) {
       if (action.name==="zmx_export" && action.result.zmx)
-        $("chat").append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
+        target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
       if (action.name !== "optimize" || action.result.error) continue;
       const edit = document.createElement("button");
       edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
@@ -129,9 +135,10 @@ function logTurn(task, response) {
           throw Error("手工方案已锁定。需要替换时请先解除锁定。");
         openPlan("optimize", "optimize", args);
       });
-      $("chat").append(edit);
+      target.append(edit);
     }
   }
+  if(history!==conversation)return;
   $("chat").scrollTop = $("chat").scrollHeight;
   refreshConversationExports();
   refreshChatSearch(!!$("chatSearch").value.trim());
@@ -547,9 +554,7 @@ function setupAgentGuidance() {
   };
 }
 
-async function chat(mode, input) {
-  const task = input.trim();
-  if (!task) throw Error("请先输入设计或分析要求。");
+function agentRequest(mode, task) {
   const body = { task, history: conversation.slice() };
   if (requirementsRecord?.confirmed) body.requirements = requirementsRecord;
   if (mode === "agent") {
@@ -568,14 +573,20 @@ async function chat(mode, input) {
     const saved=JSON.parse(savedPlans.get("optimize"));
     if(saved.limits?.configurations?.length || saved.variables?.length || saved.limits?.operands?.length)body.working_plan=saved;
   }
-  status("澄光正在处理…");
-  return queueCalculation("agent", body, response => finishChat(mode, body, response));
+  return body;
 }
-function finishChat(mode, body, response) {
+async function chat(mode,input) {
+  const task=input.trim();
+  if(!task)throw Error("请先输入设计或分析要求。");
+  const body=agentRequest(mode,task);
+  status("澄光正在处理…");
+  return queueCalculation("agent", body, (response,notes)=>finishChat(mode,body,response,notes));
+}
+function finishChat(mode, body, response, notes) {
   const task = body.task;
   record = { name: mode, ...body, result: response };
   $("download").disabled = false;
-  logTurn(task, response);
+  logTurn(task, response, notes);
   const editingChat=chatModes.includes($("mode").value);
   if(editingChat && $("args").value.trim()===task)$("args").value="";
   if($("chat").dataset.draft?.trim()===task)delete $("chat").dataset.draft;
@@ -588,7 +599,8 @@ function finishChat(mode, body, response) {
     }
   }
   $("log").replaceChildren();
-  status("本轮完成 · " + response.actions.length + " 次工具调用");
+  if(response.incomplete)status("本轮中断，已保留完成的工具记录。",true);
+  else status("本轮完成 · " + response.actions.length + " 次工具调用");
 }
 
 function selectMode(mode) {

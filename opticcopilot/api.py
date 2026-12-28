@@ -456,7 +456,7 @@ def delete_checkpoint(key: str):
 
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["merit_wizard", "diagnose", "candidate_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
-                            "through_focus", "zernike", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
+                            "through_focus", "zernike", "wave_optics", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):

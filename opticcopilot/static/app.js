@@ -671,6 +671,7 @@ setupSpace();
 setupWorkspace();
 setupEngineering();
 setupZernike();
+setupWaveOptics();
 setupManual();
 setupZemaxLibrary();
 setupDesktop();

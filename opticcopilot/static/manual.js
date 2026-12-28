@@ -226,6 +226,13 @@ function pinAnalysisReport(source,entry,heading,view) {
   }
   copy.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
   copy.querySelectorAll("button").forEach(el=>el.remove());
+  if(waveViews.has(view)){
+    const original=source.querySelectorAll("select,input");
+    copy.querySelectorAll("select,input").forEach((field,i)=>{
+      const input=original[i];
+      field.replaceWith(input.selectedOptions?.[0]?.text??input.value);
+    });
+  }
   copy.removeAttribute("id");
   const block = document.createElement("article");
   const title = document.createElement("h3");

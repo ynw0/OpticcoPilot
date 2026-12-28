@@ -199,6 +199,7 @@ function drawDiagnostic(view, data, args={}, display=null) {
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
+  if(waveViews.has(view))return drawWaveOptics(panel,data);
   if(view==="zernike")return drawZernike(panel,data);
   surveyPlots(view, data, args, panel);
   if (view === "energy") {
@@ -463,6 +464,7 @@ function analysisConditionChanged(reason,automatic=false) {
 const windowSampling=new Map();
 const commonSamplingIds=["rings","grid","frequency"];
 function windowSamplingKeys(view) {
+  if(waveViews.has(view))return view==="contrast_loss"?["grid","frequency"]:["grid"];
   if(engineeringViews.has(view)){
     const args=engineeringParams(view);
     return commonSamplingIds.filter(id=>Object.hasOwn(args,id));
@@ -498,6 +500,7 @@ function windowSamplingDialog() {
   for(const id of keys) {
     const field=$(id).cloneNode(true), label=document.createElement("label");
     field.removeAttribute("id");field.value=windowSamplingValue(view,id);
+    if(view==="contrast_loss"&&id==="frequency")field.step="any";
     label.append(analysisPresetLabel(id)+" ",field);fields[id]=field;panel.append(bar(label));
   }
   const apply=values=>{
@@ -511,7 +514,7 @@ function windowSamplingDialog() {
       const values={};
       for(const [id,field] of Object.entries(fields)){
         const value=Number(field.value);
-        if(!field.value||!field.checkValidity()||!Number.isFinite(value)||(id==="frequency"&&value<=0))
+        if(!field.value||!field.checkValidity()||!Number.isFinite(value)||(id==="frequency"&&view!=="contrast_loss"&&value<=0))
           throw Error("请检查 "+analysisPresetLabel(id));
         values[id]=field.value;
       }
@@ -538,6 +541,7 @@ function analysisOptions() {
     if([...picker.options].some(o=>o.value===old)) picker.value=old;
   }
   $("tiltLabel").hidden = !["opd","zernike"].includes(view);
+  showWaveOptions(view);
   $("footLabel").hidden = view !== "footprint";
   $("stepLabel").hidden = $("spanLabel").hidden = view !== "through_focus";
   $("recalculate").hidden = view === "study";
@@ -552,6 +556,7 @@ function analysisOptions() {
 function analysisToolName(view) {
   if(![...$("view").options].some(option=>option.value===view&&!option.hidden)||view==="study")
     throw Error("该入口不是当前版本可恢复的实时分析类型。");
+  if(waveViews.has(view))return "wave_optics";
   if(engineeringViews.has(view))return "engineering";
   if(view==="quality"||view==="energy")return "analyze";
   if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike"].includes(view))return view;
@@ -567,7 +572,9 @@ function analysisRequest(view) {
   const line = Number($("line").value);
   const angle = Number($("angle").value);
   let args = { line };
-  if (engineeringViews.has(view)) {
+  if(waveViews.has(view)){
+    Object.assign(args,waveParameters(view,angle));
+  }else if (engineeringViews.has(view)) {
     Object.assign(args, engineeringParams(view));
   } else if (view==="standard_spot") {
     Object.assign(args,{line:$("spotWave").value===""?null:+$("spotWave").value,
@@ -630,7 +637,7 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
-  if (view === "through_focus" || name === "engineering" || ["spot_matrix","standard_spot","zernike"].includes(view))
+  if (backgroundAnalysisTools.has(name))
     return queueCalculation(name, {lens:current, args}, result =>
       finishAnalysis(current,name,args,view,result,line,sequence,angle));
   finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args}),line,sequence,angle);

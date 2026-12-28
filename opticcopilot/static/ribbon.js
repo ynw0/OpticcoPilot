@@ -49,6 +49,7 @@ const ribbonPages = {
     像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     惠更斯:"PSF·/MTF:psf:/huygens 离焦·MTF:graph:/huygens_focus_mtf 视场·MTF:graph:/huygens_field_mtf",
     像差:"像质诊断:search:diagnoseDesign 逐面贡献:grid:/seidel 色焦移:graph:/axial_color 光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd Zernike:wave:/zernike 逐面光线:grid:/ray",
+    波前:"干涉图:wave:/interferogram 傅科分析:psf:/foucault 对比度损失:graph:/contrast_loss",
     更多:"分析目录:search:analysisList 分析预设:save:analysisPresets 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
@@ -123,9 +124,10 @@ const analysisPresetLabels={
   px:"Px",py:"Py",energy_reference:"共同像面参考",
 };
 function analysisPresetLabel(id) {
-  return analysisPresetLabels[id]??engineeringInputs[id]?.[1]??id;
+  return analysisPresetLabels[id]??engineeringInputs[id]?.[1]??waveInputs[id]?.[1]??id;
 }
 function analysisPresetControls(view) {
+  if(waveViews.has(view))return [...windowSamplingKeys(view),"removeTilt",...waveParameterKeys(view)];
   const sampling=huygensViews.includes(view)?windowSamplingKeys(view):commonSamplingIds;
   const ids=[...sampling,...({
     standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotScale","spotAiry","spotCompare"],
@@ -165,11 +167,12 @@ function validateAnalysisPreset(entry) {
       if(typeof value!=="boolean") throw Error(analysisPresetLabel(id)+" 须为勾选状态。");
       values[id]=value;continue;
     }
+    if(view==="contrast_loss"&&id==="frequency")field.step="any";
     if(id==="spotSampling") field.min=values.spotDistribution==="uniform"?3:2;
     field.value=String(value);
     if(field.value!==String(value)||!field.value.trim()||!field.checkValidity()||
       field.type==="number"&&!Number.isFinite(field.valueAsNumber)||
-      id==="frequency"&&!(field.valueAsNumber>0)||
+      id==="frequency"&&view!=="contrast_loss"&&!(field.valueAsNumber>0)||
       id==="matrixDz"&&!list(field.value).every(Number.isFinite))
       throw Error("请检查 "+analysisPresetLabel(id)+" 的值。");
     values[id]=field.value;

@@ -323,6 +323,8 @@ function snapshotConditions(record, analysisName) {
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
     ["pupil_spokes","入瞳方位数"],["pupil_tolerance","归一化半径容差"],
     ["pupil_refinements","入瞳加密级数"],["pupil_area_tolerance","通光面积比容差"],
+    ...Object.entries(waveInputs).map(([key,[,label]])=>[key,label]),
+    ["beam_a","测量臂"],["beam_b","参考臂"],["calibration_radius","标定弦半径"],
     ["basis","Zernike 制式"],["terms","拟合项数"],["obscuration","遮拦比 ε"],["scan","扫描方向"],
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
@@ -331,6 +333,8 @@ function snapshotConditions(record, analysisName) {
   ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
   const reference = [
     r.reference??a.reference??a.energy_reference,
+    r.kind==="interferogram"&&r.beam_b==null?"理想球面波":null,
+    r.comparison?.reference_name?("实测阴影 "+r.comparison.reference_name):null,
     r.kind==="vignetting"?"光阑 S"+r.stop+" · "+r.aiming+" · 入瞳 Z "+r.pupil_z_mm+" mm":null,
     r.reference_nm!=null?"参考波长 "+r.reference_nm+" nm":
       Number.isInteger(a.reference_line)&&l.wavelengths?.[a.reference_line]!=null?
@@ -493,6 +497,8 @@ async function validateSnapshotEntries(entries) {
   return entries;
 }
 function snapshotDataTools(item) {
+  if(item.name==="wave_optics"&&item.result?.maps)
+    return control("查看波前数据",()=>drawArchivedCalculation(item,info("波前快照 · 原始结果")));
   if(item.name==="zernike"&&item.result?.convention)
     return control("查看原 Zernike 数据",()=>drawArchivedCalculation(item,info("Zernike 快照 · 原始拟合结果")));
   if(item.name!=="engineering"||item.result?.kind!=="vignetting")return "";
@@ -638,7 +644,7 @@ function openAnalysis(view, plot="both") {
 // Only the current engineering lens is read on an explicit update. No result is
 // redirected through the primary analysis element or inferred from a snapshot.
 let independentNumber=0;
-const independentBackgroundTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike"]);
+const backgroundAnalysisTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike","wave_optics"]);
 function independentWindows() {
   return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
 }
@@ -653,7 +659,7 @@ const independentParameterControls={
 };
 function independentParameterLabel(key,view) {
   const labels={
-    kind:"工程分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
+    beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
     surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",
     selected_configuration:"结构名（空白为所有已选结构）",defocus_mm:"离焦 mm 列表 JSON",
     reference:"参考基准"
@@ -687,7 +693,18 @@ function addIndependentParameter(state,key,value) {
   row.textContent=independentParameterLabel(key,state.view)+" ";
   const choices=key==="line"||key==="reference_line"?"waves":key==="field_deg"?"fields":null;
   let input, readValue;
-  if(choices){
+  if(key==="shadow_image"){
+    const box=document.createElement("div");
+    input=shadowPicker(box,value);
+    state.form.append(box);
+    state.readers.push([key,()=>JSON.parse(input.value||"null")]);
+    return input;
+  }
+  if(key==="beam_a"||key==="beam_b"){
+    input=document.createElement("select");
+    beamOptions(input,state.configurations,key,value);
+    readValue=()=>input.value||null;
+  }else if(choices){
     input=document.createElement("select");
     const nullable=state.view==="standard_spot"&&["line","field_deg"].includes(key);
     state.selectors.push({input,choices,nullable,initial:value});
@@ -722,6 +739,7 @@ function addIndependentParameter(state,key,value) {
         if(!source||!source.matches("input[type=number]"))input.step="any";
         input.required=true;
         if(key==="surface"){input.min=1;input.step=1;}
+        if(key==="frequency"&&state.view==="contrast_loss")input.step="any";
       }
       input.value=String(value);
       readValue=()=>{
@@ -849,7 +867,7 @@ function refreshIndependentAnalyses() {
 async function updateIndependentAnalysis(win) {
   const state=win.independentAnalysis;
   if(state.pending)return;
-  if(!independentBackgroundTools.has(state.name)&&anyPendingJobs()){
+  if(!backgroundAnalysisTools.has(state.name)&&anyPendingJobs()){
     state.error="此工具为同步计算，请等待后台队列结束后再更新。";refreshIndependentAnalyses();return;
   }
   state.error="";
@@ -896,7 +914,7 @@ async function updateIndependentAnalysis(win) {
     // without overwriting the editor or changing the primary analysis.
     const current=await request("validate",raw);
     const body={lens:current,args};
-    if(independentBackgroundTools.has(state.name)){
+    if(backgroundAnalysisTools.has(state.name)){
       await queueCalculation(state.name,body,null,null,{title:state.title,metadata,canApply,complete,settled});
       return;
     }
@@ -930,6 +948,7 @@ function createIndependentAnalysis(spec,current=read()) {
   const details=document.createElement("details"),summary=document.createElement("summary");
   summary.textContent="本窗口独立计算参数";details.open=true;
   details.append(summary,"参数来自创建时当前分析入口；仅本窗口使用。修改主镜头后保留旧结果并提示更新。",state.form);
+  if(view==="interferogram")state.configurations=args.configurations??[];
   if(view==="zernike"){
     const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
     const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));

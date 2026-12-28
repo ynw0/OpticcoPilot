@@ -28,7 +28,7 @@ PLAN_TOOLS = {
     "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
     "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
-    "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
+    "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
 }
 
@@ -536,6 +536,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "ZERN 取有符号 λ，填 zernike_j，保留活塞和倾斜。zernike_settings 指定 basis、terms、obscuration。"
         "默认 osa 从 0 编号共 28 项。fringe、standard、annular 从 1 编号。比较前统一制式、拟合项数、采样、去项及遮拦比。"
         "zernike 扫描可用 report_terms 取指定编号，缺失视场不可用于判断达标。"
+        "wave_optics 的干涉图未计两臂绝对光程，刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
+        "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
         "converged=false 时说明未收敛，不能据此判定达标或完全遮挡。评价表渐晕行用 pupil_sampling 指定同组设置。"
@@ -623,6 +625,10 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "wave_optics" and "maps" in data:
+        visible = {k: v for k, v in data.items() if k != "maps"}
+        visible["map_names"] = list(data["maps"])
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "zernike" and "convention" in data:
         visible = {k: v for k, v in data.items() if k not in ("fields", "sections", "fit_samples", "coefficients")}
         rows = data.get("fields", [data])

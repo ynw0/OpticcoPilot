@@ -144,6 +144,15 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     for (const action of response.actions) {
       if (action.name==="zos_compare" && action.result.zip)
         target.append(control("查看 ZOS-API 对照 · v"+action.input_revision,()=>zosReport(action.result)));
+      if (action.name==="zos_lde"&&action.result.after)
+        target.append(control("查看 LDE 复算 · v"+action.input_revision,()=>{
+          const panel=info("LDE 本地复算记录");
+          ldeEvaluation(panel,action.result);
+          for(const text of action.result.blockers)panel.append(reportElement("p",text));
+          const prior=response.actions.slice(0,response.actions.indexOf(action)).reverse()
+            .find(item=>item.name==="zos_compare"&&item.input_revision===action.input_revision);
+          if(prior)offerLdeReview(panel,prior.result,action.result.selected);
+        }));
       if (action.name==="zmx_export" && action.result.zmx)
         target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
       if(action.name==="merit_wizard"&&action.result.links)
@@ -193,7 +202,7 @@ function candidateArchiveSource(next,plan,item,time=null) {
       return structuredClone({tool:item.name,time,input_lens:item.lens,arguments:item.args,
         result:{before,after,structureReport}});
     }
-    if(["optimize","substitute","zemax_import"].includes(item.name)&&same(item.result?.candidate,item.result?.candidate_plan))
+    if(["optimize","substitute","zemax_import","zos_lde"].includes(item.name)&&same(item.result?.candidate,item.result?.candidate_plan))
       return structuredClone({tool:item.name,time,input_lens:item.name==='zemax_import'?null:item.lens??null,
         arguments:item.args??null,source:item.source??null,result:item.result});
     if(item.name==="optimize"){

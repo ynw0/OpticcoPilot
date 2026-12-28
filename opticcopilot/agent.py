@@ -19,6 +19,7 @@ from .jobs import progress, take_guidance
 from .model import Lens, Model
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
+from .zos_lde import LdeSelection
 
 
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
@@ -412,6 +413,7 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
+    tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 zos_compare 的交互扩展回读。先传空对象列出几何变化，再按 selected 复算指定项。仅供用户审阅，不改变当前工作设计。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
                          "只试调已设上下限的变量并复核全部工况。")
     if requirements and requirements.confirmed and "merit" not in options.disabled_tools:
@@ -482,6 +484,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         functions.pop(name, None)
     if "zmx_export" not in functions:
         functions.pop("zos_compare", None)
+    if plan or not {"zos_compare", "merit", "propose"} <= functions.keys():
+        functions.pop("zos_lde", None)
     if "merit" not in functions:
         functions.pop("optimization_targets", None)
     if "optimize" not in functions:
@@ -611,6 +615,17 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "zos_lde" and "state" in data:
+        visible = {k: v for k, v in data.items() if k not in ("candidate", "candidate_plan")}
+        for stage in ("before", "after"):
+            if stage in visible:
+                visible[stage] = {k: v for k, v in visible[stage].items() if k != "conditions"}
+        for key in ("blockers", "changes"):
+            if len(visible[key]) > 30:
+                visible[key+"_count"] = len(visible[key])
+                visible[key] = visible[key][:30]
+                visible["notice"] = "仅节选前 30 项，详见工作台对照记录。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "zos_compare" and "zip" in data:
         visible = {k: v for k, v in data.items() if k not in ("zip", "checks")}
         differences = [{"stage": step["stage"], **row} for step in data["checks"]
@@ -895,6 +910,14 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         if active_plan and "plan" not in args:
                             args["plan"] = active_plan.model_dump(mode="json")
                         raw = json.dumps(args, ensure_ascii=False)
+                    if name == "zos_lde":
+                        selection = LdeSelection.model_validate(args)
+                        native = next((a["result"] for a in reversed(actions)
+                                       if a["name"] == "zos_compare" and a["input_revision"] == revision), None)
+                        if not native or native.get("mode") != "extension" or native.get("state") != "mismatch":
+                            raise ValueError("请先对当前版本执行 zos_compare 交互扩展对照，检查回读差异。")
+                        args = {**selection.model_dump(), "report": native,
+                                "plan": active_plan.model_dump() if active_plan else None}
                     if name == "zos_compare" and isinstance(args, dict):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
@@ -957,7 +980,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                                 raise jobs.PauseRequested
                             data = execute(name, args, current)
                     if "candidate" in data and options.mode == "design":
-                        data["adopted"] = data.get("improved", True)
+                        data["adopted"] = name != "zos_lde" and data.get("improved", True)
                         if data["adopted"]:
                             next_lens = Lens.model_validate(data["candidate"])
                             if current is None or next_lens.wavelengths != current.wavelengths or name == "zemax_sample":

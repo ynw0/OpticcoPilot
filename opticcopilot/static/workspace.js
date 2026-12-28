@@ -399,6 +399,13 @@ function showRecords() {
           $("workspaceInfo").close();
           studyResult(item.name,item.result,item);
         }));
+      if (item.name==="zos_lde"&&item.args?.report)
+        row.append(control("查看 LDE 复算",()=>{
+          const panel=info("历史 LDE 复算 · "+time);
+          if(item.result.after)ldeEvaluation(panel,item.result);
+          for(const text of item.result.blockers)panel.append(reportElement("p",text));
+          offerLdeReview(panel,{...item.args.report,state:"mismatch"},item.result.selected);
+        }));
       if (item.name==="zos_compare"&&item.result?.zip)
         row.append(control("查看 ZOS-API 对照",()=>zosReport(item.result)));
       if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));

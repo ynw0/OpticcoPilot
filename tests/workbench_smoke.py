@@ -10,7 +10,9 @@ from playwright.sync_api import expect, sync_playwright
 
 
 def check_zos(page):
-    page.get_by_role("button", name="工具", exact=True).click()
+    from opticcopilot.zos_runner import expected_readback
+
+    page.locator("#tabs").get_by_role("button", name="工具", exact=True).click()
     page.locator("#zosCompare").click()
     panel = page.locator("#infoContent")
     panel.get_by_role("button", name="检查环境").click()
@@ -69,7 +71,53 @@ def check_zos(page):
     expect(panel).to_contain_text("处方或参考光线与本复核包不一致")
     panel.get_by_label("对照瞳面环数").fill("6")
     expect(save).to_have_count(0)
-    page.locator("#closeInfo").click()
+    # 模拟交互扩展报告。仅保留改变像距的一个单元格。
+    panel.get_by_label("对照瞳面环数").fill("8")
+    panel.get_by_role("button", name="生成复核包").click()
+    expect(save).to_be_visible()
+    report["rings"] = 8
+    report["connection"].update(mode="extension", instance=0)
+    changed = {"S2.Thickness mm": 0.2, "S11.Thickness mm": 29.5}
+    report["checks"] = [
+        {
+            "stage": "extension",
+            "items": [
+                {
+                    "key": key,
+                    "expected": value,
+                    "actual": changed.get(key, value),
+                    "match": key not in changed,
+                }
+                for key, value in expected_readback(ref).items()
+            ],
+        }
+    ]
+    load_returned_report()
+    panel.get_by_role("button", name="审阅 LDE 差异").click()
+    panel.get_by_label("S11.gap").check()
+    preview = panel.get_by_role("button", name="复算选中项")
+    preview.click()
+    keep = panel.get_by_role("button", name="保留为候选")
+    expect(keep).to_be_enabled()
+    panel.get_by_label("S2.gap").check()
+    expect(keep).to_have_count(0)
+    panel.get_by_label("S2.gap").uncheck()
+    preview.click()
+    with page.expect_download() as download:
+        panel.get_by_role("button", name="逐工况 CSV").click()
+    with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as csv_file:
+        rows = list(csv.DictReader(csv_file))
+    assert len(rows) == 3 and any(float(r["变化 μm"]) != 0 for r in rows)
+    keep.click()
+    gap = page.locator('#rows input[data-param="gap"]')
+    expect(gap.last).to_have_value("29.456836")
+    page.locator("#apply").click()
+    page.wait_for_function("!document.querySelector('main').inert")
+    expect(gap.last).to_have_value("29.5")
+    expect(gap.nth(1)).to_have_value("0.19")
+    page.locator("#undo").click()
+    page.wait_for_function("!document.querySelector('main').inert")
+    expect(gap.last).to_have_value("29.456836")
 
 
 def check_spacer(page):
@@ -355,7 +403,7 @@ def smoke(url, chromium):
             expect(page.locator("#status")).to_contain_text(
                 "离焦位置不能重复", timeout=90000
             )
-            page.get_by_role("button", name="工具", exact=True).click()
+            page.locator("#tabs").get_by_role("button", name="工具", exact=True).click()
             page.locator("#jobDetailsMenu").click()
             expect(page.locator("#workspaceInfo")).to_contain_text("离焦位置不能重复")
             page.locator("#closeInfo").click()
@@ -389,7 +437,7 @@ def smoke(url, chromium):
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, ZOS-API package, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, ZOS-API package, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

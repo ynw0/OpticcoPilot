@@ -441,3 +441,239 @@ def test_rejected_license_and_existing_application(native, monkeypatch):
     with pytest.raises(RuntimeError, match="未接管"):
         execute("zos_connection", {"mode": "extension"}, None)
     assert native.events == []
+
+
+def test_lde_extension_selects_only_requested_changes(native):
+    current = lens()
+    raw = current.model_dump()
+    native.LDE.GetSurfaceAt(2).Thickness = 19.7
+    s = native.LDE.GetSurfaceAt(4)
+    s.Radius = -200.0
+    s.Conic = -0.2
+    s.SemiDiameter = s.ApertureData.CurrentTypeSettings.MaximumRadius = 7.1
+    report = execute("zos_compare", {"mode": "extension", "rings": 4}, current)
+    assert report["state"] == "mismatch" and native.events == [
+        ("extension", None),
+        "disconnect",
+    ]
+    inspection = execute("zos_lde", {"report": report}, current)
+    assert inspection["state"] == "inspected"
+    assert {item["cell"] for item in inspection["changes"]} == {
+        "S4.radius",
+        "S4.conic",
+        "S4.clear",
+        "S2.gap",
+    }
+    assert "candidate" not in inspection
+    plan = {
+        "limits": {
+            "verification_rings": 8,
+            "configurations": [
+                {
+                    "name": "微调",
+                    "offsets": [{"surface": 4, "parameter": "gap", "delta": 0.1}],
+                }
+            ],
+        }
+    }
+    args = {"report": report, "selected": ["S2.gap", "S4.clear"], "plan": plan}
+    with TestClient(app) as client:
+        resp = client.post("/api/tool/zos_lde", json={"lens": raw, "args": args})
+        assert resp.status_code == 200, resp.text[:300]
+        result = resp.json()
+        assert result["state"] == "ready", result["blockers"]
+        assert result["rings"] == 8 and len(result["after"]["conditions"]) == 6
+        adopted = Lens.model_validate(result["candidate"])
+        assert adopted.surfaces[1].gap == 19.7
+        assert adopted.surfaces[3].radius is None and adopted.surfaces[3].clear == 7.1
+        assert adopted.surfaces[3].conic == 0.0
+        project = client.post(
+            "/api/project",
+            json={
+                "format": "opticcopilot.project/1",
+                "lens": raw,
+                "candidate": result["candidate"],
+                "candidate_plan": result["candidate_plan"],
+                "history": [],
+                "optimize": plan,
+                "tolerance": None,
+                "analysis": {},
+            },
+        )
+        assert project.status_code == 200
+        assert project.json()["candidate"]["surfaces"][1]["gap"] == 19.7
+    assert current.model_dump() == raw
+    for prefix, design in (("before", current), ("after", adopted)):
+        direct = execute("merit", plan["limits"], design)
+        assert result[prefix]["merit"] == pytest.approx(direct["merit"])
+        assert result[prefix]["worst_rms_um"] == pytest.approx(
+            max(
+                field["rms_um"]
+                for state in direct["configurations"]
+                for row in state["lines"]
+                for field in row["fields"]
+            )
+        )
+    # LDE 审查不再次调用或修改原生工程。
+    assert native.events == [("extension", None), "disconnect"]
+
+
+def test_lde_blocks_stale_unsupported_and_conflicting_inputs(native):
+    current = lens()
+    native.LDE.GetSurfaceAt(2).Thickness = 19.7
+    report = execute("zos_compare", {"mode": "extension", "rings": 4}, current)
+    args = {"report": report, "selected": ["S2.gap"]}
+    for selected in [["S2.gap", "S2.gap"], ["S3.clear"], ["S2.n"]]:
+        with pytest.raises(ValueError):
+            execute("zos_lde", dict(args, selected=selected), current)
+    clone = current.model_copy(deep=True)
+    clone.surfaces[0].gap += 0.1
+    with pytest.raises(ValueError, match="已变化"):
+        execute("zos_lde", args, clone)
+    rows = report["checks"][0]["items"]
+
+    def cell(key):
+        return next(item for item in rows if item["key"] == key)
+
+    for key, value in [
+        ("S2.Thickness mm", -2.0),
+        ("S3.Stop", False),
+        ("S3.Material", "N-BK7"),
+        ("S1.n(W1)", 1.52),
+        ("S1.Outer mm", 8.5),
+        ("F2.Y °", 2.0),
+        ("Image.Conic", 0.1),
+        ("S1.Radius mm", True),
+    ]:
+        item = cell(key)
+        copy = item.copy()
+        item.update(actual=value, match=True, expected=value)
+        outcome = execute("zos_lde", args, current)
+        assert outcome["state"] == "blocked" and "candidate" not in outcome
+        item.update(copy)
+    rows.append(rows[0])
+    with pytest.raises(ValueError, match="重复"):
+        execute("zos_lde", args, current)
+    rows.pop()
+    rows.pop()
+    assert execute("zos_lde", args, current)["state"] == "blocked"
+
+
+def test_lde_hard_limit_bounds_and_planar_mapping(native):
+    current = lens()
+    native.LDE.GetSurfaceAt(2).Thickness = 19.7
+    native.LDE.GetSurfaceAt(2).Radius = math.inf
+    report = execute("zos_compare", {"mode": "extension", "rings": 2}, current)
+    args = {"report": report, "selected": ["S2.gap"]}
+    result = execute(
+        "zos_lde",
+        {
+            **args,
+            "plan": {
+                "limits": {
+                    "operands": [
+                        {
+                            "metric": "GAP",
+                            "surface": 2,
+                            "target": 19.8,
+                            "relation": ">=",
+                            "hard": True,
+                        }
+                    ]
+                }
+            },
+        },
+        current,
+    )
+    assert any(
+        c["cell"] == "S2.radius" and c["after"] is None for c in result["changes"]
+    )
+    assert result["before"]["violations"] == [] and result["after"]["violations"]
+    assert "candidate" not in result and result["state"] == "blocked"
+    outside = execute(
+        "zos_lde",
+        {
+            **args,
+            "plan": {
+                "variables": [
+                    {"parameter": "gap", "surface": 2, "lower": 19.8, "upper": 21}
+                ]
+            },
+        },
+        current,
+    )
+    assert "candidate" not in outside and "初值" in outside["blockers"][0]
+
+
+def test_offline_lde_read_original_is_untouched(native, tmp_path, monkeypatch):
+    current = lens()
+    for name, data in unpack(execute("zos_compare", {"rings": 3}, current)).items():
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.chdir(tmp_path)
+    original = tmp_path / "edited.zos"
+    original.write_bytes(b"mock geometry")
+    native.LDE.GetSurfaceAt(4).Thickness = 30.5
+    monkeypatch.setattr(sys, "argv", ["run_zos.py", "--file", str(original)])
+    assert runner.main() == 2
+    assert native.events == [("standalone", None), "load.zos", "disconnect"]
+    assert (
+        original.read_bytes() == b"mock geometry"
+        and not (tmp_path / "result/design.zos").exists()
+    )
+    report = json.loads(Path("result/report.json").read_bytes())
+    assert report["source_file"]["sha256"] == sha256(original.read_bytes()).hexdigest()
+    review = execute("zos_lde", {"report": report, "selected": ["S4.gap"]}, current)
+    assert review["candidate"]["surfaces"][3]["gap"] == 30.5
+    assert review["source"]["source_file"]["name"] == "edited.zos"
+
+
+def test_lde_agent_uses_last_extension_only_and_never_auto_adopts(native):
+    native.LDE.GetSurfaceAt(4).Thickness = 30.5
+    calls = [
+        ("zos_lde", {"report": {"checks": []}}),
+        ("zos_lde", {}),
+        ("zos_compare", {"mode": "extension", "rings": 4}),
+        ("zos_lde", {}),
+        ("zos_lde", {"selected": ["S4.gap"]}),
+    ]
+
+    def respond(request):
+        body = json.loads(request.content)
+        previous = [
+            json.loads(m["content"]) for m in body["messages"] if m["role"] == "tool"
+        ]
+        idx = len(previous)
+        if idx < len(calls):
+            name, params = calls[idx]
+            msg = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": str(idx),
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(params)},
+                    }
+                ],
+            }
+        else:
+            assert "error" in previous[0] and "error" in previous[1]
+            assert previous[2]["state"] == "mismatch"
+            assert previous[3]["changes"][0]["cell"] == "S4.gap"
+            assert previous[4]["state"] == "ready" and not previous[4]["adopted"]
+            assert "candidate" not in previous[4]
+            msg = {"role": "assistant", "content": "待用户审阅"}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test")
+    result = run_agent(
+        lens(),
+        "对照已打开的交互扩展并复核 S4 像距修改",
+        settings=opts,
+        transport=httpx.MockTransport(respond),
+    )
+    assert len(result["actions"]) == 5 and result["candidate"] is None
+    assert result["actions"][-1]["result"]["candidate"]["surfaces"][-1]["gap"] == 30.5
+    assert native.events == [("extension", None), "disconnect"]
+    for disabled in ("propose", "merit", "zos_compare", "zmx_export", "zos_lde"):
+        opts.disabled_tools = [disabled]
+        assert "zos_lde" not in prepare_agent(lens(), opts)[2]

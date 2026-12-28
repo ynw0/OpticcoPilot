@@ -498,14 +498,16 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
         throw Error("请选择 Windows 复算输出的 result/report.json。");
       returned.append(reportElement("h3","外部报告 · "+selected.name+" · 仅核对输入标识，未验证文件来源"));
       zosComparisonTable(returned,result);
+      offerLdeReview(returned,{...result,line:report.line});
     }catch(e){returned.replaceChildren(reportElement("p","无法读取对照结果。"+e.message));}
   };
   panel.append(bar(save,control("查看 Windows 返回报告",()=>file.click()),file,
     report.rings+" 环 · "+report.local.length+" 个工况 · 主谱线 #"+(report.line+1)));
   panel.append(reportElement("p","GCAT　"+(report.catalogs.join(" / ")||"无")+"　　随附材料　"+(report.attachments.join(" / ")||"无")));
-  if(report.mode==="prepare")panel.append(reportElement("p","解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。可从本次计算记录查看返回的 result/report.json。"));
+  if(report.mode==="prepare")panel.append(reportElement("p","解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。已有原生工程可加 --file edited.zos。可从本次计算记录查看 result/report.json 并审阅 LDE 差异。"));
   panel.append(returned);
   zosComparisonTable(panel,report);
+  offerLdeReview(panel,report);
   panel.append(reportElement("h3","Optiland · 本地参考"));
   analysisTable(["视场 °","波长 nm","发射","到达","RMS 半径 μm"],report.local.map(r=>[
     r.field_deg,r.wavelength_nm,r.launched,r.arrived,fmt(r.rms_um,6)]),panel);
@@ -568,4 +570,106 @@ async function openZosCompare() {
   }
   controls.oninput=reset;
   reset();
+}
+
+// 交互扩展或指定文件的快照只提供几何输入。是否产生候选由服务端按当前工作方案复算。
+function offerLdeReview(panel,report,selection=[]) {
+  if(report.state!=="mismatch"||report.checks?.length!==1||
+     !["extension","file"].includes(report.checks[0].stage))return;
+  const view=document.createElement("div"),message=reportElement("p","");
+  const review=control("审阅 LDE 差异",()=>evaluate([]));
+  const origin=report.source_file?.name??("交互扩展实例 "+(report.connection.instance??0));
+  const source={connection:report.connection,checks:report.checks,line:report.line,rings:report.rings,
+    reference_sha256:report.reference_sha256,zmx_sha256:report.zmx_sha256,source_file:report.source_file};
+  panel.append(bar(review,origin),message,view);
+  let seq=0;
+  function evaluate(cells){
+    const requestId=++seq;
+    return guard(async()=>{
+      review.disabled=true;
+      view.inert=true;
+      message.textContent="正在核对当前处方和读回条件…";
+      try{
+        const current=read(), planText=savedPlans.get("optimize");
+        const args={report:source,selected:cells,plan:planText?JSON.parse(planText):null};
+        const result=await request("tool/zos_lde",{lens:current,args});
+        if(requestId!==seq||!panel.isConnected||!$("workspaceInfo").open)return;
+        view.replaceChildren();
+        message.textContent=result.changes.length+" 个可识别的几何差异 · 仅修改选中项。材料和光阑保持原值。";
+        const columns=["采用项","面号","参数","当前值","回读值"];
+        const names={gap:"面后间隔 mm",conic:"圆锥系数",radius:"曲率半径 mm",clear:"通光半径 mm"};
+        const choice=new Set(cells.length?cells:selection);
+        const rows=result.changes.map(x=>["","S"+x.surface,names[x.parameter],x.before??"∞",x.after??"∞"]);
+        const table=reportTable(columns,rows);
+        const options=[],output=document.createElement("div");
+        const run=control("复算选中项",()=>evaluate(options.filter(el=>el.checked).map(el=>el.value)));
+        run.className="primary";
+        const invalidate=()=>{
+          output.replaceChildren();
+          message.textContent="选择已变更，请重新复算。";
+          run.disabled=!options.some(el=>el.checked);
+        };
+        result.changes.forEach((change,i)=>{
+          const el=document.createElement("input");
+          Object.assign(el,{type:"checkbox",value:change.cell,checked:choice.has(change.cell),onchange:invalidate});
+          el.setAttribute("aria-label",change.cell);
+          table.tBodies[0].rows[i].cells[0].append(el);
+          options.push(el);
+        });
+        if(rows.length)view.append(table);
+        if(!cells.length&&result.blockers.length){
+          view.append(reportElement("strong","系统条件不一致，不能生成候选。"));
+          options.forEach(el=>el.disabled=true);
+        }else if(options.length){
+          run.disabled=!options.some(el=>el.checked);
+          view.append(bar(run,control("全选",()=>{options.forEach(el=>el.checked=true);invalidate();}),
+            control("清空",()=>{options.forEach(el=>el.checked=false);invalidate();})));
+        }
+        view.append(output);
+        if(result.after)ldeEvaluation(output,result);
+        for(const text of result.blockers){
+          const error=reportElement("p",text);
+          error.className="error";
+          output.append(error);
+        }
+        if(!cells.length)return;
+        const action={name:"zos_lde",lens:current,args,result,source:origin};
+        record=action;
+        if(!result.candidate)return;
+        const keep=control("保留为候选",()=>guard(async()=>{
+          if($("lockPlan").checked)throw Error("当前方案已锁定，不能替换候选。");
+          if(JSON.stringify(read())!==JSON.stringify(current)||savedPlans.get("optimize")!==planText)
+            throw Error("处方或工作方案已变化，请重新对照。");
+          if(candidate&&!confirm("替换当前待审阅候选？工作镜头保持不变。"))return;
+          lens=current;
+          setCandidate(result.candidate,result.candidate_plan,action);
+          $("workspaceInfo").close();
+          showSide(true);
+          $("candidate").scrollIntoView({block:"nearest"});
+          $("download").disabled=false;
+          status("LDE 候选已保留，当前处方未变。点击采用后重新追迹，可撤销。");
+        }));
+        keep.disabled=$("lockPlan").checked;
+        output.append(bar(keep,keep.disabled?"当前方案已锁定。":"已通过本地约束复核，请核对像质变化。"));
+      }catch(e){
+        view.replaceChildren();
+        message.textContent=e.message;
+      }finally{review.disabled=false;view.inert=false;}
+    });
+  }
+}
+
+function ldeEvaluation(panel,result) {
+  const {before,after}=result;
+  const cols=["结构","波长 nm","视场 °","原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
+  const rows=before.conditions.map((a,i)=>{
+    const b=after.conditions[i];
+    return [a.configuration,a.wavelength_nm,a.field_deg,a.efl_mm,b.efl_mm,a.rms_um,b.rms_um,b.rms_um-a.rms_um,a.arrived,b.arrived,b.launched];
+  });
+  panel.append(reportElement("h3","本地复核 · "+result.rings+" 环 · "+rows.length+" 个工况"),
+    reportElement("p","最差 RMS 半径 "+fmt(before.worst_rms_um,4)+" → "+fmt(after.worst_rms_um,4)+" μm　评价值 "+
+      fmt(before.merit,6)+" → "+fmt(after.merit,6)),
+    bar(control("逐工况 CSV",()=>saveTableCsv("LDE 本地复核",cols,rows)),"变化量为新值减原值。"));
+  if(before.violations.length)panel.append(reportElement("p","原处方超限项　"+before.violations.join("、")));
+  analysisTable(cols,rows.map(row=>row.map(x=>typeof x==="number"?Number(x.toPrecision(7)):x)),panel);
 }

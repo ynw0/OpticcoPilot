@@ -114,90 +114,147 @@ def spot_stats(points):
     }
 
 
+_FIELD_ZERO = ("X", "VDX", "VDY", "VCX", "VCY", "VAN")
+_ALIGNMENT = tuple(
+    side + key
+    for side in ("BeforeSurface", "AfterSurface")
+    for key in ("DecenterX", "DecenterY", "TiltX", "TiltY", "TiltZ")
+)
+_APERTURE_ZERO = ("MinimumRadius", "ApertureXDecenter", "ApertureYDecenter")
+
+
+def expected_readback(ref):
+    """同一套预期值用于原生对照和回传报告复核。不能从外部文件采信预期值或判定。"""
+    waves, fields, surfaces = ref["wavelengths"], ref["fields"], ref["surfaces"]
+    expected = {
+        "Mode": "Sequential",
+        "LensUnits": "Millimeters",
+        "Configurations": 1,
+        "Surfaces": len(surfaces) + 2,
+        "Fields": len(fields),
+        "Wavelengths": len(waves),
+        "ApertureType": "EntrancePupilDiameter",
+        "EPD mm": ref["epd"],
+        "FieldType": "Angle",
+        "RayAiming": "Paraxial",
+        "AdjustIndexToEnvironment": False,
+        "Infinite object": True,
+        "Object.Material": "AIR",
+    }
+    for i, angle in enumerate(fields, 1):
+        expected[f"F{i}.Y °"] = angle
+        expected[f"F{i}.Weight"] = ref["field_weights"][i - 1]
+        expected.update({f"F{i}.{key}": 0.0 for key in _FIELD_ZERO})
+    for i, nm in enumerate(waves, 1):
+        expected[f"W{i} nm"] = nm
+        expected[f"W{i}.Weight"] = ref["wavelength_weights"][i - 1]
+        expected[f"W{i}.Primary"] = i == ref["line"] + 1
+    for i, s in enumerate([*surfaces, None], 1):
+        prefix = f"S{i}." if s else "Image."
+        expected[prefix + "Type"] = "Standard"
+        expected[prefix + "Radius mm"] = (s or {}).get("radius") or 0.0
+        expected[prefix + "Conic"] = float(s["conic"]) if s else 0.0
+        expected.update({prefix + k: 0.0 for k in _ALIGNMENT})
+        if s is None:
+            continue
+        expected[prefix + "Thickness mm"] = s["gap"]
+        expected[prefix + "Stop"] = s["stop"]
+        expected[prefix + "SemiDiameter mm"] = s["clear"]
+        expected[prefix + "Aperture"] = "CircularAperture"
+        expected[prefix + "Outer mm"] = s["clear"]
+        expected.update({prefix + k: 0.0 for k in _APERTURE_ZERO})
+        expected[prefix + "Material"] = s["material"]
+        if s["material"] != "AIR":
+            expected[prefix + "IndexCount"] = expected[prefix + "IndexValues"] = len(
+                waves
+            )
+            for j, n in enumerate(s["indices"], 1):
+                expected[f"{prefix}n(W{j})"] = n
+    return expected
+
+
+def matches(key, expected, actual):
+    if isinstance(expected, float):
+        tol = 1e-7 if ".n(W" in key else 1e-8
+        return type(actual) in (float, int) and math.isclose(
+            actual, expected, rel_tol=0, abs_tol=tol
+        )
+    return type(actual) is type(expected) and actual == expected
+
+
 def _readback(system, ref):
     """按 ZOSPy 2.2 的 SystemData 和 ILensDataEditor 逐项回读。"""
     checks = []
+    expected = expected_readback(ref)
 
-    def check(key, expected, actual, tol=1e-8):
-        if isinstance(expected, float):
-            passed = math.isclose(actual, expected, rel_tol=0, abs_tol=tol)
-            if not math.isfinite(actual):
-                actual = str(actual)
-        else:
-            passed = actual == expected
+    def check(key, actual):
+        if isinstance(actual, float) and not math.isfinite(actual):
+            actual = str(actual)
+        ok = matches(key, expected[key], actual)
         checks.append(
-            {"key": key, "expected": expected, "actual": actual, "match": passed}
+            {"key": key, "expected": expected[key], "actual": actual, "match": ok}
         )
+        return ok
 
-    check("Mode", "Sequential", system.Mode)
-    if system.Mode != "Sequential":
+    if not check("Mode", system.Mode):
         return checks
     data, lde = system.SystemData, system.LDE
-    fields, waves, surfaces = ref["fields"], ref["wavelengths"], ref["surfaces"]
-    check("LensUnits", "Millimeters", str(data.Units.LensUnits))
-    check("Configurations", 1, system.MCE.NumberOfConfigurations)
-    check("Surfaces", len(surfaces) + 2, lde.NumberOfSurfaces)
-    check("Fields", len(fields), data.Fields.NumberOfFields)
-    check("Wavelengths", len(waves), data.Wavelengths.NumberOfWavelengths)
-    if not all(item["match"] for item in checks):
+    check("LensUnits", str(data.Units.LensUnits))
+    check("Configurations", system.MCE.NumberOfConfigurations)
+    check("Surfaces", lde.NumberOfSurfaces)
+    check("Fields", data.Fields.NumberOfFields)
+    check("Wavelengths", data.Wavelengths.NumberOfWavelengths)
+    if not all(row["match"] for row in checks):
         return checks
-    check("ApertureType", "EntrancePupilDiameter", str(data.Aperture.ApertureType))
-    check("EPD mm", ref["epd"], data.Aperture.ApertureValue)
-    check("FieldType", "Angle", str(data.Fields.GetFieldType()))
-    check("RayAiming", "Paraxial", str(data.RayAiming.RayAiming))
-    check(
-        "AdjustIndexToEnvironment",
-        False,
-        bool(data.Environment.AdjustIndexToEnvironment),
-    )
+    check("ApertureType", str(data.Aperture.ApertureType))
+    check("EPD mm", data.Aperture.ApertureValue)
+    check("FieldType", str(data.Fields.GetFieldType()))
+    check("RayAiming", str(data.RayAiming.RayAiming))
+    check("AdjustIndexToEnvironment", bool(data.Environment.AdjustIndexToEnvironment))
     obj = lde.GetSurfaceAt(0)
-    check("Infinite object", True, obj.Thickness >= 1e10)
-    check("Object.Material", "AIR", (obj.Material or "AIR").upper())
-    for i, angle in enumerate(fields, 1):
+    check("Infinite object", obj.Thickness >= 1e10)
+    check("Object.Material", (obj.Material or "AIR").upper())
+    for i in range(1, expected["Fields"] + 1):
         field = data.Fields.GetField(i)
-        check(f"F{i}.Y °", angle, field.Y)
-        check(f"F{i}.Weight", ref["field_weights"][i - 1], field.Weight)
-        for key in ("X", "VDX", "VDY", "VCX", "VCY", "VAN"):
-            check(f"F{i}.{key}", 0.0, getattr(field, key))
-    for i, nm in enumerate(waves, 1):
+        check(f"F{i}.Y °", field.Y)
+        check(f"F{i}.Weight", field.Weight)
+        for key in _FIELD_ZERO:
+            check(f"F{i}.{key}", getattr(field, key))
+    count = expected["Wavelengths"]
+    for i in range(1, count + 1):
         wave = data.Wavelengths.GetWavelength(i)
-        check(f"W{i} nm", nm, wave.Wavelength * 1000)
-        check(f"W{i}.Weight", ref["wavelength_weights"][i - 1], wave.Weight)
-        check(f"W{i}.Primary", i == ref["line"] + 1, bool(wave.IsPrimary))
-    for i, spec in enumerate([*surfaces, None], 1):
+        check(f"W{i} nm", wave.Wavelength * 1000)
+        check(f"W{i}.Weight", wave.Weight)
+        check(f"W{i}.Primary", bool(wave.IsPrimary))
+    for i in range(1, lde.NumberOfSurfaces):
         s = lde.GetSurfaceAt(i)
-        name = f"S{i}" if spec else "Image"
-        check(name + ".Type", "Standard", str(s.Type))
-        check(
-            name + ".Radius mm",
-            (spec or {}).get("radius") or 0.0,
-            0.0 if math.isinf(s.Radius) else s.Radius,
-        )
-        check(name + ".Conic", spec["conic"] if spec else 0.0, s.Conic)
+        image = i == lde.NumberOfSurfaces - 1
+        name = "Image." if image else f"S{i}."
+        check(name + "Type", str(s.Type))
+        check(name + "Radius mm", 0.0 if math.isinf(s.Radius) else s.Radius)
+        check(name + "Conic", s.Conic)
         tilt = s.TiltDecenterData
-        for side in ("BeforeSurface", "AfterSurface"):
-            for key in ("DecenterX", "DecenterY", "TiltX", "TiltY", "TiltZ"):
-                check(f"{name}.{side}{key}", 0.0, getattr(tilt, side + key))
-        if not spec:
+        for key in _ALIGNMENT:
+            check(name + key, getattr(tilt, key))
+        if image:
             continue
-        check(name + ".Thickness mm", spec["gap"], s.Thickness)
-        check(name + ".Stop", spec["stop"], bool(s.IsStop))
-        check(name + ".SemiDiameter mm", spec["clear"], s.SemiDiameter)
+        check(name + "Thickness mm", s.Thickness)
+        check(name + "Stop", bool(s.IsStop))
+        check(name + "SemiDiameter mm", s.SemiDiameter)
         aperture = s.ApertureData
-        check(name + ".Aperture", "CircularAperture", str(aperture.CurrentType))
-        if str(aperture.CurrentType) == "CircularAperture":
+        if check(name + "Aperture", str(aperture.CurrentType)):
             circle = aperture.CurrentTypeSettings
-            check(name + ".Outer mm", spec["clear"], circle.MaximumRadius)
-            for key in ("MinimumRadius", "ApertureXDecenter", "ApertureYDecenter"):
-                check(name + "." + key, 0.0, getattr(circle, key))
-        check(name + ".Material", spec["material"], (s.Material or "AIR").upper())
-        if spec["material"] != "AIR" and checks[-1]["match"]:
-            count, indices = lde.GetIndex(i, len(waves))
+            check(name + "Outer mm", circle.MaximumRadius)
+            for key in _APERTURE_ZERO:
+                check(name + key, getattr(circle, key))
+        material = (s.Material or "AIR").upper()
+        if check(name + "Material", material) and material != "AIR":
+            size, indices = lde.GetIndex(i, count)
             indices = list(indices) if indices is not None else []
-            check(name + ".IndexCount", len(waves), count)
-            check(name + ".IndexValues", len(waves), len(indices))
-            for j, n in enumerate(indices[: len(waves)]):
-                check(f"{name}.n(W{j + 1})", spec["indices"][j], float(n), 1e-7)
+            check(name + "IndexCount", size)
+            check(name + "IndexValues", len(indices))
+            for j, n in enumerate(indices[:count], 1):
+                check(f"{name}n(W{j})", float(n))
     return checks
 
 
@@ -281,7 +338,11 @@ def load_system(system, path):
         raise RuntimeError(f"OpticStudio 未载入 {path.name}。")
 
 
-def run(ref, zmx, mode, instance=None):
+def run(ref, zmx, mode, instance=None, *, native_file=None):
+    if native_file is not None and (
+        mode != "standalone" or native_file.suffix.lower() != ".zos"
+    ):
+        raise ValueError("仅独立实例支持指定 .zos 工程副本。")
     if hashlib.sha256(zmx).hexdigest() != ref["zmx_sha256"]:
         raise ValueError("design.zmx 与生成复核包时的文件不一致，请重新生成。")
     files = {}
@@ -294,7 +355,22 @@ def run(ref, zmx, mode, instance=None):
             "checks": [],
             "comparisons": [],
         }
-        if mode == "standalone":
+        create_copy = mode == "standalone" and native_file is None
+        stage = "extension"
+        if native_file is not None:
+            stage = "file"
+            path = folder / "input.zos"
+            content = native_file.read_bytes()
+            if not content:
+                raise ValueError("指定的 .zos 文件为空。")
+            result["source_file"] = {
+                "name": native_file.name,
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+            path.write_bytes(content)
+            load_system(system, path)
+        elif create_copy:
+            stage = "zmx"
             path = folder / "design.zmx"
             path.write_bytes(zmx)
             load_system(system, path)
@@ -304,9 +380,9 @@ def run(ref, zmx, mode, instance=None):
             result["checks"].append({"stage": stage, "items": checks})
             return all(item["match"] for item in checks)
 
-        if not verify("zmx" if mode == "standalone" else "extension"):
+        if not verify(stage):
             return result, files
-        if mode == "standalone":
+        if create_copy:
             system.save_as(saved)
             if (
                 Path(system.SystemFile) != saved
@@ -329,7 +405,7 @@ def run(ref, zmx, mode, instance=None):
         )
         result.update(state="compared" if complete else "incomplete", comparisons=rows)
         files["paired.csv"] = paired
-        if mode == "standalone":
+        if create_copy:
             files["design.zos"] = saved.read_bytes()
     return result, files
 
@@ -338,7 +414,11 @@ def main():
     parser = argparse.ArgumentParser(
         description="在已授权的 Windows OpticStudio 主机复核当前目录的 design.zmx。"
     )
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--file", type=Path, help="只读对照指定的 .zos 工程副本，材料目录需在本机可用"
+    )
+    source.add_argument(
         "--extension",
         type=int,
         metavar="INSTANCE",
@@ -355,13 +435,20 @@ def main():
     reference = Path("reference.json").read_bytes()
     ref = json.loads(reference)
     mode = "extension" if args.extension is not None else "standalone"
-    report, files = run(ref, Path("design.zmx").read_bytes(), mode, args.extension)
+    report, files = run(
+        ref,
+        Path("design.zmx").read_bytes(),
+        mode,
+        args.extension,
+        native_file=args.file,
+    )
     args.out.mkdir()
     report.update(
         reference_sha256=hashlib.sha256(reference).hexdigest(),
         name=ref["name"],
         zmx_sha256=ref["zmx_sha256"],
         rings=ref["rings"],
+        line=ref["line"],
     )
     (args.out / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2),

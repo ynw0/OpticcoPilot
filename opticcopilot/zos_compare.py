@@ -61,7 +61,7 @@ def _reference(lens, spec, zmx):
             {
                 "radius": s.radius,
                 "gap": s.gap,
-                "conic": s.conic,
+                "conic": float(s.conic),
                 "clear": s.clear,
                 "stop": s.stop,
                 "material": row.get("GLAS", ["AIR"])[0].upper(),
@@ -121,7 +121,7 @@ def _json(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def compare_zos(lens: Lens, spec: ZosCompare):
+def prepare_reference(lens: Lens, spec: ZosCompare):
     if spec.instance is not None and spec.mode != "extension":
         raise ValueError("仅交互扩展可指定实例编号。")
     if (
@@ -150,6 +150,11 @@ def compare_zos(lens: Lens, spec: ZosCompare):
     export = export_zmx(lens, spec.line)
     zmx = b64decode(export["zmx"])
     ref, local = _reference(lens, spec, zmx)
+    return export, zmx, ref, local
+
+
+def compare_zos(lens: Lens, spec: ZosCompare):
+    export, zmx, ref, local = prepare_reference(lens, spec)
     report = {
         "mode": spec.mode,
         "state": "prepared",
@@ -196,6 +201,7 @@ def compare_zos(lens: Lens, spec: ZosCompare):
                 "py -3.12 -m pip install zospy==2.2.0\n"
                 "py -3.12 run_zos.py\n"
                 "只读对照已开启 Interactive Extension 的工程可改用 py -3.12 run_zos.py --extension 0\n"
+                "对照其他原生工程可用 py -3.12 run_zos.py --file edited.zos，仅加载临时副本。几何不同时可将 result/report.json 带回工作台筛选 LDE 差异。\n"
                 "结果在新建的 result 目录。可用 --out 指定其他新目录。先看 report.json 的 state 和 checks。\n"
                 "mismatch 表示回读不一致。incomplete 表示缺失共同光线、追迹错误或到达集合不同。\n"
                 "compared 仅表示已完成对照，需自行核对误差。paired.csv 的坐标为 mm，落点偏差为 μm。\n"

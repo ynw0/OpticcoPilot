@@ -1,7 +1,10 @@
 import asyncio
 import json
 import sys
+from base64 import b64decode
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -44,6 +47,21 @@ def test_stdio():
             assert not package.isError
             assert package.structuredContent["state"] == "prepared"
             assert package.structuredContent["local"][0]["launched"] == 19
+            from opticcopilot.zos_runner import expected_readback
+
+            with ZipFile(BytesIO(b64decode(package.structuredContent["zip"]))) as archive:
+                report = json.loads(archive.read("report.json"))
+                ref = json.loads(archive.read("reference.json"))
+            report["connection"].update(connected=True, mode="extension", opticstudio="mock")
+            report["checks"] = [{"stage":"extension","items":[
+                {"key":key, "actual":30.5 if key=="S4.Thickness mm" else value}
+                for key,value in expected_readback(ref).items()
+            ]}]
+            proposal = await client.call_tool(
+                "zos_lde", {"lens":lens,"args":{"report": report, "selected":["S4.gap"]}}
+            )
+            assert not proposal.isError
+            assert proposal.structuredContent["candidate"]["surfaces"][-1]["gap"] == 30.5
 
     asyncio.run(check())
 

@@ -50,6 +50,12 @@ class ZosCompare(ZosSampling):
 
 
 class DlsSettings(ZosSampling):
+    max_rms_increase_um: float | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="每个视场、波长允许的 RMS 半径增量（μm）。留空仅报告变化，0 禁止任一工况增大。",
+    )
     mode: Literal["prepare", "standalone"] = "prepare"
 
 
@@ -84,6 +90,27 @@ def _reference(lens, spec, zmx):
     grid = HexagonalDistribution()
     grid.generate_points(spec.rings)
     px, py = np.asarray(grid.x), np.asarray(grid.y)
+    pupil = np.column_stack((px, py)).tolist()
+    cases, summary = local_cases(lens, pupil)
+    return {
+        "name": lens.name,
+        "zmx_sha256": sha256(zmx).hexdigest(),
+        "fields": lens.fields,
+        "field_weights": lens.field_weights or [1.0] * len(lens.fields),
+        "wavelengths": lens.wavelengths,
+        "wavelength_weights": lens.wavelength_weights or [1.0] * len(lens.wavelengths),
+        "line": spec.line,
+        "epd": lens.epd,
+        "surfaces": surfaces,
+        "rings": spec.rings,
+        "pupil": pupil,
+        "cases": cases,
+    }, summary
+
+
+def local_cases(lens, pupil):
+    """两份处方都使用原任务的有序归一化瞳点。"""
+    px, py = np.asarray(pupil).T
     cases, summary = [], []
     for line, wave in enumerate(lens.wavelengths):
         system = optic(lens, line)
@@ -114,27 +141,15 @@ def _reference(lens, spec, zmx):
                     "rms_um": stats["rms"] * 1000,
                 }
             )
-    return {
-        "name": lens.name,
-        "zmx_sha256": sha256(zmx).hexdigest(),
-        "fields": lens.fields,
-        "field_weights": lens.field_weights or [1.0] * len(lens.fields),
-        "wavelengths": lens.wavelengths,
-        "wavelength_weights": lens.wavelength_weights or [1.0] * len(lens.wavelengths),
-        "line": spec.line,
-        "epd": lens.epd,
-        "surfaces": surfaces,
-        "rings": spec.rings,
-        "pupil": np.column_stack((px, py)).tolist(),
-        "cases": cases,
-    }, summary
+    return cases, summary
 
 
 def _json(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _optimization(lens, line, plan):
+def _optimization(lens, spec):
+    plan, line = spec.plan, spec.line
     if plan.limits.configurations:
         raise ValueError("ZOS-API DLS 仅支持单结构，不能忽略其他结构。")
     plan.bounds(lens)
@@ -190,6 +205,9 @@ def _optimization(lens, line, plan):
     return {
         "plan_sha256": sha256(_json(normalized)).hexdigest(),
         "variables": normalized["variables"],
+        "max_rms_increase_um": spec.max_rms_increase_um,
+        "rms_limits_um": [plan.limits.rms_limit(angle) for angle in lens.fields],
+        "min_ray_fraction": plan.limits.min_ray_fraction,
         "rows": rows,
     }
 
@@ -228,7 +246,7 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
     zmx = b64decode(export["zmx"])
     ref, local = _reference(lens, spec, zmx)
     if isinstance(spec, ZosOptimize):
-        ref["optimization"] = _optimization(lens, spec.line, spec.plan)
+        ref["optimization"] = _optimization(lens, spec)
     return export, zmx, ref, local
 
 
@@ -261,7 +279,8 @@ def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
                 "仅在新建独立实例的临时副本写入 MFE 和变量，使用原生 DLS 自动周期。本地搜索设置不传入。",
                 "上下限和本地像质要求仅在回读时复核，不限制原生迭代。原生评价值和本地残差平方和分别比较。",
                 "optimized 表示原生评价值降低，unimproved 表示未降低。须回到原方案复核后才能保留候选。",
-                "仅当原生评价值降低、非变量不变且变量在界内时输出 optimized.zos。若 native_issues 非空，请先排查差异。",
+                "原生优化前与重载后按同一组瞳点追迹，逐光线数据见 dls_rays.csv。按每个视场和波长检查通光比例、RMS 上限及指定的增量上限。",
+                "仅当原生评价值降低、非变量不变、变量在界内且原生光斑复核通过时输出 optimized.zos。若 native_issues 非空，请先排查差异。",
             ]
         )
         instructions = "py -3.12 run_zos.py --optimize\n将 result/report.json 带回原方案复核。仅接受完整的优化结果。\n"

@@ -241,6 +241,13 @@ def native(monkeypatch):
                         "Y": 0.0,
                     }
                 )
+            if system.status == "off_axis":
+                # 7 个等间距样本的 RMS 是间距的两倍。轴上改善，20° 退化。
+                for r in rows:
+                    if "DLS" in system.events:
+                        r["X"] *= 2
+                    elif not args["hy"][0]:
+                        r["X"] *= 5
             if system.status == "missing":
                 rows.pop()
             if system.status == "vignette":
@@ -801,11 +808,17 @@ def test_dls_http_and_full_recheck(dls):
     assert dls.events == [
         ("standalone", None),
         "load.zmx",
+        "trace",
+        "trace",
+        "trace",
         "DLS",
         "close",
         "save",
         "new",
         "load.zos",
+        "trace",
+        "trace",
+        "trace",
         "disconnect",
     ]
     assert report["dls"]["before"]["merit"] == pytest.approx(1 / 6)
@@ -816,6 +829,21 @@ def test_dls_http_and_full_recheck(dls):
         json={"lens": raw, "args": {"report": report, "plan": dls_plan()}},
     ).json()
     assert reviewed["state"] == "ready" and reviewed["selected"] == ["S4.gap"]
+    assert reviewed["spot_check"]["rings"] == 2 and reviewed["rings"] == 12
+    assert all(
+        r["common"] == 19 and r["native_delta_um"] == 0
+        for r in reviewed["spot_check"]["rows"]
+    )
+    assert (
+        len(
+            list(
+                csv.DictReader(
+                    StringIO(unpack(report)["dls_rays.csv"].decode("utf-8-sig"))
+                )
+            )
+        )
+        == 57
+    )
     assert reviewed["after"]["merit"] == 0
     assert reviewed["before"]["merit"] == pytest.approx(100 / 36)
     assert reviewed["before"]["values"][0] == pytest.approx(92 / 3)
@@ -853,6 +881,7 @@ def test_dls_http_and_full_recheck(dls):
 @pytest.mark.parametrize(
     "failure,reason",
     [
+        ("edited", "S1.Thickness"),
         ("bad_target", "Target"),
         ("bad_value", "评价函数无效"),
         ("count", "变量数"),
@@ -899,6 +928,8 @@ def test_offline_dls_requires_explicit_mode(dls, tmp_path, monkeypatch):
     assert runner.main() == 0
     returned = json.loads(Path("result/report.json").read_bytes())
     assert returned["reference_sha256"] == report["reference_sha256"]
+    assert Path("result/dls_rays.csv").stat().st_size > 1000
+    assert len(returned["native_trace"]["cases"]) == 3
     assert (
         returned["state"] == "unimproved" and not Path("result/optimized.zos").exists()
     )
@@ -1002,6 +1033,15 @@ def test_agent_dls_only_current_working_plan(dls):
         else:
             assert "error" in results[0] and results[1]["state"] == "optimized"
             assert (
+                "native_trace" not in results[1]
+                and "rows" not in results[1]["spot_check"]
+            )
+            assert results[2]["spot_check"]["local"]["comparable"] == 3
+            assert (
+                results[2]["spot_check"]["native"]["max_delta_case"]["native_delta_um"]
+                == 0
+            )
+            assert (
                 "zip" not in results[1]
                 and results[2]["state"] == "ready"
                 and not results[2]["adopted"]
@@ -1084,7 +1124,12 @@ def test_mfe_axis_focus_against_bounded_analytic_shift(name):
     }
     prepared = execute(
         "zos_optimize",
-        {"plan": plan, "line": len(current.wavelengths) // 2, "rings": 12},
+        {
+            "plan": plan,
+            "line": len(current.wavelengths) // 2,
+            "rings": 12,
+            "max_rms_increase_um": 0,
+        },
         current,
     )
     rows = prepared["optimization"]["rows"]
@@ -1096,7 +1141,157 @@ def test_mfe_axis_focus_against_bounded_analytic_shift(name):
     assert current.model_dump() == original
     assert local["feasible"] and local["converged"]
     assert local["candidate"]["surfaces"][-1]["gap"] == pytest.approx(target, abs=1e-8)
+    # 模拟原生侧保持原交点不变。候选由本地真实 DLS 给出，另与常规追迹交叉核对。
+    from opticcopilot.zos_compare import local_cases
+
+    ref = json.loads(unpack(prepared)["reference.json"])
+    assert ref["optimization"]["max_rms_increase_um"] == 0
+    samples = []
+    for case in ref["cases"]:
+        points = [
+            {"number": i, "xy": xy, "error": 0, "vignette": 0}
+            for i, xy in enumerate(case["xy_mm"], 1)
+        ]
+        samples.append(
+            {
+                "line": case["line"],
+                "field_deg": case["field_deg"],
+                "before": points,
+                "after": points,
+            }
+        )
+    after, _ = local_cases(Lens.model_validate(local["candidate"]), ref["pupil"])
+    check = runner.spot_check(ref, samples, after)
+    fields = [field for wave in local["after"]["lines"] for field in wave["fields"]]
+    for row, field in zip(check["rows"], fields, strict=True):
+        assert row["local_after_um"] == pytest.approx(field["rms_um"], abs=1e-8)
+        assert row["common"] == 469 and row["native_delta_um"] == 0
+        assert row["max_distance_before_um"] == 0
+    increased = {
+        (r["field_deg"], r["wavelength_nm"]) for r in check["rows"] if r["increased"]
+    }
+    assert increased == {
+        "double_gauss": {(10, 546.074), (15, 546.074)},
+        "cooke_triplet_optiland": {(20, 480), (20, 550)},
+    }.get(name, set())
+    assert len(check["issues"]) == len(increased)
     if name == "hyperbolic_singlet":
         assert abs(shift) < 1e-10 and not local["improved"]
     if name == "telephoto":
         assert shift < -8 and target == gap - 8
+
+
+@pytest.mark.parametrize(
+    "increase,blocked", [(None, False), (0, True), (1.99, True), (2.0, False)]
+)
+def test_dls_each_field_even_when_worst_decreases(dls, increase, blocked):
+    dls.status = "off_axis"
+    plan = dls_plan()
+    report = execute(
+        "zos_optimize",
+        {
+            "mode": "standalone",
+            "plan": plan,
+            "rings": 1,
+            "max_rms_increase_um": increase,
+        },
+        lens(),
+    )
+    rows = report["spot_check"]["rows"]
+    assert [r["native_before_um"] for r in rows] == pytest.approx([10, 2, 2])
+    assert [r["native_after_um"] for r in rows] == pytest.approx([4] * 3)
+    assert rows[2]["native_delta_um"] == pytest.approx(2)
+    assert bool(report["native_issues"]) == blocked
+    assert ("optimized.zos" not in unpack(report)) == blocked
+    # 外部摘要和判定不可信，复核从原生交点重新计算。
+    report.update(native_issues=[], spot_check={"rows": [], "issues": []})
+    reviewed = execute("zos_lde", {"report": report, "plan": plan}, lens())
+    assert reviewed["spot_check"]["rows"][2]["native_delta_um"] == pytest.approx(2)
+    assert ("candidate" not in reviewed) == blocked
+    if blocked:
+        assert "20° / 546 nm 原生 RMS" in str(reviewed["blockers"])
+    report["native_trace"]["max_rms_increase_um"] = 100
+    with pytest.raises(ValueError, match="增量上限"):
+        execute("zos_lde", {"report": report, "plan": plan}, lens())
+
+
+def test_native_trace_rejects_damaged_reports(dls):
+    from copy import deepcopy
+
+    report = execute(
+        "zos_optimize", {"mode": "standalone", "plan": dls_plan(), "rings": 1}, lens()
+    )
+
+    def review():
+        return execute("zos_lde", {"report": report, "plan": dls_plan()}, lens())
+
+    original = report.pop("native_trace")
+    with pytest.raises(ValueError, match="逐光线"):
+        review()
+    for change, reason in [
+        (lambda c: c.pop(), "工况数"),
+        (lambda c: c.reverse(), "工况应为"),
+        (lambda c: c[0]["before"].pop(), "预期 7 条"),
+        (lambda c: c[1]["after"][1].update(number=1), "编号不符"),
+        (lambda c: c[1]["after"][1].update(error=3), "交点与错误码"),
+        (lambda c: c[1]["after"][1].pop("xy"), "交点与错误码"),
+    ]:
+        report["native_trace"] = deepcopy(original)
+        change(report["native_trace"]["cases"])
+        result = review()
+        assert result["state"] == "blocked" and reason in str(result["blockers"])
+    for value in (float("nan"), True, "0.1"):
+        report["native_trace"] = deepcopy(original)
+        report["native_trace"]["cases"][0]["before"][0]["xy"][0] = value
+        with pytest.raises(ValueError):
+            review()
+
+
+def test_same_count_different_pupil_and_invalid_rays(dls):
+    dls.status = "vignette"
+    plan = dls_plan()
+    plan["limits"]["min_ray_fraction"] = 0.5
+    report = execute(
+        "zos_optimize", {"mode": "standalone", "plan": plan, "rings": 1}, lens()
+    )
+    assert "optimized.zos" not in unpack(report)
+    assert "报错" in str(report["native_issues"])
+    rays = list(
+        csv.DictReader(StringIO(unpack(report)["dls_rays.csv"].decode("utf-8-sig")))
+    )
+    assert rays[0]["after_vignette"] == "2" and rays[0]["after_y_mm"] == ""
+    assert rays[1]["before_error"] == "1" and rays[1]["before_x_mm"] == ""
+    ref = json.loads(unpack(report)["reference.json"])
+    cases = report["native_trace"]["cases"]
+    for sample, case in zip(cases, ref["cases"], strict=True):
+        case["xy_mm"][0] = None
+        sample["before"][1].update(error=0, xy=[0.0, 0.0])
+        sample["after"][1].update(error=0, vignette=2)
+        sample["after"][0].update(vignette=0, xy=[0.0, 0.0])
+    check = runner.spot_check(ref, cases)
+    row = check["rows"][0]
+    assert set(row["arrived"].values()) == {6} and row["common"] == 5
+    assert "native_delta_um" not in row and "瞳点集合" in str(check["issues"])
+    for sample in cases:
+        sample["after"] = sample["before"]
+    assert not runner.spot_check(ref, cases)["issues"]
+    ref["optimization"]["min_ray_fraction"] = 1
+    assert "通光比例" in str(runner.spot_check(ref, cases)["issues"])
+
+
+def test_native_rms_uses_stricter_field_limit(dls):
+    plan = dls_plan()
+    plan["limits"].update(
+        max_rms_um=3,
+        field_rms=[
+            {"field_deg": 10, "max_rms_um": 1.99},
+            {"field_deg": 20, "max_rms_um": 4},
+        ],
+    )
+    result = execute(
+        "zos_optimize", {"mode": "standalone", "plan": plan, "rings": 1}, lens()
+    )
+    assert result["optimization"]["rms_limits_um"] == [3, 1.99, 3]
+    (issue,) = result["native_issues"]
+    assert "10° / 546 nm" in issue and "1.99" in issue
+    assert "optimized.zos" not in unpack(result)

@@ -152,7 +152,11 @@ def check_mfe(page):
     page.locator("#tabs").get_by_role("button", name="工具", exact=True).click()
     page.locator("#zosCompare").click()
     panel = page.locator("#infoContent")
+    growth = panel.get_by_label("各场各色 RMS 允许增量 μm")
+    expect(growth).to_be_hidden()
     panel.get_by_label("ZOS-API 运行方式").select_option("prepare_dls")
+    expect(growth).to_have_value("")
+    growth.fill("20")
     panel.get_by_role("button", name="生成优化包").click()
     expect(panel).to_contain_text("CTVA", timeout=30000)
     with page.expect_download() as download:
@@ -161,6 +165,25 @@ def check_mfe(page):
         report = json.loads(archive.read("report.json"))
         ref = json.loads(archive.read("reference.json"))
         assert b"--optimize" in archive.read("README.txt")
+    assert ref["optimization"]["max_rms_increase_um"] == 20
+
+    # 模拟原生落点，故意改变边缘视场的一条光线，工作台从原始交点复核。
+    def samples(case):
+        return [
+            {"number": i, "xy": xy.copy(), "error": 0, "vignette": 0}
+            for i, xy in enumerate(case["xy_mm"], 1)
+        ]
+
+    cases = [
+        {
+            "line": c["line"],
+            "field_deg": c["field_deg"],
+            "before": samples(c),
+            "after": samples(c),
+        }
+        for c in ref["cases"]
+    ]
+    report["native_trace"] = {"max_rms_increase_um": 20, "cases": cases}
     # 模拟原生 DLS，工作台实际复算镜头和原评价表。
     report["connection"].update(connected=True, mode="standalone", opticstudio="mock")
     report.update(
@@ -184,15 +207,39 @@ def check_mfe(page):
             }
         ],
     )
-    panel.locator('input[type="file"]').set_input_files(
-        {
-            "name": "report.json",
-            "mimeType": "application/json",
-            "buffer": json.dumps(report).encode(),
-        }
-    )
-    panel.get_by_role("button", name="复核原生优化结果").click()
+
+    def load_result():
+        panel.locator('input[type="file"]').set_input_files(
+            {
+                "name": "report.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(report).encode(),
+            }
+        )
+        panel.get_by_role("button", name="复核原生优化结果").click()
+
+    cases[-1]["after"][0]["xy"][0] += 10
+    load_result()
+    expect(panel).to_contain_text("超过允许增量", timeout=30000)
+    expect(panel.get_by_role("button", name="保留为候选")).to_have_count(0)
+    cases[-1]["after"][0]["xy"][0] -= 10
+    load_result()
     expect(panel).to_contain_text("终值差", timeout=30000)
+    spots = panel.locator(".zosSpots")
+    expect(spots).to_contain_text("双引擎光斑")
+    expect(spots.locator("tbody tr")).to_have_count(3)
+    spots.get_by_label("仅看 RMS 增大").check()
+    assert 0 < spots.locator("tbody tr:visible").count() < 3
+    with page.expect_download() as download:
+        spots.get_by_role("button", name="双引擎光斑 CSV").click()
+    with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as stream:
+        cases_csv = list(csv.DictReader(stream))
+        assert len(cases_csv) == 3
+        assert all(
+            int(row["共同到达"]) == 217 and float(row["原生增量 μm"]) == 0
+            for row in cases_csv
+        )
+        assert any(float(row["本地增量 μm"]) > 0 for row in cases_csv)
     with page.expect_download() as download:
         panel.get_by_role("button", name="MFE 复核 CSV").click()
     with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as stream:
@@ -533,7 +580,7 @@ def smoke(url, chromium):
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, ZOS-API package, MFE DLS review and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, ZOS-API package, MFE DLS review, full-field spot limits and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

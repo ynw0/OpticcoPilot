@@ -458,6 +458,8 @@ function zosConnectionText(c) {
 
 function zosMeritTable(panel,report) {
   const {optimization,dls}=report;
+  if("max_rms_increase_um" in optimization)panel.append(reportElement("p","各场各色 RMS 允许增量　"+
+    (optimization.max_rms_increase_um==null?"不限制":optimization.max_rms_increase_um+" μm")));
   const header=["MFE 行","原行","操作数","工况","单位","目标","权重","本地初值"];
   if(dls)header.push("原生初值","原生终值");
   if(report.after)header.push("本地终值","终值差（原生−本地）");
@@ -474,6 +476,50 @@ function zosMeritTable(panel,report) {
     "S"+v.surface+"."+v.parameter+" ["+v.lower+", "+v.upper+"]"+(v.parameter==="conic"?"":" mm")).join("　")));
 }
 
+function zosSpotTable(panel,check,reviewed) {
+  const {rows,rings,max_rms_increase_um:limit}=check;
+  const header=["视场 °","波长 nm","发射","共同到达","原生前到达","原生后到达","原生错误数",
+    "原生前 RMS μm","原生后 RMS μm","原生增量 μm","RMS 上限 μm","允许增量 μm","优化前最大落点差 μm"];
+  if(reviewed)header.push("本地前到达","本地后到达","本地前 RMS μm","本地后 RMS μm","本地增量 μm","优化后最大落点差 μm");
+  const data=rows.map(r=>{
+    const row=[r.field_deg,r.wavelength_nm,r.launched,r.common,r.arrived.native_before,r.arrived.native_after,r.native_errors,
+      r.native_before_um,r.native_after_um,r.native_delta_um,r.rms_limit_um,limit,r.max_distance_before_um];
+    if(reviewed)row.push(r.arrived.local_before,r.arrived.local_after,r.local_before_um,r.local_after_um,r.local_delta_um,r.max_distance_after_um);
+    return row;
+  });
+  const name=reviewed?"双引擎光斑":"原生光斑";
+  const section=document.createElement("section");
+  section.className="zosSpots";
+  const columns=["视场 °","波长 nm","共同 / 发射","原生 RMS 前 → 后","原生增量"];
+  if(reviewed)columns.push("本地 RMS 前 → 后","本地增量","最大落点差（后）");
+  columns.push("RMS 上限");
+  const num=x=>x==null?"—":String(Number(x.toPrecision(6)));
+  const pair=(a,b)=>a==null?"—":num(a)+" → "+num(b);
+  const table=reportTable(columns,rows.map(r=>[
+    r.field_deg,r.wavelength_nm,r.common+" / "+r.launched,pair(r.native_before_um,r.native_after_um),num(r.native_delta_um),
+    ...(reviewed?[pair(r.local_before_um,r.local_after_um),num(r.local_delta_um),num(r.max_distance_after_um)]:[]),
+    num(r.rms_limit_um)
+  ]));
+  const increased=rows.filter(r=>r.increased.length).length;
+  const filter=document.createElement("input"),label=document.createElement("label");
+  filter.type="checkbox";
+  filter.disabled=!increased;
+  label.append(filter,"仅看 RMS 增大（"+increased+"）");
+  filter.onchange=()=>rows.forEach((r,i)=>table.tBodies[0].rows[i].hidden=filter.checked&&!r.increased.length);
+  rows.forEach((r,i)=>{
+    const cells=table.tBodies[0].rows[i].cells;
+    if(r.increased.includes("native"))cells[4].className="error";
+    if(reviewed&&r.increased.includes("local"))cells[6].className="error";
+  });
+  const holder=document.createElement("div");
+  holder.append(table);
+  section.append(reportElement("h3",name+" · 同瞳点 "+rings+" 环 · "+rows.length+" 个工况"),
+    bar(control(name+" CSV",()=>saveTableCsv(name,header,data)),label),
+    reportElement("p","RMS 半径与落点差均为 μm。"+(limit==null?"未限制增量。":"逐工况允许增量 "+limit+" μm。")+
+      " 到达集合不同或追迹报错时不计算差值，CSV 保留全部工况。"),holder);
+  panel.append(section);
+}
+
 function zosComparisonTable(panel,report) {
   const labels={
     prepared:"仅本地参考，尚未在 OpticStudio 复算。",
@@ -487,6 +533,7 @@ function zosComparisonTable(panel,report) {
   const diff=report.checks.flatMap(step=>step.items.filter(x=>!x.match).map(x=>[step.stage,x.key,x.expected,x.actual]));
   if(diff.length) analysisTable(["阶段","参数","预期","回读"],diff,panel);
   if(report.native_issues?.length)panel.append(reportElement("strong","未输出优化副本。"+report.native_issues.join(" ")));
+  if(report.spot_check)zosSpotTable(panel,report.spot_check,false);
   if(report.optimization)zosMeritTable(panel,report);
   if(!report.comparisons.length)return;
   const header=["视场 °","波长 nm","本地到达","原生到达","共同","错误","渐晕","本地 RMS μm","原生 RMS μm","最大偏差 μm"];
@@ -520,7 +567,11 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
            ![result.dls?.before,result.dls?.after].every(x=>Number.isFinite(x?.merit)&&
              x.values?.length===report.optimization.rows.length&&x.values.every(Number.isFinite)))
           throw Error("原生 MFE 结果与优化任务不一致。");
+        if(!result.native_trace?.cases?.length)
+          throw Error("缺少原生逐光线数据，请用当前版本重新生成优化包。");
         result.optimization=report.optimization;
+        // 外部文件的汇总值不作为双引擎复核依据。
+        delete result.spot_check;
       }
       if(!result.connection?.connected||!["compared","incomplete","mismatch","optimized","unimproved"].includes(result.state)||
          !result.checks?.length||!Array.isArray(result.comparisons)||
@@ -566,10 +617,15 @@ async function openZosCompare() {
     {mode:prepare()?"environment":"standalone"};
   const probe=control("检查连接",()=>run(false)),go=control("生成复核包",()=>run(true));
   go.className="primary";
-  const controls=bar(mode,"瞳环",rings,"实例",instance,probe,go);
+  const growth=document.createElement("input"),growthLabel=document.createElement("label");
+  Object.assign(growth,{type:"number",min:"0",step:"any",placeholder:"不限制"});
+  growth.style.width="7em";
+  growthLabel.append("各场各色 RMS 允许增量 μm ",growth);
+  const controls=bar(mode,"瞳环",rings,"实例",instance,growthLabel,probe,go);
   panel.append(controls,hint,message,result);
   function reset(){
     instance.disabled=mode.value!=="extension";
+    growthLabel.hidden=growth.disabled=!optimize();
     probe.textContent=prepare()?"检查环境":"检查连接";
     go.textContent=optimize()?(prepare()?"生成优化包":"运行原生 DLS"):(prepare()?"生成复核包":"运行原生对照");
     message.textContent="";
@@ -577,14 +633,14 @@ async function openZosCompare() {
     hint.textContent=optimize()?
       "请先保存单结构优化表，设定有上下限的半径、间隔或圆锥系数变量，以及可写入 MFE 的正权重评价行。"+
       (prepare()?"离线包不启动 OpticStudio。":"仅在授权 Windows 独立副本上运行 DLS 自动周期。")+
-      "限无穷远 EPD 标准面。原生迭代不受本地边界限制，回读后需整组复核。":({
+      "限无穷远 EPD 标准面。原生迭代不受本地边界限制，回读后整组复核。增量填 0 禁止任一工况 RMS 增大，留空仅提示变化。":({
       prepare:"生成 ZMX、材料依赖、逐光线参考及 Windows 复算程序。此模式不启动 OpticStudio。",
       standalone:"使用已授权的 Windows 本机独立实例。请先检查 GCAT 目录和所需 AGF，核对通过后复核包内含 .zos 副本。",
       extension:"请先在 OpticStudio 启用 Interactive Extension。实例 0 表示默认实例。不会加载、保存或替换已打开的处方。"
     })[mode.value]+"　限无穷远、EPD、近轴瞄准的标准面基准处方。";
   }
   async function run(compare){
-    if((compare&&!rings.reportValidity())||!instance.reportValidity())return;
+    if((compare&&(!rings.reportValidity()||!growth.reportValidity()))||!instance.reportValidity())return;
     controls.inert=true;
     message.textContent="正在检查…";
     result.replaceChildren();
@@ -602,6 +658,7 @@ async function openZosCompare() {
             const text=savedPlans.get("optimize");
             if(!text)throw Error("尚未保存优化表，请先在优化窗口设置变量和评价行。");
             args.plan=JSON.parse(text);
+            if(growth.value!=="")args.max_rms_increase_um=growth.valueAsNumber;
           }
           const response=await request("tool/"+name,{lens:current,args});
           record={name,lens:current,args,result:response};
@@ -625,7 +682,7 @@ function offerLdeReview(panel,report,selection=[]) {
   const review=control(optimized?"复核原生优化结果":"审阅 LDE 差异",()=>evaluate([]));
   const origin=optimized?"独立实例 · DLS":report.source_file?.name??("交互扩展实例 "+(report.connection.instance??0));
   const source={connection:report.connection,checks:report.checks,line:report.line,rings:report.rings,
-    reference_sha256:report.reference_sha256,zmx_sha256:report.zmx_sha256,source_file:report.source_file,dls:report.dls};
+    reference_sha256:report.reference_sha256,zmx_sha256:report.zmx_sha256,source_file:report.source_file,dls:report.dls,native_trace:report.native_trace};
   panel.append(bar(review,origin),message,view);
   let seq=0;
   function evaluate(cells){
@@ -711,6 +768,7 @@ function offerLdeReview(panel,report,selection=[]) {
 
 function ldeEvaluation(panel,result) {
   const {before,after}=result;
+  if(result.spot_check)zosSpotTable(panel,result.spot_check,true);
   if(result.optimization)zosMeritTable(panel,result);
   const cols=["结构","波长 nm","视场 °","原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
   const rows=before.conditions.map((a,i)=>{

@@ -422,7 +422,7 @@ def _without_shadow_pixels(text):
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
-    tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。不能另传方案。")
+    tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。仅按用户指定的逐工况 RMS 允许增量设置 max_rms_increase_um，不能另传方案。")
     tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
                          "只试调已设上下限的变量并复核全部工况。")
@@ -583,7 +583,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
             system += ("ZOS-API 对照默认 prepare 只给本地参考和离线包。仅用户要求原生复算时用 standalone，明确要求连接已打开工程时才用 extension。"
                        "连接检测不代表完成计算。mismatch 未对照，incomplete 有光线缺失，compared 仍须核对实际偏差。不得称为通过全部指标。")
         if "zos_optimize" in functions:
-            system += "原生 DLS 用 zos_optimize，optimized 只代表原生评价值降低。必须用 zos_lde 按原工作方案复核，展示超限项和最差工况，候选由用户决定是否保留。"
+            system += "原生 DLS 用 zos_optimize，optimized 只代表原生评价值降低。必须用 zos_lde 按原工作方案复核，展示超限项和两端 RMS 增量最大的工况，检查 native_issues 和 blockers。候选由用户决定是否保留。"
         if "zmx_export" in functions:
             system += "用户要求导出时调用 zmx_export，说明依赖和实际写出的评价行数，未写出时说明原因。提示使用对话中的下载按钮。"
     system += (
@@ -635,7 +635,26 @@ def available_tools(functions, current):
             if current is not None or name in INDEPENDENT_TOOLS or name in AGENT_TOOLS}
 
 
+def _spot_summary(spot):
+    # 保留最坏的增长和所在工况，整张表交给工作台。原始轨迹只留在计算记录。
+    rows = spot["rows"]
+    result = {"rings": spot["rings"], "conditions": len(rows),
+              "max_rms_increase_um": spot["max_rms_increase_um"], "issues_count": len(spot["issues"])}
+    for engine in ("native", "local"):
+        key = engine + "_delta_um"
+        available = [r for r in rows if key in r]
+        if available:
+            result[engine] = {"increased": sum(r[key] > 0 for r in available),
+                              "comparable":len(available), "max_delta_case":max(available, key=lambda r: r[key])}
+    return result
+
+
 def tool_content(name, data):
+    if name in ("zos_lde", "zos_optimize") and "spot_check" in data:
+        data = {**data, "spot_check": _spot_summary(data["spot_check"])}
+        data.pop("native_trace", None)
+        if len(data.get("native_issues", [])) > 20:
+            data.update(native_issue_count=len(data["native_issues"]), native_issues=data["native_issues"][:20])
     visible = data
     if name == "wave_optics" and "maps" in data:
         visible = {k: v for k, v in data.items() if k != "maps"}

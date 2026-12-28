@@ -258,6 +258,185 @@ def _readback(system, ref):
     return checks
 
 
+def _case_rays(ref, system, case):
+    line, angle = case["line"], case["field_deg"]
+    try:
+        return trace_rays(system, ref["pupil"], 0.0, case["hy"], line + 1)
+    except (ValueError, RuntimeError) as exc:
+        wave = ref["wavelengths"][line]
+        raise RuntimeError(f"视场 {angle:g}°、波长 {wave:g} nm，{exc}") from exc
+
+
+def _native_spots(ref, system):
+    samples = []
+    for case in ref["cases"]:
+        rays = _case_rays(ref, system, case)
+        for ray in rays:
+            # 编号从 1 开始，指向 reference.json 内唯一一份有序瞳坐标。
+            del ray["pupil"]
+        samples.append(rays)
+    return samples
+
+
+def _spot_values(rays, count, label):
+    if len(rays) != count:
+        raise ValueError(f"{label} 缺少光线或有多余记录，预期 {count} 条。")
+    points = []
+    for i, ray in enumerate(rays, 1):
+        if ray["number"] != i:
+            raise ValueError(f"{label} 第 {i} 条光线编号不符。")
+        xy = ray.get("xy")
+        if (xy is None) != bool(ray["error"] or ray["vignette"]):
+            raise ValueError(f"{label} 第 {i} 条光线的交点与错误码、渐晕码不符。")
+        points.append(xy)
+    return points
+
+
+def _spot_change(row, prefix, before, after, limit, increase, issues, label):
+    rms = [
+        spot_stats([p for p in points if p is not None])["rms"] * 1000
+        for points in (before, after)
+    ]
+    delta = rms[1] - rms[0]
+    row[prefix + "_before_um"], row[prefix + "_after_um"] = rms
+    row[prefix + "_delta_um"] = delta
+    if delta > 0:
+        row["increased"].append(prefix)
+    if limit is not None and rms[1] > limit:
+        issues.append(f"{label} RMS 半径 {rms[1]:.8g} μm 超过上限 {limit:g} μm。")
+    if increase is not None and delta > increase:
+        issues.append(
+            f"{label} RMS 增加 {delta:.8g} μm，超过允许增量 {increase:g} μm。"
+        )
+
+
+def spot_check(ref, cases, local_after=None):
+    """独立实例与工作台共用。只在各次追迹到达的瞳点完全相同时比较 RMS。"""
+    job = ref["optimization"]
+    increase = job["max_rms_increase_um"]
+    count = len(ref["pupil"])
+    if len(cases) != len(ref["cases"]):
+        raise ValueError("原生 DLS 追迹工况数与参考不一致。")
+    rows, issues = [], []
+    for i, (case, sample) in enumerate(zip(ref["cases"], cases, strict=True)):
+        line, angle = case["line"], case["field_deg"]
+        wave = ref["wavelengths"][line]
+        label = f"{angle:g}° / {wave:g} nm"
+        if (sample["line"], sample["field_deg"]) != (line, angle):
+            raise ValueError(f"原生 DLS 第 {i + 1} 个工况应为 {label}。")
+        before = _spot_values(sample["before"], count, label + " 原生优化前")
+        after = _spot_values(sample["after"], count, label + " 原生优化后")
+        groups = {
+            "local_before": case["xy_mm"],
+            "native_before": before,
+            "native_after": after,
+        }
+        if local_after is not None:
+            groups["local_after"] = local_after[i]["xy_mm"]
+        arrived = {
+            k: sum(p is not None for p in points) for k, points in groups.items()
+        }
+        common = sum(
+            all(p is not None for p in group)
+            for group in zip(*groups.values(), strict=True)
+        )
+        errors = sum(
+            bool(r["error"]) for stage in ("before", "after") for r in sample[stage]
+        )
+        limit = job["rms_limits_um"][ref["fields"].index(angle)]
+        row = {
+            "field_deg": angle,
+            "wavelength_nm": wave,
+            "launched": count,
+            "common": common,
+            "arrived": arrived,
+            "native_errors": errors,
+            "rms_limit_um": limit,
+            "increased": [],
+        }
+        rows.append(row)
+        if errors:
+            issues.append(f"{label} 原生追迹有 {errors} 条光线报错。")
+        if not common or any(n != common for n in arrived.values()):
+            issues.append(f"{label} 没有共同光线或到达的瞳点集合不同，不能比较 RMS。")
+            continue
+        if errors:
+            continue
+        if common / count < job["min_ray_fraction"]:
+            issues.append(f"{label} 通光比例 {common}/{count} 低于要求。")
+        _spot_change(
+            row, "native", before, after, limit, increase, issues, label + " 原生"
+        )
+        if local_after is not None:
+            _spot_change(
+                row,
+                "local",
+                groups["local_before"],
+                groups["local_after"],
+                limit,
+                increase,
+                issues,
+                label + " 本地",
+            )
+        for stage in ("before", "after"):
+            if "local_" + stage in groups:
+                row["max_distance_" + stage + "_um"] = 1000 * max(
+                    math.dist(a, b)
+                    for a, b in zip(
+                        groups["local_" + stage], groups["native_" + stage], strict=True
+                    )
+                    if a is not None
+                )
+    return {
+        "rings": ref["rings"],
+        "max_rms_increase_um": increase,
+        "rows": rows,
+        "issues": issues,
+    }
+
+
+def _spot_csv(ref, cases):
+    out = StringIO()
+    writer = csv.writer(out)
+    writer.writerow(
+        [
+            "field_deg",
+            "wave_nm",
+            "ray",
+            "px",
+            "py",
+            "before_error",
+            "before_vignette",
+            "before_x_mm",
+            "before_y_mm",
+            "after_error",
+            "after_vignette",
+            "after_x_mm",
+            "after_y_mm",
+        ]
+    )
+    for case in cases:
+        wave = ref["wavelengths"][case["line"]]
+        for pupil, a, b in zip(
+            ref["pupil"], case["before"], case["after"], strict=True
+        ):
+            writer.writerow(
+                [
+                    case["field_deg"],
+                    wave,
+                    a["number"],
+                    *pupil,
+                    a["error"],
+                    a["vignette"],
+                    *a.get("xy", ["", ""]),
+                    b["error"],
+                    b["vignette"],
+                    *b.get("xy", ["", ""]),
+                ]
+            )
+    return out.getvalue().encode("utf-8-sig")
+
+
 def _paired(ref, system):
     out = StringIO()
     csv_out = csv.writer(out)
@@ -281,10 +460,7 @@ def _paired(ref, system):
     for case in ref["cases"]:
         line, angle = case["line"], case["field_deg"]
         wave = ref["wavelengths"][line]
-        try:
-            rays = trace_rays(system, ref["pupil"], 0.0, case["hy"], line + 1)
-        except (ValueError, RuntimeError) as exc:
-            raise RuntimeError(f"视场 {angle:g}°、波长 {wave:g} nm，{exc}") from exc
+        rays = _case_rays(ref, system, case)
         left, right, distances = [], [], []
         arrived = 0
         for local, ray in zip(case["xy_mm"], rays, strict=True):
@@ -451,6 +627,12 @@ def _save_reload(system, path):
 def _run_optimization(system, ref, folder, result):
     job = ref["optimization"]
     before = _mfe(system, job, write=True)
+    original = _native_spots(ref, system)
+    for item in _readback(system, ref):
+        if not item["match"]:
+            raise ValueError(
+                f"原生优化前追迹后 {item['key']} 与基准不一致，已停止 DLS。"
+            )
     run_local_dls(system, len(job["variables"]))
     after = _mfe(system, job)
     initial = _readback(system, ref)
@@ -467,6 +649,7 @@ def _run_optimization(system, ref, folder, result):
         if not math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-10):
             label = f"第 {i} 行" if i else "总评价值"
             raise ValueError(f"重载优化副本后 MFE {label} 不一致，{a} → {b}。")
+    optimized = _native_spots(ref, system)
     items = _readback(system, ref)
     if len(items) != len(initial) or any(
         a["key"] != b["key"] or not matches(a["key"], a["actual"], b["actual"])
@@ -491,15 +674,28 @@ def _run_optimization(system, ref, folder, result):
                 )
         elif not item["match"]:
             issues.append(f"非变量 {key} 与基准不一致。")
+    cases = [
+        {"line": case["line"], "field_deg": case["field_deg"], "before": a, "after": b}
+        for case, a, b in zip(ref["cases"], original, optimized, strict=True)
+    ]
+    spots = spot_check(ref, cases)
+    issues.extend(spots["issues"])
     improved = reopened["merit"] < before["merit"]
     result.update(
         state="optimized" if improved else "unimproved",
         checks=[{"stage": "optimization", "items": items}],
         optimization=job,
         native_issues=issues,
+        native_trace={
+            "max_rms_increase_um": job["max_rms_increase_um"],
+            "cases": cases,
+        },
+        spot_check=spots,
         dls={"before": before, "after": reopened},
     )
-    files = {"optimized.zos": path.read_bytes()} if improved and not issues else {}
+    files = {"dls_rays.csv": _spot_csv(ref, cases)}
+    if improved and not issues:
+        files["optimized.zos"] = path.read_bytes()
     return result, files
 
 

@@ -10,7 +10,7 @@ dialog table{margin:12px 0}
 dialog p{margin:10px 0;color:var(--dim)}
 dialog .bar{gap:10px}
 dialog pre{max-height:52vh;overflow:auto}
-#workspaceInfo:has(.candidateStudy,.opticalDiagnosis,.wizardReview){width:min(1120px,96vw)}
+#workspaceInfo:has(.candidateStudy,.opticalDiagnosis,.wizardReview,.zosSpots){width:min(1120px,96vw)}
 .wizardReview .criterionScope{min-width:10em;max-width:20em;white-space:normal}
 .wizardReview .criterionScope summary{color:var(--blue);cursor:pointer}
 .wizardReview .criterionScope label{display:flex;justify-content:space-between;gap:8px;margin-top:5px}
@@ -245,3 +245,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .agentInterruption.checkpoint .bar{justify-content:space-between}
 .checkpointSummary{padding:12px 15px;border:1px solid var(--line);border-left:3px solid var(--blue);background:var(--wash)}
 .checkpointSummary>p{white-space:pre-wrap;max-height:12em;overflow:auto;color:var(--navy)}
+
+.zosSpots>div:last-child{max-width:100%;overflow-x:auto}
+#infoContent .zosSpots table{white-space:nowrap;font-variant-numeric:tabular-nums}
+.zosSpots .error{font-weight:600}

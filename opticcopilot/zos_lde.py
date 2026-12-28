@@ -7,9 +7,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from .design import MAX_OPERANDS, Limits, Optimization, summary
-from .model import Lens, Model
-from .zos_compare import ZosCompare, ZosOptimize, _json, prepare_reference
-from .zos_runner import expected_readback, matches
+from .model import MAX_WAVELENGTHS, Lens, Model
+from .zos_compare import ZosCompare, ZosOptimize, _json, local_cases, prepare_reference
+from .zos_runner import expected_readback, matches, spot_check
 
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(radius|gap|conic|clear)$")]
@@ -50,6 +50,25 @@ class DlsResult(Model):
     after: MfeResult
 
 
+class NativeRay(Model, strict=True):
+    number: int = Field(ge=1)
+    error: int
+    vignette: int
+    xy: list[float] | None = Field(default=None, min_length=2, max_length=2)
+
+
+class NativeCase(Model, strict=True):
+    line: int = Field(ge=0, lt=MAX_WAVELENGTHS)
+    field_deg: float
+    before: list[NativeRay] = Field(min_length=1, max_length=3169)
+    after: list[NativeRay] = Field(min_length=1, max_length=3169)
+
+
+class NativeTrace(Model, strict=True):
+    max_rms_increase_um: float | None = Field(ge=0)
+    cases: list[NativeCase] = Field(min_length=1, max_length=20 * MAX_WAVELENGTHS)
+
+
 class Readback(BaseModel, strict=True):
     connection: Connection
     checks: list[Stage] = Field(min_length=1, max_length=1)
@@ -59,6 +78,7 @@ class Readback(BaseModel, strict=True):
     line: int = Field(ge=0, default=0)
     source_file: SourceFile | None = None
     dls: DlsResult | None = None
+    native_trace: NativeTrace | None = None
 
 
 class LdeSelection(Model):
@@ -189,7 +209,16 @@ def review_lde(lens: Lens, spec: ZosLde):
             raise ValueError(
                 "原生 DLS 必须按原方案整组复核，传入 plan 并留空 selected。"
             )
-        settings = ZosOptimize(plan=spec.plan, line=report.line, rings=report.rings)
+        if report.native_trace is None:
+            raise ValueError(
+                "缺少原生 DLS 优化前后的逐光线记录，请用当前版本重新生成优化包。"
+            )
+        settings = ZosOptimize(
+            plan=spec.plan,
+            line=report.line,
+            rings=report.rings,
+            max_rms_increase_um=report.native_trace.max_rms_increase_um,
+        )
     else:
         settings = ZosCompare(line=report.line, rings=report.rings)
     _, _, ref, _ = prepare_reference(lens, settings)
@@ -198,7 +227,9 @@ def review_lde(lens: Lens, spec: ZosLde):
         or sha256(_json(ref)).hexdigest() != report.reference_sha256
     ):
         if optimize:
-            raise ValueError("当前处方、优化方案或参考光线已变化，请重新生成优化包。")
+            raise ValueError(
+                "当前处方、优化方案、RMS 增量上限或参考光线已变化，请重新生成优化包。"
+            )
         raise ValueError("当前处方或参考光线已变化，请重新生成 ZOS-API 对照。")
     changes, blockers = _changes(ref, stage)
     selected = spec.selected
@@ -244,6 +275,11 @@ def review_lde(lens: Lens, spec: ZosLde):
         new = Lens.model_validate(data)
         result["before"] = _evaluation(lens, spec.plan, rings, mfe=optimize)
         result["after"] = _evaluation(new, spec.plan, rings, mfe=optimize)
+        if optimize:
+            # 验证环数可能与原生瞳点不同。始终复用原始瞳坐标，不相信报告中的统计值。
+            local_after, _ = local_cases(new, ref["pupil"])
+            cases = [case.model_dump() for case in report.native_trace.cases]
+            result["spot_check"] = spot_check(ref, cases, local_after)
     except (ValueError, ArithmeticError) as exc:
         blockers.append(f"几何或本地评价失败，{exc}")
         return result
@@ -251,6 +287,19 @@ def review_lde(lens: Lens, spec: ZosLde):
         result["optimization"] = job
         result["dls"] = native.model_dump()
         result["source"]["plan_sha256"] = job["plan_sha256"]
+        blockers.extend(result["spot_check"]["issues"])
+        increase = settings.max_rms_increase_um
+        if increase is not None and rings != report.rings:
+            for a, b in zip(
+                result["before"]["conditions"],
+                result["after"]["conditions"],
+                strict=True,
+            ):
+                delta = b["rms_um"] - a["rms_um"]
+                if delta > increase:
+                    blockers.append(
+                        f"{b['field_deg']:g}° / {b['wavelength_nm']:g} nm 本地 {rings} 环 RMS 增加 {delta:.8g} μm，超过允许增量 {increase:g} μm。"
+                    )
         if native.after.merit >= native.before.merit:
             blockers.append("原生 MFE 评价值未降低。")
         if result["after"]["merit"] >= result["before"]["merit"]:

@@ -53,6 +53,7 @@ def test_stdio():
                     "lens": lens,
                     "args": {
                         "rings": 2,
+                        "max_rms_increase_um": 0,
                         "plan": {
                             "variables": [
                                 {
@@ -73,6 +74,7 @@ def test_stdio():
             )
             assert not task.isError
             assert task.structuredContent["state"] == "prepared"
+            assert task.structuredContent["optimization"]["max_rms_increase_um"] == 0
             assert task.structuredContent["optimization"]["rows"][0]["code"] == "CTVA"
             from opticcopilot.zos_runner import expected_readback
 

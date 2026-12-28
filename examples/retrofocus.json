@@ -1,0 +1,10 @@
+{
+  "name": "反远距 · 20 mm 双组演示",
+  "epd": 4, "fields": [0, 10, 20], "wavelengths": [546],
+  "surfaces": [
+    {"radius": null, "gap": 3, "n": 1.5, "clear": 9},
+    {"radius": 15, "gap": 20, "n": 1, "clear": 9},
+    {"radius": 10, "gap": 4, "n": 1.5, "clear": 7, "stop": true},
+    {"radius": null, "gap": 30.666666666666668, "n": 1, "clear": 7}
+  ]
+}

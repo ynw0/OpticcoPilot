@@ -24,7 +24,7 @@ from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
     "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
-    "merit", "merit_wizard", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
+    "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
@@ -106,6 +106,8 @@ class Exchange(Model):
 
 def _brief(data):
     report = {"notice": "结果已节选，完整数据在计算记录中。未列出的数据不能推断为达标。"}
+    if "added_count" in data and "plan" in data:
+        return {**data, "plan": Optimization.model_validate(data["plan"]).model_dump(exclude_defaults=True)}
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
                 "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
@@ -128,7 +130,7 @@ def _brief(data):
                            verified_merit=run["alternative"]["merit"] if run["alternative"] else None)
     if data.get("kind") == "candidate_study":
         report.update({k: data[k] for k in (
-            "kind", "complete", "best_number", "starts", "max_evaluations", "rings",
+            "kind", "complete", "best_number", "starts", "max_evaluations", "search_rings", "rings",
             "original_merit", "adopted",
         ) if k in data})
         if "original_violations" in data:
@@ -451,6 +453,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         # 锁定后模型只能发起已定义的优化，禁止另提镜头数据绕过变量边界。
         del functions["propose"]
         del functions["substitute"]
+        del functions["optimization_targets"]
         del functions["zemax_sample"]
         del functions["tolerance_replay"]
         functions["optimize"]["function"].update(
@@ -464,6 +467,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         context += "\n锁定的优化方案\n" + plan.model_dump_json()
     for name in options.disabled_tools:
         functions.pop(name, None)
+    if "merit" not in functions:
+        functions.pop("optimization_targets", None)
     if "optimize" not in functions:
         functions.pop("candidate_study", None)
     if "candidate_study" in functions:
@@ -515,6 +520,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "操作数 configuration 省略适用全部结构，或填写基准、已有结构名。行号从 1 开始，只能引用同结构中前行的原始值。"
         "MIN/MAX 对 row_a 的全部样本取极值。ADD/SUB/MUL/DIV 对单值行 row_a 和 row_b 运算。IF 在条件行 condition_row 满足自身目标时取 A，否则取 B。"
         "加减及 IF 的两项单位须相同，乘法至少一项无量纲，除法须同单位或分母无量纲。可用零权重监视行提供输入。"
+        "optimization_targets 用于补充 RMS 目标、瞳面采样和批量制造约束。仅生成可编辑方案，省略 plan 时沿用当前工作方案。不得把生成方案称为实测结果。"
+        "MINGAP 是指定面至下一面公共口径内 129 个径向样点的最小轴向距离 mm，不证明连续口径无干涉。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
         "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
     )
@@ -815,6 +822,10 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if name not in available:
                         raise ValueError(f"本轮无法使用工具 {name}。")
                     active_plan = plan or working_plan
+                    if name == "optimization_targets":
+                        if active_plan and "plan" not in args:
+                            args["plan"] = active_plan.model_dump()
+                        raw = json.dumps(args, ensure_ascii=False)
                     if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()

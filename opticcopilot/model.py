@@ -511,6 +511,22 @@ class Lens(Model):
         return self
 
 
+def minimum_gap(lens: Lens, surface: int):
+    """取相邻面公共通光半径上 129 个等距样点的最小轴向间隙，末面与像面比较。"""
+    current = lens.surfaces[surface - 1]
+    following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
+    radius = min(current.clear, following.clear) if following else current.clear
+    best = None
+    for j in range(129):
+        h = radius * j / 128
+        distance = current.gap + (following.sag(h) if following else 0) - current.sag(h)
+        if not math.isfinite(distance):
+            raise ValueError(f"S{surface} 在半径 {h:g} mm 处的间隙无效。")
+        if best is None or distance < best["mm"]:
+            best = {"surface": surface, "height_mm": h, "mm": distance}
+    return best
+
+
 def transfer_matrix(lens: Lens, line: int):
     return _matrix(lens.surfaces, line)
 

@@ -2,9 +2,108 @@
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def check_optimization_wizard(page):
+    page.get_by_role("button", name="优化", exact=True).click()
+    page.locator("#ribbon").get_by_role("button", name="像质与制造").click()
+    expect(page.locator("#wizardDialog")).to_be_visible()
+    page.locator("#wizardCancel").click()
+    page.locator("#addOperand").click()
+    rows = page.locator("#operands tr")
+    rows.first.get_by_label("评价指标").select_option("BFL")
+    page.locator("#openWizard").click()
+    wizard = page.locator("#wizardForm")
+    wizard.get_by_label("追加目标").select_option("worst_rms")
+    wizard.get_by_label("最小空气间隙").fill("0.1")
+    wizard.get_by_label("搜索环数").fill("8")
+    page.locator("#wizardGenerate").click()
+    expect(page.locator("#wizardPreview")).to_contain_text("最小轴向间隙")
+    expect(rows).to_have_count(1)
+    wizard.get_by_label("复核环数").fill("16")
+    expect(page.locator("#wizardAppend")).to_be_disabled()
+    page.locator("#wizardGenerate").click()
+    page.locator("#wizardAppend").click()
+    expect(rows.first.get_by_label("评价指标")).to_have_value("BFL")
+    expect(rows.nth(2).get_by_label("来源行 A")).to_have_value("2")
+    expect(rows.last.get_by_label("评价指标")).to_have_value("MINGAP")
+    expect(page.locator("#solver").get_by_label("复核环数")).to_have_value("16")
+    page.locator("#cancelPlan").click()
+
+
+def check_requirements_to_targets(page):
+    lens = json.loads(
+        (Path(__file__).parents[1] / "examples" / "retrofocus.json").read_text()
+    )
+    record = {
+        "source_text": "组间最小间隙 0.5 mm",
+        "confirmed": True,
+        "draft": {
+            "purpose": "反远距",
+            "requirements": [
+                {
+                    "name": "组间间隙",
+                    "metric": "min_gap",
+                    "surface": 2,
+                    "relation": ">=",
+                    "priority": "hard",
+                    "unit": "mm",
+                    "value": 0.5,
+                    "source": "组间最小间隙 0.5 mm",
+                }
+            ],
+        },
+    }
+    project = {
+        "format": "opticcopilot.project/1",
+        "lens": lens,
+        "candidate": None,
+        "history": [],
+        "analysis": {},
+        "requirements": record,
+        "tolerance": None,
+        "optimize": {"search_rings": 8, "limits": {"verification_rings": 16}},
+    }
+    page.locator("#projectFile").set_input_files(
+        {
+            "name": "wide.optic.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(project).encode(),
+        }
+    )
+    expect(page.locator("#name")).to_have_value(lens["name"])
+    page.get_by_role("button", name="优化", exact=True).click()
+    page.locator("#ribbon").get_by_role("button", name="优化向导", exact=True).click()
+    info = page.locator("#workspaceInfo")
+    expect(info).to_contain_text("复算 16 环")
+    info.get_by_role("button", name="复算草案").click()
+    expect(info).to_contain_text("草案评价值", timeout=30000)
+    expect(info).to_contain_text("129 点")
+    edit = info.get_by_role("button", name="送入评价函数编辑器")
+    # 模拟复算后原处方被其他操作改动，旧的草案不得写入。
+    name = page.locator("#name")
+    name.evaluate("(input) => input.value += ' v2'")
+    edit.click()
+    expect(info).to_contain_text("已有变化")
+    expect(page.locator("#planDialog")).not_to_be_visible()
+    name.evaluate("(input, original) => input.value = original", lens["name"])
+    edit.click()
+    rows = page.locator("#operands tr")
+    expect(rows).to_have_count(1)
+    expect(rows.first.get_by_label("评价指标")).to_have_value("MINGAP")
+    page.locator("#openWizard").click()
+    expect(page.locator("#wizardForm").get_by_label("复核环数")).to_have_value("16")
+    page.locator("#wizardGenerate").click()
+    page.locator("#wizardAppend").click()
+    expect(rows).to_have_count(4)
+    page.locator("#cancelPlan").click()
+    page.locator("#ribbon").get_by_role("button", name="评价函数", exact=True).click()
+    expect(rows).to_have_count(0)
+    page.locator("#cancelPlan").click()
 
 
 def check_chief_operands(page):
@@ -161,10 +260,14 @@ def smoke(url, chromium):
                 page.locator("#workspaceInfo table").filter(has_text="N-BK7").first
             ).to_be_visible(timeout=90000)
             page.locator("#closeInfo").click()
+            check_optimization_wizard(page)
             check_chief_operands(page)
+            page.reload()
+            expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
+            check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, chief ray operands"
+                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

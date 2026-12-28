@@ -99,7 +99,8 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
     result = dict(kind="candidate_study", trials=trials, scores=scores, best_number=best,
                   improved=improved, complete=all("error" not in t for t in trials),
                   method=plan.method if refine else None, seed=plan.seed, starts=plan.starts if refine else None,
-                  max_evaluations=plan.max_evaluations if refine else None, rings=12)
+                  max_evaluations=plan.max_evaluations if refine else None,
+                  search_rings=plan.search_rings if refine else None, rings=plan.limits.verification_rings)
     if before:
         result.update(original_merit=before["merit"], original_violations=before["violations"])
     if improved:

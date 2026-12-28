@@ -1,0 +1,10 @@
+{
+  "name": "远摄 · 240 mm 双组演示",
+  "epd": 16, "fields": [0, 2, 4], "wavelengths": [546],
+  "surfaces": [
+    {"radius": null, "gap": 5, "n": 1.5, "clear": 12, "stop": true},
+    {"radius": -40, "gap": 40, "n": 1, "clear": 12},
+    {"radius": -30, "gap": 4, "n": 1.5, "clear": 12},
+    {"radius": null, "gap": 117.33333333333333, "n": 1, "clear": 12}
+  ]
+}

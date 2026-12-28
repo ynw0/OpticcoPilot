@@ -11,7 +11,7 @@ from .assembly import Blank, Bore, assembly_check, assembly_limits
 from .cam import CamPath
 from .design import Configuration, Limits, Parameter, _single_summary, manufacturing_lens, resolved_configurations
 from .jobs import progress
-from .model import Lens, Model, Positive, transfer_matrix
+from .model import Lens, Model, Positive, minimum_gap, transfer_matrix
 
 
 class Refinement(Model):
@@ -70,19 +70,9 @@ class ZoomSweep(ZoomSettings):
 
 
 def _clearance(lens):
-    # 计入像面。只比较相邻光学面共同的有效口径，轴上和孔径边界均采样。
-    best = None
-    for i, s in enumerate(lens.surfaces):
-        if any(s.index(k) != 1 for k in range(len(lens.wavelengths))):
-            continue
-        after = lens.surfaces[i+1] if i+1 < len(lens.surfaces) else None
-        radius = min(s.clear, after.clear) if after else s.clear
-        for j in range(129):
-            h = radius*j/128
-            distance = s.gap + (after.sag(h) if after else 0) - s.sag(h)
-            if best is None or distance < best["mm"]:
-                best = dict(surface=i+1, height_mm=h, mm=distance)
-    return best
+    gaps = (minimum_gap(lens, i) for i, s in enumerate(lens.surfaces, 1)
+            if all(s.index(k) == 1 for k in range(len(lens.wavelengths))))
+    return min(gaps, key=lambda gap: gap["mm"])
 
 
 def _sample(lens, limits, spec, row, configuration):

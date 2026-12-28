@@ -2,6 +2,7 @@
 
 function candidateStudyDialog(){
   const current=read(),plan=JSON.parse(savedPlans.get("optimize")??"{}"),refine=hasDesignVariables(plan);
+  const rings=plan.limits?.verification_rings??12;
   const panel=info("多方案比较 · "+current.name),error=reportElement("p","");
   error.className="error";
   const generated=document.createElement("input");
@@ -16,9 +17,9 @@ function candidateStudyDialog(){
     }))));
   if(refine){
     panel.append(reportElement("p",(plan.method??"least_squares")+"　每方案 "+(plan.starts??(plan.method==="hammer"?6:1))+" 个起点　每起点评价设置 "+
-      (plan.max_evaluations??40)+"　种子 "+(plan.seed??42)+"　搜索 6 环，复核 12 环"));
+      (plan.max_evaluations??40)+"　种子 "+(plan.seed??42)+"　搜索 "+(plan.search_rings??6)+" 环，复核 "+rings+" 环"));
   }else{
-    panel.append(reportElement("p","未设置变量。可勾选档案镜头做 12 环复核，或先在变量编辑器保留带上下限的方案。"));
+    panel.append(reportElement("p","未设置变量。可勾选档案镜头做 "+rings+" 环复核，或先在变量编辑器保留带上下限的方案。"));
   }
   panel.append(expandable("公共方案与约束",()=>JSON.stringify(plan,null,2)));
   const options=candidateArchive.map(entry=>{
@@ -104,7 +105,7 @@ function studyCurves(panel,trials){
 }
 
 function candidateStudyPanel(data){
-  const panel=info("多方案比较 · 12 环复核"),detail=document.createElement("section");
+  const panel=info("多方案比较 · "+data.rings+" 环复核"),detail=document.createElement("section");
   panel.classList.add("candidateStudy");
   const names={pass:"通过",fail:"超限",error:"未完成"};
   const passed=data.scores.filter(s=>s.state==="pass");
@@ -113,7 +114,7 @@ function candidateStudyPanel(data){
   panel.append(bar(reportElement("strong",summary),"通过 "+passed.length+" / "+data.scores.length,
     data.complete?"":"部分方案未完成"),
     reportElement("p",data.method?data.method+"　每方案 "+data.starts+" 个起点　每起点评价设置 "+data.max_evaluations+
-      "　种子 "+data.seed+"　搜索 6 环，复核 12 环":"固定设计复核 · 未执行优化"));
+      "　种子 "+data.seed+"　搜索 "+(data.search_rings??6)+" 环，复核 "+data.rings+" 环":"固定设计复核 · 未执行优化"));
   const change=data.original_merit==null?"原始输入未能复核，无法判断改善":
     data.improved?"#"+data.best_number+" 相对原始输入改善":"未找到相对原始输入改善的通过方案";
   panel.append(reportElement("p",change+"。通过仅指满足本次设置的硬约束。"));

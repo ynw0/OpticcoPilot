@@ -41,7 +41,7 @@ function diagnosisDialog() {
   const lens=read(), plan=JSON.parse(savedPlans.get("optimize")??"{}");
   const panel=info("像质诊断 · "+lens.name), metric=document.createElement("select");
   const frequency=document.createElement("input"), step=document.createElement("input");
-  const rings=$("rings").valueAsNumber,grid=+$("grid").value;
+  const rings=plan.limits?.verification_rings??$("rings").valueAsNumber,grid=+$("grid").value;
   metric.add(new Option("最大 RMS 半径","rms"));
   metric.add(new Option("最低 FFT MTF · T / S","mtf"));
   Object.assign(frequency,{type:"number",min:0,step:"any",value:plan.limits?.frequency_lp_mm??$("frequency").value});

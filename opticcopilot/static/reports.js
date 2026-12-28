@@ -38,7 +38,7 @@ function result(name, r) {
   if (name === "optimize") {
     const report = [
       "评价函数 " + fmt(r.before.merit, 6) + " → " + fmt(r.after.merit, 6),
-      "综合 RMS 半径（12 环复核）",
+      "综合 RMS 半径（"+r.after.rings+" 环复核）",
       fmt(r.before.rms_um) + " → " + fmt(r.after.rms_um) + " μm",
       r.improved ? "候选设计符合已设要求" : "未找到更好的合格方案，保留原设计",
       ...r.after.violations,

@@ -85,6 +85,15 @@ def test_integrated_analysis_tools_stdio():
             assert second["value"] > 0
             assert worst["value"] == second["value"]
             assert worst["source_scope"] == second["scope"]
+            wizard = await call(
+                "optimization_targets",
+                {"objective": "worst_rms", "min_edge_mm": 1.5},
+                lens,
+            )
+            reviewed = await call("merit", wizard["plan"]["limits"], lens)
+            rows = reviewed["operands"]
+            assert rows[-2]["value"] == max(r["value"] for r in rows[:2])
+            assert rows[-1]["metric"] == "EDGE" and rows[-1]["hard"]
             wave = await call(
                 "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
             )

@@ -17,7 +17,7 @@ class DiagnosticSettings(Model):
     frequency_lp_mm: Positive | None = Field(
         default=None, description="省略时查最大 RMS 半径。指定频率时查子午和弧矢方向的最低 FFT MTF。"
     )
-    rings: int = Field(default=12, ge=2, le=64)
+    rings: int | None = Field(default=None, ge=2, le=64, description="默认沿用方案复核环数")
     grid: Literal[64, 128, 256, 512] = 128
     probe_fraction: float = Field(default=0.01, ge=0, le=1, description="单侧试步占变量全区间的比例，0 仅诊断")
 
@@ -90,7 +90,8 @@ def diagnose(lens: Lens, spec: Diagnosis):
     if worst["configuration"] != "基准":
         state = next(s for s in base["configurations"] if s["name"] == worst["configuration"])
         problem = Lens.model_validate(state["lens"])
-    report = dict(kind="diagnose", lens_name=lens.name, sampling=spec.model_dump(exclude={"plan"}),
+    report = dict(kind="diagnose", lens_name=lens.name,
+                  sampling={**spec.model_dump(exclude={"plan"}), "rings": base["rings"]},
                   metric="rms_um" if spec.frequency_lp_mm is None else "mtf", worst=worst,
                   readings=readings, merit=base["merit"], violations=base["violations"],
                   evidence=_surface_evidence(problem, worst), trials=[], skipped=[], recommended=None)

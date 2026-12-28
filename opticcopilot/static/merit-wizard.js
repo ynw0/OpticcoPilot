@@ -53,7 +53,7 @@ function meritWizardPanel(data,body=null){
       if(mapped.size||data.links.some(l=>l.variable))items.prepend(edit);
     }
     items.append(control("修订需求",reviewCurrentRequirements));
-    panel.append(reportElement("p","送入编辑器后仍可调整。点击保留参数或执行计算才会更新工作方案。"));
+    panel.append(reportElement("p","送入编辑器后，点“像质与制造”可补充 RMS 目标、采样和各面的厚度、间隙约束。点击保留参数或执行计算才会更新工作方案。"));
   }else{
     items.append(control("按当前工程重新生成",()=>guard(startMeritWizard)));
     panel.append(reportElement("p","以下结果来自当时的镜头和需求。要修改当前方案，请先按当前工程重新生成。"));
@@ -102,7 +102,7 @@ function meritWizardPanel(data,body=null){
     ops.flatMap((op,i)=>mapped.has(i+1)?[[i+1,op.metric,scope(op)||"全部适用工况",op.relation,
       op.target,op.weight,op.scale,op.hard?"是":"否"]]:[]));
   if(data.evaluation)opticalTable(panel,"逐工况复算",["结构","评价行","操作数","范围","实测值","单位","目标","残差","平方贡献","判定"],
-    data.evaluation.configurations.flatMap(c=>c.operands.map(r=>[c.name,r.number,r.metric,r.scope,r.value,r.unit,
+    data.evaluation.configurations.flatMap(c=>c.operands.map(r=>[c.name,r.number,r.metric,r.source_scope?r.scope+" · "+r.source_scope:r.scope,r.value,r.unit,
       r.relation+" "+r.target,r.residual,r.contribution,r.violated?"超限":r.hard?"满足":ops[r.number-1].weight?"目标":"监视"])));
   if(plan)panel.append(reportElement("p","基准最低通光比例 "+plan.limits.min_ray_fraction+"，各附加结构沿用原有限值或单独设置。"));
   if(plan?.variables.length)opticalTable(panel,"共享变量",["行号","面","参数","下限","上限"],

@@ -16,7 +16,7 @@ const metrics = {
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
-  CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm",
+  CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm", MINGAP: "最小轴向间隙 mm",
   ...rowMetrics,
 };
 
@@ -132,7 +132,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","YNIP"].includes(key);
+      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -144,7 +144,7 @@ function operandEditor(current, operands, number, select) {
         input.disabled = !ray;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","TTL"].includes(key);
+      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
@@ -176,7 +176,8 @@ function operandEditor(current, operands, number, select) {
   for (const op of operands) add(op);
   $("addOperand").onclick = () => add({metric: "RMS", scale: 10});
   const values=()=>Array.from(body.rows,tr=>tr.operand());
-  values.replace=items=>{body.replaceChildren();items.forEach(add);};
+  values.append=items=>items.forEach(add);
+  values.replace=items=>{body.replaceChildren();values.append(items);};
   return values;
 }
 
@@ -226,7 +227,7 @@ function studyResult(name, data, entry=null) {
   if (name === "substitute") {
     title.textContent = "第 " + data.surface + " 面 · 玻璃替换" + (data.reoptimized ? "重优化" : "复核");
     panel.append("原评价函数 " + fmt(data.before.merit,6) + " · " +
-      (data.reoptimized ? "原材料同条件重优化 " + fmt(data.reference.merit,6) + " · " : "") + "12 环复算");
+      (data.reoptimized ? "原材料同条件重优化 " + fmt(data.reference.merit,6) + " · " : "") + data.before.rings+" 环复算");
     const rows=data.samples;
     analysisTable(["材料","替换后评价","最终逐色焦距 mm","最终加权 RMS μm","最终评价函数","评价次数","状态"],
       rows.map(r=>[r.glass,fmt(r.fixed_merit,6),r.efl_mm?.map(n=>fmt(n,4)).join(" / ")??"—",
@@ -249,7 +250,7 @@ function studyResult(name, data, entry=null) {
     const rows = data.samples;
     const v = data.variable;
     chart("评价函数 / 面 " + v.surface + " · " + v.parameter, rows.map(r => r.value),
-      [{name:"12 环复算", y:rows.map(r => r.merit ?? null)}]);
+      [{name:data.rings+" 环复算", y:rows.map(r => r.merit ?? null)}]);
     analysisTable(["参数", "评价函数", "RMS μm", "状态"],
       rows.map(r => [r.value.toPrecision(6), fmt(r.merit, 6), fmt(r.rms_um), sampleState(r)]));
     return;
@@ -264,7 +265,7 @@ function studyResult(name, data, entry=null) {
     return;
   }
   const a = data.before ?? data, b = data.after ?? data;
-  panel.append("12 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
+  panel.append(b.rings+" 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
   if (["orthogonal", "dls", "hammer"].includes(data.method)) solverReport(data, panel, entry, historical);
   if (data.hammer) panel.append(bar(data.selected_start
@@ -322,7 +323,7 @@ function solverReport(data, panel, entry, historical) {
     if (hammer) showChecks(run, select.selectedIndex+1, details);
     if (!d.steps.length) return;
     if (orthogonal) {
-      chart("6 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
+      chart((data.search_rings??6)+" 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
         [{name:"当前解",y:[d.initial_cost,...d.steps.map(s=>s.next_cost)]}],details);
       analysisTable(["轮","方向","单位方向向量","搜索区间","试探步 → 平方和","接受步","步后平方和","累计评价"],
         d.steps.map(s=>[s.sweep,s.axis,s.direction.map(display).join(" / "),s.interval.map(display).join(" 至 "),
@@ -330,7 +331,7 @@ function solverReport(data, panel, entry, historical) {
           s.accepted ? display(s.t) : "—",display(s.next_cost),s.evaluations]),details);
       return;
     }
-    chart("6 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
+    chart((data.search_rings??6)+" 环搜索 · 残差平方和 / 累计评价次数", [1,...d.steps.map(s=>s.evaluations)],
       [{name:"当前解",y:[d.initial_cost,...d.steps.map(s=>s.accepted ? s.trial_cost : s.cost)]},
        {name:"试步",y:[d.initial_cost,...d.steps.map(s=>s.trial_cost)]}],details);
     analysisTable(["步","累计评价","λ","归一化步长","步前平方和","试步平方和","增益比","触界变量","状态"],
@@ -369,7 +370,7 @@ function hammerReport(data, panel, entry, labels, display, historical) {
   const initial = live ? inputs() : null;
   return (run,number,details) => {
     const alt = run.alternative;
-    analysisTable(["12 环复核","来源","评价函数","RMS μm","结果"],
+    analysisTable([h.verification_rings+" 环复核","来源","评价函数","RMS μm","结果"],
       run.verification.map((v,i)=>[i+1,stage[v.source],display(v.merit),display(v.rms_um),
         v.error || v.violations?.join("，") || state[v.state]]),details);
     if (!alt) return;
@@ -379,7 +380,7 @@ function hammerReport(data, panel, entry, labels, display, historical) {
     if (run.improved && live) actions.append(control("送入候选区",()=>guard(()=>{
       if (record !== entry || inputs() !== initial) throw Error("镜头或优化方案已变化，请重新优化。");
       setCandidate(alt.lens,alt.candidate_plan,entry);
-      $("changes").prepend(bar("本地 Hammer · 起点 "+number+" · 12 环评价 "+display(alt.merit)+
+      $("changes").prepend(bar("本地 Hammer · 起点 "+number+" · "+h.verification_rings+" 环评价 "+display(alt.merit)+
         " · RMS "+display(alt.rms_um)+" μm"));
       showSide(true);
       status("起点 "+number+" 的合格方案已送入候选区，原设计未改变。");

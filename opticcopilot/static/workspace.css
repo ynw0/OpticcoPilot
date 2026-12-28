@@ -36,9 +36,16 @@ dialog pre{max-height:52vh;overflow:auto}
 #infoContent form,#infoContent .bar,#infoContent table{white-space:normal}
 #infoTitle{overflow-wrap:anywhere}
 #planDialog{width:min(1220px,96vw)}
-#planForm{display:flex;flex-direction:column;max-height:89dvh}
-#planForm>.bar{padding:8px 15px;margin:0;justify-content:flex-end;background:var(--wash);border-top:1px solid var(--line)}
-#planForm>.bar button:first-child{margin-right:auto}
+#planForm,#wizardForm{display:flex;flex-direction:column;max-height:89dvh}
+#planForm>.bar,#wizardForm>.bar{padding:8px 15px;margin:0;justify-content:flex-end;background:var(--wash);border-top:1px solid var(--line)}
+#planForm>.bar button:first-child,#wizardCancel{margin-right:auto}
+#wizardDialog{width:min(1000px,96vw)}
+#wizardForm .controls{grid-template-columns:repeat(auto-fit,minmax(164px,1fr))}
+#wizardForm .controls input,#wizardForm .controls select{width:100%;min-width:0}
+#wizardLens{margin-top:0}
+#wizardError{color:var(--danger,#a43031)}
+#wizardPreview{overflow-x:auto}
+#wizardPreview table{min-width:640px}
 .controls,#coefficients{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:10px 0 18px}
 .controls label,#coefficients label{display:grid;gap:4px}
 #planForm td input:not([type=checkbox]),#planForm td select{width:100%;min-width:73px}

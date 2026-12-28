@@ -45,6 +45,7 @@ from .zoom import ZoomSweep, zoom_sweep
 from .zmx import LibraryQuery, Sample, ZmxUnit, library, sample
 from .engineering import Engineering, engineering
 from .optical_solves import solve_report
+from .optimization_targets import OptimizationTargets, optimization_targets
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, Positive, glass_indices
 from .requirements import RequirementsRecord, validate_requirements
 
@@ -140,7 +141,7 @@ INDEPENDENT_TOOLS.add("glass_catalog")
 
 TOOLS = {
     "merit_wizard": (MeritWizard, "将已确认的 record 与 plan 合并成评价表草案。保留现有行及变量，列出原文、工况、重复与冲突。"
-                     "evaluate=true 按 12 环复算草案，未映射条件须单独核对。"),
+                     "evaluate=true 按方案的复核环数复算草案，未映射条件须单独核对。"),
     "requirements_validate": (RequirementsRecord, "审阅结构化需求：换算明确单位、核对来源、报告缺失与同工况硬约束冲突；不代替光学计算或用户确认。"),
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
@@ -148,10 +149,19 @@ TOOLS = {
     "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，工作 F/# 系统以镜头的 working_fno_line 为准，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
+    "optimization_targets": (
+        OptimizationTargets,
+        (
+            "在当前镜头的 plan 末尾追加评价行，返回可编辑 plan，不执行优化。weighted_rms 按镜头谱线与视场权重分配总权重，"
+            "worst_rms 控制各结构内的最大 RMS，none 只追加约束。可设轴上 RMS 上限、镜片中心厚度、边厚、"
+            "内部空气间隙下限或总长上限。plan.search_rings 和 plan.limits.verification_rings 分别设搜索及复核环数。"
+        ),
+    ),
     "merit": (
         Limits,
         (
-            "按 12 环复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
+            "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
+            "MINGAP 指定 surface，取到下一面公共口径内的 129 个径向样点最小轴向间隙，单位 mm。"
             "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
             "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
@@ -206,7 +216,7 @@ TOOLS = {
     "candidate_study": (
         CandidateStudy,
         "多方案同条件比较。当前镜头也参加，generated 与 alternatives 合计 1–8 个额外起点。"
-        "同一 plan 有变量则各自独立优化，无变量则只复核。保留每项 12 环复核和调用记录。"
+        "同一 plan 有变量则各自独立优化，无变量则只复核。按 plan.limits.verification_rings 复核每项并保留调用记录。"
         "只对通过硬约束的结果按评价函数排序，improved 表示相对原始输入改善。",
     ),
     "optimize": (
@@ -245,6 +255,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return merit_wizard(lens, params)
     if name == "requirements_validate":
         return validate_requirements(params)
+    if name == "optimization_targets":
+        return optimization_targets(lens, params)
     if name == "solve_report":
         return solve_report(lens)
     if name == "zemax_library":

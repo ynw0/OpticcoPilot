@@ -150,14 +150,16 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="candidate_study"&&action.result.scores)
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
-      if (action.name !== "optimize" || action.result.error) continue;
+      const wizard=action.name==="optimization_targets";
+      if ((!wizard && action.name!=="optimize") || action.result.error) continue;
       const edit = document.createElement("button");
       edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
       edit.onclick = () => guard(() => {
-        const args = typeof action.arguments === "string"
+        const args = wizard ? action.result.plan : typeof action.arguments === "string"
           ? JSON.parse(action.arguments) : action.arguments;
         const current = read();
-        if (current.surfaces.length !== action.result.candidate.surfaces.length)
+        const faces=wizard ? action.result.surface_count : action.result.candidate.surfaces.length;
+        if (current.surfaces.length !== faces)
           throw Error("面数不同，请先核对并采用对应镜头数据。");
         if ($("lockPlan").checked)
           throw Error("手工方案已锁定。需要替换时请先解除锁定。");
@@ -557,7 +559,7 @@ async function reviewCandidate() {
   let structureReport=null;
   if(candidatePlan?.limits.configurations.length){
     structureReport=await request("tool/merit",{lens:candidate,args:candidatePlan.limits});
-    rows.push("候选多重结构 · 12 环复核");
+    rows.push("候选多重结构 · "+structureReport.rings+" 环复核");
     for(const c of structureReport.configurations)
       rows.push(c.name+" · 加权 RMS "+fmt(c.weighted_rms_um,5)+" μm · "+(c.violations.join("，")||"通过"));
   }
@@ -795,7 +797,7 @@ function openRequirementsReview(initial) {
   const metricCodes = ["EFL","BFL","TTL","EPD","FNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
-    "chief_height","edge_thickness","gap","clear_aperture","temperature","pressure","element_count","other"];
+    "chief_height","edge_thickness","gap","min_gap","clear_aperture","temperature","pressure","element_count","other"];
   const criteria = requirementTable("指标",[
     {key:"metric",label:"量",options:metricCodes},{key:"name",label:"名称",wide:true},
     {key:"scope",label:"文字工况"},{key:"priority",label:"性质",options:["hard","target","unspecified"]},

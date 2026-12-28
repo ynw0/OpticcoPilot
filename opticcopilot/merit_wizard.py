@@ -8,7 +8,7 @@ from .requirements import RequirementsRecord, validate_requirements
 
 
 class WizardSettings(Model):
-    evaluate: bool = Field(default=False, description="在当前设计上按评价函数的 12 环采样复算草案")
+    evaluate: bool = Field(default=False, description="在当前设计上按方案中的复核环数复算草案")
 
 
 class MeritWizard(WizardSettings):
@@ -21,7 +21,7 @@ _METRICS = {
         "EFL", "BFL", "TTL", "EPD", "FNO", "RMS", "R80", "GEO", "WFE", "MTFT", "MTFS",
         "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
     )},
-    "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP",
+    "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",
 }
 _SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm")
 
@@ -51,7 +51,7 @@ def _criteria(lens, row):
             raise ValueError("请把文字工况填入结构、面号、场角、波长或频率列，核对后清空文字工况。")
     if metric in ("MTFT", "MTFS", "POLYT", "POLYS") and not selector["frequency_lp_mm"]:
         raise ValueError("请为此 MTF 行指定频率 lp/mm。")
-    if metric in ("GAP", "EDGE") and not selector["surface"]:
+    if metric in ("GAP", "EDGE", "MINGAP") and not selector["surface"]:
         raise ValueError("请指定间隔或边厚的起始面号。")
     target, upper = row["value"], row["upper"]
     hard = row["priority"] == "hard"
@@ -116,7 +116,7 @@ def _merge_variable(lens, variables, row):
     return len(variables), "新增"
 
 
-def _hard_conflicts(operands, limits, lens):
+def hard_conflicts(operands, limits, lens):
     # 结构可单独覆盖全局限值，按实际生效的门限核对。
     states = [("基准", limits), *((c.name.strip(), c.local_limits(limits)) for c in limits.configurations)]
     # 无指定结构、场点或谱线的条件同时约束对应的特例。
@@ -187,13 +187,14 @@ def merit_wizard(lens: Lens, spec: MeritWizard):
             except ValueError as exc:
                 item["reason"] = _reason(exc)
 
-    conflicts = [*review["conflicts"], *_hard_conflicts(operands, plan.limits, lens)]
+    conflicts = [*review["conflicts"], *hard_conflicts(operands, plan.limits, lens)]
     data = dict(kind="merit_wizard", links=links, source_text=spec.record.source_text,
                 lens_name=lens.name, purpose=spec.record.draft.purpose,
                 original_rows=original, original_variables=len(plan.variables),
                 missing=review["missing"], notices=review["notices"], conflicts=conflicts,
                 unresolved=sum("reason" in item for item in links),
-                sampling=dict(rings=12, grid=128, fields_deg=lens.fields, wavelengths_nm=lens.wavelengths))
+                sampling=dict(rings=plan.limits.verification_rings, search_rings=plan.search_rings,
+                              grid=128, fields_deg=lens.fields, wavelengths_nm=lens.wavelengths))
     try:
         # 再走一遍完整方案的变量、预算、公式和结构校验，不修改原始计划。
         draft = Optimization.model_validate({

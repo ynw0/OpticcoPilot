@@ -179,7 +179,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     fields.className = "controls";
     damping = number(fields, "初始阻尼 λ", plan.initial_damping ?? 0.01, true);
     difference = number(fields, "差分步长 / 变量区间", plan.difference_step ?? 1e-5, true);
-    options.append(fields, "每起点预算包含初值、差分和所有试步，至少为变量总数加 2。12 环复核单独计数。");
+    options.append(fields, "每起点预算包含初值、差分和所有试步，至少为变量总数加 2。复核单独计数。");
     const hammer = document.createElement("div");
     hammer.className = "controls";
     radius = number(hammer,"初始扰动半径 / 区间",plan.hammer_radius ?? 0.15,true);
@@ -208,6 +208,15 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     trials = number(controls, "抽样次数", plan.trials, true, true);
   }
   const seed = number(controls, "随机种子", plan.seed ?? 42, true, true);
+  function ringInput(title,value) {
+    number(controls,title,value,true,true);
+    const input=controls.lastElementChild.querySelector("input");
+    input.min=2;
+    input.max=64;
+    return input;
+  }
+  const searchRings = optimizing && ringInput("搜索环数",plan.search_rings ?? 6);
+  const verificationRings = ringInput(optimizing ? "复核环数" : "评价与灵敏度环数",limits.verification_rings ?? 12);
   const getConfigs = editConfigurations(current,limits.configurations ?? [],number,select,action);
   $("compensation").hidden = optimizing;
   $("compensation").replaceChildren();
@@ -344,6 +353,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
       seed: seed(),
       limits: {
         ...limits,
+        verification_rings: verificationRings.valueAsNumber,
         configurations: getConfigs(),
         operands,
         ...Object.fromEntries(getLimits.map(([k, get]) => [k, get()])),
@@ -356,6 +366,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     if (optimizing)
       Object.assign(next, {
         method: method.value,
+        search_rings: searchRings.valueAsNumber,
         ...(method.value === "orthogonal" ? {direction_step:step(), direction_tolerance:tolerance()} : {}),
         ...(method.value === "hammer" ? {hammer_radius:radius()} : {}),
         ...(["dls","hammer"].includes(method.value) ? {initial_damping:damping(), difference_step:difference()} : {}),
@@ -397,6 +408,17 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   }
   planTableTransfer($("variables").closest("table"),key,getParameters,(rows,append,isCurrent)=>updateTable(key,rows,append,isCurrent));
   planTableTransfer($("operandTable"),"operands",getOperands,(rows,append,isCurrent)=>updateTable("operands",rows,append,isCurrent));
+  $("openWizard").hidden=!optimizing;
+  $("openWizard").onclick=()=>{
+    if (!$("planForm").reportValidity()) return;
+    openOptimizationWizard(current,buildDraft(),(plan,first)=>{
+      searchRings.value=plan.search_rings;
+      verificationRings.value=plan.limits.verification_rings;
+      getOperands.append(plan.limits.operands.slice(first));
+      $("planError").textContent="";
+      $("operands").rows[first].scrollIntoView({block:"center"});
+    });
+  };
   $("cancelPlan").onclick = () => $("planDialog").close();
   $("planForm").onsubmit = async (event) => {
     event.preventDefault();
@@ -452,8 +474,67 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     }
   };
   $("planDialog").showModal();
+  if (action==="wizard") $("openWizard").click();
   if (action==="configurations") $("configSection").scrollIntoView({block:"start"});
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
+}
+
+function openOptimizationWizard(current, draft, append) {
+  const dialog=$("wizardDialog"), form=$("wizardForm"), fields=form.elements;
+  const preview=$("wizardPreview"), error=$("wizardError"), apply=$("wizardAppend");
+  form.reset();
+  fields.search.value=draft.search_rings;
+  fields.verify.value=draft.limits.verification_rings;
+  fields.scale_um.value=draft.rms_scale_um;
+  $("wizardLens").textContent=current.name+" · "+current.wavelengths.length+" 条谱线 × "+
+    current.fields.length+" 个视场 · 已有 "+draft.limits.operands.length+" 行。新增行排在原表后，不改变已有引用。";
+  let result;
+  function invalidate() {
+    result=null;
+    preview.replaceChildren();
+    error.textContent="";
+    apply.disabled=true;
+    fields.weight.disabled=fields.objective.value==="none";
+  }
+  invalidate();
+  form.oninput=invalidate;
+  $("wizardCancel").onclick=()=>dialog.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    invalidate();
+    const plan={...draft,search_rings:fields.search.valueAsNumber,
+      limits:{...draft.limits,verification_rings:fields.verify.valueAsNumber}};
+    const args={plan,objective:fields.objective.value};
+    for (const input of form.querySelectorAll("input[type=number]:not(:disabled)")) {
+      if (!["search","verify"].includes(input.name) && input.value!=="") args[input.name]=input.valueAsNumber;
+    }
+    form.inert=true;
+    try {
+      const data=await request("tool/optimization_targets",{lens:current,args});
+      if (!dialog.open || form.oninput!==invalidate) return;
+      result=data;
+      const rows=data.plan.limits.operands.slice(data.existing_count);
+      preview.append(reportElement("strong","将追加 "+data.added_count+" 行 · 采用后仍可逐行编辑"));
+      for (const message of data.notices) preview.append(reportElement("p",message));
+      analysisTable(["行","指标","范围 / 来源","关系","目标","尺度","权重","硬约束"],
+        rows.map((r,i)=>[data.existing_count+i+1,metrics[r.metric],
+          r.surface ? "S"+r.surface : r.row_a ? "#"+r.row_a :
+          [r.wavelength_nm && r.wavelength_nm+" nm",r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
+          r.relation,r.target,r.scale,+r.weight.toPrecision(8),r.hard?"是":"否"]),preview);
+      apply.disabled=false;
+      preview.scrollIntoView({block:"nearest"});
+    } catch (e) {
+      if (form.oninput===invalidate) error.textContent=e.message;
+    } finally {
+      form.inert=false;
+    }
+  };
+  apply.onclick=()=>{
+    if (!result) return;
+    dialog.close();
+    append(result.plan,result.existing_count);
+  };
+  dialog.showModal();
 }
 
 

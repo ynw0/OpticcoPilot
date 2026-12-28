@@ -553,8 +553,10 @@ $("focus").onclick = () =>
       n = l.surfaces.length,
       g = l.surfaces.at(-1).gap;
     if(ruleFor(l,n,"gap")) throw Error("像距由求解控制，请先解除求解或改用源参数优化。");
+    const plan=JSON.parse(savedPlans.get("optimize")??"{}");
     return run("optimize", {
-      limits: handLimits(),
+      limits: plan.limits??{},
+      search_rings: plan.search_rings,
       variables: [
         {
           surface: n,

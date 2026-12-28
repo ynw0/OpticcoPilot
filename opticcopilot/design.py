@@ -12,7 +12,7 @@ from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import progress
-from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices
+from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap
 
 
 class Parameter(Model):
@@ -213,14 +213,14 @@ class FieldRmsLimit(Model):
 
 
 MAX_OPERANDS = 80
-FACE_METRICS = {"EDGE", "GAP", "CURV", "CONIC"}
+FACE_METRICS = {"EDGE", "GAP", "MINGAP", "CURV", "CONIC"}
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 OPERAND_UNITS = {
-    **dict.fromkeys(("GAP", "EDGE", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
+    **dict.fromkeys(("GAP", "EDGE", "MINGAP", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
     **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
@@ -235,7 +235,7 @@ class Operand(Model):
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
-        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "CURV", "CONIC", "WFE", "STREHL",
+        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
@@ -510,10 +510,17 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                     combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
     for number, operand in operands.items():
         unit = units[number] = _row_unit(number, operand, units)
-        source = None
+        extra = {}
         if operand.metric in ROW_METRICS:
             formula, value, source = _combine_rows(number, operand, history)
+            if source is not None:
+                extra["source_scope"] = source
             values = [(f"{formula} / {unit}", value)]
+        elif operand.metric == "MINGAP":
+            gap = minimum_gap(lens, operand.surface)
+            extra["height_mm"] = gap["height_mm"]
+            extra["source_scope"] = f"半径 {gap['height_mm']} mm / 129 点"
+            values = [(f"面 {operand.surface}", gap["mm"])]
         else:
             values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
         if not values:
@@ -532,7 +539,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                 raise ValueError(f"第 {number} 行 {operand.metric} 在 {label} 的平方贡献超出范围。")
             report.append({
                 "number": number, "metric": operand.metric, "scope": label,
-                "unit": unit, **({"source_scope": source} if source is not None else {}),
+                "unit": unit, **extra,
                 "value": value, "target": operand.target, "relation": operand.relation,
                 "residual": residual, "contribution": residual**2,
                 "hard": operand.hard, "violated": operand.hard and error != 0,
@@ -542,6 +549,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
 
 
 class Limits(Model):
+    verification_rings: int = Field(default=12, ge=2, le=64, description="评价函数及优化复核的六角瞳采样环数")
     configurations: list[Configuration] = Field(default_factory=list, max_length=30)
     operands: list[Operand] = Field(default_factory=list, max_length=MAX_OPERANDS)
     max_rms_um: Positive | None = None
@@ -619,6 +627,7 @@ class Limits(Model):
 
 
 class Optimization(Model):
+    search_rings: int = Field(default=6, ge=2, le=64, description="优化搜索的六角瞳采样环数，不超过复核环数")
     method: Literal["least_squares", "dls", "orthogonal", "hammer", "differential_evolution"] = "least_squares"
     hammer_radius: float = Field(default=0.15, gt=0, le=1, description="本地 Hammer 初始扰动半径占变量区间的比例")
     direction_step: float = Field(default=0.2, gt=0, le=1, description="正交方向初始步长，按变量区间归一")
@@ -674,6 +683,8 @@ class Optimization(Model):
 
     @model_validator(mode="after")
     def check_population(self):
+        if self.search_rings > self.limits.verification_rings:
+            raise ValueError("搜索环数不能超过复核环数。")
         # 差分进化必须有初始种群和至少一代试验向量。
         count = len(self.variables) + len(self.local_variables)
         if count > 30:
@@ -806,7 +817,9 @@ class InvalidConfiguration(ValueError):
     """结构增量使当前实物无法装配。"""
 
 
-def summary(lens, limits, rings=12, *, observation=None, grid=128, report=False):
+def summary(lens, limits, rings=None, *, observation=None, grid=128, report=False):
+    if rings is None:
+        rings = limits.verification_rings
     base = _single_summary(lens, limits, rings, observation, grid=grid, report=report)
     if not limits.configurations:
         return base
@@ -848,7 +861,7 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
     return {
         "lines": values,
         "rings": rings,
-        "requirements": limits.model_dump(exclude={"configurations", "operands"}, exclude_none=True),
+        "requirements": limits.model_dump(exclude={"configurations", "operands", "verification_rings"}, exclude_none=True),
         "violations": assess(values, limits, operands),
         "operands": operands,
         "merit": (sum(row["contribution"] for row in operands)
@@ -934,9 +947,11 @@ def optimize(lens: Lens, plan: Optimization):
     return {
         **best,
         "method": plan.method,
+        "search_rings": plan.search_rings,
         **({"hammer": dict(search_budget=plan.starts * plan.max_evaluations,
                            per_start=plan.max_evaluations, initial_radius=plan.hammer_radius,
-                           baseline_evaluations=1, search_rings=6, verification_rings=12)}
+                           baseline_evaluations=1, search_rings=plan.search_rings,
+                           verification_rings=plan.limits.verification_rings)}
            if hammer else {}),
         "seed": plan.seed,
         "runs": runs,
@@ -1003,7 +1018,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         counts["evaluations"] += 1
         try:
             candidate, settings = plan.at_point(lens, y)
-            report = summary(candidate, settings, 6)
+            report = summary(candidate, settings, plan.search_rings)
             values = residual(report)
             if not np.isfinite(values).all():
                 raise ValueError("优化残差非有限值。")
@@ -1403,7 +1418,7 @@ def _sample(lens, parameter, value, limits, compensator=None):
     except ValueError as exc:
         return dict(row, state="invalid", error=str(exc))
     try:
-        result = _adjust(variant, limits, compensator, 12)
+        result = _adjust(variant, limits, compensator, limits.verification_rings)
         if result["state"] in ("unknown", "invalid"):
             return dict(row, state=result["state"], error=result["error"])
         report = result["report"]
@@ -1427,13 +1442,13 @@ def scan(lens: Lens, spec: Scan):
         samples.append(_sample(lens, v, x, spec.limits))
     best = min((r for r in samples if r["state"] == "pass"),
                key=lambda row: row["merit"], default=None)
-    return {"variable": v.model_dump(), "samples": samples, "best": best, "rings": 12}
+    return {"variable": v.model_dump(), "samples": samples, "best": best, "rings": spec.limits.verification_rings}
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
     lens = manufacturing_lens(lens)
     center = tolerance_inputs(lens, spec)
-    adjusted = _adjust(lens, spec.limits, spec.compensator, 12)
+    adjusted = _adjust(lens, spec.limits, spec.compensator, spec.limits.verification_rings)
     if adjusted["state"] in ("unknown", "invalid"):
         raise ValueError("名义设计无法评价，" + adjusted["error"])
     nominal = adjusted["report"]

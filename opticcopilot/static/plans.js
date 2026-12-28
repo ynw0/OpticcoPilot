@@ -7,7 +7,8 @@ const planTableFields={
   deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
   operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
     ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
-    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"]]
+    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"],
+    ["diameter_mm","optional"],["start_mm","optional"],["end_mm","optional"],["inner_diameter_mm","optional"]]
 };
 function planRowsText(kind,rows) {
   const keys=planTableFields[kind].map(([key])=>key);
@@ -19,7 +20,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,18,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,19,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -480,6 +481,18 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
 }
 
+function boreState(r) {
+  if(!r.applicable)return "轴向分离";
+  if(!r.hard)return "非硬约束";
+  if(r.value<0)return "干涉";
+  if(r.value===0)return r.violated?"接触 · 超限":"接触";
+  return r.violated?"预留不足":"满足";
+}
+
+function boreLabel(r) {
+  return ["外径 "+r.diameter_mm,"Z "+r.start_mm+"–"+r.end_mm,"筒内径 "+r.inner_diameter_mm].join(" · ")+" mm";
+}
+
 function savedDimensions(action) {
   const label="制造尺寸 · v"+action.input_revision;
   return control(label,()=>{
@@ -491,15 +504,77 @@ function savedDimensions(action) {
 
 function dimensionPreview(panel,rows) {
   const failed=rows.filter(r=>r.violated).length;
-  panel.append(reportElement("p","尺寸约束超限 "+failed+" / "+rows.length+" 项。负余量表示超限，像质需单独评价。"));
+  const separated=rows.filter(r=>r.applicable===false).length;
+  const checked=rows.length-separated;
+  panel.append(reportElement("p",checked
+    ?"尺寸约束超限 "+failed+" / "+checked+" 项。"+(separated?"另有 "+separated+" 项轴向分离，未计入。":"")+
+      "负余量表示超限，像质需单独评价。"
+    :"全部 "+separated+" 项镜片与筒段均轴向分离，无需判定径向间隙。"));
   const columns=["结构","评价行","尺寸","范围","计算值 mm","约束 mm","余量 mm","判定","极值位置"];
   const cells=rows.map(r=>[r.configuration,r.number,metrics[r.metric],r.scope,r.value,r.relation+" "+r.target,
-    r.margin_mm,r.violated?"超限":"满足",r.source_scope??""]);
+    r.margin_mm,r.metric==="BOREGAP"?boreState(r):r.violated?"超限":"满足",r.source_scope??""]);
   const table=reportTable(columns,cells);
   Array.from(table.tBodies[0].rows).forEach((tr,i)=>tr.classList.toggle("dimensionFail",rows[i].violated));
-  const spacers=rows.filter(r=>r.section_mm);
+  const bores=rows.filter(r=>r.metric==="BOREGAP"&&r.section_mm);
+  if(bores.length)borePreview(panel,bores);
+  const spacers=rows.filter(r=>r.metric==="SPACER"&&r.section_mm);
   if(spacers.length)spacerPreview(panel,spacers);
   panel.append(bar(reportElement("strong","制造尺寸 · 逐结构"),control("导出 CSV",()=>saveTableCsv("制造尺寸",columns,cells))),table);
+}
+
+function borePreview(panel,rows) {
+  const select=document.createElement("select"), plot=document.createElement("div");
+  select.setAttribute("aria-label","镜筒剖面");
+  rows.forEach((r,i)=>select.add(new Option(r.configuration+" · #"+r.number+" · "+r.scope,i)));
+  const first=rows.find(r=>r.violated)??rows.find(r=>r.applicable)??rows[0];
+  select.selectedIndex=rows.indexOf(first);
+  plot.className="borePlot";
+  const csv=()=>{
+    const r=rows[+select.value];
+    saveTableCsv("镜筒剖面-"+r.configuration+"-"+r.number,
+      ["半径 mm","前面 Z mm","后面 Z mm","筒段起点 mm","筒段终点 mm","筒内径 mm","单边要求 mm","控制半径 mm","控制 Z mm","单边间隙 mm","轴向分离 mm"],
+      r.section_mm.map(p=>[...p,r.start_mm,r.end_mm,r.inner_diameter_mm,r.target,r.height_mm,r.z_mm,r.value,r.axial_gap_mm]));
+  };
+  panel.append(bar(reportElement("strong","镜筒配合"),select,control("镜筒剖面 CSV",csv)),plot);
+  select.onchange=()=>{
+    const r=rows[+select.value], samples=r.section_mm;
+    const text=reportElement("p",r.applicable?"单边间隙 "+fmt(r.value,7)+" mm　下限 "+r.target+
+      " mm　余量 "+fmt(r.margin_mm,7)+" mm　"+r.source_scope:r.source_scope);
+    if(r.violated)text.className="error";
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 760 244");
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label",r.scope+" · "+text.textContent);
+    function draw(tag,attrs,label=""){
+      const el=document.createElementNS(svg.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+      el.textContent=label;
+      svg.append(el);
+    }
+    const lo=Math.min(r.start_mm,...samples.map(p=>p[1])), hi=Math.max(r.end_mm,...samples.map(p=>p[2]));
+    const wall=r.inner_diameter_mm/2, top=Math.max(wall,r.diameter_mm/2);
+    const x=z=>70+650*(z-lo)/(hi-lo), y=h=>208-170*h/top;
+    for(let i=0;i<=4;i++){
+      const z=lo+(hi-lo)*i/4, h=top*i/4;
+      draw("path",{d:"M"+x(z)+" 14V208 M70 "+y(h)+"H720",stroke:"#dce5eb",fill:"none"});
+      draw("text",{x:x(z),y:227,"text-anchor":"middle"},fmt(z,4));
+      draw("text",{x:61,y:y(h)+4,"text-anchor":"end"},fmt(h,4));
+    }
+    draw("text",{x:12,y:18},"r / mm");
+    draw("text",{x:747,y:242,"text-anchor":"end"},"Z / mm");
+    const a=x(r.start_mm), b=x(r.end_mm);
+    draw("rect",{x:a,y:12,width:b-a,height:y(wall)-12,fill:"#8499ac","fill-opacity":0.55,stroke:"#425d75"});
+    const section=[...samples.map(([h,f])=>[x(f),y(h)]),...samples.map(([h,,z])=>[x(z),y(h)]).reverse()];
+    draw("polygon",{points:section.join(" "),fill:"#62bde5","fill-opacity":0.42,stroke:"#176996","stroke-width":1.5});
+    draw("line",{x1:a,x2:b,y1:y(wall-r.target),y2:y(wall-r.target),stroke:"#b86a12","stroke-width":2,"stroke-dasharray":"5 3"});
+    if(r.applicable){
+      const color=r.violated?"#c1372e":"#08755c";
+      draw("line",{x1:x(r.z_mm),x2:x(r.z_mm),y1:y(r.height_mm),y2:y(wall),stroke:color,"stroke-width":3});
+      draw("circle",{cx:x(r.z_mm),cy:y(r.height_mm),r:4,fill:color,stroke:"white"});
+    }
+    plot.replaceChildren(text,svg,reportElement("small","上半剖面 · 蓝色为镜片，灰色为筒壁，虚线为预留边界。横纵坐标独立缩放。"));
+  };
+  select.onchange();
 }
 
 function spacerPreview(panel,rows) {
@@ -542,6 +617,22 @@ function openOptimizationWizard(current, draft, append) {
     fields.weight.disabled=fields.objective.value==="none";
   }
   invalidate();
+  const setup=$("boreSetup"), load=$("loadZoomBores"), note=$("boreNote");
+  const zoom=JSON.parse(savedPlans.get("zoom")??"{}");
+  setup.open=false;
+  let assembly=assemblyInputs(setup,{},assemblyChanged);
+  function assemblyChanged(){
+    invalidate();
+    const count=assembly.blanks().length, stages=assembly.bores().length;
+    load.disabled=!!(count||stages)||!zoom.blanks?.length;
+    note.textContent=count||stages ? count+" 片 × "+stages+" 段 · "+count*stages+" 行" :
+      load.disabled?"未保存变焦装配尺寸":"读取后可编辑，不改动变焦行程。";
+  }
+  load.onclick=()=>{
+    assembly=assemblyInputs(setup,zoom,assemblyChanged);
+    assemblyChanged();
+  };
+  assemblyChanged();
   const spacers=$("spacerRows");
   spacers.replaceChildren();
   $("addSpacer").onclick=()=>{
@@ -573,6 +664,8 @@ function openOptimizationWizard(current, draft, append) {
       for (const input of form.querySelectorAll(".plan-content > .controls input[type=number]:not(:disabled)")) {
         if (!["search","verify"].includes(input.name) && input.value!=="") args[input.name]=input.valueAsNumber;
       }
+      args.blanks=assembly.blanks();
+      args.bores=assembly.bores();
       args.spacers=Array.from(spacers.children,row=>Object.fromEntries(
         Array.from(row.querySelectorAll("input"),input=>[input.name,input.valueAsNumber])));
     }
@@ -594,6 +687,7 @@ function openOptimizationWizard(current, draft, append) {
       for (const message of data.notices) preview.append(reportElement("p",message));
       analysisTable(["行","指标","范围 / 来源","关系","目标","尺度","权重","硬约束"],
         rows.map((r,i)=>[data.existing_count+i+1,metrics[r.metric],
+          r.metric==="BOREGAP" ? "S"+r.surface+" · "+boreLabel(r) :
           r.surface ? "S"+r.surface+(r.inner_radius_mm==null?"":r.outer_radius_mm!=null? " · r "+r.inner_radius_mm+"–"+r.outer_radius_mm+" mm":" · r ≥ "+r.inner_radius_mm+" mm") : r.row_a ? "#"+r.row_a :
           [r.wavelength_nm && r.wavelength_nm+" nm",r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
           r.relation,r.target,r.scale,+r.weight.toPrecision(8),r.hard?"是":"否"]),preview);

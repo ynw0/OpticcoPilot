@@ -116,6 +116,7 @@ ruff format --check opticcopilot tests
 - [x] 支持非等距转角、保形三次与平滑启停凸轮曲线，按节点设置或用多色全视场实光线最小 RMS 求像面补偿，报告行程限位和复算值。（cam.py · CamPath、best_detector_shift，未运行测试）
 - [x] 支持运动临界位置采样和按焦差、间隙、逐色逐场像质与通光误差自适应加密，报告剩余区间和加密依据。（zoom.py · _refine、static/zoom.js · zoomReport，未运行测试）
 - [x] 支持登记镜片外径和固定同轴阶梯镜筒，检查等高边台、片间间隙、轴向禁入区与径向预留，随工程保存行程并导出运动坐标。（assembly.py · assembly_limits、assembly_check、static/zoom.js、static/project.js，未运行测试）
+- [x] 变焦行程对全结构 BOREGAP 行增加筒段交叠和径向预留的临界位置，列出节点与插值位置的配合数据并导出 CSV。（cam.py · critical，zoom.py · _sample，static/zoom.js，未运行测试）
 - [ ] 扩展镜缘倒角、运动压圈、非轴对称装配体及实体遮光，核对接触位置与遮挡光线。
 
 ### 顺序光线追迹与面型引擎
@@ -180,7 +181,8 @@ ruff format --check opticcopilot tests
 - [x] 优化向导按相邻两片之间的空气面号、隔圈内外半径和厚度计算平行端面隔圈的轴向空间、控制半径及逐结构余量，支持人工编辑和澄光复算。（assembly.py · spacer_capacity / spacer_section，design.py · SPACER，optimization_targets.py、static/plans.js。tests/test_spacer.py 用半径 1 至 3 mm 的两相同抛物面核对可用厚度 0.60 mm，含 HTTP、模拟澄光协议和真实计算，tests/test_mcp.py 经标准输入输出复算反远距。）
 - [x] 复核已存评价表中的尺寸硬约束，保留原行号和适用结构，可切换隔圈余量剖面并导出 CSV。（optimization_targets.py · inspect，static/plans.js，tests/test_spacer.py、tests/workbench_smoke.py。Chromium 打开双高斯工程，采用候选后最薄处从 0.151 变为 0.540 mm，撤销恢复。）
 - [x] 用库克三片、双高斯、反远距和远摄复核全径片厚、环带厚度与 S2–S3 平隔圈。（optimization_targets、optimize、merit、scan，README 平隔圈算例。四套工程重跑结果一致，20 环复核均满足演示硬约束。双高斯到达求解预算，库克三片保留原处方。）
-- [ ] 优化向导扩展到镜筒径向装配和成本约束。
+- [x] 优化向导按用户登记的毛坯外径和阶梯筒段生成径向间隙约束，按结构查看镜片截面、控制位置和余量，复用变焦行程数据。（optimization_targets.py、static/plans.js · borePreview、static/zoom.js · assemblyInputs、static/studies.js，未运行测试）
+- [ ] 优化向导扩展到成本约束。
 - [x] 用反远距和远摄结构核对向导生成的制造约束与多变量优化，独立计算有效焦距和后焦距。（examples/retrofocus.json、telephoto.json，tests/test_optimization_wizard.py 核对双组近轴公式与三引擎，容差 1e-8 mm。两套镜头均在焦距 ±1% 和厚度、空气间隙限制内降低了最差 RMS。）
 - [x] 评价复核表逐行显示实际值、归一残差、约束状态与平方贡献。（static/configurations.js · operandReport，未运行测试）
 - [x] 扩展操作数的行引用、组合运算、条件和结构选择。（design.py · Limits、_combine_rows，static/studies.js，tests/test_merit_rows.py 覆盖前行实测值、单位、两种条件分支、结构筛选、变焦节点、优化和报告。HTTP、MCP stdio 和模拟模型调用实算通过，Chromium 验证极值来源与 CSV。组合行和限定结构行只保存在本地工程，不映射原生 ZMX。）
@@ -192,7 +194,8 @@ ruff format --check opticcopilot tests
 - [x] 在评价函数中按面计算全口径最小轴向间隙采样值，报告最小值所在半径，核对与变焦行程的一致性。（model.py · minimum_gap，design.py · MINGAP，zoom.py · _clearance。tests/test_optimization_wizard.py 在公共通光半径内等距取 129 点，解析非球面在 r = 2 mm 处的间隙为 1.84 mm，行程三点复核误差小于 1e-12 mm。未判定样点之间的连续极小值。）
 - [x] 复用矢高与 SciPy 求解采样点间的极小值，统一光学相交、间隙操作数和变焦装配的径向计算。（model.py · minimum_sag_difference / minimum_gap，assembly.py · assembly_limits，tests/test_spacer.py、tests/test_workbench.py 已核对样点间极值和禁入区）
 - [x] 增加全径、边缘环带和轴向包络操作数，输出控制尺寸的面号、半径和轴向位置。（assembly.py · minimum_thickness / axial_envelope，design.py · _operand_report，tests/test_spacer.py 已核对环带与包络端点）
-- [ ] 增加材料、镜筒径向配合、成本和公差灵敏度操作数。
+- [x] 计算镜片实际进入有限筒段的最大半径和单边间隙，将 BOREGAP 接入评价、优化、公差、需求审阅和澄光，区分轴向分离、接触和干涉。（assembly.py · bore_clearance，design.py · _operand_report，merit_wizard.py、agent.py，未运行测试）
+- [ ] 增加材料、成本和公差灵敏度操作数。
 - [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · solverReport，未运行测试）
 - [x] 实现有界正交下降优化，按净位移旋转正交基，记录各方向区间、实测代价、接受步与原单位增量。（orthogonal.py · orthogonal_descent、design.py · _solve、static/studies.js · solverReport，未运行测试）
 - [x] 实现本地 Hammer 搜索，结合自适应局部扰动、拉丁超立方分层起点与有界 DLS，保留各起点合格方案、搜索预算和逐点加密复核记录。（design.py · optimize、_solve、static/studies.js · hammerReport，本地算法，未运行测试）
@@ -391,6 +394,7 @@ ruff format --check opticcopilot tests
 - [ ] 核对本地 Hammer 固定种子重放、分层起点、约束不可行、合格未改善和多结构独立增量，核对候选采用、历史导出及任务取消。
 - [ ] 核对耦合二次目标的方向正交性、盒角可行步、失效试探、评价预算与实光线复核，核对工作台试步 CSV。
 - [ ] 用单变量解析步、触界、无效差分和拒步核对 DLS，复核多结构候选、预算及工作台导出与工具返回一致性。
+- [ ] 对照 README 单透镜三段筒孔解析值，径向间隙绝对误差目标 1e-9 mm。核对局部曲面、等高边台、接触、轴向分离空值与行引用、多交区、单边预留、变焦临界位置、剖面 CSV、工程与 TSV 往返、澄光和优化公差复算。
 - [ ] 对照非等距节点、实光线像面平移、窄筒段穿越和加密预算耗尽场景，逐项核对曲线、限位、装配余量与未解决区间。
 - [ ] 用独立展开的相邻镜组位置核对共用间隔、增量拾取和结构限值，检查只改结构变量的候选往返、变焦扫描轴向漂移、截光和干涉。
 - [ ] 对照厚透镜公式与球面 Snell 折射，核对有限和无限物距焦点、像高、出射角、平面极限和公差时的名义几何。用工程往返核对变量边界、拾取依赖和求解报告。

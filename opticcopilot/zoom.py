@@ -99,6 +99,12 @@ def _sample(lens, limits, spec, row, configuration):
     report = _single_summary(lens, limits, spec.rings, observation=spec.frequency_lp_mm,
                              configuration=configuration)
     row["violations"].extend(report["violations"])
+    fits = [r for r in report["operands"] if r["metric"] == "BOREGAP"]
+    if fits:
+        row["bore_fits"] = fits
+        margins = [r["value"] - r["target"] for r in fits if r["applicable"] and r["hard"]]
+        if margins:
+            row["bore_margin_mm"] = min(margins)
     fields = []
     for line in report["lines"]:
         for f in line["fields"]:
@@ -135,6 +141,8 @@ def _refine_reasons(left, mid, right, cfg):
 
     check("近轴焦面", zip(*(r["focus_error_mm"] for r in samples), strict=True), cfg.focus_mm)
     check("空气间隙", [tuple(r["clearance"]["mm"] for r in samples)], cfg.clearance_mm)
+    if all("bore_margin_mm" in r for r in samples):
+        check("筒段径向余量", [tuple(r["bore_margin_mm"] for r in samples)], cfg.clearance_mm)
     for key, metric in (("closest_pair", "mm"), ("barrel", "axial_margin_mm")):
         if all(r.get("assembly", {}).get(key) for r in samples):
             check("装配间隙", [tuple(r["assembly"][key][metric] for r in samples)], cfg.clearance_mm)
@@ -263,7 +271,7 @@ def zoom_sweep(lens: Lens, spec: ZoomSweep):
     counts = {key: sum(r["state"] == key for r in samples) for key in ("pass", "fail", "invalid", "unknown")}
     extrema = {}
     for key, pick in (("worst_focus_mm", max), ("worst_rms_um", max), ("min_ray_fraction", min),
-                      ("min_mtf", min), ("min_clearance_mm", min)):
+                      ("min_mtf", min), ("min_clearance_mm", min), ("bore_margin_mm", min)):
         def metric(r):
             return r.get("clearance", {}).get("mm") if key == "min_clearance_mm" else r.get(key)
         best = pick((r for r in samples if metric(r) is not None), key=metric, default=None)

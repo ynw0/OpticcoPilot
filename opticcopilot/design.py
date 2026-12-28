@@ -8,7 +8,7 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
-from .assembly import axial_envelope, glass_surfaces, minimum_thickness, spacer_capacity
+from .assembly import BoreFields, axial_envelope, bore_clearance, check_blank, glass_surfaces, minimum_thickness, spacer_capacity
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
@@ -215,8 +215,8 @@ class FieldRmsLimit(Model):
 
 MAX_OPERANDS = 80
 THICKNESS_METRICS = {"MINTH", "MINEDGE"}
-FACE_METRICS = {"EDGE", "GAP", "MINGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
-SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "SPACER"} | THICKNESS_METRICS
+FACE_METRICS = {"EDGE", "GAP", "MINGAP", "BOREGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
+SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "BOREGAP", "SPACER"} | THICKNESS_METRICS
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
@@ -232,13 +232,13 @@ OPERAND_UNITS = {
 }
 
 
-class Operand(Model):
+class Operand(BoreFields):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
-        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER",
+        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER", "BOREGAP",
         "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -290,6 +290,10 @@ class Operand(Model):
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
         elif (self.metric in FACE_METRICS | {"YNIP"}) != (self.surface is not None) or self.px or self.py:
             raise ValueError("请核对操作数的面号和瞳坐标。")
+        self.check_bore(self.metric == "BOREGAP")
+        if self.metric == "BOREGAP":
+            if self.relation != ">=" or not 0 <= self.target < self.inner_diameter_mm/2:
+                raise ValueError("BOREGAP 要求单边间隙下限 ≥ 0 且小于筒段内半径，请选择 ≥。")
         if self.metric == "SPACER":
             if not self.inner_radius_mm or not self.outer_radius_mm or self.inner_radius_mm >= self.outer_radius_mm:
                 raise ValueError("SPACER 要求隔圈外半径大于内半径，且两者均为正数。")
@@ -330,6 +334,10 @@ def _row_unit(number, op, units):
 
 def _combine_rows(number, op, history):
     """只读取本结构中前行的原始值，避免把残差或不同工况按顺序配对。"""
+    for ref in (op.row_a, op.row_b, op.condition_row):
+        if ref and history[ref][0]["value"] is None:
+            raise ValueError(f"第 {number} 行引用的第 {ref} 行镜片与筒段轴向分离，没有可参与运算的径向间隙。")
+
     def scalar(ref):
         samples = history[ref]
         if len(samples) != 1:
@@ -541,6 +549,19 @@ def _operand_report(lens, rows, operands, rings, grid=128):
             extra["source_scope"] = (f"半径 {thickness['height_mm']:.10g} mm · "
                                      f"范围 {thickness['start_mm']:g}–{thickness['end_mm']:g} mm")
             values = [(f"S{operand.surface}–S{operand.surface+1}", thickness["mm"])]
+        elif operand.metric == "BOREGAP":
+            fit = bore_clearance(lens, operand)
+            gap = fit.pop("mm")
+            extra.update(fit)
+            label = (f"S{operand.surface} 外径 {operand.diameter_mm:g} mm · "
+                     f"筒段 Z {operand.start_mm:g}–{operand.end_mm:g} mm 内径 {operand.inner_diameter_mm:g} mm")
+            if fit["applicable"]:
+                state = "干涉" if gap < 0 else "接触" if gap == 0 else "有间隙"
+                extra["source_scope"] = (f"{state} · r={fit['height_mm']:.10g} mm Z={fit['z_mm']:.10g} mm"
+                                         + (" · 等高边台" if fit["uses_land"] else ""))
+            else:
+                extra["source_scope"] = f"轴向分离 {fit['axial_gap_mm']:.10g} mm，径向间隙不适用"
+            values = [(label, gap)]
         elif operand.metric == "SPACER":
             seat = spacer_capacity(lens, operand.surface, operand.inner_radius_mm, operand.outer_radius_mm)
             span = seat.pop("mm")
@@ -567,9 +588,13 @@ def _operand_report(lens, rows, operands, rings, grid=128):
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         start = len(report)
         for label, value in values:
-            if value is None or not math.isfinite(value):
+            if extra.get("applicable") is False:
+                # 未进入筒段，不存在径向间隙。保留固定长度残差向量，不给实测值补零。
+                error = 0.0
+            elif value is None or not math.isfinite(value):
                 raise ValueError(f"第 {number} 行 {operand.metric} 在 {label} 无有效数据。")
-            error = value - operand.target
+            else:
+                error = value - operand.target
             if operand.relation == "<=":
                 error = max(error, 0)
             elif operand.relation == ">=":
@@ -646,9 +671,16 @@ class Limits(Model):
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
             raise ValueError("畸变约束至少需要一个离轴视场。")
         glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN", "SPACER"} for op in self.operands) else []
+        diameters = {}
         for i, op in enumerate(self.operands, 1):
             if op.surface and op.surface > len(lens.surfaces):
                 raise ValueError(f"第 {i} 行面号超出当前设计。")
+            if op.metric == "BOREGAP" and op.configuration in (None, configuration):
+                if op.surface not in diameters:
+                    check_blank(lens, op.surface, op.diameter_mm)
+                    diameters[op.surface] = op.diameter_mm
+                elif diameters[op.surface] != op.diameter_mm:
+                    raise ValueError(f"第 {i} 行 S{op.surface} 与同一结构的其他筒段指定了不同镜片外径。")
             if op.metric == "SPACER" and (
                 op.surface in glass or op.surface-1 not in glass or op.surface+1 not in glass
             ):

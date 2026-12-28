@@ -85,7 +85,8 @@ function meritWizardPanel(data,body=null){
   function scope(r){
     return [r.scope,r.configuration,r.surface&&"S"+r.surface,r.field_deg!=null?r.field_deg+"°":"",
       r.wavelength_nm&&r.wavelength_nm+" nm",r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm",
-      r.inner_radius_mm!=null?"内半径 "+r.inner_radius_mm+" mm":"",r.outer_radius_mm!=null?"外半径 "+r.outer_radius_mm+" mm":""].filter(Boolean).join(" · ");
+      r.inner_radius_mm!=null?"内半径 "+r.inner_radius_mm+" mm":"",r.outer_radius_mm!=null?"外半径 "+r.outer_radius_mm+" mm":"",
+      r.diameter_mm!=null?boreLabel(r):""].filter(Boolean).join(" · ");
   }
   function outcome(l){
     if(l.reason)return l.reason;
@@ -104,7 +105,7 @@ function meritWizardPanel(data,body=null){
       op.target,op.weight,op.scale,op.hard?"是":"否"]]:[]));
   if(data.evaluation)opticalTable(panel,"逐工况复算",["结构","评价行","操作数","范围","实测值","单位","目标","残差","平方贡献","判定"],
     data.evaluation.configurations.flatMap(c=>c.operands.map(r=>[c.name,r.number,r.metric,r.source_scope?r.scope+" · "+r.source_scope:r.scope,r.value,r.unit,
-      r.relation+" "+r.target,r.residual,r.contribution,r.violated?"超限":r.hard?"满足":ops[r.number-1].weight?"目标":"监视"])));
+      r.relation+" "+r.target,r.residual,r.contribution,r.applicable===false?"轴向分离":r.violated?"超限":r.hard?"满足":ops[r.number-1].weight?"目标":"监视"])));
   if(plan)panel.append(reportElement("p","基准最低通光比例 "+plan.limits.min_ray_fraction+"，各附加结构沿用原有限值或单独设置。"));
   if(plan?.variables.length)opticalTable(panel,"共享变量",["行号","面","参数","下限","上限"],
     plan.variables.map((v,i)=>[i+1,v.surface,v.parameter,v.lower,v.upper]));

@@ -1,5 +1,7 @@
 """轴对称镜片与固定阶梯孔。轴向坐标从首面顶点起算，单位 mm。"""
 
+from decimal import Decimal
+
 from pydantic import Field, model_validator
 
 from .model import Model, Positive, minimum_sag_difference
@@ -23,6 +25,23 @@ class Bore(Model):
         if self.radial_reserve_mm >= self.inner_diameter_mm/2:
             raise ValueError("镜筒径向预留量须小于内半径。")
         return self
+
+
+class BoreFields(Model):
+    """需求表和评价表共用的筒段尺寸，单位 mm。"""
+    diameter_mm: Positive | None = Field(default=None, description="镜片毛坯外径")
+    start_mm: float | None = Field(default=None, description="筒段起点 Z，相对首面顶点")
+    end_mm: float | None = Field(default=None, description="筒段终点 Z，相对首面顶点")
+    inner_diameter_mm: Positive | None = Field(default=None, description="筒段内径")
+
+    def check_bore(self, enabled):
+        dimensions = (self.diameter_mm, self.start_mm, self.end_mm, self.inner_diameter_mm)
+        if enabled:
+            if None in dimensions:
+                raise ValueError("镜筒配合需要镜片外径、筒段起止 Z 和筒内径。")
+            Bore(start_mm=self.start_mm, end_mm=self.end_mm, inner_diameter_mm=self.inner_diameter_mm)
+        elif any(v is not None for v in dimensions):
+            raise ValueError("仅镜筒间隙使用毛坯和筒段尺寸。")
 
 
 def glass_surfaces(lens):
@@ -93,6 +112,86 @@ def axial_envelope(lens):
                 back=dict(z_mm=back[0], surface=back[1], height_mm=back[2]))
 
 
+def check_blank(lens, surface, diameter_mm):
+    """镜片外径须覆盖两个面的光学区域，等高边台也必须有正厚度。"""
+    if surface >= len(lens.surfaces) or any(lens.surfaces[surface-1].index(k) == 1
+                                           for k in range(len(lens.wavelengths))):
+        raise ValueError(f"S{surface} 后需要有实体镜片及后表面。")
+    first, last = lens.surfaces[surface-1:surface+1]
+    if diameter_mm/2 < max(first.clear, last.clear):
+        raise ValueError(f"S{surface} 镜片外径小于前后表面的通光直径。")
+    thickness = minimum_thickness(lens, surface)
+    if thickness["mm"] <= 0:
+        raise ValueError(f"S{surface} 镜片在半径 {thickness['height_mm']:g} mm 处存在非正厚度。")
+
+
+def _ring_projection(first, last, lo, radius):
+    """正厚度连续环带在轴上的投影为一个区间，Z 相对镜片前顶点。"""
+    _, low = minimum_sag_difference(None, first, lo, radius)
+    _, negative_high = minimum_sag_difference(last, None, lo, radius)
+    return low, first.gap - negative_high
+
+
+def bore_crossings(lens, op):
+    """镜片前顶点移到这些区间时，整片、预留边界外的环带或外圆会与筒段相交。"""
+    check_blank(lens, op.surface, op.diameter_mm)
+    first, last = lens.surfaces[op.surface-1:op.surface+1]
+    radius = op.diameter_mm/2
+    for h in sorted({0, radius, min(radius, op.inner_diameter_mm/2-op.target)}):
+        low, high = _ring_projection(first, last, h, radius)
+        yield op.surface, op.start_mm-high, op.end_mm-low
+
+
+def bore_clearance(lens, op):
+    """在筒段闭区间内找最外层玻璃，不能用整片外径替代局部轮廓。"""
+    first, last = lens.surfaces[op.surface-1:op.surface+1]
+    vertex = sum(s.gap for s in lens.surfaces[:op.surface-1])
+    radius = op.diameter_mm/2
+    start, end = op.start_mm-vertex, op.end_mm-vertex
+    result = dict(surface=op.surface, diameter_mm=op.diameter_mm, inner_diameter_mm=op.inner_diameter_mm,
+                  start_mm=op.start_mm, end_mm=op.end_mm, vertex_mm=vertex)
+
+    def intersects(h):
+        low, high = _ring_projection(first, last, h, radius)
+        return low <= end and high >= start
+
+    h = radius
+    if not intersects(radius):
+        low, high = _ring_projection(first, last, 0, radius)
+        if low > end or high < start:
+            return dict(result, applicable=False, mm=None, height_mm=None,
+                        axial_gap_mm=max(low-end, start-high))
+        # 缩小外环时，投影只会缩小。二分最后仍有交集的半径，可覆盖非球面的多个分离交区和相切。
+        h, outside = 0.0, radius
+        while outside-h > 1e-12:
+            mid = (h+outside)/2
+            if mid == h or mid == outside:
+                break
+            if intersects(mid):
+                h = mid
+            else:
+                outside = mid
+    front = vertex + first.sag(min(h, first.clear))
+    back = vertex + first.gap + last.sag(min(h, last.clear))
+    z = min(op.end_mm, max(op.start_mm, (front+back)/2))
+    # 直接以标注尺寸相减，避免 20.2 与 20 的直径差在 0.1 mm 下限处误判。
+    gap = float(Decimal(str(op.inner_diameter_mm))/2 - Decimal(str(h)))
+    return dict(result, applicable=True, mm=gap, height_mm=h, z_mm=z,
+                uses_land=h>min(first.clear, last.clear))
+
+
+def bore_section(lens, row):
+    """用于绘图和导出。包含口径边界和控制半径，计算不依赖绘图采样。"""
+    first, last = lens.surfaces[row["surface"]-1:row["surface"]+1]
+    z = row["vertex_mm"]
+    radii = {row["diameter_mm"]*i/128 for i in range(65)}
+    radii.update((first.clear, last.clear))
+    if row["applicable"]:
+        radii.add(row["height_mm"])
+    return [[r, z+first.sag(min(r, first.clear)), z+first.gap+last.sag(min(r, last.clear))]
+            for r in sorted(radii)]
+
+
 def assembly_limits(lens, blanks, bores):
     """镜片形状固定，预先计算各对镜片的最小矢高差和每个镜筒段的禁入区间。"""
     if bores and not blanks:
@@ -102,16 +201,11 @@ def assembly_limits(lens, blanks, bores):
         raise ValueError("同一片镜片不能重复设置外径。")
     surfaces = lens.surfaces
     pairs, zones = [], []
+    for blank in blanks:
+        check_blank(lens, blank.surface, blank.diameter_mm)
     for i in sorted(sizes):
-        if i >= len(surfaces) or any(surfaces[i-1].index(k) == 1 for k in range(len(lens.wavelengths))):
-            raise ValueError(f"S{i} 后需要有实体镜片及后表面。")
-        first, last = surfaces[i-1:i+1]
         radius = sizes[i]
-        if radius < max(first.clear, last.clear):
-            raise ValueError(f"S{i} 镜片外径小于前后表面的通光直径。")
-        thickness = minimum_thickness(lens, i)
-        if thickness["mm"] <= 0:
-            raise ValueError(f"S{i} 镜片在半径 {thickness['height_mm']:g} mm 处存在非正厚度。")
+        first, last = surfaces[i-1:i+1]
         for j in sorted(sizes):
             if j <= i+1:  # 共用胶合面不作为空气间隔
                 continue
@@ -122,11 +216,9 @@ def assembly_limits(lens, blanks, bores):
             limit = inner-bore.radial_reserve_mm
             if radius < limit or (radius == limit and bore.radial_reserve_mm > 0):
                 continue
-            # 在超出允许半径的环带内，各径向截面连续，轴向投影为一个区间。
-            _, negative_high = minimum_sag_difference(last, None, limit, radius)
-            _, min_sag = minimum_sag_difference(None, first, limit, radius)
-            low = bore.start_mm - first.gap + negative_high
-            high = bore.end_mm - min_sag
+            min_z, max_z = _ring_projection(first, last, limit, radius)
+            low = bore.start_mm - max_z
+            high = bore.end_mm - min_z
             zones.append((i, number, low, high, inner-radius))
     return pairs, zones
 

@@ -3,6 +3,39 @@
 const motionNames={linear:"线性",pchip:"保形三次",smoothstep:"平滑启停"};
 const detectorNames={off:"固定",manual:"手动位移",rms:"实光线最小 RMS"};
 
+function assemblyNumber(parent,title,value,step="any") {
+  const input=document.createElement("input");
+  input.type="number"; input.step=step; input.required=true; input.value=value??"";
+  input.setAttribute("aria-label",title);
+  parent.append(input);
+  return input;
+}
+
+function assemblyInputs(form,saved,changed=()=>{}) {
+  function assemblyTable(key,title,columns) {
+    const div=form.querySelector("[data-"+key+"]");
+    div.replaceChildren();
+    const table=document.createElement("table"), header=table.createTHead().insertRow(), rows=table.createTBody();
+    for(const [,name] of columns) header.insertCell().textContent=name;
+    header.insertCell();
+    function add(data={}) {
+      const row=rows.insertRow();
+      row.addEventListener("invalid",()=>{row.closest("details").open=true;},true);
+      const inputs=columns.map(([field,name])=>[field,assemblyNumber(row.insertCell(),name,
+        data[field]??(field==="radial_reserve_mm"?0:null),field==="surface"?"1":"any")]);
+      row.insertCell().append(control("移除",()=>{row.remove();changed();}));
+      row.values=()=>Object.fromEntries(inputs.map(([k,input])=>[k,input.valueAsNumber]));
+    }
+    div.append(control("＋ "+title,()=>{add();changed();}),table);
+    for(const item of saved[key]??[]) add(item);
+    return ()=>Array.from(rows.rows,row=>row.values());
+  }
+  const blanks=assemblyTable("blanks","镜片",[["surface","前表面号"],["diameter_mm","外径 mm"]]);
+  const bores=assemblyTable("bores","镜筒段",[["start_mm","起点 Z mm"],["end_mm","终点 Z mm"],
+    ["inner_diameter_mm","内径 mm"],["radial_reserve_mm","径向预留 mm"]]);
+  return {blanks,bores};
+}
+
 function zoomDialog() {
   const limits=handLimits(), configs=limits.configurations??[];
   if(!configs.length) {
@@ -51,13 +84,6 @@ function zoomDialog() {
   f.clearance.value=saved.min_clearance_mm??0;
   f.focusError.value=saved.max_focus_error_mm??"";
   f.adaptive.checked=!!saved.adaptive;
-  function numeric(parent,title,value,step="any") {
-    const input=document.createElement("input");
-    input.type="number"; input.step=step; input.required=true; input.value=value??"";
-    input.setAttribute("aria-label",title);
-    parent.append(input);
-    return input;
-  }
   const positions=["基准",...configs.map(c=>c.name.trim())], body=form.querySelector("tbody");
   const stations=positions.map(name=>{
     const i=saved.positions?.indexOf(name)??-1, tr=body.insertRow();
@@ -65,8 +91,8 @@ function zoomDialog() {
     on.type="checkbox"; on.checked=!saved.positions || i>=0; on.setAttribute("aria-label",name);
     tr.insertCell().append(on);
     tr.insertCell().textContent=name;
-    const angle=numeric(tr.insertCell(),name+" 转角",saved.angles_deg?.[i]);
-    const shift=numeric(tr.insertCell(),name+" 像面补偿",saved.shifts_mm?.[i]??0);
+    const angle=assemblyNumber(tr.insertCell(),name+" 转角",saved.angles_deg?.[i]);
+    const shift=assemblyNumber(tr.insertCell(),name+" 像面补偿",saved.shifts_mm?.[i]??0);
     return {name,on,angle,shift};
   });
   if(saved.positions?.some(name=>!positions.includes(name)))
@@ -79,7 +105,7 @@ function zoomDialog() {
     const label=document.createElement("label");
     label.textContent=title;
     refine.querySelector(".controls").append(label);
-    return [key,numeric(label,title,saved.adaptive?.[key]??value,i<2?"1":"any")];
+    return [key,assemblyNumber(label,title,saved.adaptive?.[key]??value,i<2?"1":"any")];
   });
   function update() {
     for(const {on,angle,shift} of stations){
@@ -92,28 +118,8 @@ function zoomDialog() {
   }
   form.onchange=update;
   update();
-  function assemblyTable(key,title,columns) {
-    const div=form.querySelector("[data-"+key+"]");
-    const table=document.createElement("table"), header=table.createTHead().insertRow(), rows=table.createTBody();
-    for(const [,name] of columns) header.insertCell().textContent=name;
-    header.insertCell();
-    function add(data={}) {
-      const row=rows.insertRow();
-      const inputs=columns.map(([field,name])=>[field,numeric(row.insertCell(),name,
-        data[field]??(field==="radial_reserve_mm"?0:null),field==="surface"?"1":"any")]);
-      row.insertCell().append(control("移除",()=>row.remove()));
-      row.values=()=>Object.fromEntries(inputs.map(([k,input])=>[k,input.valueAsNumber]));
-    }
-    div.append(control("＋ "+title,()=>add()),table);
-    for(const item of saved[key]??[]) add(item);
-    return ()=>Array.from(rows.rows,row=>row.values());
-  }
-  const blanks=assemblyTable("blanks","镜片",[["surface","前表面号"],["diameter_mm","外径 mm"]]);
-  const bores=assemblyTable("bores","镜筒段",[["start_mm","起点 Z mm"],["end_mm","终点 Z mm"],
-    ["inner_diameter_mm","内径 mm"],["radial_reserve_mm","径向预留 mm"]]);
-  const details=form.querySelector("details");
-  details.open=!!saved.blanks?.length;
-  details.addEventListener("invalid",()=>{details.open=true;},true);
+  const {blanks,bores}=assemblyInputs(form,saved);
+  form.querySelector("details").open=!!(saved.blanks?.length||saved.bores?.length);
   form.onsubmit=async event=>{
     event.preventDefault();
     const chosen=stations.filter(s=>s.on.checked);
@@ -163,8 +169,14 @@ function zoomReport(data,entry) {
   }
   const coverage=data.assembly_surfaces.length?
     "已检查外径的镜片前表面 "+data.assembly_surfaces.map(n=>"S"+n).join("、")+" · 固定筒段 "+data.bore_count:
-    "未提供外径，未检查镜片外缘及镜筒。";
+    "行程表未单独登记镜片外径。";
   panel.append(bar(coverage),"结论仅覆盖实际采样位置。");
+  const boreRows=rows.flatMap(r=>(r.bore_fits??[]).map(f=>[r.drive,f.number,f.scope,f.height_mm,f.z_mm,
+    f.value,f.target,f.applicable?f.value-f.target:null,boreState(f),f.source_scope]));
+  if(boreRows.length){
+    const boreHeader=[unit,"行","镜片及筒段","控制半径 mm","控制 Z mm","单边间隙 mm","下限 mm","余量 mm","判定","位置"];
+    panel.append(bar("评价表 · 镜筒配合",control("径向间隙 CSV",()=>saveTableCsv("变焦镜筒间隙",boreHeader,boreRows))));
+  }
   if(data.radial_fits.length){
     const fit=document.createElement("details"), title=document.createElement("summary");
     title.textContent="径向配合 · 实际干涉还取决于轴向位置";
@@ -208,12 +220,14 @@ function zoomReport(data,entry) {
     if(pair) detail.append(bar("最小片间隙 · S"+pair.first+" 与 S"+pair.second,
       fmt(pair.mm,6)+" mm · 半径 "+fmt(pair.height_mm,4)+" mm"));
     if(barrel) detail.append(bar("S"+barrel.surface+" · 镜筒段 "+barrel.bore,
-      "轴向禁区余量 "+fmt(barrel.axial_margin_mm,5)+" mm · 径向间隙 "+fmt(barrel.radial_gap_mm,5)+" mm"));
+      "轴向禁区余量 "+fmt(barrel.axial_margin_mm,5)+" mm · 筒孔与镜片外圆半径差 "+fmt(barrel.radial_gap_mm,5)+" mm"));
+    if(r.bore_fits?.length)analysisTable(["行","镜片及筒段","单边间隙 mm","下限 mm","判定","位置"],
+      r.bore_fits.map(f=>rounded([f.number,f.scope,f.value,f.target,boreState(f),f.source_scope])),detail);
     if(r.fields) analysisTable(header,fields(r).map(rounded),detail);
   };
   const jump=bar("定位极值");
   const titles={worst_focus_mm:"最大焦差",worst_rms_um:"最大 RMS",min_ray_fraction:"最低通光",
-    min_mtf:"最低 MTF",min_clearance_mm:"最小气隙"};
+    min_mtf:"最低 MTF",min_clearance_mm:"最小气隙",bore_margin_mm:"最小径向余量"};
   for(const [key,point] of Object.entries(data.extrema)) {
     jump.append(control(titles[key]+" "+(+point.value.toPrecision(5)),()=>{
       picker.value=rows.findIndex(r=>r.drive===point.drive);
@@ -238,5 +252,7 @@ function zoomReport(data,entry) {
   chart(axisTitle("最小间隙 / mm"),x,gaps);
   if(rows.some(r=>r.assembly?.barrel)) chart(axisTitle("镜筒禁区轴向余量 / mm"),x,
     [{name:"非正值表示接触、干涉或预留不足",y:rows.map(r=>r.assembly?.barrel?.axial_margin_mm??null)}]);
+  if(rows.some(r=>r.bore_margin_mm!=null))chart(axisTitle("镜筒配合 / mm"),x,
+    [{name:"径向硬约束最小余量",y:rows.map(r=>r.bore_margin_mm??null)}]);
   analysisTable(columns,values.map(rounded));
 }

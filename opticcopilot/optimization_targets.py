@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .assembly import glass_surfaces, spacer_section
+from .assembly import Blank, Bore, bore_section, glass_surfaces, spacer_section
 from .design import MAX_OPERANDS, SIZE_METRICS, Operand, Optimization, Variable, _operand_report
 from .merit_wizard import hard_conflicts
 from .model import Lens, Model, Positive
@@ -37,6 +37,8 @@ class OptimizationTargets(Model):
         default=None, description="内部空气间隔的公共口径最小轴向距离，不含像距"
     )
     max_ttl_mm: Positive | None = None
+    blanks: list[Blank] = Field(default_factory=list, max_length=99, description="镜片前面号和毛坯外径，沿用变焦行程格式")
+    bores: list[Bore] = Field(default_factory=list, max_length=100, description="固定筒段，与每片登记毛坯配对检查")
     spacers: list[Spacer] = Field(default_factory=list, max_length=MAX_OPERANDS,
                                   description="同轴平隔圈，内外半径及要求厚度均用 mm")
 
@@ -122,6 +124,19 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
             metric="SPACER", surface=spacer.surface, inner_radius_mm=spacer.inner_radius_mm,
             outer_radius_mm=spacer.outer_radius_mm, relation=">=", target=spacer.thickness_mm, hard=True,
         ))
+    if bool(spec.blanks) != bool(spec.bores):
+        raise ValueError("镜筒配合需要同时登记镜片外径和筒段。")
+    if len({b.surface for b in spec.blanks}) != len(spec.blanks):
+        raise ValueError("同一镜片只需登记一次毛坯外径。")
+    if len(previous)+len(rows)+len(spec.blanks)*len(spec.bores) > MAX_OPERANDS and spec.bores:
+        raise ValueError(f"每片毛坯与每个筒段各需一行。合计超过 {MAX_OPERANDS} 行，请减少配对数量。")
+    for blank in spec.blanks:
+        for bore in spec.bores:
+            rows.append(Operand(
+                metric="BOREGAP", surface=blank.surface, diameter_mm=blank.diameter_mm,
+                start_mm=bore.start_mm, end_mm=bore.end_mm, inner_diameter_mm=bore.inner_diameter_mm,
+                relation=">=", target=bore.radial_reserve_mm, hard=True,
+            ))
     inspect = spec.objective == "inspect"
     if inspect and (rows or spec.scale_um is not None or spec.weight != 1):
         raise ValueError("复核已有尺寸只读取当前方案，请勿同时指定新增约束、权重或尺度。")
@@ -157,10 +172,16 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
         if not active:
             continue
         for row in _operand_report(variant, [], active, draft.limits.verification_rings):
-            margin = row["value"] - row["target"]
+            margin = None
+            if row.get("applicable", True):
+                margin = row["value"] - row["target"]
+                if row["relation"] == "<=":
+                    margin = -margin
             if row["metric"] == "SPACER" and row["relation"] == ">=" and row["target"] > 0:
                 row["section_mm"] = spacer_section(variant, row, margin)
-            preview.append(dict(row, configuration=name, margin_mm=margin if row["relation"] == ">=" else -margin))
+            if row["metric"] == "BOREGAP":
+                row["section_mm"] = bore_section(variant, row)
+            preview.append(dict(row, configuration=name, margin_mm=margin))
     return {
         "dimensions": preview,
         "plan": draft.model_dump(exclude_none=True),

@@ -2,6 +2,7 @@
 
 from pydantic import Field, ValidationError
 
+from .assembly import BoreFields
 from .design import MAX_OPERANDS, Limits, Operand, Optimization, Variable, summary
 from .model import Lens, Model
 from .requirements import RequirementsRecord, validate_requirements
@@ -23,8 +24,10 @@ _METRICS = {
     )},
     "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",
     "min_thickness": "MINTH", "min_rim": "MINEDGE", "axial_span": "AXSPAN", "spacer_capacity": "SPACER",
+    "bore_gap": "BOREGAP",
 }
-_SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm", "inner_radius_mm", "outer_radius_mm")
+_SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm",
+              "inner_radius_mm", "outer_radius_mm", *BoreFields.model_fields)
 
 
 def _criteria(lens, row):

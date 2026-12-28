@@ -5,6 +5,7 @@ import math
 import numpy as np
 from scipy.interpolate import CubicHermiteSpline, PchipInterpolator, PPoly
 
+from .assembly import bore_crossings
 from .design import Configuration, Offset
 from .imaging import normalized_field, optic
 from .jobs import progress
@@ -56,6 +57,9 @@ class CamPath:
     def __init__(self, base, path, spec):
         self.axis = spec.angles_deg if spec.angles_deg is not None else list(range(len(path)))
         self.base = base
+        self.bore_zones = [zone for op in spec.limits.operands
+                           if op.metric == "BOREGAP" and op.configuration is None
+                           for zone in bore_crossings(base, op)]
         self.nodes = []
         self.gaps = {}
         self.motion = {}
@@ -114,7 +118,8 @@ class CamPath:
         for i, j, _, _ in pairs:
             distance = PPoly(vertices[j-1]-vertices[i], self.axis)
             roots.update(distance.derivative().roots(extrapolate=False))
-        for i, _, lo, hi, _ in zones:
+        intervals = [(i, lo, hi) for i, _, lo, hi, _ in zones]
+        for i, lo, hi in intervals + self.bore_zones:
             z = PPoly(vertices[i-1], self.axis)
             roots.update(z.derivative().roots(extrapolate=False))
             roots.update(z.solve((lo+hi)/2, extrapolate=False))

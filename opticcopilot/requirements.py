@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from .assembly import BoreFields
 from .model import Model
 
 Metric = Literal[
@@ -42,6 +43,7 @@ Metric = Literal[
     "min_thickness",
     "min_rim",
     "spacer_capacity",
+    "bore_gap",
     "axial_span",
     "clear_aperture",
     "temperature",
@@ -74,6 +76,7 @@ _UNITS = {
             "min_thickness",
             "min_rim",
             "spacer_capacity",
+            "bore_gap",
             "axial_span",
             "clear_aperture",
         ),
@@ -133,7 +136,7 @@ Relation = Literal["=", "<=", ">=", "<", ">", "range", "±", "include", "text"]
 Priority = Literal["hard", "target", "unspecified"]
 
 
-class Criterion(Model):
+class Criterion(BoreFields):
     metric: Metric
     name: str = Field(min_length=1)
     scope: str = ""
@@ -243,6 +246,9 @@ def validate_requirements(record: RequirementsRecord):
         if criterion.priority == "unspecified":
             missing.append(f"{label}：尚未确认是硬约束还是优化目标")
         try:
+            criterion.check_bore(criterion.metric == "bore_gap")
+            if criterion.metric == "bore_gap" and (criterion.surface is None or criterion.relation != ">="):
+                raise ValueError("镜筒间隙需要镜片前面号和 ≥ 下限")
             if criterion.metric == "spacer_capacity":
                 if not criterion.inner_radius_mm or not criterion.outer_radius_mm or criterion.inner_radius_mm >= criterion.outer_radius_mm:
                     raise ValueError("请指定正数隔圈内半径和更大的外半径")
@@ -272,6 +278,8 @@ def validate_requirements(record: RequirementsRecord):
                     row["value"], row["unit"] = _normal(
                         criterion.value, criterion.unit, _UNITS.get(criterion.metric)
                     )
+                if criterion.metric == "bore_gap" and not 0 <= row["value"] < criterion.inner_diameter_mm/2:
+                    raise ValueError("镜筒单边间隙下限须非负且小于镜筒内半径")
                 if criterion.relation in ("range", "±"):
                     if criterion.upper is None:
                         raise ValueError("缺少范围上限或 ± 公差")
@@ -297,7 +305,8 @@ def validate_requirements(record: RequirementsRecord):
                 if criterion.metric != "other"
                 else criterion.name.casefold(),
                 (criterion.scope.strip().casefold(), (criterion.configuration or "").strip(), criterion.surface,
-                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm, criterion.outer_radius_mm),
+                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm, criterion.outer_radius_mm,
+                 *(row[k] for k in BoreFields.model_fields)),
                 row["unit"],
             )
             if criterion.priority == "hard" and bounds is not None:

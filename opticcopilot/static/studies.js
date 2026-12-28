@@ -17,7 +17,7 @@ const metrics = {
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
   CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "公共半径处边厚 mm", MINGAP: "最小轴向间隙 mm",
-  SPACER:"平隔圈可用厚度 mm", MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
+  BOREGAP:"镜筒单边间隙 mm", SPACER:"平隔圈可用厚度 mm", MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
   ...rowMetrics,
 };
 
@@ -58,6 +58,14 @@ function operandEditor(current, operands, number, select) {
       op.surface ?? (op.metric === "CHRD" ? "all" : isRay(op.metric) ? "image" : 1),"面号");
     const px = number(tr.insertCell(),"",op.px ?? 0,true);
     const py = number(tr.insertCell(),"",op.py ?? 0,true);
+    const barrelInputs = [
+      [1,"diameter_mm","镜片外径 mm"],[2,"inner_diameter_mm","筒内径 mm"],
+      [4,"start_mm","起点 Z mm"],[5,"end_mm","终点 Z mm"]
+    ].map(([column,key,title])=>{
+      const td=tr.cells[column], read=number(td,title,op[key],true);
+      const label=td.lastElementChild;
+      return {key,read,label,input:label.querySelector("input")};
+    });
     const cell = tr.insertCell();
     const frequency = number(cell, "", op.frequency_lp_mm ?? $("frequency").value, true);
     const freqInput = cell.querySelector("input");
@@ -134,7 +142,12 @@ function operandEditor(current, operands, number, select) {
       const chief = key === "CHRD";
       const combined = Object.hasOwn(rowMetrics, key);
       formula.hidden = !combined;
-      angle.hidden = combined;
+      const barrel = key==="BOREGAP";
+      angle.hidden = combined || barrel;
+      wave.hidden = barrel;
+      for (const field of barrelInputs) field.input.disabled=field.label.hidden=!barrel;
+      if(barrel)relation.value=">=";
+      relation.disabled=barrel;
       tr.cells[1].colSpan = combined ? 6 : 1;
       for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined;
       for (const field of refs) {
@@ -142,7 +155,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
+      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -152,9 +165,10 @@ function operandEditor(current, operands, number, select) {
       for (const cell of [tr.cells[4], tr.cells[5]]) {
         const input = cell.querySelector("input");
         input.disabled = !ray;
+        input.parentElement.hidden=barrel;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
+      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
@@ -188,6 +202,7 @@ function operandEditor(current, operands, number, select) {
       zernike_j: term.disabled ? null : +term.value,
       inner_radius_mm: rimInput.disabled ? null : innerRadius(),
       outer_radius_mm: outerInput.disabled ? null : outerRadius(),
+      ...(metric.value==="BOREGAP"?Object.fromEntries(barrelInputs.map(f=>[f.key,f.read()])):{}),
     });
   }
   for (const op of operands) add(op);

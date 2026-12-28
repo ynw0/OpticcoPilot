@@ -110,7 +110,8 @@ def _brief(data):
         dimensions = data.get("dimensions", [])
         return {**data, "plan": Optimization.model_validate(data["plan"]).model_dump(exclude_defaults=True),
                 "dimension_count": len(dimensions), "dimension_failures": sum(d["violated"] for d in dimensions),
-                "dimensions": sorted(dimensions, key=lambda d: d["margin_mm"])[:10],
+                "axially_separated": sum(d.get("applicable") is False for d in dimensions),
+                "dimensions": sorted(dimensions, key=lambda d: (d["margin_mm"] is None, d["margin_mm"]))[:10],
                 "notice": "尺寸行按余量从小到大节选最多 10 项，完整结果见计算记录。"}
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
                 "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
@@ -367,6 +368,8 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
         "区分公共半径处边厚 edge_thickness、全径最小片厚 min_thickness、环带最小边厚 min_rim、相邻面最小间隙 min_gap，"
         "指定环带内半径换成 mm 填入 inner_radius_mm。平隔圈轴向可用空间用 spacer_capacity，"
         "只在明确给出两片间空气面号和隔圈内外半径（inner_radius_mm、outer_radius_mm）时映射，厚度要求用下限。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"
+        "镜筒配合用 bore_gap，需明确镜片前面号 surface、毛坯外径 diameter_mm、筒段起止 Z（start_mm、end_mm）、"
+        "筒内径 inner_diameter_mm，以上尺寸均换成 mm。单边最小间隙用 >=，不得把直径差直接当单边间隙。"
         "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
         "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
@@ -531,6 +534,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "MINGAP 检查相邻面公共口径内的最小轴向距离。MINTH 用于整片玻璃，MINEDGE 用于边缘环带，均按等高边台求最小厚度。"
         "AXSPAN 取全部实体镜片的轴向包络，不含像距。SPACER 仅评价相邻两片间平隔圈的轴向空间，"
         "内外半径及厚度均用 mm。留意通光口径重叠和等高边台假设，不能据此判断遮光、毛坯或镜筒配合。"
+        "镜筒配合用 optimization_targets 的 blanks 和 bores，按登记的每片与每个筒段生成 BOREGAP 单边间隙下限，"
+        "不得以通光直径推测毛坯外径。applicable=false 表示轴向分离，没有径向实测值，不能据此宣称装配合格。"
+        "区分负间隙干涉、零间隙接触和间隙小于预留。该检查不含遮光和安装定位。"
         "dimensions 默认预览新增尺寸约束。objective=inspect 逐结构复核已有的直接尺寸硬约束。报告超限时引用结构、面号、最薄半径或包络端点。像质须另行复算。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
         "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"

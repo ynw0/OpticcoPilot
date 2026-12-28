@@ -48,6 +48,15 @@ dialog pre{max-height:52vh;overflow:auto}
 .spacerPlot canvas{width:100%;height:auto}
 .spacerPlot p{margin:5px 0}
 .spacerPlot .legend{display:flex;gap:14px}
+#boreSetup{margin:12px 0 16px}
+#boreSetup summary{font-weight:600;cursor:pointer}
+#boreSetup table{width:100%;margin:6px 0 12px}
+#boreSetup input{width:100%;min-width:70px}
+#boreSetup td:last-child{width:66px}
+.borePlot{margin:6px 0 16px}
+.borePlot svg{display:block;width:100%;max-width:820px;background:#f9fbfc;color:#354f63;border:1px solid var(--line)}
+.borePlot text{fill:currentColor;font-size:12px}
+select[aria-label="镜筒剖面"]{max-width:65%}
 #wizardError{color:var(--danger,#a43031)}
 #wizardPreview{overflow-x:auto}
 #wizardPreview table{min-width:640px}

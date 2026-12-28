@@ -215,7 +215,7 @@ function operandPairs(a,b) {
 function operandCsvRows(a,b) {
   return operandPairs(a,b).map(([old,v])=>[
     b.name??"基准",v.number,v.metric,v.scope,v.relation,v.target,old?.value,v.value,
-    v.residual,v.contribution,v.hard===true?(v.violated===true?"超限":v.violated===false?"通过":"未判定"):
+    v.residual,v.contribution,v.applicable===false?"轴向分离":v.hard===true?(v.violated===true?"超限":v.violated===false?"通过":"未判定"):
       v.hard===false?"非硬约束":"",
     v.unit,old?.source_scope,v.source_scope,
   ]);
@@ -226,7 +226,7 @@ function operandReport(a,b,container=$("diagnostic")) {
   analysisTable(["行","指标","条件","要求","原值","复核值","归一残差","平方贡献"],
     operandPairs(a,b).map(([old,v])=>[v.number,metrics[v.metric],v.scope+(v.source_scope?" · "+v.source_scope:""),
       v.relation+" "+v.target+(v.hard?" *":""),fmt(old?.value,6),
-      fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.residual,6),fmt(v.contribution,6)]),container);
+      v.applicable===false?"轴向分离":fmt(v.value,6)+(v.violated?" 超限":""),fmt(v.residual,6),fmt(v.contribution,6)]),container);
 }
 
 function toleranceReport(data,entry) {

@@ -521,6 +521,12 @@
           <div class="bar"><strong>平隔圈</strong><button type="button" id="addSpacer">添加隔圈</button></div>
           <div id="spacerRows"></div>
           <p class="hint">面号取前片的后表面，下一面须为后片的前表面。按等高边台延伸到隔圈外半径，仅检查轴向空间。请另核对毛坯外径、遮光及镜筒配合。</p>
+          <details id="boreSetup">
+            <summary>镜片外径与固定镜筒</summary>
+            <div class="bar"><button type="button" id="loadZoomBores">从变焦行程读取</button><small id="boreNote"></small></div>
+            <p class="hint">首面顶点 Z = 0。每片镜片与每个筒段配对，预留量为单边间隙下限。下限为零时允许接触。尺寸均为 mm。</p>
+            <div data-blanks></div><div data-bores></div>
+          </details>
           <p id="wizardError" role="alert"></p>
           <div id="wizardPreview" aria-live="polite"></div>
         </div>

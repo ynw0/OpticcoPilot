@@ -174,7 +174,8 @@ ruff format --check opticcopilot tests
 
 - [x] 评价函数支持实光线交点和方向余弦、RMS、MTF、波前、通光及几何约束。支持扫描、有界最小二乘、多起点、差分进化及联合复核。（design.py）
 - [x] 评价函数 YNIP 按指定面及谱线计算近轴 YNI，支持逐色展开、优化和单结构 ZMX 独立行进出。（design.py · _operand_values、zmx_merit.py、static/studies.js，未运行测试）
-- [ ] 优化向导根据设计要求生成可编辑的操作数、采样、权重、尺度及制造约束，保留用户已有行。
+- [x] 优化向导从已确认的指标生成可编辑的评价行、权重、尺度及共享变量，保留手写行、行间引用与原有结构，比较重复和冲突。支持间隔和公共口径边厚约束。（merit_wizard.py · _merge_rows / _merge_variable、static/merit-wizard.js · meritWizardPanel，未运行测试）
+- [ ] 优化向导扩展到自定义瞳面采样、最小边厚、全口径间隙、装配包络与成本约束，不将单一半径的边厚当作全口径最小值。
 - [x] 评价复核表逐行显示实际值、归一残差、约束状态与平方贡献。（static/configurations.js · operandReport，未运行测试）
 - [x] 扩展操作数的行引用、组合运算、条件和结构选择。（design.py · Limits、_combine_rows，static/studies.js，tests/test_merit_rows.py 覆盖前行实测值、单位、两种条件分支、结构筛选、变焦节点、优化和报告。HTTP、MCP stdio 和模拟模型调用实算通过，Chromium 验证极值来源与 CSV。组合行和限定结构行只保存在本地工程，不映射原生 ZMX。）
 - [x] 用双凸单透镜、胶合双片、双曲面单透镜、有限共轭中继镜、Cooke 三片镜和双高斯复算逐面主光线、光阑残差和组合评价，核对各自的独立参考量。（tests/test_lens_family.py · 29 个工况，五套无穷远处方逐色核对矩阵、Optiland、OS Optics 的 EFL/BFL，差值小于 1e-8 mm。两引擎逐色逐场配对 2 环实光线，最大落点差小于 1e-7 μm。另检验中继镜近轴倍率 −1 和双曲面轴上等光程 47.5 mm。调焦前后 12 环结果见 README「六种镜头调焦对照」。）
@@ -337,7 +338,8 @@ ruff format --check opticcopilot tests
 - [x] 澄光区分只读规划与设计执行，可独立配置规划模型，按当前工程和对话任务追加要求，保留已完成计算，未派发的旧调用交由模型重新决定。（agent.py · run_agent、jobs.py · guide / take_guidance、static/collaboration.js · setupAgentGuidance，未运行测试）
 - [x] 澄光与工作台用同一工具生成多套初始方案。按变量边界分层采样或提供完整镜头，当前设计一同参加。共用系统工况、求解设置、结构和评价函数，分别复核并保留逐项输入、求解记录、失败原因和候选。支持按结构、波长看曲线，导出、收藏及转入澄光继续设计。（candidate_study.py · candidate_study，reporting.py · on_reference_conditions，tools.py · execute，agent.py · prepare_agent / run_agent，static/candidate-study.js · candidateStudyDialog / candidateStudyPanel，未运行测试）
 - [ ] 核对多方案生成的同种子复现、结构独立增量和跨结构拾取、逐色折射率冲突、无效初值、全超限和并列排名。逐项对照独立 optimize / merit 返回值，复查锁定方案、禁用工具、历史复算、候选档案恢复及曲线导出。
-- [ ] 将已确认的需求逐条关联评价行、变量边界和验证工况，保留原文、未能计算的指标和手写行。
+- [x] 将已确认的需求逐条关联评价行、变量边界和验证工况，保留原文、未能计算的指标和手写行。（requirements.py · Criterion / validate_requirements、merit_wizard.py · merit_wizard、static/collaboration.js，未运行测试）
+- [x] 澄光及工作台共用需求向导，按生成的方案复算逐结构实测值与超限项。草案须经人工审阅才进入工作方案。（agent.py · prepare_agent / run_agent、tools.py、design.py · summary、static/merit-wizard.js，未运行测试）
 - [x] 澄光与工作台按结构、谱线和视场定位最差像质，结合逐面像差贡献，在允许的变量范围内试调并用相同采样复算，列出收益、超差与失败原因。（diagnosis.py · diagnose、tools.py、agent.py、static/diagnosis.js，未运行测试）
 - [x] 对通过约束、最差值改善且评价不升的诊断试步保留实际镜头与结构方案，允许用户送审或交澄光继续设计。（diagnosis.py · suggestion、static/diagnosis.js · diagnosisPanel、static/collaboration.js，未运行测试）
 - [ ] 结合逐面光线和灵敏度提出换玻璃、改面型或调整结构的建议，独立复核候选，保留采纳或拒绝的依据。
@@ -366,6 +368,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 对照手写评价表与 merit_wizard 的逐行结果，核对 ±、范围、单位、精确等号、重叠场点与结构限值冲突、零权重监视、旧行公式引用、重复生成、无界变量、原文和未映射项。复核草案与原方案隔离、澄光权限、工程往返及过期结果。
 - [ ] 用逐面系数求和对照 Optiland 的 `seidels()`，核对最大场、轴上和有限物距指定场、相消项、奇次非球面说明。以无限远首面 y = EPD/2 的 YNI = y²/R 及平面零值核对符号，再对照授权 OpticStudio 逐面 YNIP、不同长度单位 ZMX 进出与权重。
 - [ ] 以近轴矩阵和实光线像面交点 −yN/M 分别核对色焦移，检查无色散、参考谱线非首条、截光、平行光线和工作 F/#。
 - [ ] 逐项独立复算 diagnose 输入、正负试步与送审方案，覆盖边界单侧步、未设界、拾取增量、最差场切换、MTF 频率缺测、硬约束拒绝和零建议。核对手工与澄光的输入版本、禁用工具、锁定方案、失败后恢复及 CSV。

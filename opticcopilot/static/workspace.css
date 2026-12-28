@@ -10,7 +10,13 @@ dialog table{margin:12px 0}
 dialog p{margin:10px 0;color:var(--dim)}
 dialog .bar{gap:10px}
 dialog pre{max-height:52vh;overflow:auto}
-#workspaceInfo:has(.candidateStudy,.opticalDiagnosis){width:min(1120px,96vw)}
+#workspaceInfo:has(.candidateStudy,.opticalDiagnosis,.wizardReview){width:min(1120px,96vw)}
+.wizardReview .criterionScope{min-width:10em;max-width:20em;white-space:normal}
+.wizardReview .criterionScope summary{color:var(--blue);cursor:pointer}
+.wizardReview .criterionScope label{display:flex;justify-content:space-between;gap:8px;margin-top:5px}
+.wizardReview .criterionScope input{width:8em}
+.wizardReview .opticalResults td:last-child{min-width:10em}
+.wizardReview .opticalResults td{max-width:22em;white-space:normal;overflow-wrap:anywhere}
 .opticalDiagnosis section{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
 .opticalDiagnosis button[aria-pressed=true]{background:var(--blue);color:white}
 .opticalResults{max-height:46vh;overflow:auto;margin:8px 0 16px;font-variant-numeric:tabular-nums}

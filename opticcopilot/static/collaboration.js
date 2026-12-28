@@ -144,6 +144,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
     for (const action of response.actions) {
       if (action.name==="zmx_export" && action.result.zmx)
         target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
+      if(action.name==="merit_wizard"&&action.result.links)
+        target.append(control("查看需求与评价行 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
       if(action.name==="diagnose"&&action.result.worst)
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="candidate_study"&&action.result.scores)
@@ -664,7 +666,8 @@ function requirementTable(title, fields, entries, newRow) {
   wrapper.style.overflowX = "auto";
   const table = document.createElement("table");
   const head = table.createTHead().insertRow();
-  for (const field of [...fields, {label:"操作"}]) {
+  const main=fields.filter(f=>!f.condition), detail=fields.filter(f=>f.condition);
+  for (const field of [...main,...(detail.length?[{label:"限定条件"}]:[]), {label:"操作"}]) {
     const th = document.createElement("th");
     th.textContent = field.label;
     head.append(th);
@@ -673,8 +676,20 @@ function requirementTable(title, fields, entries, newRow) {
   wrapper.append(table);
   function add(item) {
     const row = body.insertRow(), controls = {};
-    for (const field of fields) {
-      const td = row.insertCell();
+    let options;
+    for (const field of [...main,...detail]) {
+      let td;
+      if (field.condition) {
+        if (!options) {
+          options=document.createElement("details");
+          options.className="criterionScope";
+          options.append(reportElement("summary","工况和权重"));
+          row.insertCell().append(options);
+        }
+        td=document.createElement("label");
+        td.append(field.label);
+        options.append(td);
+      } else td=row.insertCell();
       let input;
       if (field.options) {
         input = document.createElement("select");
@@ -692,6 +707,14 @@ function requirementTable(title, fields, entries, newRow) {
       td.append(input);
       controls[field.key] = input;
     }
+    if(options){
+      const describe=()=>{
+        const labels=detail.filter(f=>controls[f.key].value!=="").map(f=>f.label+" "+controls[f.key].value);
+        options.firstChild.textContent=labels.join(" · ")||"工况和权重";
+      };
+      options.oninput=describe;
+      describe();
+    }
     const entry = {row, controls};
     rows.push(entry);
     row.insertCell().append(control("移除",()=>{
@@ -703,6 +726,7 @@ function requirementTable(title, fields, entries, newRow) {
   return {section, collect:()=>rows.map(({controls})=>{
     const output = {};
     for (const field of fields) {
+      if(controls[field.key].validity.badInput)throw Error("请补齐 "+field.label+" 的数值。");
       const raw = controls[field.key].value.trim();
       if (field.key === "value" && controls.relation.value !== "text") {
         if (!raw) output[field.key] = null;
@@ -714,7 +738,7 @@ function requirementTable(title, fields, entries, newRow) {
         }
       } else if (field.key === "choices") output[field.key] = raw.split(/[，,]/).map(s=>s.trim()).filter(Boolean);
       else if (field.type === "number") output[field.key] = raw === "" ? null : Number(raw);
-      else output[field.key] = raw;
+      else output[field.key] = field.condition && !raw ? null : raw;
     }
     return output;
   })};
@@ -738,7 +762,9 @@ function showRequirementReport(panel, report) {
   const normalized = document.createElement("pre");
   normalized.textContent = [
     "单位转换后（不改写原始记录）",
-    ...report.normalized_requirements.map(r=>r.name+" "+r.scope+" "+r.priority+" "+r.relation+
+    ...report.normalized_requirements.map(r=>r.name+" "+[r.scope,r.configuration,r.surface&&"S"+r.surface,
+      r.field_deg!=null?r.field_deg+"°":"",r.wavelength_nm&&r.wavelength_nm+" nm",
+      r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm"].filter(Boolean).join(" · ")+" "+r.priority+" "+r.relation+
       " "+JSON.stringify(r.value)+(r.upper==null?"":(r.relation==="±"?" ± ":" 至 ")+r.upper)+" "+r.unit+
       (r.normalized?"":" · 待澄清")),
     ...report.normalized_variables.map(v=>v.parameter+(v.surface?" S"+v.surface:"")+
@@ -750,6 +776,7 @@ function showRequirementReport(panel, report) {
 
 function openRequirementsReview(initial) {
   const panel = info("澄光 · 设计需求审阅");
+  panel.classList.add("wizardReview");
   const source = document.createElement("details");
   const sourceTitle = document.createElement("summary");
   sourceTitle.textContent = "用户需求原文";
@@ -764,17 +791,21 @@ function openRequirementsReview(initial) {
   const purposeLabel = document.createElement("label");
   purposeLabel.textContent = "系统用途";
   purposeLabel.append(purpose);
-  panel.append(purposeLabel);
+  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
   const metricCodes = ["EFL","BFL","TTL","EPD","FNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
     "chief_height","edge_thickness","gap","clear_aperture","temperature","pressure","element_count","other"];
   const criteria = requirementTable("指标",[
     {key:"metric",label:"量",options:metricCodes},{key:"name",label:"名称",wide:true},
-    {key:"scope",label:"工况/视场/谱线",wide:true},{key:"priority",label:"性质",options:["hard","target","unspecified"]},
+    {key:"scope",label:"文字工况"},{key:"priority",label:"性质",options:["hard","target","unspecified"]},
     {key:"relation",label:"关系",options:["=","<=",">=","<",">","range","±","include","text"]},
     {key:"value",label:"数值、数组或文字",wide:true},{key:"upper",label:"范围上限/±公差",type:"number"},
-    {key:"unit",label:"原始单位"},{key:"source",label:"用户原话/补充",wide:true}
+    {key:"unit",label:"原始单位"},{key:"source",label:"用户原话/补充",wide:true},
+    {key:"configuration",label:"结构名",condition:true},
+    ...[["surface","面号"],["field_deg","半场角 °"],["wavelength_nm","波长 nm"],
+        ["frequency_lp_mm","频率 lp/mm"],["weight","权重"],["scale","尺度"]]
+      .map(([key,label])=>({key,label,type:"number",condition:true})),
   ],initial.draft.requirements,{metric:"other",name:"",scope:"",priority:"unspecified",relation:"text"});
   const variables = requirementTable("可调变量",[
     {key:"parameter",label:"参数"},{key:"surface",label:"面号",type:"number"},
@@ -816,11 +847,23 @@ function openRequirementsReview(initial) {
   panel.append(bar(
     control("核对并保留草稿",notice(error,()=>apply(false))),
     control("确认采用需求表",notice(error,()=>apply(true))),
+    control("确认并生成评价表",notice(error,async()=>{
+      await apply(true);
+      await startMeritWizard();
+    })),
     control("导出当前需求 JSON",notice(error,()=>apply(false,true))),
     control("清除需求",()=>{requirementsRecord=null;refreshRequirementsState();$("workspaceInfo").close();})
   ),reportPanel,error);
   request("tool/requirements_validate",{args:initial})
     .then(report=>showRequirementReport(reportPanel,report)).catch(err=>error.textContent=err.message);
+}
+
+function reviewCurrentRequirements(){
+  const current=chatModes.includes($("mode").value)?$("args").value.trim():"";
+  openRequirementsReview(requirementsRecord || {
+    source_text:[...conversation.flatMap(t=>[t.task,...t.clarifications.map(c=>c.answer)]),current].filter(Boolean).join("\n"),
+    confirmed:false,draft:{purpose:"",requirements:[],variables:[],missing:[],conflicts:[]},
+  });
 }
 
 function setupRequirementsReview() {
@@ -845,10 +888,8 @@ function setupRequirementsReview() {
         openRequirementsReview(requirementsRecord);
       });
     })),
-    control("需求审阅",()=>openRequirementsReview(requirementsRecord || {
-      source_text:[...conversation.flatMap(t=>[t.task,...t.clarifications.map(c=>c.answer)]),$("args").value.trim()].filter(Boolean).join("\n"),
-      confirmed:false,draft:{purpose:"",requirements:[],variables:[],missing:[],conflicts:[]},
-    }))
+    control("需求审阅",reviewCurrentRequirements),
+    control("优化向导",()=>guard(startMeritWizard))
   );
   const state = document.createElement("small");
   state.id = "requirementsState";

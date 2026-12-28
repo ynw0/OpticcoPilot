@@ -129,6 +129,13 @@ class Criterion(Model):
     scope: str = ""
     relation: Relation
     priority: Priority
+    configuration: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    surface: int | None = Field(default=None, ge=1)
+    field_deg: float | None = Field(default=None, ge=0, lt=90, description="明确的物方半场角 °")
+    wavelength_nm: float | None = Field(default=None, gt=0)
+    frequency_lp_mm: float | None = Field(default=None, gt=0, description="该行 MTF 的观察频率")
+    weight: float | None = Field(default=None, gt=0)
+    scale: float | None = Field(default=None, gt=0, description="按归一单位填写的残差尺度")
     value: float | list[float] | str | None = None
     upper: float | None = None
     unit: str = ""
@@ -270,7 +277,8 @@ def validate_requirements(record: RequirementsRecord):
                 criterion.metric
                 if criterion.metric != "other"
                 else criterion.name.casefold(),
-                criterion.scope.strip().casefold(),
+                (criterion.scope.strip().casefold(), (criterion.configuration or "").strip(), criterion.surface,
+                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm),
                 row["unit"],
             )
             if criterion.priority == "hard" and bounds is not None:
@@ -285,8 +293,9 @@ def validate_requirements(record: RequirementsRecord):
         include_lower = all(bounds[1] for _, bounds in pairs if bounds[0] == lower)
         include_upper = all(bounds[3] for _, bounds in pairs if bounds[2] == upper)
         if lower > upper or (lower == upper and not (include_lower and include_upper)):
+            description = " ".join(str(v) for v in scope if v is not None and v != "")
             conflicts.append(
-                f"{metric} {scope or '未指定工况'} ({unit})：硬约束无交集，"
+                f"{metric} {description or '未指定工况'} ({unit})：硬约束无交集，"
                 + "、".join(label for label, _ in pairs)
             )
 
@@ -295,6 +304,7 @@ def validate_requirements(record: RequirementsRecord):
         label = f"可调变量 {i} {variable.parameter}"
         evidence(label, variable.source)
         row = variable.model_dump()
+        row["normalized"] = False
         if variable.choices:
             if variable.lower is not None or variable.upper is not None:
                 conflicts.append(f"{label}：离散候选与连续边界同时指定")
@@ -320,6 +330,7 @@ def validate_requirements(record: RequirementsRecord):
                 except ValueError as exc:
                     missing.append(f"{label}：{exc}")
                 else:
+                    row["normalized"] = True
                     if row["lower"] > row["upper"]:
                         conflicts.append(f"{label}：下界大于上界")
         variables.append(row)

@@ -14,6 +14,7 @@ from . import jobs, terminal
 from .agent_stream import completion
 from .design import Optimization
 from .diagnosis import DiagnosticSettings
+from .merit_wizard import WizardSettings
 from .jobs import progress, take_guidance
 from .model import Lens, Model
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
@@ -23,7 +24,7 @@ from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
     "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
-    "merit", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
+    "merit", "merit_wizard", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
@@ -355,6 +356,9 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
         "优先采用用户最近明确修订的条件，区分未决冲突；已有镜头、样例和默认值都不是用户要求。"
         "使用指定结构提交：purpose 是用户用途，requirements 用明确指标、工况 scope、原始数值与原始单位，"
         "硬约束与优化目标仅按用户措辞区分，不确定则 unspecified。range 给 value 和 upper，± 给中心值 value 和公差幅值 upper；"
+        "明确的结构名、起始面号、物方半场角 °、工作波长 nm 和该行 MTF 频率 lp/mm，分别填入 configuration、surface、"
+        "field_deg、wavelength_nm、frequency_lp_mm。不要把已分列的条件重复写入 scope，无法确定的限定保留在 scope。"
+        "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
         "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
         "可调变量只有用户授权的才列入，未知上下界留空，材料等离散候选填 choices。"
@@ -395,6 +399,10 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     tools = dict(TOOLS)
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
                          "只试调已设上下限的变量并复核全部工况。")
+    if requirements and requirements.confirmed and "merit" not in options.disabled_tools:
+        tools["merit_wizard"] = (WizardSettings, "将已确认需求映射到当前工作方案。evaluate=true 按当前镜头复算草案，保留手写行。")
+    else:
+        tools.pop("merit_wizard")
     tools["update_plan"] = AGENT_TOOLS["update_plan"]
     if interactive:
         tools["ask_user"] = AGENT_TOOLS["ask_user"]
@@ -527,6 +535,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     )
     if plan is not None:
         system += "手工方案已锁定。严格沿用方案中的变量、边界与评价函数，不要另建或替换镜头。"
+    if "merit_wizard" in functions:
+        system += ("\n需求转评价表用 merit_wizard，只能使用已确认的工程需求。区分已映射、未映射、冲突、未复算与实测超限。"
+                   "草案不会更新工作方案。指引用户在优化向导审阅和保留，不得声称已应用或把部分覆盖说成全部达标。")
     if "diagnose" in functions:
         system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 看最低 FFT MTF。"
                    "引用最差结构、谱线、视场、方向和截光证据。区分三级项的正负抵消与试调后的实测收益。"
@@ -567,6 +578,25 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "merit_wizard" and "links" in data:
+        visible = {k: v for k, v in data.items() if k not in ("links", "proposal", "evaluation", "source_text")}
+        visible["links"] = [{k: v for k, v in item.items() if k != "input"} for item in data["links"]]
+        visible["applied"] = False
+        if "proposal" in data:
+            ops = data["proposal"]["limits"]["operands"]
+            linked = {i for item in data["links"] for i in item.get("rows", [])}
+            visible["linked_operands"] = {i: {k: v for k, v in ops[i-1].items() if v is not None}
+                                         for i in sorted(linked)}
+            visible["variables"] = data["proposal"]["variables"]
+        if "evaluation" in data:
+            result = data["evaluation"]
+            samples = (dict(row, configuration=state["name"])
+                       for state in result["configurations"] for row in state["operands"])
+            visible["evaluation"] = dict(
+                merit=result["merit"], violation_count=len(result["violations"]), violations=result["violations"][:10],
+                largest_residuals=sorted(samples, key=lambda r: -abs(r["residual"]))[:10],
+            )
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "diagnose" and "evidence" in data:
         evidence = data["evidence"]
         rays = [dict(px=r["px"], py=r["py"], error=r.get("error"), last=r["path"][-1] if "path" in r else None)
@@ -788,6 +818,13 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
                         args = (active_plan if name == "optimize" else active_plan.limits).model_dump()
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "merit_wizard":
+                        if set(args) - {"evaluate"}:
+                            raise ValueError("向导只接受 evaluate，沿用已确认的需求和当前工作方案。")
+                        args = dict(args, record=requirements.model_dump(mode="json"))
+                        if active_plan:
+                            args["plan"] = active_plan.model_dump(mode="json")
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "diagnose":
                         if "plan" in args:

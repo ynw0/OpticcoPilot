@@ -38,6 +38,7 @@ from .engines import (
     search_lenses,
 )
 from .illumination import Illumination, illuminate
+from .merit_wizard import MeritWizard, merit_wizard
 from .imaging import trace
 from .spot_analysis import StandardSpot, standard_spot
 from .zoom import ZoomSweep, zoom_sweep
@@ -138,6 +139,8 @@ INDEPENDENT_TOOLS.add("glass_catalog")
 
 
 TOOLS = {
+    "merit_wizard": (MeritWizard, "将已确认的 record 与 plan 合并成评价表草案。保留现有行及变量，列出原文、工况、重复与冲突。"
+                     "evaluate=true 按 12 环复算草案，未映射条件须单独核对。"),
     "requirements_validate": (RequirementsRecord, "审阅结构化需求：换算明确单位、核对来源、报告缺失与同工况硬约束冲突；不代替光学计算或用户确认。"),
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
@@ -238,6 +241,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if lens is None and name not in INDEPENDENT_TOOLS:
         raise ValueError(f"{name} 需要镜头数据，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
+    if name == "merit_wizard":
+        return merit_wizard(lens, params)
     if name == "requirements_validate":
         return validate_requirements(params)
     if name == "solve_report":

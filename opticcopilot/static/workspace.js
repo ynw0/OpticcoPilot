@@ -407,7 +407,7 @@ function showRecords() {
           for(const text of item.result.blockers)panel.append(reportElement("p",text));
           offerLdeReview(panel,{...item.args.report,state:"mismatch"},item.result.selected);
         }));
-      if (item.name==="zos_compare"&&item.result?.zip)
+      if (["zos_compare","zos_optimize"].includes(item.name)&&item.result?.zip)
         row.append(control("查看 ZOS-API 对照",()=>zosReport(item.result)));
       if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
       if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));

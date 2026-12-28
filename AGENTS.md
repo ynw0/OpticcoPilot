@@ -265,6 +265,8 @@ ruff format --check opticcopilot tests
 - [x] 接入 ZOS-API 独立实例保存与重载 .zos、交互扩展只读对照，检查系统、LDE、材料及工况，报告共同光线落点偏差和渐晕差异。区分协议验证和授权实机验收。（zos_runner.py · connection / run / _readback / trace_rays，exchange.py · _native_spot。tests/test_zos_compare.py 按 ZOSPy 2.2.0 接口模拟反远距回读、重复加载、扩展只读、材料改变、乱序与缺失光线、渐晕、无效授权、已有连接保护及连接释放。仅完成接口与协议回归，未在授权 Windows 上验证。）
 - [x] 从交互扩展或指定原生工程副本回读 LDE，按面筛选半径、间隔、圆锥系数及通光半径差异，复核未变化的系统条件、材料和光阑。保留来源、拒绝缺失或过期记录。（zos_runner.py · expected_readback / run，zos_lde.py · review_lde。tests/test_zos_compare.py 按 ZOSPy 2.2.0 协议模拟交互扩展和 --file，核对原文件不变、平面、材料、孔径、重复与漏项、过期摘要。未在授权 Windows 主机实测。）
 - [x] 将选中几何量作为本地待审候选，复核变量范围和各结构评价，支持手工、澄光及 MCP 调用，验证保留候选、采用和撤销。（zos_lde.py · _evaluation，static/zemax.js · offerLdeReview，agent.py、tools.py。tests/test_zos_compare.py、test_mcp.py、workbench_smoke.py 已验证反远距双结构、上下限与约束、HTTP、MCP、模拟模型权限及 Chromium 双高斯选择 S11 像距 29.456836 → 29.5 mm、S2 保持 0.19 mm 和撤销。六套镜头模拟回读后仅选像距 +20 μm，12 环共 30 工况本地复核。）
+- [x] 从当前单结构优化表生成独立实例 MFE 任务，核对操作数、参数、目标、权重和变量，运行原生 DLS 并回读保存重载的优化副本。离线与直连共用程序。（zos_compare.py · _optimization，zos_runner.py · _mfe / run_local_dls / _run_optimization。tests/test_zos_compare.py 以 ZOSPy 2.2.0 协议模拟反远距优化、权重与监视行、变量数量、越界、重载差异及异常释放，验证 --optimize 隔离。授权 Windows 尚未实测。）
+- [x] 将原生优化回读与当前处方、评价表及变量范围绑定，复核本地评价与约束，通过后仅生成待审候选。（zos_lde.py · review_lde，static/zemax.js · zosMeritTable，tools.py、agent.py。HTTP、MCP、模拟模型权限、Chromium 双高斯报告导入、CSV、采用与撤销通过。tests/test_zos_compare.py · test_mfe_axis_focus_against_bounded_analytic_shift 以胶合双片、库克三片、双曲面单片、双高斯、反远距、远摄，轴上 Py=0.35/0.70/1 全谱线 REAY 目标为零，像距 ±8 mm，12 环 30 个工况。六套本地 DLS 像距相对同组光线的有界解析解最大绝对差 3.74e−11 mm，双高斯最差 RMS 半径 75.28 → 78.63 μm，已在界面提示最差工况变差。）
 - [ ] 在具备授权的 Windows 上将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
 - [ ] 导入热场和结构变形数据，完成坐标对齐、刚体运动分离、面形拟合与残差报告。

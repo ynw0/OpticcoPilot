@@ -120,6 +120,99 @@ def check_zos(page):
     expect(gap.last).to_have_value("29.456836")
 
 
+def check_mfe(page):
+    from opticcopilot.zos_runner import expected_readback
+
+    lens = json.loads(
+        (Path(__file__).parents[1] / "opticcopilot/double_gauss.json").read_bytes()
+    )
+    lens["name"] = "双高斯 MFE 复核"
+    project = {
+        "format": "opticcopilot.project/1",
+        "lens": lens,
+        "candidate": None,
+        "history": [],
+        "analysis": {},
+        "tolerance": None,
+        "optimize": {
+            "variables": [
+                {"surface": 11, "parameter": "gap", "lower": 29, "upper": 30}
+            ],
+            "limits": {"operands": [{"metric": "GAP", "surface": 11, "target": 29.5}]},
+        },
+    }
+    page.locator("#projectFile").set_input_files(
+        {
+            "name": "dls.optic.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(project).encode(),
+        }
+    )
+    expect(page.locator("#name")).to_have_value(lens["name"])
+    page.locator("#tabs").get_by_role("button", name="工具", exact=True).click()
+    page.locator("#zosCompare").click()
+    panel = page.locator("#infoContent")
+    panel.get_by_label("ZOS-API 运行方式").select_option("prepare_dls")
+    panel.get_by_role("button", name="生成优化包").click()
+    expect(panel).to_contain_text("CTVA", timeout=30000)
+    with page.expect_download() as download:
+        panel.get_by_role("button", name="下载复核包").click()
+    with ZipFile(download.value.path()) as archive:
+        report = json.loads(archive.read("report.json"))
+        ref = json.loads(archive.read("reference.json"))
+        assert b"--optimize" in archive.read("README.txt")
+    # 模拟原生 DLS，工作台实际复算镜头和原评价表。
+    report["connection"].update(connected=True, mode="standalone", opticstudio="mock")
+    report.update(
+        state="optimized",
+        dls={
+            "before": {"merit": 0.043164, "values": [29.456836]},
+            "after": {"merit": 0.0, "values": [29.5]},
+        },
+        checks=[
+            {
+                "stage": "optimization",
+                "items": [
+                    {
+                        "key": key,
+                        "actual": 29.5 if key == "S11.Thickness mm" else val,
+                        "expected": val,
+                        "match": key != "S11.Thickness mm",
+                    }
+                    for key, val in expected_readback(ref).items()
+                ],
+            }
+        ],
+    )
+    panel.locator('input[type="file"]').set_input_files(
+        {
+            "name": "report.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(report).encode(),
+        }
+    )
+    panel.get_by_role("button", name="复核原生优化结果").click()
+    expect(panel).to_contain_text("终值差", timeout=30000)
+    with page.expect_download() as download:
+        panel.get_by_role("button", name="MFE 复核 CSV").click()
+    with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as stream:
+        (row,) = list(csv.DictReader(stream))
+        assert (
+            row["操作数"] == "CTVA"
+            and float(row["本地终值"]) == 29.5
+            and float(row["终值差（原生−本地）"]) == 0
+        )
+    panel.get_by_role("button", name="保留为候选").click()
+    gap = page.locator('#rows input[data-param="gap"]').last
+    expect(gap).to_have_value("29.456836")
+    page.locator("#apply").click()
+    page.wait_for_function("!document.querySelector('main').inert")
+    expect(gap).to_have_value("29.5")
+    page.locator("#undo").click()
+    page.wait_for_function("!document.querySelector('main').inert")
+    expect(gap).to_have_value("29.456836")
+
+
 def check_spacer(page):
     page.get_by_role("button", name="优化", exact=True).click()
     page.locator("#ribbon").get_by_role("button", name="像质与制造").click()
@@ -434,10 +527,13 @@ def smoke(url, chromium):
             check_chief_operands(page)
             page.reload()
             expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
+            check_mfe(page)
+            page.reload()
+            expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, ZOS-API package, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, ZOS-API package, MFE DLS review and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

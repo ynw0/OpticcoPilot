@@ -456,16 +456,38 @@ function zosConnectionText(c) {
     : "未连接 OpticStudio"].join(" · ");
 }
 
+function zosMeritTable(panel,report) {
+  const {optimization,dls}=report;
+  const header=["MFE 行","原行","操作数","工况","单位","目标","权重","本地初值"];
+  if(dls)header.push("原生初值","原生终值");
+  if(report.after)header.push("本地终值","终值差（原生−本地）");
+  const rows=optimization.rows.map((op,i)=>{
+    const cells=[i+1,op.number,op.code,op.scope,op.unit,op.target,op.weight,op.local];
+    if(dls)cells.push(dls.before.values[i],dls.after.values[i]);
+    if(report.after)cells.push(report.after.values[i],dls.after.values[i]-report.after.values[i]);
+    return cells;
+  });
+  panel.append(bar("MFE 评价表 · "+rows.length+" 行",control(report.after?"MFE 复核 CSV":"MFE 明细 CSV",()=>saveTableCsv("ZOS-API MFE",header,rows))));
+  if(dls)panel.append(reportElement("p","原生 DLS 评价值 "+fmt(dls.before.merit,8)+" → "+fmt(dls.after.merit,8)));
+  analysisTable(header,rows.map(row=>row.map(x=>typeof x==="number"?Number(x.toPrecision(8)):x)),panel);
+  panel.append(reportElement("p","回读时检查变量范围　"+optimization.variables.map(v=>
+    "S"+v.surface+"."+v.parameter+" ["+v.lower+", "+v.upper+"]"+(v.parameter==="conic"?"":" mm")).join("　")));
+}
+
 function zosComparisonTable(panel,report) {
   const labels={
     prepared:"仅本地参考，尚未在 OpticStudio 复算。",
     mismatch:"原生回读不符，已停止对照。以下为差异项。",
     incomplete:"共同光线不足、存在追迹错误或两端到达的光线不同。请检查逐光线记录。",
+    optimized:"原生评价值已降低。请按原优化方案复核完整处方。",
+    unimproved:"原生评价值未降低。可查看明细和复算结果。",
     compared:"已逐光线对照。请依据实际偏差判断，未设光斑验收阈值。"
   };
   panel.append(reportElement("p",zosConnectionText(report.connection)),reportElement("strong",labels[report.state]));
   const diff=report.checks.flatMap(step=>step.items.filter(x=>!x.match).map(x=>[step.stage,x.key,x.expected,x.actual]));
   if(diff.length) analysisTable(["阶段","参数","预期","回读"],diff,panel);
+  if(report.native_issues?.length)panel.append(reportElement("strong","未输出优化副本。"+report.native_issues.join(" ")));
+  if(report.optimization)zosMeritTable(panel,report);
   if(!report.comparisons.length)return;
   const header=["视场 °","波长 nm","本地到达","原生到达","共同","错误","渐晕","本地 RMS μm","原生 RMS μm","最大偏差 μm"];
   const data=report.comparisons.map(r=>[r.field_deg,r.wavelength_nm,r.local_arrived,r.native_arrived,r.common,
@@ -492,9 +514,17 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
       if(!report.reference_sha256||result.reference_sha256!==report.reference_sha256||
          result.zmx_sha256!==report.zmx_sha256||result.rings!==report.rings)
         throw Error("处方或参考光线与本复核包不一致，请核对生成时的记录。");
-      if(!result.connection?.connected||!["compared","incomplete","mismatch"].includes(result.state)||
+      const optimized=["optimized","unimproved"].includes(result.state);
+      if(optimized){
+        if(!report.optimization||result.checks?.[0]?.stage!=="optimization"||
+           ![result.dls?.before,result.dls?.after].every(x=>Number.isFinite(x?.merit)&&
+             x.values?.length===report.optimization.rows.length&&x.values.every(Number.isFinite)))
+          throw Error("原生 MFE 结果与优化任务不一致。");
+        result.optimization=report.optimization;
+      }
+      if(!result.connection?.connected||!["compared","incomplete","mismatch","optimized","unimproved"].includes(result.state)||
          !result.checks?.length||!Array.isArray(result.comparisons)||
-         (result.state!=="mismatch"&&result.comparisons.length!==report.local.length))
+         (!optimized&&result.state!=="mismatch"&&result.comparisons.length!==report.local.length))
         throw Error("请选择 Windows 复算输出的 result/report.json。");
       returned.append(reportElement("h3","外部报告 · "+selected.name+" · 仅核对输入标识，未验证文件来源"));
       zosComparisonTable(returned,result);
@@ -504,7 +534,9 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
   panel.append(bar(save,control("查看 Windows 返回报告",()=>file.click()),file,
     report.rings+" 环 · "+report.local.length+" 个工况 · 主谱线 #"+(report.line+1)));
   panel.append(reportElement("p","GCAT　"+(report.catalogs.join(" / ")||"无")+"　　随附材料　"+(report.attachments.join(" / ")||"无")));
-  if(report.mode==="prepare")panel.append(reportElement("p","解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。已有原生工程可加 --file edited.zos。可从本次计算记录查看 result/report.json 并审阅 LDE 差异。"));
+  if(report.mode==="prepare")panel.append(reportElement("p",report.optimization?
+    "在已授权 Windows 主机配置材料和 ZOSPy，运行 py -3.12 run_zos.py --optimize。请将 result/report.json 带回原方案复核。":
+    "解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。已有原生工程可加 --file edited.zos。可从本次计算记录查看 result/report.json 并审阅 LDE 差异。"));
   panel.append(returned);
   zosComparisonTable(panel,report);
   offerLdeReview(panel,report);
@@ -518,7 +550,8 @@ async function openZosCompare() {
   const panel=info("ZOS-API · 当前镜头对照");
   const mode=document.createElement("select"),instance=document.createElement("input"),rings=document.createElement("input");
   mode.setAttribute("aria-label","ZOS-API 运行方式");
-  for(const [key,label] of [["prepare","生成离线复核包"],["standalone","独立实例 · 保存并回读 ZOS"],["extension","交互扩展 · 只读对照"]])
+  for(const [key,label] of [["prepare","生成离线复核包"],["standalone","独立实例 · 保存并回读 ZOS"],["extension","交互扩展 · 只读对照"],
+    ["prepare_dls","生成 MFE 优化包"],["standalone_dls","独立实例 · 原生 DLS 优化"]])
     mode.add(new Option(label,key));
   for(const [input,min,value,title] of [[instance,0,0,"交互扩展实例编号"],[rings,1,8,"对照瞳面环数"]]){
     Object.assign(input,{type:"number",value,min,step:1,required:true});
@@ -527,19 +560,24 @@ async function openZosCompare() {
   }
   rings.max=32;
   const message=reportElement("p",""), result=document.createElement("div"),hint=reportElement("p","");
+  const optimize=()=>mode.value.endsWith("_dls");
+  const prepare=()=>mode.value.startsWith("prepare");
   const connection=()=>mode.value==="extension"?{mode:"extension",instance:instance.valueAsNumber}:
-    {mode:mode.value==="prepare"?"environment":"standalone"};
+    {mode:prepare()?"environment":"standalone"};
   const probe=control("检查连接",()=>run(false)),go=control("生成复核包",()=>run(true));
   go.className="primary";
   const controls=bar(mode,"瞳环",rings,"实例",instance,probe,go);
   panel.append(controls,hint,message,result);
   function reset(){
     instance.disabled=mode.value!=="extension";
-    probe.textContent=mode.value==="prepare"?"检查环境":"检查连接";
-    go.textContent=mode.value==="prepare"?"生成复核包":"运行原生对照";
+    probe.textContent=prepare()?"检查环境":"检查连接";
+    go.textContent=optimize()?(prepare()?"生成优化包":"运行原生 DLS"):(prepare()?"生成复核包":"运行原生对照");
     message.textContent="";
     result.replaceChildren();
-    hint.textContent=({
+    hint.textContent=optimize()?
+      "请先保存单结构优化表，设定有上下限的半径、间隔或圆锥系数变量，以及可写入 MFE 的正权重评价行。"+
+      (prepare()?"离线包不启动 OpticStudio。":"仅在授权 Windows 独立副本上运行 DLS 自动周期。")+
+      "限无穷远 EPD 标准面。原生迭代不受本地边界限制，回读后需整组复核。":({
       prepare:"生成 ZMX、材料依赖、逐光线参考及 Windows 复算程序。此模式不启动 OpticStudio。",
       standalone:"使用已授权的 Windows 本机独立实例。请先检查 GCAT 目录和所需 AGF，核对通过后复核包内含 .zos 副本。",
       extension:"请先在 OpticStudio 启用 Interactive Extension。实例 0 表示默认实例。不会加载、保存或替换已打开的处方。"
@@ -558,9 +596,15 @@ async function openZosCompare() {
       }
       await guard(async()=>{
         try{
-          const current=read(),args={...connection(),mode:mode.value,line:+$("line").value,rings:rings.valueAsNumber};
-          const response=await request("tool/zos_compare",{lens:current,args});
-          record={name:"zos_compare",lens:current,args,result:response};
+          const current=read(),args={...connection(),mode:mode.value.replace("_dls",""),line:+$("line").value,rings:rings.valueAsNumber};
+          const name=optimize()?"zos_optimize":"zos_compare";
+          if(optimize()){
+            const text=savedPlans.get("optimize");
+            if(!text)throw Error("尚未保存优化表，请先在优化窗口设置变量和评价行。");
+            args.plan=JSON.parse(text);
+          }
+          const response=await request("tool/"+name,{lens:current,args});
+          record={name,lens:current,args,result:response};
           message.textContent=current.name+" · "+current.surfaces.length+" 面";
           zosReport(response,result);
         }catch(e){message.textContent=e.message;}
@@ -574,13 +618,14 @@ async function openZosCompare() {
 
 // 交互扩展或指定文件的快照只提供几何输入。是否产生候选由服务端按当前工作方案复算。
 function offerLdeReview(panel,report,selection=[]) {
-  if(report.state!=="mismatch"||report.checks?.length!==1||
-     !["extension","file"].includes(report.checks[0].stage))return;
+  if(report.checks?.length!==1)return;
+  const optimized=report.checks[0].stage==="optimization"&&!!report.dls;
+  if(!optimized&&(report.state!=="mismatch"||!["extension","file"].includes(report.checks[0].stage)))return;
   const view=document.createElement("div"),message=reportElement("p","");
-  const review=control("审阅 LDE 差异",()=>evaluate([]));
-  const origin=report.source_file?.name??("交互扩展实例 "+(report.connection.instance??0));
+  const review=control(optimized?"复核原生优化结果":"审阅 LDE 差异",()=>evaluate([]));
+  const origin=optimized?"独立实例 · DLS":report.source_file?.name??("交互扩展实例 "+(report.connection.instance??0));
   const source={connection:report.connection,checks:report.checks,line:report.line,rings:report.rings,
-    reference_sha256:report.reference_sha256,zmx_sha256:report.zmx_sha256,source_file:report.source_file};
+    reference_sha256:report.reference_sha256,zmx_sha256:report.zmx_sha256,source_file:report.source_file,dls:report.dls};
   panel.append(bar(review,origin),message,view);
   let seq=0;
   function evaluate(cells){
@@ -595,35 +640,40 @@ function offerLdeReview(panel,report,selection=[]) {
         const result=await request("tool/zos_lde",{lens:current,args});
         if(requestId!==seq||!panel.isConnected||!$("workspaceInfo").open)return;
         view.replaceChildren();
-        message.textContent=result.changes.length+" 个可识别的几何差异 · 仅修改选中项。材料和光阑保持原值。";
-        const columns=["采用项","面号","参数","当前值","回读值"];
+        message.textContent=optimized?"已核对当前优化方案，整组复核 "+result.changes.length+" 处变化。":
+          result.changes.length+" 个可识别的几何差异 · 仅修改选中项。材料和光阑保持原值。";
+        const output=document.createElement("div");
         const names={gap:"面后间隔 mm",conic:"圆锥系数",radius:"曲率半径 mm",clear:"通光半径 mm"};
-        const choice=new Set(cells.length?cells:selection);
-        const rows=result.changes.map(x=>["","S"+x.surface,names[x.parameter],x.before??"∞",x.after??"∞"]);
-        const table=reportTable(columns,rows);
-        const options=[],output=document.createElement("div");
-        const run=control("复算选中项",()=>evaluate(options.filter(el=>el.checked).map(el=>el.value)));
-        run.className="primary";
-        const invalidate=()=>{
-          output.replaceChildren();
-          message.textContent="选择已变更，请重新复算。";
-          run.disabled=!options.some(el=>el.checked);
-        };
-        result.changes.forEach((change,i)=>{
-          const el=document.createElement("input");
-          Object.assign(el,{type:"checkbox",value:change.cell,checked:choice.has(change.cell),onchange:invalidate});
-          el.setAttribute("aria-label",change.cell);
-          table.tBodies[0].rows[i].cells[0].append(el);
-          options.push(el);
-        });
-        if(rows.length)view.append(table);
-        if(!cells.length&&result.blockers.length){
-          view.append(reportElement("strong","系统条件不一致，不能生成候选。"));
-          options.forEach(el=>el.disabled=true);
-        }else if(options.length){
-          run.disabled=!options.some(el=>el.checked);
-          view.append(bar(run,control("全选",()=>{options.forEach(el=>el.checked=true);invalidate();}),
-            control("清空",()=>{options.forEach(el=>el.checked=false);invalidate();})));
+        const rows=result.changes.map(x=>["S"+x.surface,names[x.parameter],x.before??"∞",x.after??"∞"]);
+        const columns=["面号","参数","当前值","回读值"];
+        if(optimized)analysisTable(columns,rows,view);
+        else {
+          const choice=new Set(cells.length?cells:selection);
+          const table=reportTable(["采用项",...columns],rows.map(row=>["",...row]));
+          const options=[];
+          const run=control("复算选中项",()=>evaluate(options.filter(el=>el.checked).map(el=>el.value)));
+          run.className="primary";
+          const invalidate=()=>{
+            output.replaceChildren();
+            message.textContent="选择已变更，请重新复算。";
+            run.disabled=!options.some(el=>el.checked);
+          };
+          result.changes.forEach((change,i)=>{
+            const el=document.createElement("input");
+            Object.assign(el,{type:"checkbox",value:change.cell,checked:choice.has(change.cell),onchange:invalidate});
+            el.setAttribute("aria-label",change.cell);
+            table.tBodies[0].rows[i].cells[0].append(el);
+            options.push(el);
+          });
+          if(rows.length)view.append(table);
+          if(!cells.length&&result.blockers.length){
+            view.append(reportElement("strong","系统条件不一致，不能生成候选。"));
+            options.forEach(el=>el.disabled=true);
+          }else if(options.length){
+            run.disabled=!options.some(el=>el.checked);
+            view.append(bar(run,control("全选",()=>{options.forEach(el=>el.checked=true);invalidate();}),
+              control("清空",()=>{options.forEach(el=>el.checked=false);invalidate();})));
+          }
         }
         view.append(output);
         if(result.after)ldeEvaluation(output,result);
@@ -632,7 +682,7 @@ function offerLdeReview(panel,report,selection=[]) {
           error.className="error";
           output.append(error);
         }
-        if(!cells.length)return;
+        if(!optimized&&!cells.length)return;
         const action={name:"zos_lde",lens:current,args,result,source:origin};
         record=action;
         if(!result.candidate)return;
@@ -661,6 +711,7 @@ function offerLdeReview(panel,report,selection=[]) {
 
 function ldeEvaluation(panel,result) {
   const {before,after}=result;
+  if(result.optimization)zosMeritTable(panel,result);
   const cols=["结构","波长 nm","视场 °","原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
   const rows=before.conditions.map((a,i)=>{
     const b=after.conditions[i];
@@ -670,6 +721,7 @@ function ldeEvaluation(panel,result) {
     reportElement("p","最差 RMS 半径 "+fmt(before.worst_rms_um,4)+" → "+fmt(after.worst_rms_um,4)+" μm　评价值 "+
       fmt(before.merit,6)+" → "+fmt(after.merit,6)),
     bar(control("逐工况 CSV",()=>saveTableCsv("LDE 本地复核",cols,rows)),"变化量为新值减原值。"));
+  if(result.worst_rms_increased)panel.append(reportElement("strong","最差工况的 RMS 半径增大，请核对逐视场变化后再决定是否采用。"));
   if(before.violations.length)panel.append(reportElement("p","原处方超限项　"+before.violations.join("、")));
   analysisTable(cols,rows.map(row=>row.map(x=>typeof x==="number"?Number(x.toPrecision(7)):x)),panel);
 }

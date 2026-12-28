@@ -112,33 +112,28 @@ def _native_optimization(system, path, settings):
     before = float(system.MFE.CalculateMeritFunction())
     if not math.isfinite(before) or before < 0:
         raise ValueError("原生工程初始评价函数无效。")
-    if settings.operation == "global":
-        tool = system.Tools.OpenGlobalOptimization()
-    elif settings.operation == "hammer":
-        tool = system.Tools.OpenHammerOptimization()
-    else:
-        tool = system.Tools.OpenLocalOptimization()
-    if tool is None:
-        raise RuntimeError("无法打开 OpticStudio 优化器。")
-    try:
-        algorithm = zp.constants.Tools.Optimization
-        tool.Algorithm = algorithm.OptimizationAlgorithm.DampedLeastSquares
-        if settings.operation == "global":
-            tool.NumberToSave = algorithm.OptimizationSaveCount.Save_10
-        if settings.operation in ("global", "hammer"):
+    if settings.operation in ("global", "hammer"):
+        tool = (system.Tools.OpenGlobalOptimization() if settings.operation == "global"
+                else system.Tools.OpenHammerOptimization())
+        if tool is None:
+            raise RuntimeError("无法打开 OpticStudio 优化器。")
+        try:
+            algorithm = zp.constants.Tools.Optimization
+            tool.Algorithm = algorithm.OptimizationAlgorithm.DampedLeastSquares
+            if settings.operation == "global":
+                tool.NumberToSave = algorithm.OptimizationSaveCount.Save_10
             tool.RunAndWaitWithTimeout(settings.seconds)
             if tool.IsRunning:
                 tool.Cancel()
                 tool.WaitForCompletion()
             if tool.ErrorMessage:
                 raise RuntimeError(str(tool.ErrorMessage))
-        else:
-            tool.Cycles = algorithm.OptimizationCycles.Automatic
-            tool.RunAndWaitForCompletion()
-            if not tool.Succeeded:
-                raise RuntimeError(f"OpticStudio 优化未完成：{tool.ErrorMessage}")
-    finally:
-        tool.Close()
+        finally:
+            tool.Close()
+    else:
+        from .zos_runner import run_local_dls
+
+        run_local_dls(system)
     ranking = []
     if settings.operation == "global":
         # 全局搜索会在工程目录生成独立文件，当前 LDE 不一定是最优解。

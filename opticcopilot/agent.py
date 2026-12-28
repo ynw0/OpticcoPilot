@@ -19,6 +19,7 @@ from .jobs import progress, take_guidance
 from .model import Lens, Model
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty, execute
+from .zos_compare import DlsSettings
 from .zos_lde import LdeSelection
 
 
@@ -413,7 +414,8 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
-    tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 zos_compare 的交互扩展回读。先传空对象列出几何变化，再按 selected 复算指定项。仅供用户审阅，不改变当前工作设计。")
+    tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。不能另传方案。")
+    tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
                          "只试调已设上下限的变量并复核全部工况。")
     if requirements and requirements.confirmed and "merit" not in options.disabled_tools:
@@ -486,6 +488,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         functions.pop("zos_compare", None)
     if plan or not {"zos_compare", "merit", "propose"} <= functions.keys():
         functions.pop("zos_lde", None)
+    if not working_plan or not {"zos_lde", "optimize"} <= functions.keys():
+        functions.pop("zos_optimize", None)
     if "merit" not in functions:
         functions.pop("optimization_targets", None)
     if "optimize" not in functions:
@@ -564,6 +568,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         if "zos_compare" in functions:
             system += ("ZOS-API 对照默认 prepare 只给本地参考和离线包。仅用户要求原生复算时用 standalone，明确要求连接已打开工程时才用 extension。"
                        "连接检测不代表完成计算。mismatch 未对照，incomplete 有光线缺失，compared 仍须核对实际偏差。不得称为通过全部指标。")
+        if "zos_optimize" in functions:
+            system += "原生 DLS 用 zos_optimize，optimized 只代表原生评价值降低。必须用 zos_lde 按原工作方案复核，展示超限项和最差工况，候选由用户决定是否保留。"
         if "zmx_export" in functions:
             system += "用户要求导出时调用 zmx_export，说明依赖和实际写出的评价行数，未写出时说明原因。提示使用对话中的下载按钮。"
     system += (
@@ -644,7 +650,7 @@ def tool_content(name, data):
                 visible[key] = visible[key][:30]
                 visible["notice"] = "仅节选前 30 项，详见工作台对照记录。"
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
-    if name == "zos_compare" and "zip" in data:
+    if name in ("zos_compare", "zos_optimize") and "zip" in data:
         visible = {k: v for k, v in data.items() if k not in ("zip", "checks")}
         differences = [{"stage": step["stage"], **row} for step in data["checks"]
                        for row in step["items"] if not row["match"]]
@@ -931,12 +937,18 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if name == "zos_lde":
                         selection = LdeSelection.model_validate(args)
                         native = next((a["result"] for a in reversed(actions)
-                                       if a["name"] == "zos_compare" and a["input_revision"] == revision), None)
-                        if not native or native.get("mode") != "extension" or native.get("state") != "mismatch":
-                            raise ValueError("请先对当前版本执行 zos_compare 交互扩展对照，检查回读差异。")
+                                       if a["name"] in ("zos_compare", "zos_optimize") and a["input_revision"] == revision), None)
+                        if not native or not ((native.get("mode") == "extension" and native.get("state") == "mismatch")
+                                              or native.get("state") in ("optimized", "unimproved")):
+                            raise ValueError("请先对当前版本执行交互扩展对照或原生 DLS。")
                         args = {**selection.model_dump(), "report": native,
                                 "plan": active_plan.model_dump() if active_plan else None}
-                    if name == "zos_compare" and isinstance(args, dict):
+                    if name == "zos_optimize":
+                        if not active_plan:
+                            raise ValueError("请先设置当前工作方案。")
+                        DlsSettings.model_validate(args)
+                        args["plan"] = active_plan.model_dump()
+                    if name in ("zos_compare", "zos_optimize"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "zmx_export" and isinstance(args, dict):

@@ -338,7 +338,178 @@ def load_system(system, path):
         raise RuntimeError(f"OpticStudio 未载入 {path.name}。")
 
 
-def run(ref, zmx, mode, instance=None, *, native_file=None):
+VARIABLES = {
+    "gap": ("ThicknessCell", "Thickness mm"),
+    "radius": ("RadiusCell", "Radius mm"),
+    "conic": ("ConicCell", "Conic"),
+}
+
+
+def _mfe_row(row, expected, i, *, write=False):
+    import zospy as zp
+
+    enums = zp.constants.Editors.MFE
+    code = expected["code"]
+    if write and not row.ChangeType(getattr(enums.MeritOperandType, code)):
+        raise RuntimeError(f"无法创建 MFE 第 {i} 行 {code}。")
+    if str(row.Type) != code or not row.IsActive:
+        raise ValueError(f"MFE 第 {i} 行预期 {code}，读取到 {row.Type} 或行未启用。")
+    for n, value in enumerate(expected["parameters"], 1):
+        key = f"Param{n}"
+        cell = row.GetOperandCell(getattr(enums.MeritColumn, key))
+        if not cell.IsActive:
+            if value:
+                raise ValueError(f"MFE 第 {i} 行 {code} 未启用 {key}，需要 {value}。")
+            continue
+        kind = str(cell.DataType)
+        if kind not in ("Integer", "Double") or (
+            kind == "Integer" and not float(value).is_integer()
+        ):
+            raise ValueError(f"MFE 第 {i} 行 {code} 不支持 {key} 的类型 {kind}。")
+        attr = kind + "Value"
+        if write:
+            setattr(cell, attr, int(value) if kind == "Integer" else float(value))
+        actual = getattr(cell, attr)
+        if not math.isclose(value, actual, rel_tol=1e-10, abs_tol=1e-12):
+            raise ValueError(
+                f"MFE 第 {i} 行 {code} {key} 预期 {value}，读取到 {actual}。"
+            )
+    for attr in ("Target", "Weight"):
+        value = expected[attr.lower()]
+        if write:
+            setattr(row, attr, value)
+        actual = getattr(row, attr)
+        if not math.isclose(actual, value, rel_tol=1e-10):
+            raise ValueError(
+                f"MFE 第 {i} 行 {code} {attr} 预期 {value}，读取到 {actual}。"
+            )
+
+
+def _mfe(system, job, *, write=False):
+    mfe = system.MFE
+    if write:
+        # 仅对本次导入、尚无评价行的独立副本执行写入。保留编辑器初始空行的位置。
+        if mfe.NumberOfOperands and (
+            mfe.NumberOfOperands != 1 or str(mfe.GetOperandAt(1).Type) != "BLNK"
+        ):
+            raise ValueError("临时 ZMX 已有评价函数，停止写入。")
+        for i, expected in enumerate(job["rows"], 1):
+            row = mfe.AddOperand() if i > mfe.NumberOfOperands else mfe.GetOperandAt(i)
+            _mfe_row(row, expected, i, write=True)
+    if mfe.NumberOfOperands != len(job["rows"]):
+        raise ValueError("MFE 回读的操作数数量与任务不符。")
+    for var in job["variables"]:
+        face, param = var["surface"], var["parameter"]
+        cell = getattr(system.LDE.GetSurfaceAt(face), VARIABLES[param][0])
+        if write and not cell.MakeSolveVariable():
+            raise RuntimeError(f"无法将 S{face}.{param} 设为变量。")
+        if str(cell.Solve) != "Variable":
+            raise ValueError(f"回读的 S{face}.{param} 不是变量。")
+    merit = float(mfe.CalculateMeritFunction())
+    if not math.isfinite(merit) or merit < 0:
+        raise ValueError("原生 MFE 评价函数无效。")
+    values = []
+    for i, expected in enumerate(job["rows"], 1):
+        row = mfe.GetOperandAt(i)
+        _mfe_row(row, expected, i)
+        value = float(row.Value)
+        if not math.isfinite(value):
+            raise ValueError(f"MFE 第 {i} 行 {row.Type} 未返回有效值。")
+        values.append(value)
+    return {"merit": merit, "values": values}
+
+
+def run_local_dls(system, variable_count=None):
+    import zospy as zp
+
+    tool = system.Tools.OpenLocalOptimization()
+    if tool is None:
+        raise RuntimeError("无法打开 OpticStudio 优化器。")
+    try:
+        if variable_count is not None and tool.Variables != variable_count:
+            raise ValueError(
+                f"原生变量数 {tool.Variables} 与指定的 {variable_count} 个变量不一致。"
+            )
+        algorithm = zp.constants.Tools.Optimization
+        tool.Algorithm = algorithm.OptimizationAlgorithm.DampedLeastSquares
+        tool.Cycles = algorithm.OptimizationCycles.Automatic
+        tool.RunAndWaitForCompletion()
+        if not tool.Succeeded:
+            raise RuntimeError(f"OpticStudio 优化未完成：{tool.ErrorMessage}")
+    finally:
+        tool.Close()
+
+
+def _save_reload(system, path):
+    system.save_as(path)
+    if Path(system.SystemFile) != path or not path.is_file() or not path.stat().st_size:
+        raise RuntimeError("OpticStudio 未保存可回读的 .zos 文件。")
+    system.new(saveifneeded=False)
+    load_system(system, path)
+
+
+def _run_optimization(system, ref, folder, result):
+    job = ref["optimization"]
+    before = _mfe(system, job, write=True)
+    run_local_dls(system, len(job["variables"]))
+    after = _mfe(system, job)
+    initial = _readback(system, ref)
+    path = folder / "optimized.zos"
+    _save_reload(system, path)
+    reopened = _mfe(system, job)
+    for i, (a, b) in enumerate(
+        zip(
+            [after["merit"], *after["values"]],
+            [reopened["merit"], *reopened["values"]],
+            strict=True,
+        )
+    ):
+        if not math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-10):
+            label = f"第 {i} 行" if i else "总评价值"
+            raise ValueError(f"重载优化副本后 MFE {label} 不一致，{a} → {b}。")
+    items = _readback(system, ref)
+    if len(items) != len(initial) or any(
+        a["key"] != b["key"] or not matches(a["key"], a["actual"], b["actual"])
+        for a, b in zip(initial, items, strict=True)
+    ):
+        raise ValueError("重载优化副本后系统或 LDE 与保存前不一致。")
+    # 在独立脚本中也拦截范围外的原生文件。工作台另按当前方案逐项复算。
+    allowed = {
+        f"S{v['surface']}.{VARIABLES[v['parameter']][1]}": v for v in job["variables"]
+    }
+    issues = []
+    for item in items:
+        key, value = item["key"], item["actual"]
+        if key in allowed:
+            var = allowed[key]
+            if (
+                type(value) not in (int, float)
+                or not var["lower"] <= value <= var["upper"]
+            ):
+                issues.append(
+                    f"{key} 回读值 {value} 超出 [{var['lower']}, {var['upper']}]。"
+                )
+        elif not item["match"]:
+            issues.append(f"非变量 {key} 与基准不一致。")
+    improved = reopened["merit"] < before["merit"]
+    result.update(
+        state="optimized" if improved else "unimproved",
+        checks=[{"stage": "optimization", "items": items}],
+        optimization=job,
+        native_issues=issues,
+        dls={"before": before, "after": reopened},
+    )
+    files = {"optimized.zos": path.read_bytes()} if improved and not issues else {}
+    return result, files
+
+
+def run(ref, zmx, mode, instance=None, *, native_file=None, optimize=False):
+    if optimize != ("optimization" in ref):
+        raise ValueError("优化包须使用 --optimize，普通对照包不能用于原生优化。")
+    if optimize and (
+        mode != "standalone" or native_file is not None or instance is not None
+    ):
+        raise ValueError("原生 DLS 仅允许在新建的独立实例副本上运行。")
     if native_file is not None and (
         mode != "standalone" or native_file.suffix.lower() != ".zos"
     ):
@@ -382,16 +553,10 @@ def run(ref, zmx, mode, instance=None, *, native_file=None):
 
         if not verify(stage):
             return result, files
+        if optimize:
+            return _run_optimization(system, ref, folder, result)
         if create_copy:
-            system.save_as(saved)
-            if (
-                Path(system.SystemFile) != saved
-                or not saved.is_file()
-                or not saved.stat().st_size
-            ):
-                raise RuntimeError("OpticStudio 未保存可回读的 .zos 文件。")
-            system.new(saveifneeded=False)
-            load_system(system, saved)
+            _save_reload(system, saved)
             if not verify("zos"):
                 return result, files
         rows, paired = _paired(ref, system)
@@ -416,6 +581,11 @@ def main():
     )
     source = parser.add_mutually_exclusive_group()
     source.add_argument(
+        "--optimize",
+        action="store_true",
+        help="使用优化包的评价表和变量在独立副本运行 DLS",
+    )
+    source.add_argument(
         "--file", type=Path, help="只读对照指定的 .zos 工程副本，材料目录需在本机可用"
     )
     source.add_argument(
@@ -433,6 +603,12 @@ def main():
     if args.out.exists():
         parser.error("结果目录已存在，请指定新的 --out 目录。")
     reference = Path("reference.json").read_bytes()
+    digest = hashlib.sha256(reference).hexdigest()
+    if (
+        args.optimize
+        and digest != json.loads(Path("report.json").read_bytes())["reference_sha256"]
+    ):
+        raise ValueError("reference.json 与生成优化包时的记录不一致，请重新生成。")
     ref = json.loads(reference)
     mode = "extension" if args.extension is not None else "standalone"
     report, files = run(
@@ -441,10 +617,11 @@ def main():
         mode,
         args.extension,
         native_file=args.file,
+        optimize=args.optimize,
     )
     args.out.mkdir()
     report.update(
-        reference_sha256=hashlib.sha256(reference).hexdigest(),
+        reference_sha256=digest,
         name=ref["name"],
         zmx_sha256=ref["zmx_sha256"],
         rings=ref["rings"],
@@ -457,7 +634,10 @@ def main():
     for key, content in files.items():
         (args.out / key).write_bytes(content)
     print(report["state"], args.out)
-    return 0 if report["state"] == "compared" else 2
+    if report.get("native_issues"):
+        print("未输出优化副本。", *report["native_issues"], sep="\n")
+        return 2
+    return 0 if report["state"] in ("compared", "optimized", "unimproved") else 2
 
 
 if __name__ == "__main__":

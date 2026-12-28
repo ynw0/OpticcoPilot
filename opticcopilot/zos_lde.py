@@ -6,9 +6,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from .design import Limits, Optimization, summary
+from .design import MAX_OPERANDS, Limits, Optimization, summary
 from .model import Lens, Model
-from .zos_compare import ZosCompare, _json, prepare_reference
+from .zos_compare import ZosCompare, ZosOptimize, _json, prepare_reference
 from .zos_runner import expected_readback, matches
 
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
@@ -22,7 +22,7 @@ class Reading(BaseModel, strict=True, allow_inf_nan=False):
 
 
 class Stage(BaseModel, strict=True):
-    stage: Literal["extension", "file"]
+    stage: Literal["extension", "file", "optimization"]
     items: list[Reading] = Field(min_length=1, max_length=8000)
 
 
@@ -38,6 +38,18 @@ class SourceFile(BaseModel, strict=True):
     sha256: Digest
 
 
+class MfeResult(Model):
+    merit: float = Field(ge=0, strict=True)
+    values: list[Annotated[float, Field(strict=True)]] = Field(
+        min_length=1, max_length=MAX_OPERANDS
+    )
+
+
+class DlsResult(Model):
+    before: MfeResult
+    after: MfeResult
+
+
 class Readback(BaseModel, strict=True):
     connection: Connection
     checks: list[Stage] = Field(min_length=1, max_length=1)
@@ -46,6 +58,7 @@ class Readback(BaseModel, strict=True):
     rings: int = Field(ge=1, le=32)
     line: int = Field(ge=0, default=0)
     source_file: SourceFile | None = None
+    dls: DlsResult | None = None
 
 
 class LdeSelection(Model):
@@ -113,7 +126,7 @@ def _changes(ref, stage):
     return changes, blockers
 
 
-def _evaluation(lens, plan, rings):
+def _evaluation(lens, plan, rings, *, mfe=False):
     limits = plan.limits if plan else Limits()
     if plan:
         plan.check_variables(lens)
@@ -135,6 +148,7 @@ def _evaluation(lens, plan, rings):
                     }
                 )
     return {
+        **({"values": [r["value"] for r in result["operands"]]} if mfe else {}),
         "merit": result["merit"],
         "weighted_rms_um": result["weighted_rms_um"],
         "worst_rms_um": max(r["rms_um"] for r in rows),
@@ -146,8 +160,16 @@ def _evaluation(lens, plan, rings):
 def review_lde(lens: Lens, spec: ZosLde):
     report = spec.report
     stage = report.checks[0]
+    optimize = stage.stage == "optimization"
     if (
         not report.connection.connected
+        or optimize != (report.dls is not None)
+        or (
+            optimize
+            and (
+                report.connection.mode != "standalone" or report.source_file is not None
+            )
+        )
         or (
             stage.stage == "extension"
             and (
@@ -159,19 +181,40 @@ def review_lde(lens: Lens, spec: ZosLde):
             and (report.connection.mode != "standalone" or report.source_file is None)
         )
     ):
-        raise ValueError("只接受交互扩展或指定 .zos 副本的一次完整回读。")
+        raise ValueError("只接受交互扩展、指定 .zos 副本或原生优化的一次完整回读。")
     if len(set(spec.selected)) != len(spec.selected):
         raise ValueError("重复选择了 LDE 单元格。")
-    _, _, ref, _ = prepare_reference(
-        lens, ZosCompare(line=report.line, rings=report.rings)
-    )
+    if optimize:
+        if not spec.plan or spec.selected:
+            raise ValueError(
+                "原生 DLS 必须按原方案整组复核，传入 plan 并留空 selected。"
+            )
+        settings = ZosOptimize(plan=spec.plan, line=report.line, rings=report.rings)
+    else:
+        settings = ZosCompare(line=report.line, rings=report.rings)
+    _, _, ref, _ = prepare_reference(lens, settings)
     if (
         ref["zmx_sha256"] != report.zmx_sha256
         or sha256(_json(ref)).hexdigest() != report.reference_sha256
     ):
+        if optimize:
+            raise ValueError("当前处方、优化方案或参考光线已变化，请重新生成优化包。")
         raise ValueError("当前处方或参考光线已变化，请重新生成 ZOS-API 对照。")
     changes, blockers = _changes(ref, stage)
-    unknown = set(spec.selected) - {row["cell"] for row in changes}
+    selected = spec.selected
+    if optimize:
+        job, native = ref["optimization"], report.dls
+        if any(
+            len(r.values) != len(job["rows"]) for r in (native.before, native.after)
+        ):
+            raise ValueError("原生 MFE 结果缺行或多行。")
+        allowed = {f"S{v.surface}.{v.parameter}" for v in spec.plan.variables}
+        selected = [c["cell"] for c in changes]
+        for cell in sorted(set(selected) - allowed):
+            blockers.append(f"原生 DLS 修改了未授权的单元格 {cell}。")
+        if not changes:
+            blockers.append("原生 DLS 未返回可分辨的变量变化。")
+    unknown = set(selected) - {row["cell"] for row in changes}
     if unknown:
         raise ValueError("所选单元格无对应变化，" + "、".join(sorted(unknown)))
     result = {
@@ -185,25 +228,36 @@ def review_lde(lens: Lens, spec: ZosLde):
             else None,
         },
         "changes": changes,
-        "selected": spec.selected,
+        "selected": selected,
         "blockers": blockers,
         "state": "blocked" if blockers else "inspected",
     }
-    if blockers or not spec.selected:
+    if blockers or not selected:
         return result
     data = lens.model_dump()
     for row in changes:
-        if row["cell"] in spec.selected:
+        if row["cell"] in selected:
             data["surfaces"][row["surface"] - 1][row["parameter"]] = row["after"]
     rings = spec.plan.limits.verification_rings if spec.plan else report.rings
     result.update(state="blocked", rings=rings)
     try:
         new = Lens.model_validate(data)
-        result["before"] = _evaluation(lens, spec.plan, rings)
-        result["after"] = _evaluation(new, spec.plan, rings)
+        result["before"] = _evaluation(lens, spec.plan, rings, mfe=optimize)
+        result["after"] = _evaluation(new, spec.plan, rings, mfe=optimize)
     except (ValueError, ArithmeticError) as exc:
         blockers.append(f"几何或本地评价失败，{exc}")
         return result
+    if optimize:
+        result["optimization"] = job
+        result["dls"] = native.model_dump()
+        result["source"]["plan_sha256"] = job["plan_sha256"]
+        if native.after.merit >= native.before.merit:
+            blockers.append("原生 MFE 评价值未降低。")
+        if result["after"]["merit"] >= result["before"]["merit"]:
+            blockers.append("本地复算的评价值未降低。")
+    result["worst_rms_increased"] = (
+        result["after"]["worst_rms_um"] > result["before"]["worst_rms_um"]
+    )
     blockers.extend(result["after"]["violations"])
     if not blockers:
         result.update(

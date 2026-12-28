@@ -44,7 +44,7 @@ from .imaging import trace
 from .spot_analysis import StandardSpot, standard_spot
 from .zoom import ZoomSweep, zoom_sweep
 from .zos_lde import ZosLde, review_lde
-from .zos_compare import ZosCompare, ZosConnection, compare_zos, probe
+from .zos_compare import ZosCompare, ZosConnection, ZosOptimize, compare_zos, probe
 from .zmx import LibraryQuery, Sample, ZmxUnit, library, sample
 from .engineering import Engineering, engineering
 from .optical_solves import solve_report
@@ -150,7 +150,8 @@ TOOLS = {
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zos_connection": (ZosConnection, "检查服务端 ZOS-API 环境。environment 不连接，standalone 实际启动独立实例，extension 只读连接交互扩展。读取授权和版本后断开。"),
-    "zos_lde": (ZosLde, "筛选与当前基准处方对应的 ZOS-API 交互扩展或指定文件回读差异。report 传回读报告，省略 selected 先检查可用变化，再指定单元格并按 plan 复算已选变化。仅返回待审候选，不写回原生工程。"),
+    "zos_lde": (ZosLde, "report 传 ZOS-API 回读报告。交互扩展或指定文件先留空 selected 列出差异，再指定单元格复算。原生 DLS 须传原 plan 并留空 selected 整组复核。仅返回待审候选，不写回原生工程。"),
+    "zos_optimize": (ZosOptimize, "将当前单结构优化方案的评价表和有界变量交给 ZOS-API。prepare 仅生成优化包，standalone 在授权 Windows 独立副本运行原生 DLS。结果须用 zos_lde 复核，不自动采用。"),
     "zos_compare": (ZosCompare, "当前无穷远 EPD 标准面基准处方的 ZOS-API 对照。prepare 仅生成复核包和本地参考，standalone 用已授权 Windows 独立实例回读 ZMX、保存重载 ZOS，extension 只读核对已打开的交互扩展。报告逐项差异及共同光线像面偏差，返回 ZIP。"),
     "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，工作 F/# 系统以镜头的 working_fno_line 为准，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
@@ -284,7 +285,7 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return probe(params)
     if name == "zos_lde":
         return review_lde(lens, params)
-    if name == "zos_compare":
+    if name in ("zos_compare", "zos_optimize"):
         return compare_zos(lens, params)
     if name == "zmx_export":
         from .zmx_export import export_zmx

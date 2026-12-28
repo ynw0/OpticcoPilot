@@ -47,6 +47,33 @@ def test_stdio():
             assert not package.isError
             assert package.structuredContent["state"] == "prepared"
             assert package.structuredContent["local"][0]["launched"] == 19
+            task = await client.call_tool(
+                "zos_optimize",
+                {
+                    "lens": lens,
+                    "args": {
+                        "rings": 2,
+                        "plan": {
+                            "variables": [
+                                {
+                                    "surface": 4,
+                                    "parameter": "gap",
+                                    "lower": 29,
+                                    "upper": 32,
+                                }
+                            ],
+                            "limits": {
+                                "operands": [
+                                    {"metric": "GAP", "surface": 4, "target": 30.5}
+                                ]
+                            },
+                        },
+                    },
+                },
+            )
+            assert not task.isError
+            assert task.structuredContent["state"] == "prepared"
+            assert task.structuredContent["optimization"]["rows"][0]["code"] == "CTVA"
             from opticcopilot.zos_runner import expected_readback
 
             with ZipFile(BytesIO(b64decode(package.structuredContent["zip"]))) as archive:

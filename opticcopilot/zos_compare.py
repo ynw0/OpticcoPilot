@@ -12,12 +12,14 @@ import numpy as np
 from pydantic import Field, model_validator
 
 from . import zos_runner
+from .design import Optimization, summary
 from .exchange import _zemax_lock
 from .imaging import normalized_field, optic
 from .model import Lens, Model
 from .zemax_data import decode
 from .zmx import _parse
 from .zmx_export import export_zmx
+from .zmx_merit import export_merit
 
 
 class ZosConnection(Model):
@@ -33,15 +35,26 @@ class ZosConnection(Model):
         return self
 
 
-class ZosCompare(Model):
-    mode: Literal["prepare", "standalone", "extension"] = "prepare"
-    instance: int | None = Field(
-        default=None, ge=0, description="仅交互扩展，0 表示默认实例"
-    )
+class ZosSampling(Model):
     line: int = Field(
         default=0, ge=0, description="主波长索引，从 0 开始。对照覆盖全部谱线和视场"
     )
     rings: int = Field(default=8, ge=1, le=32, description="六角瞳采样环数")
+
+
+class ZosCompare(ZosSampling):
+    mode: Literal["prepare", "standalone", "extension"] = "prepare"
+    instance: int | None = Field(
+        default=None, ge=0, description="仅交互扩展，0 表示默认实例"
+    )
+
+
+class DlsSettings(ZosSampling):
+    mode: Literal["prepare", "standalone"] = "prepare"
+
+
+class ZosOptimize(DlsSettings):
+    plan: Optimization
 
 
 def probe(spec):
@@ -121,8 +134,72 @@ def _json(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def prepare_reference(lens: Lens, spec: ZosCompare):
-    if spec.instance is not None and spec.mode != "extension":
+def _optimization(lens, line, plan):
+    if plan.limits.configurations:
+        raise ValueError("ZOS-API DLS 仅支持单结构，不能忽略其他结构。")
+    plan.bounds(lens)
+    for var in plan.variables:
+        if var.parameter not in zos_runner.VARIABLES:
+            raise ValueError(f"S{var.surface}.{var.parameter} 不能设为原生 DLS 变量。")
+    operands = plan.limits.operands
+    if not any(op.weight for op in operands):
+        raise ValueError("请在优化表中设置至少一行正权重评价操作数。")
+    notes = []
+    records, mapping = export_merit(lens, operands, 1.0, line, (), notes)
+    if not records:
+        reasons = [
+            f"第 {r['number']} 行 {r['metric']}：{r['reason']}"
+            for r in mapping
+            if "reason" in r
+        ]
+        raise ValueError("不能完整写入 MFE。" + "。".join(reasons or notes))
+
+    # 本地与 ZMX 都先展开谱线再展开视场。保留原行号和原生行号。
+    values = iter(summary(lens, plan.limits)["operands"])
+    rows = []
+    for item in mapping:
+        for record in item["records"]:
+            local = next(values, None)
+            if not local or local["number"] != item["number"]:
+                raise ValueError(f"第 {item['number']} 行本地工况与 MFE 展开不一致。")
+            code, *args = record.split()
+            rows.append(
+                {
+                    "number": item["number"],
+                    "code": code,
+                    "parameters": [
+                        int(args[0]),
+                        int(args[1]),
+                        *map(float, args[2:6]),
+                        0,
+                        0,
+                    ],
+                    "target": float(args[6]),
+                    "weight": float(args[7]),
+                    "scope": local["scope"],
+                    "unit": local["unit"],
+                    "local": local["value"],
+                }
+            )
+    if next(values, None) is not None:
+        raise ValueError("本地评价行数与 MFE 展开不一致。")
+    # 工作台工程经过 JSON 往返，统一默认数值类型后绑定变量、评价表和限值。
+    normalized = Optimization.model_validate(plan.model_dump()).model_dump(
+        exclude_none=True
+    )
+    return {
+        "plan_sha256": sha256(_json(normalized)).hexdigest(),
+        "variables": normalized["variables"],
+        "rows": rows,
+    }
+
+
+def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
+    if (
+        isinstance(spec, ZosCompare)
+        and spec.instance is not None
+        and spec.mode != "extension"
+    ):
         raise ValueError("仅交互扩展可指定实例编号。")
     if (
         lens.object_distance_mm is not None
@@ -150,10 +227,12 @@ def prepare_reference(lens: Lens, spec: ZosCompare):
     export = export_zmx(lens, spec.line)
     zmx = b64decode(export["zmx"])
     ref, local = _reference(lens, spec, zmx)
+    if isinstance(spec, ZosOptimize):
+        ref["optimization"] = _optimization(lens, spec.line, spec.plan)
     return export, zmx, ref, local
 
 
-def compare_zos(lens: Lens, spec: ZosCompare):
+def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
     export, zmx, ref, local = prepare_reference(lens, spec)
     report = {
         "mode": spec.mode,
@@ -171,13 +250,42 @@ def compare_zos(lens: Lens, spec: ZosCompare):
         "checks": [],
         "comparisons": [],
     }
-    report["notes"].append(
-        "仅基准处方和几何光斑，不传输评价函数、变量、其他结构或公差。不比较能量。"
-    )
+    optimize = isinstance(spec, ZosOptimize)
+    if optimize:
+        report["optimization"] = ref["optimization"]
+        report["notes"].insert(
+            0, "以下导出说明针对 design.zmx。评价行与变量边界另存于 reference.json。"
+        )
+        report["notes"].extend(
+            [
+                "仅在新建独立实例的临时副本写入 MFE 和变量，使用原生 DLS 自动周期。本地搜索设置不传入。",
+                "上下限和本地像质要求仅在回读时复核，不限制原生迭代。原生评价值和本地残差平方和分别比较。",
+                "optimized 表示原生评价值降低，unimproved 表示未降低。须回到原方案复核后才能保留候选。",
+                "仅当原生评价值降低、非变量不变且变量在界内时输出 optimized.zos。若 native_issues 非空，请先排查差异。",
+            ]
+        )
+        instructions = "py -3.12 run_zos.py --optimize\n将 result/report.json 带回原方案复核。仅接受完整的优化结果。\n"
+    else:
+        report["notes"].append(
+            "仅基准处方和几何光斑，不传输评价函数、变量、其他结构或公差。不比较能量。"
+        )
+        instructions = (
+            "py -3.12 run_zos.py\n"
+            "只读对照已开启 Interactive Extension 的工程可改用 py -3.12 run_zos.py --extension 0\n"
+            "对照其他原生工程可用 py -3.12 run_zos.py --file edited.zos，仅加载临时副本。几何不同时可将 result/report.json 带回工作台筛选 LDE 差异。\n"
+            "incomplete 表示缺失共同光线、追迹错误或到达集合不同。\n"
+            "compared 仅表示已完成对照，需自行核对误差。paired.csv 的坐标为 mm，落点偏差为 μm。\n"
+        )
     outputs = {}
     if spec.mode != "prepare":
         with _zemax_lock:
-            native, outputs = zos_runner.run(ref, zmx, spec.mode, spec.instance)
+            native, outputs = zos_runner.run(
+                ref,
+                zmx,
+                spec.mode,
+                None if optimize else spec.instance,
+                optimize=optimize,
+            )
         report.update(native)
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
@@ -199,12 +307,8 @@ def compare_zos(lens: Lens, spec: ZosCompare):
                 + ", ".join(report["attachments"])
                 + "。勿覆盖已有目录。\n"
                 "py -3.12 -m pip install zospy==2.2.0\n"
-                "py -3.12 run_zos.py\n"
-                "只读对照已开启 Interactive Extension 的工程可改用 py -3.12 run_zos.py --extension 0\n"
-                "对照其他原生工程可用 py -3.12 run_zos.py --file edited.zos，仅加载临时副本。几何不同时可将 result/report.json 带回工作台筛选 LDE 差异。\n"
-                "结果在新建的 result 目录。可用 --out 指定其他新目录。先看 report.json 的 state 和 checks。\n"
-                "mismatch 表示回读不一致。incomplete 表示缺失共同光线、追迹错误或到达集合不同。\n"
-                "compared 仅表示已完成对照，需自行核对误差。paired.csv 的坐标为 mm，落点偏差为 μm。\n"
+                + instructions
+                + "结果在新建的 result 目录。可用 --out 指定其他新目录。先看 report.json 的 state 和 checks。mismatch 表示回读不一致。\n"
                 + "\n".join(report["notes"])
             ).encode("utf-8-sig"),
         )

@@ -142,7 +142,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
   }
   if (response.actions.length) {
     for (const action of response.actions) {
-      if (action.name==="zos_compare" && action.result.zip)
+      if (["zos_compare","zos_optimize"].includes(action.name) && action.result.zip)
         target.append(control("查看 ZOS-API 对照 · v"+action.input_revision,()=>zosReport(action.result)));
       if (action.name==="zos_lde"&&action.result.after)
         target.append(control("查看 LDE 复算 · v"+action.input_revision,()=>{
@@ -150,7 +150,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
           ldeEvaluation(panel,action.result);
           for(const text of action.result.blockers)panel.append(reportElement("p",text));
           const prior=response.actions.slice(0,response.actions.indexOf(action)).reverse()
-            .find(item=>item.name==="zos_compare"&&item.input_revision===action.input_revision);
+            .find(item=>["zos_compare","zos_optimize"].includes(item.name)&&item.input_revision===action.input_revision);
           if(prior)offerLdeReview(panel,prior.result,action.result.selected);
         }));
       if (action.name==="zmx_export" && action.result.zmx)

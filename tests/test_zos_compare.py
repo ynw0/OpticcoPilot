@@ -677,3 +677,426 @@ def test_lde_agent_uses_last_extension_only_and_never_auto_adopts(native):
     for disabled in ("propose", "merit", "zos_compare", "zmx_export", "zos_lde"):
         opts.disabled_tools = [disabled]
         assert "zos_lde" not in prepare_agent(lens(), opts)[2]
+
+
+def dls_plan():
+    return {
+        "variables": [{"surface": 4, "parameter": "gap", "lower": 30, "upper": 31}],
+        "limits": {
+            "operands": [
+                {"metric": "GAP", "surface": 4, "target": 30.5, "scale": 0.1},
+                {"metric": "REAY", "py": 0.5, "target": 0, "weight": 0},
+            ]
+        },
+    }
+
+
+@pytest.fixture
+def dls(native):
+    """模拟反远距 S4 像距目标，三个零权重监视行不参与优化。"""
+    sys.modules["zospy"].constants = NS(
+        Editors=NS(
+            MFE=NS(
+                MeritOperandType=NS(CTVA="CTVA", REAY="REAY"),
+                MeritColumn=NS(**{f"Param{i}": i for i in range(1, 9)}),
+            )
+        ),
+        Tools=NS(
+            Optimization=NS(
+                OptimizationAlgorithm=NS(DampedLeastSquares="DLS"),
+                OptimizationCycles=NS(Automatic="auto"),
+            )
+        ),
+    )
+    face = native.LDE.GetSurfaceAt(4)
+
+    def vary():
+        face.ThicknessCell.Solve = "Variable"
+        return True
+
+    face.ThicknessCell = NS(Solve="Fixed", MakeSolveVariable=vary)
+
+    class Row:
+        Type = "BLNK"
+        IsActive = True
+
+        def ChangeType(self, code):
+            self.Type = code
+            self.cells = {
+                i: NS(
+                    IsActive=i <= (1 if code == "CTVA" else 6),
+                    DataType="Integer" if i <= 2 else "Double",
+                )
+                for i in range(1, 9)
+            }
+            return True
+
+        def GetOperandCell(self, col):
+            return self.cells[col]
+
+    class Editor:
+        def __init__(self):
+            self.rows = [Row()]
+
+        @property
+        def NumberOfOperands(self):
+            return len(self.rows)
+
+        def GetOperandAt(self, i):
+            return self.rows[i - 1]
+
+        def AddOperand(self):
+            self.rows.append(Row())
+            return self.rows[-1]
+
+        def CalculateMeritFunction(self):
+            row, *monitors = self.rows
+            assert row.Type == "CTVA" and row.cells[1].IntegerValue == 4
+            assert row.Weight == 100 and row.Target == 30.5
+            row.Value = face.Thickness
+            for index, r in enumerate(monitors):
+                assert r.Type == "REAY" and not r.Weight
+                assert [r.cells[j].IntegerValue for j in (1, 2)] == [5, 1]
+                assert [r.cells[j].DoubleValue for j in (3, 4, 5, 6)] == [
+                    0,
+                    index / 2,
+                    0,
+                    0.5,
+                ]
+                r.Value = float(index)
+            if native.status == "bad_target":
+                row.Target += 1
+            if native.status == "bad_value":
+                row.Value = math.nan
+            if native.status == "reload" and native.SystemFile.endswith(".zos"):
+                row.Value += 1
+            return abs(row.Value - row.Target)
+
+    def solve():
+        assert tool.Algorithm == "DLS" and tool.Cycles == "auto"
+        native.events.append("DLS")
+        if native.status != "unchanged":
+            face.Thickness = 30.5
+
+    tool = NS(
+        Variables=1,
+        RunAndWaitForCompletion=solve,
+        Succeeded=True,
+        Close=lambda: native.events.append("close"),
+        ErrorMessage="test",
+    )
+    native.MFE = Editor()
+    native.Tools = NS(OpenLocalOptimization=lambda: tool)
+    return native
+
+
+def test_dls_http_and_full_recheck(dls):
+    raw = lens().model_dump()
+    client = TestClient(app)
+    args = {"mode": "standalone", "rings": 2, "plan": dls_plan()}
+    response = client.post("/api/tool/zos_optimize", json={"lens": raw, "args": args})
+    assert response.status_code == 200, response.text[:256]
+    report = response.json()
+    assert report["state"] == "optimized" and report["comparisons"] == []
+    assert dls.events == [
+        ("standalone", None),
+        "load.zmx",
+        "DLS",
+        "close",
+        "save",
+        "new",
+        "load.zos",
+        "disconnect",
+    ]
+    assert report["dls"]["before"]["merit"] == pytest.approx(1 / 6)
+    assert report["dls"]["after"]["values"] == [30.5, 0, 1, 2]
+    assert unpack(report)["optimized.zos"] == b"mock-native-archive"
+    reviewed = client.post(
+        "/api/tool/zos_lde",
+        json={"lens": raw, "args": {"report": report, "plan": dls_plan()}},
+    ).json()
+    assert reviewed["state"] == "ready" and reviewed["selected"] == ["S4.gap"]
+    assert reviewed["after"]["merit"] == 0
+    assert reviewed["before"]["merit"] == pytest.approx(100 / 36)
+    assert reviewed["before"]["values"][0] == pytest.approx(92 / 3)
+    assert reviewed["candidate"]["surfaces"][-1]["gap"] == 30.5
+    assert raw == lens().model_dump()
+    for changes in ({"selected": ["S4.gap"]}, {"plan": None}):
+        with pytest.raises(ValueError, match="整组"):
+            execute(
+                "zos_lde", {"report": report, "plan": dls_plan(), **changes}, lens()
+            )
+    plan = dls_plan()
+    plan["variables"][0]["lower"] = 29
+    with pytest.raises(ValueError, match="方案"):
+        execute("zos_lde", {"report": report, "plan": plan}, lens())
+    items = {r["key"]: r for r in report["checks"][0]["items"]}
+
+    def review():
+        return execute("zos_lde", {"report": report, "plan": dls_plan()}, lens())
+
+    for key, value, reason in [
+        ("S1.Thickness mm", 3.1, "未授权"),
+        ("S4.Thickness mm", 31.2, "上下界"),
+        ("S4.Thickness mm", 30.8, "未降低"),
+    ]:
+        old = items[key]["actual"]
+        items[key]["actual"] = value
+        blocked = review()
+        assert "candidate" not in blocked and reason in str(blocked["blockers"])
+        items[key]["actual"] = old
+    report["dls"]["after"]["values"].pop()
+    with pytest.raises(ValueError, match="缺行"):
+        review()
+
+
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        ("bad_target", "Target"),
+        ("bad_value", "评价函数无效"),
+        ("count", "变量数"),
+        ("reload", "重载"),
+        ("failed", "未完成"),
+    ],
+)
+def test_dls_fail_closed(dls, failure, reason):
+    dls.status = failure
+    tool = dls.Tools.OpenLocalOptimization()
+    if failure == "count":
+        tool.Variables = 2
+    if failure == "failed":
+        tool.Succeeded = False
+    with pytest.raises((ValueError, RuntimeError), match=reason):
+        execute("zos_optimize", {"mode": "standalone", "plan": dls_plan()}, lens())
+    assert dls.events[-1] == "disconnect"
+    assert ("close" in dls.events) == (failure in ("count", "reload", "failed"))
+    assert ("DLS" in dls.events) == (failure in ("reload", "failed"))
+
+
+def test_offline_dls_requires_explicit_mode(dls, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = execute("zos_optimize", {"plan": dls_plan()}, lens())
+    for key, content in unpack(report).items():
+        Path(key).write_bytes(content)
+    ref = json.loads(Path("reference.json").read_bytes())
+    for mode, opts in [
+        ("standalone", {}),
+        ("extension", {"optimize": True}),
+        ("standalone", {"optimize": True, "native_file": Path("input.zos")}),
+    ]:
+        with pytest.raises(ValueError):
+            runner.run(ref, Path("design.zmx").read_bytes(), mode, **opts)
+    assert not dls.events
+    monkeypatch.setattr(sys, "argv", ["run_zos.py", "--optimize"])
+    original = Path("reference.json").read_bytes()
+    Path("reference.json").write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="reference.json"):
+        runner.main()
+    assert not dls.events
+    Path("reference.json").write_bytes(original)
+    dls.status = "unchanged"
+    assert runner.main() == 0
+    returned = json.loads(Path("result/report.json").read_bytes())
+    assert returned["reference_sha256"] == report["reference_sha256"]
+    assert (
+        returned["state"] == "unimproved" and not Path("result/optimized.zos").exists()
+    )
+    blocked = execute("zos_lde", {"report": returned, "plan": dls_plan()}, lens())
+    assert blocked["state"] == "blocked" and "candidate" not in blocked
+
+
+def test_mfe_preserves_whole_plan_or_refuses():
+    def prepare(plan):
+        return execute(
+            "zos_optimize", {"plan": plan, "line": 1}, lens("achromatic_doublet")
+        )
+
+    plan = dls_plan()
+    plan["variables"] = [{"surface": 1, "parameter": "gap", "lower": 0, "upper": 100}]
+    plan["limits"]["operands"] = [
+        {"metric": "EFL", "target": 100, "scale": 2, "weight": 3},
+        {"metric": "REAY", "target": 0, "field_deg": 0, "py": 0.25, "weight": 0},
+    ]
+    rows = prepare(plan)["optimization"]["rows"]
+    assert len(rows) == 6 and [r["parameters"][1] for r in rows] == [1, 2, 3] * 2
+    assert [r["weight"] for r in rows] == [0.75] * 3 + [0.0] * 3
+    for operand in (
+        {"metric": "RMS", "target": 0},
+        {"metric": "ZERN", "zernike_j": 1, "target": 0},
+        {"metric": "EFL", "target": 50, "relation": ">=", "hard": True},
+    ):
+        plan["limits"]["operands"].append(operand)
+        with pytest.raises(ValueError, match="第 3 行"):
+            prepare(plan)
+        plan["limits"]["operands"].pop()
+    plan["limits"]["operands"][0]["weight"] = 0
+    with pytest.raises(ValueError, match="正权重"):
+        prepare(plan)
+    plan["variables"][0]["parameter"] = "clear"
+    with pytest.raises(ValueError, match="clear"):
+        prepare(plan)
+    plan["variables"] = [{"surface": 1, "parameter": "gap"}]
+    with pytest.raises(ValueError, match="上下限"):
+        prepare(plan)
+    with pytest.raises(ValueError, match="mode"):
+        execute("zos_optimize", {"plan": plan, "mode": "extension"}, lens())
+
+
+def test_agent_dls_only_current_working_plan(dls):
+    from opticcopilot.design import Optimization
+
+    plan = Optimization.model_validate(dls_plan())
+    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test")
+    for disabled in (
+        "optimize",
+        "zos_lde",
+        "zos_compare",
+        "merit",
+        "propose",
+        "zmx_export",
+    ):
+        assert (
+            "zos_optimize"
+            not in prepare_agent(
+                lens(),
+                opts.model_copy(update={"disabled_tools": {disabled}}),
+                working_plan=plan,
+            )[2]
+        )
+    assert (
+        "zos_optimize"
+        not in prepare_agent(lens(), opts, plan=plan, working_plan=plan)[2]
+    )
+    assert "zos_optimize" not in prepare_agent(lens(), opts)[2]
+
+    def respond(request):
+        body = json.loads(request.content)
+        params = next(
+            t["function"]["parameters"]
+            for t in body["tools"]
+            if t["function"]["name"] == "zos_optimize"
+        )
+        assert "plan" not in params["properties"]
+        results = [
+            json.loads(m["content"]) for m in body["messages"] if m["role"] == "tool"
+        ]
+        calls = [
+            ("zos_optimize", {"plan": {}}),
+            ("zos_optimize", {"mode": "standalone"}),
+            ("zos_lde", {}),
+        ]
+        i = len(results)
+        if i < len(calls):
+            name, args = calls[i]
+            msg = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": str(i),
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args)},
+                    }
+                ],
+            }
+        else:
+            assert "error" in results[0] and results[1]["state"] == "optimized"
+            assert (
+                "zip" not in results[1]
+                and results[2]["state"] == "ready"
+                and not results[2]["adopted"]
+            )
+            msg = {"role": "assistant", "content": "待审阅"}
+        return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+    result = run_agent(
+        lens(),
+        "原生 DLS 优化并整组复核",
+        working_plan=plan,
+        settings=opts,
+        transport=httpx.MockTransport(respond),
+    )
+    assert result["candidate"] is None and dls.events.count("DLS") == 1
+
+
+def test_better_native_merit_outside_bounds_does_not_release_file(dls):
+    plan = dls_plan()
+    plan["variables"][0]["lower"] = 30.6
+    result = execute("zos_optimize", {"mode": "standalone", "plan": plan}, lens())
+    assert result["state"] == "optimized"
+    assert "超出" in result["native_issues"][0]
+    assert "optimized.zos" not in unpack(result)
+    blocked = execute("zos_lde", {"report": result, "plan": plan}, lens())
+    assert "candidate" not in blocked and "上下界" in str(blocked["blockers"])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "achromatic_doublet",
+        "cooke_triplet_optiland",
+        "hyperbolic_singlet",
+        "double_gauss",
+        "retrofocus",
+        "telephoto",
+    ],
+)
+def test_mfe_axis_focus_against_bounded_analytic_shift(name):
+    """沿末面出射直线移动像面，y(d)=y(0)+d·M/N。解析最小化平方和。"""
+    from opticcopilot.aberrations import SingleRay, single_ray
+
+    current = lens(name)
+    original = current.model_dump()
+    last = len(current.surfaces)
+    gap = current.surfaces[-1].gap
+    heights, slopes = [], []
+    pupil = (0.35, 0.7, 1.0)
+    for py in pupil:
+        for line in range(len(current.wavelengths)):
+            image = single_ray(current, SingleRay(py=py, line=line))["path"][-1]
+            assert image["surface"] == "image" and image["passed"]
+            _, m, n = image["incoming_lmn"]
+            heights.append(image["xyz_mm"][1])
+            slopes.append(m / n)
+    shift = -math.sumprod(heights, slopes) / math.sumprod(slopes, slopes)
+    target = gap + max(-8, min(8, shift))
+    plan = {
+        "method": "dls",
+        "variables": [
+            {"surface": last, "parameter": "gap", "lower": gap - 8, "upper": gap + 8}
+        ],
+        "limits": {
+            "operands": [
+                *[
+                    {
+                        "metric": "REAY",
+                        "target": 0,
+                        "field_deg": 0,
+                        "py": y,
+                        "scale": 0.01,
+                    }
+                    for y in pupil
+                ],
+                {"metric": "GAP", "surface": last, "target": gap, "weight": 0},
+                {"metric": "EFL", "target": 0, "weight": 0},
+            ]
+        },
+    }
+    prepared = execute(
+        "zos_optimize",
+        {"plan": plan, "line": len(current.wavelengths) // 2, "rings": 12},
+        current,
+    )
+    rows = prepared["optimization"]["rows"]
+    assert [r["local"] for r in rows if r["weight"]] == pytest.approx(
+        heights, abs=1e-12
+    )
+    assert len(rows) == len(heights) + 1 + len(current.wavelengths)
+    local = execute("optimize", plan, current)
+    assert current.model_dump() == original
+    assert local["feasible"] and local["converged"]
+    assert local["candidate"]["surfaces"][-1]["gap"] == pytest.approx(target, abs=1e-8)
+    if name == "hyperbolic_singlet":
+        assert abs(shift) < 1e-10 and not local["improved"]
+    if name == "telephoto":
+        assert shift < -8 and target == gap - 8

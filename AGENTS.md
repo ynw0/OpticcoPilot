@@ -158,6 +158,7 @@ ruff format --check opticcopilot tests
 - [x] 增加多色离焦 MTF、三维空间频率 MTF 和几何离焦 MTF，保留谱线权重、透过通量与共用像面参考下的像移。（advanced_analysis.py · transfer_analysis；真实两色追迹及复 OTF，验证中心截面、零频、Nyquist 边界、离焦与真实落点，Chromium 验证及数据导出）
 - [x] 补齐波前 RMS 随波长、离焦和二维视场的分布，逐点报告有效光瞳采样。（advanced_analysis.py · wave_distribution、aberrations.py · wavefront_pupil；两色、截光、去项及零离焦和轴上交叉验证，Chromium 工作台）
 - [x] 多色衍射与几何圈入能量、S/T 线扩散及局部均匀非相干线源能量。复用 Optiland 逐色真实光线和原生 FFT PSF，按谱线权重及透过通量加权，共同参考保留横向色差；支持指定参考谱线主光线/能量质心、圈半径和分箱、R50–R99、条带能量、入射归一圈内能量、FFT 有限窗口及像素守恒重分箱。扩展线源按像面等效宽度与局部点响应卷积，不冒称跨场扩展源。HTTP/MCP/澄光、工作台 CSV/JSON、报告和副窗。（energy_analysis.py · energy_analysis，真实 Cooke Triplet 480/550/650 nm、14°、FFT 64/六角 6 环、权重 1/3/2、100 μm 圈、25 μm 线源，直接原生 PSF/落点积分圈内比例至 1e-8、线扩散密度至 1e-9 /μm、参考切换和截光共 5 项回归；MCP stdio、Chromium 实际 Cooke/双高斯工作台设置、CSV、快照、HTML 报告、编辑失效验证；全量 100 项通过，含真实 ZAR 回归）
+- [x] 修复主光线函数迁移后能量分析仍导入旧入口导致的启动失败，复用 imaging.chief_intercept。（energy_analysis.py · energy_analysis，Uvicorn 启动、tests/test_energy_analysis.py 与 tests/test_ray_operands.py 共 9 项通过，含 14° 多色衍射与几何能量的主光线、质心参考。）
 - [ ] 扩展到二维扩展光源的跨视场、空间变化像质与探测器能量积分；局部均匀线源以外的分布待开发。
 - [ ] 以用户图像和实光线落点计算几何成像，支持空间变化 PSF、畸变、相对照度和探测器采样。
 - [ ] 实现部分相干扩展图像计算，记录光源分布、相干条件和采样间距。

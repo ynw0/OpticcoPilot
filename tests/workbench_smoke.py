@@ -4,8 +4,72 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def check_zos(page):
+    page.get_by_role("button", name="工具", exact=True).click()
+    page.locator("#zosCompare").click()
+    panel = page.locator("#infoContent")
+    panel.get_by_role("button", name="检查环境").click()
+    expect(panel).to_contain_text("未连接 OpticStudio")
+    panel.get_by_label("ZOS-API 运行方式").select_option("extension")
+    expect(panel.get_by_label("交互扩展实例编号")).to_be_enabled()
+    panel.get_by_label("ZOS-API 运行方式").select_option("prepare")
+    expect(panel.get_by_label("交互扩展实例编号")).to_be_disabled()
+    panel.get_by_role("button", name="生成复核包").click()
+    expect(panel).to_contain_text("仅本地参考", timeout=30000)
+    expect(panel).to_contain_text("OPCINDEX.AGF")
+    save = panel.get_by_role("button", name="下载复核包")
+    with page.expect_download() as download:
+        save.click()
+    with ZipFile(download.value.path()) as archive:
+        assert archive.testzip() is None
+        report = json.loads(archive.read("report.json"))
+        ref = json.loads(archive.read("reference.json"))
+        assert len(ref["cases"]) == 3 and len(ref["pupil"]) == 217
+        assert report["state"] == "prepared"
+
+    def load_returned_report():
+        panel.locator('input[type="file"]').set_input_files(
+            {
+                "name": "report.json",
+                "mimeType": "application/json",
+                "buffer": json.dumps(report).encode(),
+            }
+        )
+
+    # 模拟 Windows 返回一条不匹配的 LDE 记录，禁止把外部报告当作本地复算。
+    report.update(
+        state="mismatch",
+        checks=[
+            {
+                "stage": "zmx",
+                "items": [
+                    {
+                        "key": "S1.Material",
+                        "expected": "test",
+                        "actual": "AIR",
+                        "match": False,
+                    }
+                ],
+            }
+        ],
+    )
+    report["connection"].update(
+        connected=True, opticstudio="mock", license="mock", system_mode="Sequential"
+    )
+    load_returned_report()
+    expect(panel).to_contain_text("未验证文件来源")
+    expect(panel).to_contain_text("S1.Material")
+    report["rings"] += 1
+    load_returned_report()
+    expect(panel).to_contain_text("处方或参考光线与本复核包不一致")
+    panel.get_by_label("对照瞳面环数").fill("6")
+    expect(save).to_have_count(0)
+    page.locator("#closeInfo").click()
 
 
 def check_spacer(page):
@@ -44,7 +108,8 @@ def check_spacer(page):
     transfer.locator("summary").click()
     transfer.get_by_role("button", name="复制当前表").click()
     tsv = transfer.locator("textarea").input_value()
-    assert tsv.splitlines()[-1].split("\t")[-2:] == ["18", "19"]
+    copied = list(csv.DictReader(tsv.splitlines(), delimiter="\t"))[-1]
+    assert (copied["inner_radius_mm"], copied["outer_radius_mm"]) == ("18", "19")
     rows.last.get_by_label("隔圈外半径 mm").fill("20")
     transfer.get_by_role("button", name="替换整表").click()
     expect(transfer).to_contain_text("方案校验通过")
@@ -166,7 +231,11 @@ def check_chief_operands(page):
         row.get_by_label("评价指标").select_option(metric)
         row.get_by_label("视场").select_option("15")
         for column in (5, 6):
-            expect(row.locator(f"td:nth-child({column}) input")).to_be_disabled()
+            # 瞳坐标与镜筒起止位置共用单元格，主光线行均不可编辑。
+            inputs = row.locator(f"td:nth-child({column}) input")
+            expect(inputs).to_have_count(2)
+            for field in inputs.all():
+                expect(field).to_be_disabled()
         if metric == "CHRD":
             expect(row.get_by_label("面号")).to_have_value("all")
         else:
@@ -226,6 +295,7 @@ def smoke(url, chromium):
                 timeout=30000,
             )
             expect(page.locator("#name")).to_have_value("双高斯 · 50 mm F/2")
+            check_zos(page)
             page.get_by_role("button", name="分析", exact=True).click()
             page.locator("#layout2").click()
             page.wait_for_function(
@@ -319,7 +389,7 @@ def smoke(url, chromium):
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, ZOS-API package, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

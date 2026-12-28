@@ -480,6 +480,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         context += "\n锁定的优化方案\n" + plan.model_dump_json()
     for name in options.disabled_tools:
         functions.pop(name, None)
+    if "zmx_export" not in functions:
+        functions.pop("zos_compare", None)
     if "merit" not in functions:
         functions.pop("optimization_targets", None)
     if "optimize" not in functions:
@@ -553,6 +555,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         )
     else:
         system += "当前为设计模式。"
+        if "zos_compare" in functions:
+            system += ("ZOS-API 对照默认 prepare 只给本地参考和离线包。仅用户要求原生复算时用 standalone，明确要求连接已打开工程时才用 extension。"
+                       "连接检测不代表完成计算。mismatch 未对照，incomplete 有光线缺失，compared 仍须核对实际偏差。不得称为通过全部指标。")
         if "zmx_export" in functions:
             system += "用户要求导出时调用 zmx_export，说明依赖和实际写出的评价行数，未写出时说明原因。提示使用对话中的下载按钮。"
     system += (
@@ -606,6 +611,17 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "zos_compare" and "zip" in data:
+        visible = {k: v for k, v in data.items() if k not in ("zip", "checks")}
+        differences = [{"stage": step["stage"], **row} for step in data["checks"]
+                       for row in step["items"] if not row["match"]]
+        visible.update(differences=differences[:10], difference_count=len(differences))
+        for key in ("local", "comparisons"):
+            if len(visible[key]) > 20:
+                visible[key+"_count"] = len(visible[key])
+                visible[key] = visible[key][:20]
+                visible["notice"] = "工况仅节选前 20 项，完整结果见复核包。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "optimization_targets" and data.get("dimensions"):
         # 模型读取极值和判定，剖面采样留在可展开的工作台计算记录中。
         visible = {**data, "dimensions": [{k: v for k, v in row.items() if k != "section_mm"}
@@ -878,6 +894,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                             raise ValueError("没有提交其他镜头的权限。")
                         if active_plan and "plan" not in args:
                             args["plan"] = active_plan.model_dump(mode="json")
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "zos_compare" and isinstance(args, dict):
+                        args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "zmx_export" and isinstance(args, dict):
                         args.setdefault("line", line)

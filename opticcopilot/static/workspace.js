@@ -399,6 +399,8 @@ function showRecords() {
           $("workspaceInfo").close();
           studyResult(item.name,item.result,item);
         }));
+      if (item.name==="zos_compare"&&item.result?.zip)
+        row.append(control("查看 ZOS-API 对照",()=>zosReport(item.result)));
       if (item.name==="professional_report") row.append(control("查看工程报告",()=>reportLayout(item.result)));
       if (item.name==="version_compare") row.append(control("查看同条件复算",()=>versionComparisonPanel(item.result)));
       if (item.name==="merit_wizard"&&item.result?.links)

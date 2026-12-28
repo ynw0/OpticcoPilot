@@ -258,7 +258,9 @@ ruff format --check opticcopilot tests
 - [ ] 核对 ZMX 评价行在有限物高、跨单位往返、实光线和零权重下的数值，并在 OpticStudio 原生回读核对。（tests/test_zmx_merit.py，未运行测试）
 - [ ] 扩展分组质心参考、行间运算、负权重约束、结构专属评价行和公差转换，逐条报告未映射项。
 - [ ] 扩展其他 ZMX 多重结构操作数、跨列拾取及其他求解，逐条报告未映射项。
-- [ ] 将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
+- [x] 从当前基准处方生成 ZOS-API 复核包，保留 ZMX、材料依赖、独立 Windows 复算程序及逐工况对应瞳点的本地参考光线。（zos_compare.py · compare_zos，static/zemax.js · openZosCompare，tools.py。tests/test_zos_compare.py 用五种处方对照 Optiland 常规追迹，4 环 RMS 差小于 1e-8 μm，双曲面单片 12 环轴上 469 个交点距轴小于 1e-10 mm。HTTP、MCP、模拟模型协议与 Chromium 双高斯下载验证通过。另以胶合双片、库克三片、双曲面单片、双高斯、反远距和远摄共 30 个工况生成 12 环复核包，14070 条参考光线全部到达，RMS 与本地常规追迹最大绝对差 1.14e-13 μm。）
+- [x] 接入 ZOS-API 独立实例保存与重载 .zos、交互扩展只读对照，检查系统、LDE、材料及工况，报告共同光线落点偏差和渐晕差异。区分协议验证和授权实机验收。（zos_runner.py · connection / run / _readback / trace_rays，exchange.py · _native_spot。tests/test_zos_compare.py 按 ZOSPy 2.2.0 接口模拟反远距回读、重复加载、扩展只读、材料改变、乱序与缺失光线、渐晕、无效授权、已有连接保护及连接释放。仅完成接口与协议回归，未在授权 Windows 上验证。）
+- [ ] 在具备授权的 Windows 上将本地模型转换为受支持的原生工程，按相同条件回读复核，明确 ZOS-API 依赖。
 - [ ] 增加可记录和重放的宏操作、扩展接口及脚本错误定位，单列 ZPL 支持范围。
 - [ ] 导入热场和结构变形数据，完成坐标对齐、刚体运动分离、面形拟合与残差报告。
 - [ ] 逐材料计算热膨胀、镜筒位移和空间折射率变化，对比变形前后的像质与焦移。

@@ -382,6 +382,7 @@ async function importFiles(design,attached) {
 }
 
 function setupZemaxLibrary() {
+  $("zosCompare").onclick=()=>guard(openZosCompare);
   $("writeZmx").onclick=()=>guard(async()=>{
     const current=read(), line=current.aperture_type==="workingFNO"?current.working_fno_line:+$("line").value;
     await exportReview(current,line,JSON.parse(savedPlans.get("optimize")||"{}"));
@@ -447,4 +448,124 @@ function drawNativeTrace(filename, options, {spot, detector}) {
     spot.rays.map(r => [r.number,...r.pupil.map(v => fmt(v,5)),fmt(r.xy?.[0],7),
       fmt(r.xy?.[1],7),r.error,r.vignette]));
   $("analysis").scrollIntoView({block:"nearest"});
+}
+
+function zosConnectionText(c) {
+  return [c.platform,"ZOSPy "+(c.zospy||"未安装"),c.connected
+    ? "已连接并断开 · OpticStudio "+c.opticstudio+" · "+c.license+" · "+c.system_mode
+    : "未连接 OpticStudio"].join(" · ");
+}
+
+function zosComparisonTable(panel,report) {
+  const labels={
+    prepared:"仅本地参考，尚未在 OpticStudio 复算。",
+    mismatch:"原生回读不符，已停止对照。以下为差异项。",
+    incomplete:"共同光线不足、存在追迹错误或两端到达的光线不同。请检查逐光线记录。",
+    compared:"已逐光线对照。请依据实际偏差判断，未设光斑验收阈值。"
+  };
+  panel.append(reportElement("p",zosConnectionText(report.connection)),reportElement("strong",labels[report.state]));
+  const diff=report.checks.flatMap(step=>step.items.filter(x=>!x.match).map(x=>[step.stage,x.key,x.expected,x.actual]));
+  if(diff.length) analysisTable(["阶段","参数","预期","回读"],diff,panel);
+  if(!report.comparisons.length)return;
+  const header=["视场 °","波长 nm","本地到达","原生到达","共同","错误","渐晕","本地 RMS μm","原生 RMS μm","最大偏差 μm"];
+  const data=report.comparisons.map(r=>[r.field_deg,r.wavelength_nm,r.local_arrived,r.native_arrived,r.common,
+    r.native_errors,r.native_vignetted,r.local_common_rms_um,r.native_common_rms_um,r.max_distance_um]);
+  panel.append(bar("两端 RMS 仅取共同到达的光线",control("对照 CSV",()=>saveTableCsv("ZOS-API 对照",header,data))));
+  analysisTable(header,data.map(row=>row.map(n=>n==null?"—":Number(n.toPrecision(7)))),panel);
+}
+
+function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
+  panel.replaceChildren();
+  const save=control("下载复核包",()=>{
+    const bytes=Uint8Array.from(atob(report.zip),c=>c.charCodeAt(0));
+    saveBlob(new Blob([bytes],{type:"application/zip"}),"OpticcoPilot-ZOS.zip");
+  });
+  const file=document.createElement("input"), returned=document.createElement("div");
+  file.type="file";file.accept=".json";file.hidden=true;
+  file.onchange=async()=>{
+    const selected=file.files[0];
+    if(!selected)return;
+    file.value="";
+    returned.replaceChildren();
+    try {
+      const result=JSON.parse(await selected.text());
+      if(!report.reference_sha256||result.reference_sha256!==report.reference_sha256||
+         result.zmx_sha256!==report.zmx_sha256||result.rings!==report.rings)
+        throw Error("处方或参考光线与本复核包不一致，请核对生成时的记录。");
+      if(!result.connection?.connected||!["compared","incomplete","mismatch"].includes(result.state)||
+         !result.checks?.length||!Array.isArray(result.comparisons)||
+         (result.state!=="mismatch"&&result.comparisons.length!==report.local.length))
+        throw Error("请选择 Windows 复算输出的 result/report.json。");
+      returned.append(reportElement("h3","外部报告 · "+selected.name+" · 仅核对输入标识，未验证文件来源"));
+      zosComparisonTable(returned,result);
+    }catch(e){returned.replaceChildren(reportElement("p","无法读取对照结果。"+e.message));}
+  };
+  panel.append(bar(save,control("查看 Windows 返回报告",()=>file.click()),file,
+    report.rings+" 环 · "+report.local.length+" 个工况 · 主谱线 #"+(report.line+1)));
+  panel.append(reportElement("p","GCAT　"+(report.catalogs.join(" / ")||"无")+"　　随附材料　"+(report.attachments.join(" / ")||"无")));
+  if(report.mode==="prepare")panel.append(reportElement("p","解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。可从本次计算记录查看返回的 result/report.json。"));
+  panel.append(returned);
+  zosComparisonTable(panel,report);
+  panel.append(reportElement("h3","Optiland · 本地参考"));
+  analysisTable(["视场 °","波长 nm","发射","到达","RMS 半径 μm"],report.local.map(r=>[
+    r.field_deg,r.wavelength_nm,r.launched,r.arrived,fmt(r.rms_um,6)]),panel);
+  for(const note of report.notes)panel.append(reportElement("p",note));
+}
+
+async function openZosCompare() {
+  const panel=info("ZOS-API · 当前镜头对照");
+  const mode=document.createElement("select"),instance=document.createElement("input"),rings=document.createElement("input");
+  mode.setAttribute("aria-label","ZOS-API 运行方式");
+  for(const [key,label] of [["prepare","生成离线复核包"],["standalone","独立实例 · 保存并回读 ZOS"],["extension","交互扩展 · 只读对照"]])
+    mode.add(new Option(label,key));
+  for(const [input,min,value,title] of [[instance,0,0,"交互扩展实例编号"],[rings,1,8,"对照瞳面环数"]]){
+    Object.assign(input,{type:"number",value,min,step:1,required:true});
+    input.setAttribute("aria-label",title);
+    input.style.width="6em";
+  }
+  rings.max=32;
+  const message=reportElement("p",""), result=document.createElement("div"),hint=reportElement("p","");
+  const connection=()=>mode.value==="extension"?{mode:"extension",instance:instance.valueAsNumber}:
+    {mode:mode.value==="prepare"?"environment":"standalone"};
+  const probe=control("检查连接",()=>run(false)),go=control("生成复核包",()=>run(true));
+  go.className="primary";
+  const controls=bar(mode,"瞳环",rings,"实例",instance,probe,go);
+  panel.append(controls,hint,message,result);
+  function reset(){
+    instance.disabled=mode.value!=="extension";
+    probe.textContent=mode.value==="prepare"?"检查环境":"检查连接";
+    go.textContent=mode.value==="prepare"?"生成复核包":"运行原生对照";
+    message.textContent="";
+    result.replaceChildren();
+    hint.textContent=({
+      prepare:"生成 ZMX、材料依赖、逐光线参考及 Windows 复算程序。此模式不启动 OpticStudio。",
+      standalone:"使用已授权的 Windows 本机独立实例。请先检查 GCAT 目录和所需 AGF，核对通过后复核包内含 .zos 副本。",
+      extension:"请先在 OpticStudio 启用 Interactive Extension。实例 0 表示默认实例。不会加载、保存或替换已打开的处方。"
+    })[mode.value]+"　限无穷远、EPD、近轴瞄准的标准面基准处方。";
+  }
+  async function run(compare){
+    if((compare&&!rings.reportValidity())||!instance.reportValidity())return;
+    controls.inert=true;
+    message.textContent="正在检查…";
+    result.replaceChildren();
+    try {
+      if(!compare){
+        const response=await request("tool/zos_connection",{args:connection()});
+        message.textContent=zosConnectionText(response);
+        return;
+      }
+      await guard(async()=>{
+        try{
+          const current=read(),args={...connection(),mode:mode.value,line:+$("line").value,rings:rings.valueAsNumber};
+          const response=await request("tool/zos_compare",{lens:current,args});
+          record={name:"zos_compare",lens:current,args,result:response};
+          message.textContent=current.name+" · "+current.surfaces.length+" 面";
+          zosReport(response,result);
+        }catch(e){message.textContent=e.message;}
+      });
+    }catch(e){message.textContent=e.message;}
+    finally{controls.inert=false;}
+  }
+  controls.oninput=reset;
+  reset();
 }

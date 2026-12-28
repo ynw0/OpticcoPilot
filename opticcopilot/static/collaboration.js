@@ -142,6 +142,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
   }
   if (response.actions.length) {
     for (const action of response.actions) {
+      if (action.name==="zos_compare" && action.result.zip)
+        target.append(control("查看 ZOS-API 对照 · v"+action.input_revision,()=>zosReport(action.result)));
       if (action.name==="zmx_export" && action.result.zmx)
         target.append(zmxDownloads(action.result,"澄光-版本"+action.input_revision));
       if(action.name==="merit_wizard"&&action.result.links)

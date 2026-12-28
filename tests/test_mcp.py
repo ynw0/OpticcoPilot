@@ -35,6 +35,15 @@ def test_stdio():
             )
             assert not r.isError
             assert r.structuredContent["checks"][0]["spread_mm"] < 1e-8
+            status = await client.call_tool("zos_connection", {"args": {}})
+            assert not status.isError and not status.structuredContent["connected"]
+            lens = json.loads(file.with_name("retrofocus.json").read_text())
+            package = await client.call_tool(
+                "zos_compare", {"lens": lens, "args": {"rings": 2}}
+            )
+            assert not package.isError
+            assert package.structuredContent["state"] == "prepared"
+            assert package.structuredContent["local"][0]["launched"] == 19
 
     asyncio.run(check())
 

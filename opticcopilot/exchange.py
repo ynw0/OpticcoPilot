@@ -3,7 +3,6 @@
 import argparse
 import json
 import math
-import sys
 from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -81,8 +80,7 @@ def _native_detector(system, settings):
 
 def _native_spot(system, settings):
     """ZOS-API 批量追迹。逐条记录发射点、错误、渐晕及像面交点。"""
-    import zospy as zp
-    from System import Double, Int32
+    from .zos_runner import spot_stats, trace_rays
 
     if system.Mode != "Sequential":
         raise ValueError("批量实光线点列图需要顺序工程。")
@@ -94,41 +92,14 @@ def _native_spot(system, settings):
         for j in range(6*i):
             angle = math.tau * j / (6*i)
             pupil.append((radius*math.cos(angle), radius*math.sin(angle)))
-    tool = system.Tools.OpenBatchRayTrace()
-    if tool is None:
-        raise RuntimeError("无法打开 OpticStudio 顺序批量光线追迹工具。")
-    rays = []
-    try:
-        rt = zp.constants.Tools.RayTrace
-        target = system.LDE.NumberOfSurfaces - 1
-        batch = tool.CreateNormUnpol(len(pupil), rt.RaysType.Real, target)
-        for x, y in pupil:
-            batch.AddRay(settings.wavelength, settings.hx, settings.hy, x, y, rt.OPDMode.None_)
-        tool.RunAndWaitForCompletion()
-        batch.StartReadingResults()
-        args = [Int32(0)]*3 + [Double(0)]*11
-        while (row := batch.ReadNextResult(*args))[0]:
-            index, error, vignette = map(int, row[1:4])
-            ray = dict(number=index, pupil=pupil[index-1], error=error, vignette=vignette)
-            if not error and not vignette:
-                x, y = map(float, row[4:6])
-                if not math.isfinite(x) or not math.isfinite(y):
-                    raise ValueError(f"原生第 {index} 条光线的像面交点无效。")
-                ray["xy"] = [x,y]
-            rays.append(ray)
-    finally:
-        tool.Close()
-    if sorted(r["number"] for r in rays) != list(range(1,len(pupil)+1)):
-        raise RuntimeError("批量光线结果编号不完整。")
+    target = system.LDE.NumberOfSurfaces - 1
+    rays = trace_rays(system, pupil, settings.hx, settings.hy, settings.wavelength)
     spots = [r["xy"] for r in rays if "xy" in r]
     result = dict(unit=str(system.SystemData.Units.LensUnits), launched=len(rays),
                   arrived=len(spots), rays=rays, target=target,
                   wavelength_um=float(system.SystemData.Wavelengths.GetWavelength(settings.wavelength).Wavelength))
     if spots:
-        cx, cy = [math.fsum(axis)/len(spots) for axis in zip(*spots)]
-        radii = [math.hypot(x-cx,y-cy) for x,y in spots]
-        result.update(centroid=[cx,cy], rms=math.sqrt(math.fsum(r*r for r in radii)/len(radii)),
-                      maximum=max(radii))
+        result.update(spot_stats(spots))
     return {"spot": result}
 
 
@@ -308,28 +279,17 @@ def evaluate_upload(content: bytes, extension: str, engine: str, settings=None):
     with TemporaryDirectory() as folder:
         path = Path(folder) / ("design" + extension)
         path.write_bytes(content)
-        if engine == "zemax":
-            with _zemax_lock:
-                return evaluate_file(path, engine, settings)
-        return evaluate_file(path, engine)
+        return evaluate_file(path, engine, settings)
 
 
 def evaluate_file(path: Path, engine: str, settings=None):
     path = path.resolve(strict=True)
     if engine == "zemax":
-        if sys.platform != "win32":
-            raise RuntimeError("Zemax 需要 Windows 和已授权的 OpticStudio。")
-        import zospy as zp
+        from .zos_runner import connection, load_system
 
-        zos = zp.ZOS()
-        try:
-            system = zos.connect("standalone")
-            system.load(path, saveifneeded=False)
-            if Path(system.SystemFile) != path:
-                raise ValueError("OpticStudio 未载入指定的工程文件。")
+        with _zemax_lock, connection("standalone") as (system, _):
+            load_system(system, path)
             return _native_analysis(system, path, settings or NativeSettings())
-        finally:
-            zos.disconnect()
     if engine == "deeplens":
         import torch
         from deeplens.geolens import GeoLens

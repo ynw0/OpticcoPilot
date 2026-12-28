@@ -176,8 +176,11 @@ ruff format --check opticcopilot tests
 - [x] 评价函数 YNIP 按指定面及谱线计算近轴 YNI，支持逐色展开、优化和单结构 ZMX 独立行进出。（design.py · _operand_values、zmx_merit.py、static/studies.js，未运行测试）
 - [x] 优化向导从已确认的指标生成可编辑的评价行、权重、尺度及共享变量，保留手写行、行间引用与原有结构，比较重复和冲突。支持间隔和公共口径边厚约束。（merit_wizard.py · _merge_rows / _merge_variable、static/merit-wizard.js · meritWizardPanel，tests/test_optimization_wizard.py 双结构逐行对照，Chromium 反远距工程复核）
 - [x] 优化向导支持自定义瞳面采样、按谱线和视场加权或取最差 RMS、轴上上限、最小中心厚度、公共口径边厚和分段空气间隙约束。（optimization_targets.py、design.py、static/plans.js，tests/test_optimization_wizard.py。Chromium 验证预览、失效、追加及取消。间隙按半径采样 129 点。）
-- [x] 优化向导生成全径最小片厚、边缘环带最小厚度及镜组轴向包络约束，逐结构预览尺寸，需求审阅与澄光共用操作数。（optimization_targets.py · optimization_targets、merit_wizard.py、static/plans.js · dimensionPreview、static/studies.js，未运行测试）
-- [ ] 优化向导扩展到镜筒径向装配、隔圈和成本约束。
+- [x] 优化向导生成全径最小片厚、边缘环带最小厚度及镜组轴向包络约束，逐结构预览尺寸，需求审阅与澄光共用操作数。（optimization_targets.py · optimization_targets、merit_wizard.py、static/plans.js · dimensionPreview、static/studies.js，tests/test_spacer.py、tests/workbench_smoke.py 已核对尺寸、结构、预览与编辑）
+- [x] 优化向导按相邻两片之间的空气面号、隔圈内外半径和厚度计算平行端面隔圈的轴向空间、控制半径及逐结构余量，支持人工编辑和澄光复算。（assembly.py · spacer_capacity / spacer_section，design.py · SPACER，optimization_targets.py、static/plans.js。tests/test_spacer.py 用半径 1 至 3 mm 的两相同抛物面核对可用厚度 0.60 mm，含 HTTP、模拟澄光协议和真实计算，tests/test_mcp.py 经标准输入输出复算反远距。）
+- [x] 复核已存评价表中的尺寸硬约束，保留原行号和适用结构，可切换隔圈余量剖面并导出 CSV。（optimization_targets.py · inspect，static/plans.js，tests/test_spacer.py、tests/workbench_smoke.py。Chromium 打开双高斯工程，采用候选后最薄处从 0.151 变为 0.540 mm，撤销恢复。）
+- [x] 用库克三片、双高斯、反远距和远摄复核全径片厚、环带厚度与 S2–S3 平隔圈。（optimization_targets、optimize、merit、scan，README 平隔圈算例。四套工程重跑结果一致，20 环复核均满足演示硬约束。双高斯到达求解预算，库克三片保留原处方。）
+- [ ] 优化向导扩展到镜筒径向装配和成本约束。
 - [x] 用反远距和远摄结构核对向导生成的制造约束与多变量优化，独立计算有效焦距和后焦距。（examples/retrofocus.json、telephoto.json，tests/test_optimization_wizard.py 核对双组近轴公式与三引擎，容差 1e-8 mm。两套镜头均在焦距 ±1% 和厚度、空气间隙限制内降低了最差 RMS。）
 - [x] 评价复核表逐行显示实际值、归一残差、约束状态与平方贡献。（static/configurations.js · operandReport，未运行测试）
 - [x] 扩展操作数的行引用、组合运算、条件和结构选择。（design.py · Limits、_combine_rows，static/studies.js，tests/test_merit_rows.py 覆盖前行实测值、单位、两种条件分支、结构筛选、变焦节点、优化和报告。HTTP、MCP stdio 和模拟模型调用实算通过，Chromium 验证极值来源与 CSV。组合行和限定结构行只保存在本地工程，不映射原生 ZMX。）
@@ -187,8 +190,8 @@ ruff format --check opticcopilot tests
 - [x] 复用有效入瞳和 Optiland 光瞳像差图计算 VCX、VCY、VDX、VDY、VIGN、PUPX、PUPY，工作台评价函数与澄光共用数值和失效条件。（pupil.py · pupil_aberrations、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
 - [x] 增加主光线逐面偏离光轴的距离及光阑中心瞄准残差操作数，复用逐面光线与有效入瞳数据。（design.py · _operand_values、pupil.py · pupil_boundary、static/studies.js · operandEditor。CHRD 按指定面或全部处方面取距离 mm，AIMERR 取有效入瞳中心残差 μm。tests/test_chief_operands.py 的 6 项回归通过，12 mm 平板两色 Snell 对照容差 1e-9 mm、1e-6 μm，覆盖截光、硬约束、优化和多结构复核。双高斯 546.074 nm、15° 三种瞄准经 HTTP 与有效入瞳对照。Chromium 验证工程往返、改参失效、逐行 CSV 及平板优化候选采用与撤销。Python 3.12 全量 142 项通过，缺授权 ZAR 样本跳过 1 项。MCP stdio 和澄光模拟协议调用真实计算通过。）
 - [x] 在评价函数中按面计算全口径最小轴向间隙采样值，报告最小值所在半径，核对与变焦行程的一致性。（model.py · minimum_gap，design.py · MINGAP，zoom.py · _clearance。tests/test_optimization_wizard.py 在公共通光半径内等距取 129 点，解析非球面在 r = 2 mm 处的间隙为 1.84 mm，行程三点复核误差小于 1e-12 mm。未判定样点之间的连续极小值。）
-- [x] 复用矢高与 SciPy 求解采样点间的极小值，统一光学相交、间隙操作数和变焦装配的径向计算。（model.py · minimum_sag_difference / minimum_gap，assembly.py · assembly_limits，未运行测试）
-- [x] 增加全径、边缘环带和轴向包络操作数，输出控制尺寸的面号、半径和轴向位置。（assembly.py · minimum_thickness / axial_envelope，design.py · _operand_report，未运行测试）
+- [x] 复用矢高与 SciPy 求解采样点间的极小值，统一光学相交、间隙操作数和变焦装配的径向计算。（model.py · minimum_sag_difference / minimum_gap，assembly.py · assembly_limits，tests/test_spacer.py、tests/test_workbench.py 已核对样点间极值和禁入区）
+- [x] 增加全径、边缘环带和轴向包络操作数，输出控制尺寸的面号、半径和轴向位置。（assembly.py · minimum_thickness / axial_envelope，design.py · _operand_report，tests/test_spacer.py 已核对环带与包络端点）
 - [ ] 增加材料、镜筒径向配合、成本和公差灵敏度操作数。
 - [x] 实现可控阻尼最小二乘 DLS，报告阻尼、步长、边界命中、评价次数和停止原因。（dls.py · damped_least_squares、design.py · _solve、static/plans.js、studies.js · solverReport，未运行测试）
 - [x] 实现有界正交下降优化，按净位移旋转正交基，记录各方向区间、实测代价、接受步与原单位增量。（orthogonal.py · orthogonal_descent、design.py · _solve、static/studies.js · solverReport，未运行测试）
@@ -375,7 +378,7 @@ ruff format --check opticcopilot tests
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
 - [x] 对照手写评价表与 merit_wizard 的逐行结果，核对 ±、范围、单位、精确等号、重叠场点与结构限值冲突、零权重监视、旧行公式引用、重复生成、无界变量、原文和未映射项。复核草案与原方案隔离、澄光权限、工程往返及过期结果。（tests/test_optimization_wizard.py、tests/workbench_smoke.py。反远距基准与小孔径结构各 8 环，实测值、残差及贡献逐行相同。澄光使用工具权限及模拟协议测试，Chromium 复算 16 环后改名阻止旧草案写入。）
-- [ ] 对照 README 解析非球面，检查 129 点间的 1.84 mm 极小值（绝对误差目标 1e-9 mm）、不等口径、环带边界、等高边台、胶合件、末面到像面及相交。核对实体轴向包络两端、变焦镜筒禁入区、逐结构制造预览与评价/优化/公差的同条件尺寸、TSV 往返和澄光记录。
+- [x] 对照 README 解析非球面，检查 129 点间的 1.84 mm 极小值（绝对误差目标 1e-9 mm）、不等口径、环带边界、等高边台、胶合件、末面到像面及相交。核对实体轴向包络两端、变焦镜筒禁入区、逐结构制造预览与评价/优化/公差的同条件尺寸、TSV 往返和澄光记录。（tests/test_spacer.py、tests/test_workbench.py、tests/workbench_smoke.py。MINTH、MINEDGE 在 1e-9 mm 内符合解析值，已核对几何边界、评价、优化、公差、Chromium 及模拟模型协议下的实际计算记录。）
 - [ ] 用逐面系数求和对照 Optiland 的 `seidels()`，核对最大场、轴上和有限物距指定场、相消项、奇次非球面说明。以无限远首面 y = EPD/2 的 YNI = y²/R 及平面零值核对符号，再对照授权 OpticStudio 逐面 YNIP、不同长度单位 ZMX 进出与权重。
 - [ ] 以近轴矩阵和实光线像面交点 −yN/M 分别核对色焦移，检查无色散、参考谱线非首条、截光、平行光线和工作 F/#。
 - [ ] 逐项独立复算 diagnose 输入、正负试步与送审方案，覆盖边界单侧步、未设界、拾取增量、最差场切换、MTF 频率缺测、硬约束拒绝和零建议。核对手工与澄光的输入版本、禁用工具、锁定方案、失败后恢复及 CSV。

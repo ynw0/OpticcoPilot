@@ -365,7 +365,8 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
         "明确的结构名、起始面号、物方半场角 °、工作波长 nm 和该行 MTF 频率 lp/mm，分别填入 configuration、surface、"
         "field_deg、wavelength_nm、frequency_lp_mm。不要把已分列的条件重复写入 scope，无法确定的限定保留在 scope。"
         "区分公共半径处边厚 edge_thickness、全径最小片厚 min_thickness、环带最小边厚 min_rim、相邻面最小间隙 min_gap，"
-        "指定环带内半径换成 mm 填入 inner_radius_mm。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"
+        "指定环带内半径换成 mm 填入 inner_radius_mm。平隔圈轴向可用空间用 spacer_capacity，"
+        "只在明确给出两片间空气面号和隔圈内外半径（inner_radius_mm、outer_radius_mm）时映射，厚度要求用下限。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"
         "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
         "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
@@ -528,8 +529,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "加减及 IF 的两项单位须相同，乘法至少一项无量纲，除法须同单位或分母无量纲。可用零权重监视行提供输入。"
         "optimization_targets 用于补充 RMS 目标、瞳面采样和批量制造约束。仅生成可编辑方案，省略 plan 时沿用当前工作方案。不得把生成方案称为实测结果。"
         "MINGAP 检查相邻面公共口径内的最小轴向距离。MINTH 用于整片玻璃，MINEDGE 用于边缘环带，均按等高边台求最小厚度。"
-        "AXSPAN 取全部实体镜片的轴向包络，不含像距。以上均为 mm，不能推断镜筒、隔圈和倒角是否合格。"
-        "dimensions 仅预览新增尺寸约束，报告超限时引用结构、面号、最薄半径或包络端点。像质须另行复算。"
+        "AXSPAN 取全部实体镜片的轴向包络，不含像距。SPACER 仅评价相邻两片间平隔圈的轴向空间，"
+        "内外半径及厚度均用 mm。留意通光口径重叠和等高边台假设，不能据此判断遮光、毛坯或镜筒配合。"
+        "dimensions 默认预览新增尺寸约束。objective=inspect 逐结构复核已有的直接尺寸硬约束。报告超限时引用结构、面号、最薄半径或包络端点。像质须另行复算。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
         "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
     )
@@ -593,6 +595,11 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "optimization_targets" and data.get("dimensions"):
+        # 模型读取极值和判定，剖面采样留在可展开的工作台计算记录中。
+        visible = {**data, "dimensions": [{k: v for k, v in row.items() if k != "section_mm"}
+                                          for row in data["dimensions"]]}
+        data = visible
     if name == "merit_wizard" and "links" in data:
         visible = {k: v for k, v in data.items() if k not in ("links", "proposal", "evaluation", "source_text")}
         visible["links"] = [{k: v for k, v in item.items() if k != "input"} for item in data["links"]]

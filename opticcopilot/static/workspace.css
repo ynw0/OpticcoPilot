@@ -43,6 +43,11 @@ dialog pre{max-height:52vh;overflow:auto}
 #wizardForm .controls{grid-template-columns:repeat(auto-fit,minmax(164px,1fr))}
 #wizardForm .controls input,#wizardForm .controls select{width:100%;min-width:0}
 #wizardLens{margin-top:0}
+#spacerRows .controls{align-items:end;margin:8px 0}
+.spacerPlot figure{margin:8px 0;max-width:680px}
+.spacerPlot canvas{width:100%;height:auto}
+.spacerPlot p{margin:5px 0}
+.spacerPlot .legend{display:flex;gap:14px}
 #wizardError{color:var(--danger,#a43031)}
 #wizardPreview{overflow-x:auto}
 #wizardPreview table{min-width:640px}

@@ -41,6 +41,7 @@ Metric = Literal[
     "min_gap",
     "min_thickness",
     "min_rim",
+    "spacer_capacity",
     "axial_span",
     "clear_aperture",
     "temperature",
@@ -72,6 +73,7 @@ _UNITS = {
             "min_gap",
             "min_thickness",
             "min_rim",
+            "spacer_capacity",
             "axial_span",
             "clear_aperture",
         ),
@@ -142,7 +144,8 @@ class Criterion(Model):
     field_deg: float | None = Field(default=None, ge=0, lt=90, description="明确的物方半场角 °")
     wavelength_nm: float | None = Field(default=None, gt=0)
     frequency_lp_mm: float | None = Field(default=None, gt=0, description="该行 MTF 的观察频率")
-    inner_radius_mm: float | None = Field(default=None, ge=0, description="仅 min_rim，指定边缘环带内半径 mm")
+    inner_radius_mm: float | None = Field(default=None, ge=0, description="边缘环带或隔圈内半径 mm")
+    outer_radius_mm: float | None = Field(default=None, gt=0, description="隔圈外半径 mm")
     weight: float | None = Field(default=None, gt=0)
     scale: float | None = Field(default=None, gt=0, description="按归一单位填写的残差尺度")
     value: float | list[float] | str | None = None
@@ -240,8 +243,13 @@ def validate_requirements(record: RequirementsRecord):
         if criterion.priority == "unspecified":
             missing.append(f"{label}：尚未确认是硬约束还是优化目标")
         try:
-            if criterion.inner_radius_mm is not None and criterion.metric != "min_rim":
-                raise ValueError("仅 min_rim 使用环带内半径")
+            if criterion.metric == "spacer_capacity":
+                if not criterion.inner_radius_mm or not criterion.outer_radius_mm or criterion.inner_radius_mm >= criterion.outer_radius_mm:
+                    raise ValueError("请指定正数隔圈内半径和更大的外半径")
+            elif criterion.outer_radius_mm is not None:
+                raise ValueError("仅 spacer_capacity 使用隔圈外半径")
+            elif criterion.inner_radius_mm is not None and criterion.metric != "min_rim":
+                raise ValueError("仅 min_rim 和 spacer_capacity 使用内半径")
             if criterion.relation == "text":
                 if not isinstance(criterion.value, str) or not criterion.value.strip():
                     raise ValueError("缺少文字条件")
@@ -289,7 +297,7 @@ def validate_requirements(record: RequirementsRecord):
                 if criterion.metric != "other"
                 else criterion.name.casefold(),
                 (criterion.scope.strip().casefold(), (criterion.configuration or "").strip(), criterion.surface,
-                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm),
+                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm, criterion.outer_radius_mm),
                 row["unit"],
             )
             if criterion.priority == "hard" and bounds is not None:

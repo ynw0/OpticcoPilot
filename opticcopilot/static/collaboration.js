@@ -152,6 +152,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
       const wizard=action.name==="optimization_targets";
       if(wizard&&action.result.dimensions?.length)target.append(savedDimensions(action));
+      if (wizard && !action.result.added_count) continue;
       if ((!wizard && action.name!=="optimize") || action.result.error) continue;
       const edit = document.createElement("button");
       edit.textContent = "查看并编辑第 " + (action.input_revision ?? 0) + " 版优化方案";
@@ -767,7 +768,7 @@ function showRequirementReport(panel, report) {
     "单位转换后（不改写原始记录）",
     ...report.normalized_requirements.map(r=>r.name+" "+[r.scope,r.configuration,r.surface&&"S"+r.surface,
       r.field_deg!=null?r.field_deg+"°":"",r.wavelength_nm&&r.wavelength_nm+" nm",
-      r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm",r.inner_radius_mm!=null?"环带内半径 "+r.inner_radius_mm+" mm":""].filter(Boolean).join(" · ")+" "+r.priority+" "+r.relation+
+      r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm",r.inner_radius_mm!=null?"内半径 "+r.inner_radius_mm+" mm":"",r.outer_radius_mm!=null?"外半径 "+r.outer_radius_mm+" mm":""].filter(Boolean).join(" · ")+" "+r.priority+" "+r.relation+
       " "+JSON.stringify(r.value)+(r.upper==null?"":(r.relation==="±"?" ± ":" 至 ")+r.upper)+" "+r.unit+
       (r.normalized?"":" · 待澄清")),
     ...report.normalized_variables.map(v=>v.parameter+(v.surface?" S"+v.surface:"")+
@@ -794,11 +795,11 @@ function openRequirementsReview(initial) {
   const purposeLabel = document.createElement("label");
   purposeLabel.textContent = "系统用途";
   purposeLabel.append(purpose);
-  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。全径最小片厚选 min_thickness，环带最小边厚选 min_rim，可指定内半径。镜组轴向包络选 axial_span。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
+  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。全径最小片厚选 min_thickness，环带最小边厚选 min_rim，可指定内半径。镜组轴向包络选 axial_span。平隔圈可用厚度选 spacer_capacity，填空气间隔起始面和隔圈内外半径。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
   const metricCodes = ["EFL","BFL","TTL","EPD","FNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
-    "chief_height","edge_thickness","gap","min_gap","min_thickness","min_rim","axial_span","clear_aperture","temperature","pressure","element_count","other"];
+    "chief_height","edge_thickness","gap","min_gap","min_thickness","min_rim","spacer_capacity","axial_span","clear_aperture","temperature","pressure","element_count","other"];
   const criteria = requirementTable("指标",[
     {key:"metric",label:"量",options:metricCodes},{key:"name",label:"名称",wide:true},
     {key:"scope",label:"文字工况"},{key:"priority",label:"性质",options:["hard","target","unspecified"]},
@@ -807,7 +808,7 @@ function openRequirementsReview(initial) {
     {key:"unit",label:"原始单位"},{key:"source",label:"用户原话/补充",wide:true},
     {key:"configuration",label:"结构名",condition:true},
     ...[["surface","面号"],["field_deg","半场角 °"],["wavelength_nm","波长 nm"],
-        ["frequency_lp_mm","频率 lp/mm"],["inner_radius_mm","环带内半径 mm"],["weight","权重"],["scale","尺度"]]
+        ["frequency_lp_mm","频率 lp/mm"],["inner_radius_mm","环带内半径 mm"],["outer_radius_mm","隔圈外半径 mm"],["weight","权重"],["scale","尺度"]]
       .map(([key,label])=>({key,label,type:"number",condition:true})),
   ],initial.draft.requirements,{metric:"other",name:"",scope:"",priority:"unspecified",relation:"text"});
   const variables = requirementTable("可调变量",[

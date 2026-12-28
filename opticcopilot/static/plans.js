@@ -7,7 +7,7 @@ const planTableFields={
   deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
   operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
     ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
-    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"]]
+    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"]]
 };
 function planRowsText(kind,rows) {
   const keys=planTableFields[kind].map(([key])=>key);
@@ -19,7 +19,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -491,13 +491,36 @@ function savedDimensions(action) {
 
 function dimensionPreview(panel,rows) {
   const failed=rows.filter(r=>r.violated).length;
-  panel.append(reportElement("p","新增尺寸约束超限 "+failed+" / "+rows.length+" 项。负余量表示超限，像质需单独评价。"));
+  panel.append(reportElement("p","尺寸约束超限 "+failed+" / "+rows.length+" 项。负余量表示超限，像质需单独评价。"));
   const columns=["结构","评价行","尺寸","范围","计算值 mm","约束 mm","余量 mm","判定","极值位置"];
   const cells=rows.map(r=>[r.configuration,r.number,metrics[r.metric],r.scope,r.value,r.relation+" "+r.target,
     r.margin_mm,r.violated?"超限":"满足",r.source_scope??""]);
   const table=reportTable(columns,cells);
   Array.from(table.tBodies[0].rows).forEach((tr,i)=>tr.classList.toggle("dimensionFail",rows[i].violated));
+  const spacers=rows.filter(r=>r.section_mm);
+  if(spacers.length)spacerPreview(panel,spacers);
   panel.append(bar(reportElement("strong","制造尺寸 · 逐结构"),control("导出 CSV",()=>saveTableCsv("制造尺寸",columns,cells))),table);
+}
+
+function spacerPreview(panel,rows) {
+  const select=document.createElement("select"), plot=document.createElement("div");
+  select.setAttribute("aria-label","隔圈剖面");
+  rows.forEach((r,i)=>select.add(new Option(r.configuration+" · #"+r.number+" · "+r.scope,i)));
+  plot.className="spacerPlot";
+  const columns=["半径 mm","前片后面矢高 mm","后片前面矢高 mm","物侧余量 mm","像侧余量 mm"];
+  panel.append(bar(reportElement("strong","隔圈两侧余量"),select,
+    control("剖面 CSV",()=>saveTableCsv("隔圈剖面",columns,rows[+select.value].section_mm))),plot);
+  select.onchange=()=>{
+    const r=rows[+select.value], data=r.section_mm;
+    const text=reportElement("p","可用 "+fmt(r.value,6)+" mm　要求 "+r.target+" mm　总余量 "+
+      fmt(r.margin_mm,6)+" mm　"+(r.violated?"超限":"满足轴向要求"));
+    if(r.violated)text.className="error";
+    plot.replaceChildren(text,reportElement("p",r.source_scope));
+    chart("两侧各分一半轴向余量 · 横轴半径 mm，纵轴余量 mm",data.map(p=>p[0]),[
+      {name:"物侧",y:data.map(p=>p[3])},{name:"像侧",y:data.map(p=>p[4])}],plot);
+    plot.append(reportElement("p","负值表示示意放置时与镜面重叠。图中未检查毛坯外径、遮光或镜筒配合。"));
+  };
+  select.onchange();
 }
 
 function openOptimizationWizard(current, draft, append) {
@@ -510,7 +533,8 @@ function openOptimizationWizard(current, draft, append) {
   $("wizardLens").textContent=current.name+" · "+current.wavelengths.length+" 条谱线 × "+
     current.fields.length+" 个视场 · 已有 "+draft.limits.operands.length+" 行。新增行排在原表后，不改变已有引用。";
   let result;
-  function invalidate() {
+  function invalidate(event) {
+    if(event && preview.contains(event.target))return;
     result=null;
     preview.replaceChildren();
     error.textContent="";
@@ -518,28 +542,59 @@ function openOptimizationWizard(current, draft, append) {
     fields.weight.disabled=fields.objective.value==="none";
   }
   invalidate();
+  const spacers=$("spacerRows");
+  spacers.replaceChildren();
+  $("addSpacer").onclick=()=>{
+    const row=document.createElement("div");
+    row.className="controls";
+    for(const [name,title] of [["surface","空气间隔起始面"],["inner_radius_mm","隔圈内半径 mm"],
+      ["outer_radius_mm","隔圈外半径 mm"],["thickness_mm","隔圈厚度 mm"]]){
+      const label=reportElement("label",title), input=document.createElement("input");
+      Object.assign(input,{name,type:"number",step:name==="surface"?"1":"any",min:name==="surface"?"2":"0",required:true});
+      label.append(input);
+      row.append(label);
+    }
+    row.append(control("移除隔圈",()=>{row.remove();invalidate();}));
+    spacers.append(row);
+    invalidate();
+    row.querySelector("input").focus();
+  };
   form.oninput=invalidate;
   $("wizardCancel").onclick=()=>dialog.close();
   form.onsubmit=async event=>{
     event.preventDefault();
     invalidate();
-    const plan={...draft,search_rings:fields.search.valueAsNumber,
-      limits:{...draft.limits,verification_rings:fields.verify.valueAsNumber}};
-    const args={plan,objective:fields.objective.value};
-    for (const input of form.querySelectorAll("input[type=number]:not(:disabled)")) {
-      if (!["search","verify"].includes(input.name) && input.value!=="") args[input.name]=input.valueAsNumber;
+    const inspect=event.submitter===$("wizardInspect");
+    const args={plan:draft,objective:"inspect"};
+    if (!inspect) {
+      args.plan={...draft,search_rings:fields.search.valueAsNumber,
+        limits:{...draft.limits,verification_rings:fields.verify.valueAsNumber}};
+      args.objective=fields.objective.value;
+      for (const input of form.querySelectorAll(".plan-content > .controls input[type=number]:not(:disabled)")) {
+        if (!["search","verify"].includes(input.name) && input.value!=="") args[input.name]=input.valueAsNumber;
+      }
+      args.spacers=Array.from(spacers.children,row=>Object.fromEntries(
+        Array.from(row.querySelectorAll("input"),input=>[input.name,input.valueAsNumber])));
     }
     form.inert=true;
     try {
       const data=await request("tool/optimization_targets",{lens:current,args});
       if (!dialog.open || form.oninput!==invalidate) return;
+      if (inspect) {
+        preview.append(reportElement("strong","仅复核评价表中的直接尺寸硬约束，不包含本页待追加项。"));
+        for(const message of data.notices) preview.append(reportElement("p",message));
+        if(data.dimensions.length)dimensionPreview(preview,data.dimensions);
+        else preview.append(reportElement("p","当前表中没有直接尺寸硬约束。"));
+        preview.scrollIntoView({block:"nearest"});
+        return;
+      }
       result=data;
       const rows=data.plan.limits.operands.slice(data.existing_count);
       preview.append(reportElement("strong","将追加 "+data.added_count+" 行 · 采用后仍可逐行编辑"));
       for (const message of data.notices) preview.append(reportElement("p",message));
       analysisTable(["行","指标","范围 / 来源","关系","目标","尺度","权重","硬约束"],
         rows.map((r,i)=>[data.existing_count+i+1,metrics[r.metric],
-          r.surface ? "S"+r.surface+(r.inner_radius_mm==null?"":" · r ≥ "+r.inner_radius_mm+" mm") : r.row_a ? "#"+r.row_a :
+          r.surface ? "S"+r.surface+(r.inner_radius_mm==null?"":r.outer_radius_mm!=null? " · r "+r.inner_radius_mm+"–"+r.outer_radius_mm+" mm":" · r ≥ "+r.inner_radius_mm+" mm") : r.row_a ? "#"+r.row_a :
           [r.wavelength_nm && r.wavelength_nm+" nm",r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
           r.relation,r.target,r.scale,+r.weight.toPrecision(8),r.hard?"是":"否"]),preview);
       if(data.dimensions.length)dimensionPreview(preview,data.dimensions);

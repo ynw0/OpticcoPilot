@@ -8,6 +8,57 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_spacer(page):
+    page.get_by_role("button", name="优化", exact=True).click()
+    page.locator("#ribbon").get_by_role("button", name="像质与制造").click()
+    wizard = page.locator("#wizardForm")
+    for values in [(2, 18, 19, 4.8), (9, 15, 16, 5)]:
+        page.locator("#addSpacer").click()
+        row = page.locator("#spacerRows .controls").last
+        for field, value in zip(row.locator("input").all(), values, strict=True):
+            field.fill(str(value))
+    wizard.get_by_label("环带最小边厚 mm").fill("0.2")
+    page.locator("#wizardGenerate").click()
+    preview = page.locator("#wizardPreview")
+    expect(preview.locator("canvas")).to_be_visible()
+    expect(preview.locator(".spacerPlot")).to_contain_text("满足轴向要求")
+    preview.get_by_label("隔圈剖面").select_option("1")
+    expect(preview.locator(".spacerPlot")).to_contain_text("超限")
+    expect(page.locator("#wizardAppend")).to_be_enabled()
+    with page.expect_download() as download:
+        preview.get_by_role("button", name="剖面 CSV").click()
+    with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as src:
+        records = list(csv.reader(src))
+    assert (
+        len(records) == 66 and float(records[1][0]) == 15 and float(records[-1][-1]) < 0
+    )
+    page.locator("#spacerRows .controls").last.get_by_role(
+        "button", name="移除隔圈"
+    ).click()
+    expect(page.locator("#wizardAppend")).to_be_disabled()
+    page.locator("#wizardGenerate").click()
+    page.locator("#wizardAppend").click()
+    rows = page.locator("#operands tr")
+    expect(rows.last.get_by_label("评价指标")).to_have_value("SPACER")
+    transfer = page.locator(".planTableTransfer").last
+    transfer.locator("summary").click()
+    transfer.get_by_role("button", name="复制当前表").click()
+    tsv = transfer.locator("textarea").input_value()
+    assert tsv.splitlines()[-1].split("\t")[-2:] == ["18", "19"]
+    rows.last.get_by_label("隔圈外半径 mm").fill("20")
+    transfer.get_by_role("button", name="替换整表").click()
+    expect(transfer).to_contain_text("方案校验通过")
+    expect(rows.last.get_by_label("隔圈外半径 mm")).to_have_value("19")
+    expect(rows.last.get_by_label("环带内半径 mm")).to_have_value("18")
+    page.locator("#openWizard").click()
+    page.locator("#addSpacer").click()
+    page.locator("#wizardInspect").click()
+    expect(preview.locator(".spacerPlot")).to_contain_text("4.815406 mm")
+    expect(page.locator("#wizardAppend")).to_be_disabled()
+    page.locator("#wizardCancel").click()
+    page.locator("#cancelPlan").click()
+
+
 def check_optimization_wizard(page):
     page.get_by_role("button", name="优化", exact=True).click()
     page.locator("#ribbon").get_by_role("button", name="像质与制造").click()
@@ -260,6 +311,7 @@ def smoke(url, chromium):
                 page.locator("#workspaceInfo table").filter(has_text="N-BK7").first
             ).to_be_visible(timeout=90000)
             page.locator("#closeInfo").click()
+            check_spacer(page)
             check_optimization_wizard(page)
             check_chief_operands(page)
             page.reload()
@@ -267,7 +319,7 @@ def smoke(url, chromium):
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

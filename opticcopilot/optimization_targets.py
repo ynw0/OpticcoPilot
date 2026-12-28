@@ -4,17 +4,24 @@ from typing import Literal
 
 from pydantic import Field
 
-from .assembly import glass_surfaces
+from .assembly import glass_surfaces, spacer_section
 from .design import MAX_OPERANDS, SIZE_METRICS, Operand, Optimization, Variable, _operand_report
 from .merit_wizard import hard_conflicts
 from .model import Lens, Model, Positive
+
+
+class Spacer(Model):
+    surface: int = Field(ge=1, description="前一片的后表面，下一面须为后一片的前表面")
+    inner_radius_mm: Positive
+    outer_radius_mm: Positive
+    thickness_mm: Positive
 
 
 class OptimizationTargets(Model):
     plan: Optimization = Field(
         default_factory=Optimization, description="保留现有变量、评价行、结构和采样"
     )
-    objective: Literal["weighted_rms", "worst_rms", "none"] = "weighted_rms"
+    objective: Literal["weighted_rms", "worst_rms", "none", "inspect"] = "weighted_rms"
     weight: Positive = Field(default=1, description="新增 RMS 目标的总权重")
     scale_um: Positive | None = Field(
         default=None, description="光斑尺度，默认使用方案 rms_scale_um"
@@ -30,6 +37,8 @@ class OptimizationTargets(Model):
         default=None, description="内部空气间隔的公共口径最小轴向距离，不含像距"
     )
     max_ttl_mm: Positive | None = None
+    spacers: list[Spacer] = Field(default_factory=list, max_length=MAX_OPERANDS,
+                                  description="同轴平隔圈，内外半径及要求厚度均用 mm")
 
 
 def optimization_targets(lens: Lens, spec: OptimizationTargets):
@@ -108,14 +117,22 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
                     inner_radius_mm=spec.inner_radius_mm if metric == "MINEDGE" else None,
                 )
             )
-    if not rows:
+    for spacer in spec.spacers:
+        rows.append(Operand(
+            metric="SPACER", surface=spacer.surface, inner_radius_mm=spacer.inner_radius_mm,
+            outer_radius_mm=spacer.outer_radius_mm, relation=">=", target=spacer.thickness_mm, hard=True,
+        ))
+    inspect = spec.objective == "inspect"
+    if inspect and (rows or spec.scale_um is not None or spec.weight != 1):
+        raise ValueError("复核已有尺寸只读取当前方案，请勿同时指定新增约束、权重或尺度。")
+    if not inspect and not rows:
         raise ValueError("请选择像质目标或填写需要追加的约束。")
     count = len(previous) + len(rows)
     if count > MAX_OPERANDS:
         raise ValueError(
             f"已有 {len(previous)} 行，拟新增 {len(rows)} 行，合计超过 {MAX_OPERANDS} 行。未追加。"
         )
-    if not any(op.weight and not op.hard for op in (*previous, *rows)):
+    if not inspect and not any(op.weight and not op.hard for op in (*previous, *rows)):
         raise ValueError("追加后缺少正权重优化目标，请选择像质目标或先添加目标行。")
     data = plan.model_dump()
     data["limits"]["operands"].extend(rows)
@@ -123,20 +140,27 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
     states = draft.limits.check_configurations(lens)
     draft.check_variables(lens)
     conflicts = list(hard_conflicts(draft.limits.operands, draft.limits, lens))
-    if conflicts:
+    if inspect:
+        notices = conflicts
+    elif conflicts:
         raise ValueError("、".join(conflicts))
-    if not draft.variables and not draft.local_variables:
+    elif not draft.variables and not draft.local_variables:
         notices.append("当前方案没有可调变量，可先评价，优化前请设置变量。")
     elif any(not isinstance(v, Variable) for v in draft.variables):
         notices.append("部分变量缺少上下限，优化前请补齐。")
-    # 新增的尺寸行不依赖光线。与完整评价共用计算和判定，预览不启动像质分析。
-    dimensions = {i: op for i, op in enumerate(rows, len(previous)+1) if op.metric in SIZE_METRICS}
+    # 只计算直接尺寸硬约束，无需追迹。复核已存表时保留原行号和结构范围。
+    selected = enumerate(previous, 1) if inspect else enumerate(rows, len(previous) + 1)
+    dimensions = {i: op for i, op in selected if op.hard and op.metric in SIZE_METRICS}
     preview = []
-    if dimensions:
-        for name, variant in states:
-            for row in _operand_report(variant, [], dimensions, draft.limits.verification_rings):
-                margin = row["value"] - row["target"]
-                preview.append(dict(row, configuration=name, margin_mm=margin if row["relation"] == ">=" else -margin))
+    for name, variant in states:
+        active = {i: op for i, op in dimensions.items() if op.configuration in (None, name)}
+        if not active:
+            continue
+        for row in _operand_report(variant, [], active, draft.limits.verification_rings):
+            margin = row["value"] - row["target"]
+            if row["metric"] == "SPACER" and row["relation"] == ">=" and row["target"] > 0:
+                row["section_mm"] = spacer_section(variant, row, margin)
+            preview.append(dict(row, configuration=name, margin_mm=margin if row["relation"] == ">=" else -margin))
     return {
         "dimensions": preview,
         "plan": draft.model_dump(exclude_none=True),

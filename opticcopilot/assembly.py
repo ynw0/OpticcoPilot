@@ -39,6 +39,40 @@ def minimum_thickness(lens, surface, *, rim=False, inner_radius_mm=None):
     return dict(surface=surface, height_mm=h, mm=first.gap+delta, start_mm=lo, end_mm=large)
 
 
+def spacer_capacity(lens, surface, inner, outer):
+    """平隔圈两端面分别受前片后表面的最大 Z 和后片前表面的最小 Z 限制。"""
+    first, last = lens.surfaces[surface-1:surface+1]
+    h1, neg_high = minimum_sag_difference(first, None, inner, outer)
+    h2, low = minimum_sag_difference(None, last, inner, outer)
+    z = sum(s.gap for s in lens.surfaces[:surface-1])
+    return {
+        "mm": first.gap + (low + neg_high),
+        "inner_radius_mm": inner, "outer_radius_mm": outer,
+        "front": {"surface": surface, "height_mm": h1, "z_mm": z - neg_high},
+        "back": {"surface": surface + 1, "height_mm": h2, "z_mm": z + first.gap + low},
+        "uses_land": outer > min(first.clear, last.clear),
+        "overlaps_clear": inner < max(first.clear, last.clear),
+    }
+
+
+def spacer_section(lens, row, margin):
+    """等分余量的示意放置。曲线只用于读图，极值已独立求出。"""
+    front, back = row["front"], row["back"]
+    first, last = lens.surfaces[front["surface"]-1:back["surface"]]
+    lo, hi = row["inner_radius_mm"], row["outer_radius_mm"]
+    radii = {lo, hi, front["height_mm"], back["height_mm"]}
+    radii.update(r for r in (first.clear, last.clear) if lo < r < hi)
+    radii.update(lo + (hi-lo)*i/64 for i in range(1, 64))
+    high = first.sag(min(first.clear, front["height_mm"]))
+    low = last.sag(min(last.clear, back["height_mm"]))
+    samples = []
+    for r in sorted(radii):
+        a = first.sag(min(r, first.clear))
+        b = last.sag(min(r, last.clear))
+        samples.append([r, a, b, (high-a)+margin/2, (b-low)+margin/2])
+    return samples
+
+
 def axial_envelope(lens):
     """所有实体层的轴向包络，坐标原点为第一面顶点。等高边台不改变极值。"""
     glass = set(glass_surfaces(lens))

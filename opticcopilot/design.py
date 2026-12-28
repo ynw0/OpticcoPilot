@@ -8,7 +8,7 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
-from .assembly import axial_envelope, glass_surfaces, minimum_thickness
+from .assembly import axial_envelope, glass_surfaces, minimum_thickness, spacer_capacity
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
@@ -215,8 +215,8 @@ class FieldRmsLimit(Model):
 
 MAX_OPERANDS = 80
 THICKNESS_METRICS = {"MINTH", "MINEDGE"}
-FACE_METRICS = {"EDGE", "GAP", "MINGAP", "CURV", "CONIC"} | THICKNESS_METRICS
-SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP"} | THICKNESS_METRICS
+FACE_METRICS = {"EDGE", "GAP", "MINGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
+SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "SPACER"} | THICKNESS_METRICS
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
@@ -238,13 +238,14 @@ class Operand(Model):
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
-        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN",
+        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER",
         "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
     surface: int | None = Field(default=None, ge=1)
-    inner_radius_mm: float | None = Field(default=None, ge=0, description="仅 MINEDGE，环带内半径，缺省取两面较小的通光半径")
+    inner_radius_mm: float | None = Field(default=None, ge=0, description="MINEDGE 环带内半径，或 SPACER 隔圈内半径（mm）")
+    outer_radius_mm: Positive | None = Field(default=None, description="仅 SPACER，隔圈外半径（mm）")
     frequency_lp_mm: Positive | None = None
     zernike_j: int | None = Field(default=None, ge=0, le=27, description="仅 ZERN 使用，OSA/ANSI 序号 j")
     px: float = 0
@@ -289,8 +290,13 @@ class Operand(Model):
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
         elif (self.metric in FACE_METRICS | {"YNIP"}) != (self.surface is not None) or self.px or self.py:
             raise ValueError("请核对操作数的面号和瞳坐标。")
-        if self.inner_radius_mm is not None and self.metric != "MINEDGE":
-            raise ValueError("仅 MINEDGE 可以指定环带内半径。")
+        if self.metric == "SPACER":
+            if not self.inner_radius_mm or not self.outer_radius_mm or self.inner_radius_mm >= self.outer_radius_mm:
+                raise ValueError("SPACER 要求隔圈外半径大于内半径，且两者均为正数。")
+        elif self.outer_radius_mm is not None:
+            raise ValueError("仅 SPACER 可以指定隔圈外半径。")
+        elif self.inner_radius_mm is not None and self.metric != "MINEDGE":
+            raise ValueError("仅 MINEDGE 和 SPACER 可以指定内半径。")
         if self.metric in FACE_METRICS | SIZE_METRICS and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
         if self.metric in FACE_METRICS | SIZE_METRICS | {"EPD", "EFL", "BFL", "FNO", "YNIP"} and self.field_deg is not None:
@@ -535,6 +541,19 @@ def _operand_report(lens, rows, operands, rings, grid=128):
             extra["source_scope"] = (f"半径 {thickness['height_mm']:.10g} mm · "
                                      f"范围 {thickness['start_mm']:g}–{thickness['end_mm']:g} mm")
             values = [(f"S{operand.surface}–S{operand.surface+1}", thickness["mm"])]
+        elif operand.metric == "SPACER":
+            seat = spacer_capacity(lens, operand.surface, operand.inner_radius_mm, operand.outer_radius_mm)
+            span = seat.pop("mm")
+            extra.update(seat)
+            location = " → ".join(
+                f"S{p['surface']} Z={p['z_mm']:.10g} mm r={p['height_mm']:.10g} mm"
+                for p in (seat["front"], seat["back"]))
+            if seat["uses_land"]:
+                location += " · 按等高边台外延"
+            if seat["overlaps_clear"]:
+                location += " · 侵入通光口径，须核对遮光"
+            extra["source_scope"] = location
+            values = [(f"S{operand.surface}–S{operand.surface+1} · r {operand.inner_radius_mm:g}–{operand.outer_radius_mm:g} mm", span)]
         elif operand.metric == "AXSPAN":
             envelope = axial_envelope(lens)
             extra.update(front=envelope["front"], back=envelope["back"])
@@ -626,10 +645,14 @@ class Limits(Model):
     def check_fields(self, lens: Lens, configuration="基准"):
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
             raise ValueError("畸变约束至少需要一个离轴视场。")
-        glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN"} for op in self.operands) else []
+        glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN", "SPACER"} for op in self.operands) else []
         for i, op in enumerate(self.operands, 1):
             if op.surface and op.surface > len(lens.surfaces):
                 raise ValueError(f"第 {i} 行面号超出当前设计。")
+            if op.metric == "SPACER" and (
+                op.surface in glass or op.surface-1 not in glass or op.surface+1 not in glass
+            ):
+                raise ValueError(f"第 {i} 行 S{op.surface} 后须为两片玻璃直接相邻的空气间隔，不能跨越独立光阑。")
             if op.metric == "AXSPAN" and not glass:
                 raise ValueError(f"第 {i} 行轴向包络需要实体镜片。")
             if op.metric in THICKNESS_METRICS:

@@ -153,6 +153,8 @@ TOOLS = {
         OptimizationTargets,
         (
             "在当前镜头的 plan 末尾追加评价行，返回可编辑 plan，不执行优化。weighted_rms 按镜头谱线与视场权重分配总权重，"
+            "objective=inspect 只复核 plan 中已有的直接尺寸硬约束，按原行号返回各结构余量，无需指定新增参数。"
+            "spacers 按 surface、inner_radius_mm、outer_radius_mm、thickness_mm 设置平隔圈轴向空间下限。"
             "worst_rms 控制各结构内的最大 RMS，none 只追加约束。可设轴上 RMS 上限、镜片中心厚度、边厚、"
             "全径和环带最小片厚、内部空气间隙、实体轴向包络或总长。dimensions 只计算新增尺寸行的逐结构值及余量。"
             "plan.search_rings 和 plan.limits.verification_rings 分别设搜索及复核环数。"
@@ -164,6 +166,7 @@ TOOLS = {
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
             "MINGAP 指定 surface，取到下一面公共口径的最小轴向距离。MINTH 取指定镜片全径最小厚度，"
             "MINEDGE 取从 inner_radius_mm（默认两面较小的通光半径）起的环带最小厚度，口径外等高。"
+            "SPACER 按两片间空气层起始面和隔圈内外半径计算平行端面可用轴向空间，不含遮光和外径校核。"
             "AXSPAN 取所有实体层轴向包络，不指定面号。单位均为 mm。"
             "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"

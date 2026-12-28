@@ -472,7 +472,7 @@
           <p class="hint">未添加时优化综合 RMS。添加后按加权归一残差平方和优化，空白视场或谱线逐项展开。仅硬约束和上方设计约束参与合格判定。</p>
           <p class="hint">组合运算引用同一结构中前行的实算值。多项结果先取行最大值或最小值。条件行满足自身目标时取 A，否则取 B。仅用作来源的行可设权重 0。</p>
           <table id="operandTable"><thead><tr>
-            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm、j 或环带内半径 mm</th>
+            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm、j 或内外半径 mm</th>
             <th>关系</th><th>目标</th><th>尺度</th><th>权重</th><th>硬约束</th><th></th>
           </tr></thead><tbody id="operands"></tbody></table>
           <div id="scanSettings" class="controls" hidden></div>
@@ -518,12 +518,16 @@
             <label>镜组轴向包络上限 mm<input name="max_axial_span_mm" type="number" step="any"></label>
           </div>
           <p class="hint">全径从轴心算起，环带从内半径算起，均算到两面较大的通光半径。口径外按等高边台处理。空气间隙与实体镜组包络均不含像距。</p>
+          <div class="bar"><strong>平隔圈</strong><button type="button" id="addSpacer">添加隔圈</button></div>
+          <div id="spacerRows"></div>
+          <p class="hint">面号取前片的后表面，下一面须为后片的前表面。按等高边台延伸到隔圈外半径，仅检查轴向空间。请另核对毛坯外径、遮光及镜筒配合。</p>
           <p id="wizardError" role="alert"></p>
           <div id="wizardPreview" aria-live="polite"></div>
         </div>
         <div class="bar">
           <button type="button" id="wizardCancel">取消</button>
           <button type="submit" id="wizardGenerate">预览新增行</button>
+          <button type="submit" id="wizardInspect" formnovalidate>复核已有尺寸</button>
           <button type="button" id="wizardAppend" class="primary" disabled>追加到评价表</button>
         </div>
       </form>

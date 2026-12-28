@@ -94,6 +94,29 @@ def test_integrated_analysis_tools_stdio():
             rows = reviewed["operands"]
             assert rows[-2]["value"] == max(r["value"] for r in rows[:2])
             assert rows[-1]["metric"] == "EDGE" and rows[-1]["hard"]
+            retrofocus = json.loads(
+                (
+                    Path(__file__).resolve().parents[1] / "examples/retrofocus.json"
+                ).read_text()
+            )
+            spacer = await call(
+                "optimization_targets",
+                {
+                    "spacers": [
+                        {
+                            "surface": 2,
+                            "inner_radius_mm": 9,
+                            "outer_radius_mm": 10,
+                            "thickness_mm": 20,
+                        }
+                    ]
+                },
+                retrofocus,
+            )
+            (row,) = spacer["dimensions"]
+            assert row["metric"] == "SPACER" and row["violated"] and row["uses_land"]
+            # S2 与 S3 球面外沿分别取 r=9 和 r=7 的矢高，外侧等高。
+            assert row["value"] == pytest.approx(20 + (10 - 51**0.5) - (15 - 144**0.5))
             wave = await call(
                 "engineering", {"kind": "wave_rms_spectrum", "rings": 4}, lens
             )

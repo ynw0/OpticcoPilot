@@ -333,7 +333,9 @@ function snapshotConditions(record, analysisName) {
   ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
   const reference = [
     r.reference??a.reference??a.energy_reference,
-    r.kind==="interferogram"&&r.beam_b==null?"理想球面波":null,
+    r.kind==="interferogram"&&r.beam_a==null?"测量臂为理想球面波":null,
+    r.kind==="interferogram"&&r.beam_b==null?"参考臂为理想球面波":null,
+    r.include_opl?"主光线 A − B "+r.chief_opl_difference_mm+" mm · 光程相位偏置 "+r.opl_offset_waves+" λ":null,
     r.comparison?.reference_name?("实测阴影 "+r.comparison.reference_name):null,
     r.kind==="vignetting"?"光阑 S"+r.stop+" · "+r.aiming+" · 入瞳 Z "+r.pupil_z_mm+" mm":null,
     r.reference_nm!=null?"参考波长 "+r.reference_nm+" nm":
@@ -702,7 +704,7 @@ function addIndependentParameter(state,key,value) {
   }
   if(key==="beam_a"||key==="beam_b"){
     input=document.createElement("select");
-    beamOptions(input,state.configurations,key,value);
+    beamOptions(input,state.configurations,value);
     readValue=()=>input.value||null;
   }else if(choices){
     input=document.createElement("select");
@@ -953,7 +955,10 @@ function createIndependentAnalysis(spec,current=read()) {
     const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
     const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));
     setupIndependentZernike(fields);
-  }else for(const [key,value] of Object.entries(args))addIndependentParameter(state,key,value);
+  }else{
+    const params=view==="interferogram"?{...pupilDefaults,...args}:args;
+    for(const [key,value] of Object.entries(params))addIndependentParameter(state,key,value);
+  }
   if(view==="quality"||view==="energy"){
     const line=document.createElement("select"),label=document.createElement("label");
     line.setAttribute("aria-label","结果显示谱线");label.append("显示谱线 ",line);state.form.append(label);

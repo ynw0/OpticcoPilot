@@ -204,9 +204,10 @@ TOOLS = {
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
     "wave_optics": (WaveOptics, "实光线主光线参考球，标量单色。interferogram 用基准或 configurations 中的两臂，"
-                    "beam_b 省略代表理想参考。foucault 用 block_side 指定被挡侧，knife_um 相对像面主光线。"
+                    "可将其中一臂设为 null 表示理想球面波。sx/sy/sr 定义归一化子孔径，include_opl 计入主光线光程差。"
+                    "foucault 用 block_side 指定被挡侧，knife_um 相对像面主光线。"
                     "contrast_loss 用 frequency (lp/mm) 和 direction 计算复瞳自相关的局部损失。"
-                    "grid 为每轴点数。maps 的行从负 Py 到正 Py，列从负 Px 到正 Px。"),
+                    "grid 为每轴点数。maps 的行沿瞳面 Y 递增，列沿 X 递增。"),
     "zernike": (ZernikeAnalysis, "实光线主光线参考球 OPD 拟合。basis=osa 从 0 编号，fringe、standard、annular 从 1 编号。"
                 "terms 为项数，annular 的 obscuration 为遮拦半径比。scan=single 时选 field_deg，±X 或 ±Y 扫描可用原场点或指定 field_points。"
                 "逐项返回有符号 λ 和 nm，附有效点数、条件数和拟合残差。"),

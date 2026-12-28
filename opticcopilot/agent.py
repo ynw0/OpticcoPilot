@@ -546,7 +546,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "ZERN 取有符号 λ，填 zernike_j，保留活塞和倾斜。zernike_settings 指定 basis、terms、obscuration。"
         "默认 osa 从 0 编号共 28 项。fringe、standard、annular 从 1 编号。比较前统一制式、拟合项数、采样、去项及遮拦比。"
         "zernike 扫描可用 report_terms 取指定编号，缺失视场不可用于判断达标。"
-        "wave_optics 的干涉图未计两臂绝对光程，刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
+        "wave_optics 干涉图默认各臂主光线为相位零点。按方案中的结构名选臂，省略 configurations 沿用当前方案。"
+        "include_opl 为真时说明光程起点、A 减 B 的光程差 mm 和计入倍率的相位偏置 λ。"
+        "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
@@ -966,6 +968,11 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         args["plan"] = active_plan.model_dump()
                     if name in ("zos_compare", "zos_optimize"):
                         args.setdefault("line", line)
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "wave_optics" and args.get("kind") == "interferogram":
+                        args.setdefault("line", line)
+                        if active_plan and (plan or "configurations" not in args):
+                            args["configurations"] = [c.model_dump() for c in active_plan.limits.configurations]
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "zmx_export" and isinstance(args, dict):
                         args.setdefault("line", line)

@@ -329,7 +329,10 @@ def _incidence(surface, x, y, incoming):
 def single_ray(lens: Lens, spec: SingleRay):
     if spec.px**2 + spec.py**2 > 1:
         raise ValueError("光瞳坐标超出单位圆。")
-    system = _system(lens, spec.line)
+    return trace_path(_system(lens, spec.line), lens, spec)
+
+
+def trace_path(system, lens, spec):
     hx, hy = _field(system, lens, spec.field_deg)
     system.trace_generic(hx, hy, spec.px, spec.py, system.primary_wavelength)
     surfaces = system.surfaces

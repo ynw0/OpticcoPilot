@@ -154,6 +154,7 @@ function validateAnalysisPreset(entry) {
     !["both","spots","mtf"].includes(plot)||view!=="quality"&&plot!=="both")
     throw Error("该分析入口在当前版本中不可用。");
   const ids=analysisPresetControls(view),values={};
+  if(view==="interferogram")sampling={...pupilDefaults,...sampling};
   if(view==="zernike" && !Object.hasOwn(sampling,"zernBasis"))
     sampling={zernBasis:"osa",zernTerms:"28",zernMask:"0",zernScan:"single",zernPoints:"0",...sampling};
   for(const id of ids) {

@@ -8,7 +8,7 @@ from pydantic import Field
 from scipy.fft import fft, fftfreq, ifft
 from scipy.ndimage import map_coordinates
 
-from .aberrations import _field, wavefront_pupil
+from .aberrations import SingleRay, _field, trace_path, wavefront_pupil
 from .design import Configuration, WaveSettings, resolved_configurations
 from .imaging import chief_intercept, optic
 from .jobs import progress
@@ -20,11 +20,17 @@ class WaveOptics(WaveSettings):
     field_deg: float = Field(default=0, ge=0, lt=90)
     kind: Literal["interferogram", "foucault", "contrast_loss"]
     configurations: list[Configuration] = Field(default_factory=list)
-    beam_a: str = Field(default="基准", description="干涉图测量臂，填基准或结构名")
+    beam_a: str | None = Field(default="基准", description="干涉图测量臂，填基准或结构名，null 为理想球面波")
     beam_b: str | None = Field(default=None, description="干涉图参考臂，留空使用理想球面波")
     fringe_scale: Positive = 1
-    tilt_x: float = Field(default=0, description="全瞳直径上的 X 载频条纹数")
-    tilt_y: float = Field(default=0, description="全瞳直径上的 Y 载频条纹数")
+    sx: float = Field(default=0, ge=-1, le=1, description="子孔径中心 X，单位为全瞳半径")
+    sy: float = Field(default=0, ge=-1, le=1, description="子孔径中心 Y，单位为全瞳半径")
+    sr: float = Field(default=1, gt=0, le=1, description="子孔径半径，相对全瞳半径")
+    include_opl: bool = Field(default=False, description="计入两臂主光线光程差，理想参考光程为零")
+    vertex_reference: bool = Field(default=False, description="像面顶点参考，限近轴小偏移且倍率为 1")
+    exit_projection: bool = Field(default=False, description="按首个实光臂像方 X/Y 工作 F 数近似显示出瞳")
+    tilt_x: float = Field(default=0, description="所选孔径直径上的 X 载频条纹数")
+    tilt_y: float = Field(default=0, description="所选孔径直径上的 Y 载频条纹数")
     phase_waves: float = Field(default=0, description="附加相移 λ，零相差时为暗纹")
     direction: Literal["sagittal", "tangential"] = "tangential"
     frequency: float = Field(default=50, ge=0, description="对比度损失图的像面空间频率 lp/mm")
@@ -45,30 +51,64 @@ def _phase_step(waves, valid):
     return float(max(steps)) if steps else None
 
 
-def _wave(lens, line, angle, n, remove_tilt):
+def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | None = None):
+    from optiland.distribution import UniformDistribution
+
     if lens.polarization != "ignore":
         raise ValueError("该分析使用标量复瞳，不能表示偏振分量的相对相位。请先选择忽略偏振。")
     system = optic(lens, line)
     field = _field(system, lens, angle)
-    if chief_intercept(system, field) is None:
+    pupil = UniformDistribution()
+    pupil.generate_points(n)
+    fx, fy = pupil.x, pupil.y
+    stats = {}
+    if interferometer:
+        pupil.x = interferometer.sx + interferometer.sr*fx
+        pupil.y = interferometer.sy + interferometer.sr*fy
+        ray = trace_path(system, lens, SingleRay(line=line, field_deg=angle))
+        if not ray["arrived"]:
+            raise ValueError(f"{angle:g}° 主光线在面 {ray['path'][-1]['surface']} 未通过。")
+        chief = ray["path"][-1]
+        stats.update(chief_opl_mm=chief["opl_mm"], opl_reference=ray["opl_reference"],
+                     chief_xy_mm=chief["xyz_mm"][:2])
+    elif chief_intercept(system, field) is None:
         raise ValueError(f"{angle:g}° 主光线未通过，无法建立波前参考球。")
-    opd, data, values, passed, _ = wavefront_pupil(system, field, n, remove_tilt, "uniform")
-    # 由 Optiland 实际发射的坐标回填网格，保留光阑、镜片和机械口径截光。
-    x, y = (np.rint((np.asarray(a)[passed]+1)*(n-1)/2).astype(int)
-            for a in (opd.distribution.x, opd.distribution.y))
+    _, data, values, passed, _ = wavefront_pupil(system, field, n, remove_tilt, pupil)
+    if interferometer and interferometer.vertex_reference:
+        # 在参考球上将球心从主光线交点移向像面顶点。取光程一阶变化，主光线相位不变。
+        radius = abs(data.radius)
+        if not radius:
+            raise ValueError("参考球半径为零，无法计算顶点参考倾斜。")
+        cx, cy = stats["chief_xy_mm"]
+        lx, ly, _ = chief["incoming_lmn"]
+        dx = np.asarray(data.pupil_x)[passed] - (cx-radius*lx)
+        dy = np.asarray(data.pupil_y)[passed] - (cy-radius*ly)
+        tilt = -chief["index_before"]*(cx*dx+cy*dy)/(radius*lens.wavelengths[line]*1e-6)
+        values = values.copy()
+        values[passed] += tilt
+        stats.update(reference_radius_mm=radius, vertex_tilt_pv_waves=float(np.ptp(tilt)))
+    # 用发射前的局部坐标回填网格，保留光阑、镜片和机械口径截光。
+    x, y = (np.rint((np.asarray(a)[passed]+1)*(n-1)/2).astype(int) for a in (fx, fy))
     w, intensity = np.zeros((2, n, n))
     w[y, x] = values[passed]
     intensity[y, x] = np.asarray(data.intensity)[passed]
-    stats = dict(epd_mm=float(np.asarray(system.paraxial.EPD()).item()),
+    stats.update(epd_mm=float(np.asarray(system.paraxial.EPD()).item()),
                  arrived=len(x), launched=len(passed), rms_waves=float(np.sqrt(np.mean(values[passed]**2))),
                  pv_waves=float(np.ptp(values[passed])), max_step_waves=_phase_step(w, intensity > 0))
     return system, field, w, intensity, stats
 
 
 def _interferogram(lens, spec):
+    if np.hypot(spec.sx, spec.sy) + spec.sr > 1 + 1e-14:
+        raise ValueError("子孔径须在全瞳内，中心偏移量与半径 Sr 之和不能超过 1。")
+    if spec.vertex_reference and spec.fringe_scale != 1:
+        raise ValueError("使用像面顶点参考时，请将条纹倍率设为 1。")
     configs = {c.name.strip(): c for c in resolved_configurations(spec.configurations)}
-    names = [spec.beam_a.strip(), spec.beam_b.strip() if spec.beam_b is not None else None]
+    names = [name.strip() if name is not None else None for name in (spec.beam_a, spec.beam_b)]
+    if names == [None, None]:
+        raise ValueError("请至少选择一个实际结构作为干涉臂。")
     beams = {}
+    projection = None
     for name in dict.fromkeys(names):
         if name is None:
             continue
@@ -77,53 +117,84 @@ def _interferogram(lens, spec):
         progress(f"追迹干涉臂 · {name}", len(beams), len(names))
         try:
             base = lens if name == "基准" else configs[name].build(lens)
-            _, _, w, intensity, stats = _wave(base, spec.line, spec.field_deg, spec.grid, spec.remove_tilt)
+            system, field, w, intensity, stats = _wave(
+                base, spec.line, spec.field_deg, spec.grid, spec.remove_tilt, interferometer=spec)
+            if spec.exit_projection and projection is None:
+                projection = _exit_projection(system, field, spec)
+                projection["beam"] = name
         except ValueError as exc:
             raise ValueError(f"干涉臂「{name}」 · {exc}") from exc
         beams[name] = w, intensity > 0, stats
 
-    a, valid, _ = beams[names[0]]
-    diff = a
-    if names[1] is not None:
-        b, mask, _ = beams[names[1]]
-        valid = valid & mask
-        diff = a-b
+    # 理想球面波全瞳有效，波前和主光线光程均为零。
+    ideal = (0., True, {"chief_opl_mm": 0.})
+    a, mask_a, arm_a = beams.get(names[0], ideal)
+    b, mask_b, arm_b = beams.get(names[1], ideal)
+    if spec.include_opl and None not in names and arm_a["opl_reference"] != arm_b["opl_reference"]:
+        raise ValueError("物点与首面顶点入射波面没有共同光程零点。请统一两臂物距类型，或关闭主光线光程差。")
+    valid = mask_a & mask_b
+    diff = a-b
     if not valid.any():
         raise ValueError("两臂没有共同通光的瞳点。")
+    # Optiland 的 W 为主光线光程减样点光程。恢复绝对相位须减去两臂主光线之差。
+    delta = arm_a["chief_opl_mm"] - arm_b["chief_opl_mm"]
+    offset = -spec.fringe_scale*delta/(lens.wavelengths[spec.line]*1e-6) if spec.include_opl else 0.
     p = np.linspace(-1, 1, spec.grid)
     phase = spec.fringe_scale*diff + (spec.tilt_x*p[None, :]+spec.tilt_y*p[:, None])/2 + spec.phase_waves
-    fringe = np.sin(np.pi*phase)**2
+    fringe = np.sin(np.pi*(phase + offset % 1))**2
     stats = dict(beam_a=names[0], beam_b=names[1], beams={k: v[2] for k, v in beams.items()},
+                 sx=spec.sx, sy=spec.sy, sr=spec.sr, include_opl=spec.include_opl,
+                 chief_opl_difference_mm=delta if spec.include_opl else None, opl_offset_waves=offset,
+                 vertex_reference=spec.vertex_reference, exit_projection=spec.exit_projection, projection=projection,
                  common_points=int(valid.sum()), fringe_scale=spec.fringe_scale, tilt_x=spec.tilt_x,
                  tilt_y=spec.tilt_y, phase_waves=spec.phase_waves,
                  difference_rms_waves=float(np.sqrt(np.mean(diff[valid]**2))),
                  difference_pv_waves=float(np.ptp(diff[valid])), max_step_waves=_phase_step(phase, valid))
-    return dict(**stats, maps=dict(fringe=_grid(fringe, valid), phase=_grid(phase, valid),
-                                   difference=_grid(diff, valid)),
-                note="两臂在归一化入瞳上完全重合、等强，仅取共同通光区。各自以主光线为相位基准，未加入绝对光程差。")
+    note = "两臂等强、归一化瞳完全重合，仅取共同通光区。"
+    note += "计入主光线光程差，假定两臂起点同相。" if spec.include_opl else "各臂以主光线为零相位。"
+    if spec.vertex_reference:
+        note += "顶点参考按主光线偏离像面顶点的一阶倾斜计算，仅适合小偏移。"
+    if projection:
+        note += f"出瞳按「{projection['beam']}」的 X/Y 工作 F 数近似显示。"
+    return dict(**stats, maps=dict(fringe=_grid(fringe, valid), phase=_grid(phase + offset, valid),
+                                   difference=_grid(diff, valid)), note=note)
 
 
-def _frequency_step(system, field, axis, n):
+def _angular_span(system, field, axis, sx=0., sy=0., sr=1.):
     # 与 Optiland 0.7 的标量 FFT 相同，在平面像面上用像方方向余弦差标定。
     # 保留符号以识别刀口的物理左右。边缘截光时取最大可用的对称弦。
     radius = np.linspace(1, 1/64, 64)
-    p = np.r_[radius, -radius]
-    zero = np.zeros_like(p)
-    ray = system.trace_generic(*field, p if axis == 1 else zero, p if axis == 0 else zero,
-                               system.primary_wavelength)
+    p = sr*np.r_[radius, -radius]
+    x, y = (sx+p, np.full_like(p, sy)) if axis == 1 else (np.full_like(p, sx), sy+p)
+    ray = system.trace_generic(*field, x, y, system.primary_wavelength)
     cosine = np.asarray(ray.L if axis == 1 else ray.M)
     plus, minus = np.split(cosine, 2)
     valid = (np.asarray(ray.i) > 0) & np.isfinite(cosine)
     pos, neg = np.split(valid, 2)
     pairs = np.flatnonzero(pos & neg)
+    label = "X" if axis else "Y"
     if not len(pairs):
-        raise ValueError("沿所选瞳轴没有双侧通光的对称光线，无法标定像面尺度。")
+        raise ValueError(f"沿瞳面 {label} 轴没有双侧通光的对称光线，无法标定像面尺度。")
     i = pairs[0]
     index = float(np.abs(system.image_surface.material_post.n(system.primary_wavelength)).item())
-    step = index*(plus[i]-minus[i])/(radius[i]*(n-1)*system.primary_wavelength*1e-3)
-    if not np.isfinite(step) or step == 0:
-        raise ValueError("像方方向余弦差无效，无法标定像面尺度。")
-    return float(step), float(radius[i])
+    span = index*(plus[i]-minus[i])/radius[i]
+    if not np.isfinite(span) or span == 0:
+        raise ValueError(f"像方 {label} 方向余弦差无效，无法标定像面尺度。")
+    return float(span), float(radius[i])
+
+
+def _frequency_step(system, field, axis, n):
+    span, radius = _angular_span(system, field, axis)
+    return float(span/((n-1)*system.primary_wavelength*1e-3)), radius
+
+
+def _exit_projection(system, field, spec):
+    # 像方工作 F 数的倒数决定显示轴长，长轴归一为 1。
+    x, rx = _angular_span(system, field, 1, spec.sx, spec.sy, spec.sr)
+    y, ry = _angular_span(system, field, 0, spec.sx, spec.sy, spec.sr)
+    x, y = abs(x), abs(y)
+    return dict(scale_x=x/max(x, y), scale_y=y/max(x, y), fno_x=1/x, fno_y=1/y,
+                radius_x=rx, radius_y=ry)
 
 
 def _measured(spec, shadow, passed, detail):
@@ -238,6 +309,8 @@ def wave_optics(lens: Lens, spec: WaveOptics):
                   wavelength_nm=lens.wavelengths[spec.line], reference="chief_ray_sphere", remove_tilt=spec.remove_tilt)
     if spec.kind == "interferogram":
         result = _interferogram(lens, spec)
+        if spec.vertex_reference:
+            common["reference"] = "image_vertex_tilt"
     else:
         progress("追迹实光线波前", 0, 2)
         system, field, waves, intensity, stats = _wave(lens, spec.line, spec.field_deg, spec.grid, spec.remove_tilt)

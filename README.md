@@ -624,7 +624,7 @@ HTTP 可用 `POST /api/plan/zoom_sweep` 校验输入表，再通过 `POST /api/j
 | 条件 | 处理方式 |
 | --- | --- |
 | 焦距、总长、孔径 | EFL、BFL、TTL、EPD、FNO 沿用评价函数定义。TTL 从首面顶点到像面 |
-| 像质 | RMS、R80、GEO、WFE、MTFT、MTFS、POLYT、POLYS、DIST、PASS、FLUX、STREHL、CRA 及主光线像高 chief_height。DIST 取离轴绝对畸变百分数，多色 MTF 不限定单色 |
+| 像质 | RMS、R80、GEO、WFE、MTFT、MTFS、MECS、MECT、MECA、POLYT、POLYS、DIST、PASS、FLUX、STREHL、CRA 及主光线像高 chief_height。DIST 取离轴绝对畸变百分数，多色 MTF 不限定单色 |
 | 制造尺寸 | gap 对应面后间隔 GAP，edge_thickness 对应共同通光半径处的 EDGE。min_gap 对应 MINGAP，计算公共通光口径内最小轴向距离。三项均指定起始面，单位 mm |
 | 片厚与包络 | min_thickness、min_rim 分别生成 MINTH、MINEDGE，填玻璃层前面号。min_rim 可另填环带内半径 inner_radius_mm。axial_span 生成 AXSPAN，不填面号。三者均用 mm |
 | 镜筒单边间隙 | bore_gap 对应 BOREGAP，关系用 ≥。指定镜片前表面号、外径 diameter_mm、筒段起止坐标 start_mm 与 end_mm、内径 inner_diameter_mm，几何参数均为 mm |
@@ -822,6 +822,8 @@ HTTP 调用 `POST /api/tool/optimization_targets`，请求体内的 `lens` 用 [
 | `RMS`、`GEO`、`R80` | 质心 RMS、最大半径、80% 能量半径，μm |
 | `PASS`、`FLUX` | 到达光线比例、透过通量比例 |
 | `MTFT`、`MTFS`、`POLYT`、`POLYS` | 单色与多色子午、弧矢 MTF，必填频率 lp/mm |
+| `MECS`、`MECT`、`MECA` | 剪切复瞳自相关的弧矢、子午、双向平均 MTF，必填正频率 lp/mm |
+| `FOUC` | 计算阴影和配准实测图的归一化强度 RMS 差，须在 `wave_settings` 提供 `shadow_image` |
 | `DIST`、`CHIEF`、`CRA` | 离轴畸变绝对百分比、主光线像高 mm、像方主光线角 ° |
 | `WFE`、`STREHL` | 去除活塞和倾斜后的波前 RMS 波数、Strehl 比 |
 | `EPD`、`EFL`、`BFL`、`FNO` | 指定谱线的入瞳直径 mm、有效焦距 mm、后焦距 mm、名义光圈数 |
@@ -876,6 +878,20 @@ HTTP 调用 `POST /api/tool/optimization_targets`，请求体内的 `lens` 用 [
 {"metric":"VIGN","relation":"<=","target":0.05,"hard":true,
  "pupil_sampling":{"pupil_spokes":48,"pupil_tolerance":1e-7,"pupil_refinements":4,"pupil_area_tolerance":0.0001}}
 ```
+
+**把波前分析加入评价表**　在「分析 → 对比度损失」选正频率，点击「加入评价」可取当前方向或双向平均。傅科分析载入实测图、更新并得到比较结果后，可追加 FOUC。按钮打开原方案的草稿，追加行限定为基准结构、已显示的谱线及视场。默认以等式逼近目标，剪切 MTF 取 1，阴影误差取 0，尺度和权重均为 1。可以修改目标、范围和权重，取消不会改写原方案。
+
+在「优化 → 评价函数」或公差表也可直接添加这四种操作数。每行的 `wave_settings.grid` 支持 64、128、256、512，默认 128。默认保留活塞和倾斜。单次评价中，同结构、谱线、场点、网格和去项方式共用一次主光线参考球波前追迹。候选或公差样本改变后重新追迹。剪切量按像面频率与当前光线方向余弦差标定。MECA 在各工况分别取 (MECS + MECT)/2，两个方向都须有有效光线对。若要求两个方向都达标，分别添加 MECS 和 MECT 下限。
+
+下例可作为 `merit` 的 `args`，在每个场点、每条谱线评价 50 lp/mm 的双向平均对比度。
+
+```json
+{"operands":[{"metric":"MECA","frequency_lp_mm":50,"relation":">=","target":0.3,"scale":0.05,"wave_settings":{"grid":256,"remove_tilt":false}}]}
+```
+
+FOUC 的遮挡侧、位置、缩放、偏心及灰度图格式与傅科分析相同，都放在 `wave_settings` 内。保留评价行时嵌入原图，换用其他分析图不会改变该行。误差只统计通光且落在实测图内的样点，行内报告重合点数。优化中口径变化会改变比较区域，建议同时约束通光比例并核对重合点数。留空视场或波长会用同一张图逐场逐色比较。
+
+评价表 TSV 末列 `wave_settings` 保存 JSON，FOUC 会包含图像字节，大图可能超过电子表格单元格容量，可直接保存完整工程。澄光使用现有方案时用空参数调用 `merit` 或 `optimize`，模型上下文省略灰度字节。操作数定义参考 OpticStudio 19.4 手册第 1226–1227、1258、1374 页。本地使用单色标量波前与离散复瞳算法，尚未核对原生数值，这四项目前仅用于本地求解。
 
 **波前系数**　在 **优化 → 评价函数** 选择 ZERN，按对应制式填序号 j。旧工程省略 `zernike_settings` 时沿用 OSA/ANSI 28 项。分析和评价共用 Optiland 实光线主光线参考球 OPD，按归一化入瞳坐标联合拟合。ZERN 保留活塞与倾斜，同一结构、谱线、视场和拟合设置下的多行系数共用一次拟合。对照分析窗口时请使用相同的环数和项数，关闭去倾斜。
 

@@ -135,7 +135,7 @@ const waveMapLabels={
   shadow:"阴影强度",measured:"配准实测强度",error:"计算 − 实测",opd:"追迹 OPD λ",
   loss:"局部 MTF 损失",in_phase:"沿 OTF 方向的贡献",limit:"零相位 MTF 贡献"
 };
-function drawWaveOptics(panel,d){
+function drawWaveOptics(panel,d,args){
   const num=x=>Number.isFinite(x)?Number(x.toPrecision(7)):"—";
   const n=d.grid,keys=Object.keys(d.maps),pos=i=>2*i/(n-1)-1;
   const names={interferogram:"干涉图",foucault:"傅科刀口",contrast_loss:"对比度损失"};
@@ -262,7 +262,70 @@ function drawWaveOptics(panel,d){
   mode.onchange=scale.onchange=render;
   cut.onchange=index.oninput=drawSection;
   figure.append(caption,canvas,readout);
-  panel.append(bar(mode,scale,exportData),figure,bar(cut,"行 / 列",index),section);
+  const actions=bar(mode,scale,exportData);
+  if(args&&d.kind==="contrast_loss"&&d.frequency_lp_mm>0){
+    const metric=d.direction==="sagittal"?"MECS":"MECT";
+    actions.append(addWaveCriterion(d,args,metric),addWaveCriterion(d,args,"MECA"));
+  }
+  if(args?.shadow_image&&d.comparison)actions.append(addWaveCriterion(d,args,"FOUC"));
+  panel.append(actions,figure,bar(cut,"行 / 列",index),section);
   analysisTable(["计算条件","值"],rows,panel);
   render();
+}
+
+// 从展示记录带入计算条件，更新分析面板中的控件不会改动已追加的行。
+function addWaveCriterion(data,args,metric){
+  return control("加入评价 · "+metric,()=>guard(()=>{
+    const knife=metric==="FOUC";
+    const settings={grid:data.grid,remove_tilt:data.remove_tilt};
+    if(knife){
+      settings.shadow_image=args.shadow_image;
+      for(const key of waveParameterKeys("foucault"))settings[key]=args[key];
+    }
+    openPlan("optimize","merit",null,false,{
+      metric,configuration:"基准",field_deg:data.field_deg,wavelength_nm:data.wavelength_nm,
+      frequency_lp_mm:knife?null:data.frequency_lp_mm,wave_settings:settings,
+      relation:"=",target:knife?0:1,scale:1,weight:1
+    });
+  }));
+}
+
+function waveOperand(cell,op){
+  const settings=op.wave_settings??{},box=document.createElement("div"),knife=document.createElement("div");
+  box.className="operandFormula waveOperand";
+  const clone=(parent,key,title,value)=>{
+    const label=document.createElement("label"),input=$(key).cloneNode(true);
+    input.removeAttribute("id");input.hidden=false;
+    if(input.type==="checkbox")input.checked=value;
+    else input.value=value;
+    label.append(title+" ",input);parent.append(label);
+    return input;
+  };
+  const grid=clone(box,"grid","每轴点数",settings.grid??128);
+  const tilt=clone(box,"removeTilt","去活塞和倾斜",settings.remove_tilt??false);
+  const fields={};
+  for(const key of waveParameterKeys("foucault")){
+    const [,title,value]=waveInputs[key];
+    fields[key]=clone(knife,key,title,settings[key]??(key==="block_side"?"left":value));
+  }
+  const image=document.createElement("div");
+  const payload=shadowPicker(image,settings.shadow_image);
+  knife.append(image);box.append(knife);cell.append(box);
+  return {
+    show(active,foucault){
+      box.hidden=!active;knife.hidden=!foucault;
+      grid.disabled=tilt.disabled=!active;
+      for(const input of Object.values(fields))input.disabled=!foucault;
+    },
+    read(){
+      if(box.hidden)return {};
+      const wave_settings={grid:+grid.value,remove_tilt:tilt.checked};
+      if(!knife.hidden){
+        for(const [key,input] of Object.entries(fields))
+          wave_settings[key]=input.type==="number"?input.valueAsNumber:input.value;
+        wave_settings.shadow_image=JSON.parse(payload.value||"null");
+      }
+      return {wave_settings};
+    }
+  };
 }

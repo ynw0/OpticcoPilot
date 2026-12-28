@@ -10,11 +10,14 @@ const planTableFields={
     ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"],
     ["diameter_mm","optional"],["start_mm","optional"],["end_mm","optional"],["inner_diameter_mm","optional"],
     ...Object.keys(pupilControls).map(key=>[key,"optional"]),
-    ["basis","basis"],["terms","optional"],["obscuration","optional"]]
+    ["basis","basis"],["terms","optional"],["obscuration","optional"],["wave_settings","json"]]
 };
 function planRowsText(kind,rows) {
-  const keys=planTableFields[kind].map(([key])=>key);
-  return [keys.join("\t"),...rows.map(row=>keys.map(key=>row[key]??row.pupil_sampling?.[key]??row.zernike_settings?.[key]??"").join("\t"))].join("\n");
+  const fields=planTableFields[kind];
+  return [fields.map(([key])=>key).join("\t"),...rows.map(row=>fields.map(([key,type])=>{
+    const value=row[key]??row.pupil_sampling?.[key]??row.zernike_settings?.[key];
+    return value==null?"":type==="json"?JSON.stringify(value):value;
+  }).join("\t"))].join("\n");
 }
 function parsePlanRows(kind,text) {
   const fields=planTableFields[kind], keys=fields.map(([key])=>key);
@@ -22,7 +25,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,18,19,23,27,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,19,23,27,30,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -33,6 +36,10 @@ function parsePlanRows(kind,text) {
       const value=cells[j];
       if(type==="configuration"||type==="basis")return [key,value || null];
       const fail=()=>{throw Error("第 "+(i+1)+" 行 · "+key+" 无效："+value);};
+      if(type==="json"){
+        if(!value)return [key,null];
+        try{return [key,JSON.parse(value)];}catch{throw Error("第 "+(i+1)+" 行的波前设置不是有效 JSON。");}
+      }
       const ray=kind==="operands"&&(cells[0].startsWith("REA")||["OPL","AOI"].includes(cells[0]));
       if(kind==="variables" && (key==="lower" || key==="upper") && !value)return [key,undefined];
       if((type==="optional"||type==="surface")&&value==="")return [key,null];
@@ -97,7 +104,7 @@ function planTableTransfer(table,kind,getRows,applyRows) {
 }
 
 // 表格与高级参数框编辑同一个任务，光学判定仍由数值工具完成。
-function openPlan(mode, action = mode, proposal = null, manual = false) {
+function openPlan(mode, action = mode, proposal = null, manual = false, appendOperand = null) {
   const globalSearch = action === "global";
   const current = read();
   if ($("mode").value !== mode) {
@@ -487,6 +494,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
     }
   };
   $("planDialog").showModal();
+  if(appendOperand){
+    getOperands.append([appendOperand]);
+    $("planTitle").textContent+=" · 已追加 "+appendOperand.metric+" 草稿";
+    $("operands").lastElementChild.scrollIntoView({block:"nearest"});
+  }
   if (action==="wizard") $("openWizard").click();
   if (action==="configurations") $("configSection").scrollIntoView({block:"start"});
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});

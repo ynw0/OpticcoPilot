@@ -235,6 +235,30 @@ OPERAND_UNITS = {
 }
 
 
+class ShadowImage(Model):
+    width: int = Field(ge=2, le=512)
+    height: int = Field(ge=2, le=512)
+    gray_u8: str = Field(max_length=349528, description="从左上起逐行的 8 位灰度字节，使用 Base64 编码")
+    name: str = Field(default="", max_length=255)
+
+
+class WaveSettings(Model):
+    grid: Literal[64, 128, 256, 512] = 128
+    remove_tilt: bool = Field(default=False, description="在每束实光线的参考球坐标上按强度去活塞和倾斜")
+    block_side: Literal["left", "right", "above", "below"] = "left"
+    knife_um: float = Field(default=0, description="相对像面主光线的刀口位置 μm")
+    shadow_image: ShadowImage | None = None
+    shift_x: float = Field(default=0, description="实测阴影偏心，单位为图幅宽度，向右为正")
+    shift_y: float = Field(default=0, description="实测阴影偏心，单位为图幅高度，向上为正")
+    scale_x: Positive = 1
+    scale_y: Positive = 1
+
+
+CONTRAST_METRICS = {"MECS", "MECT", "MECA"}
+WAVE_METRICS = CONTRAST_METRICS | {"FOUC"}
+MTF_METRICS = CONTRAST_METRICS | {"MTFT", "MTFS", "POLYT", "POLYS"}
+
+
 class Operand(BoreFields):
     metric: Literal[
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
@@ -242,7 +266,7 @@ class Operand(BoreFields):
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
         "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER", "BOREGAP",
-        "CURV", "CONIC", "WFE", "STREHL",
+        "CURV", "CONIC", "WFE", "STREHL", "MECS", "MECT", "MECA", "FOUC",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
@@ -251,6 +275,7 @@ class Operand(BoreFields):
     outer_radius_mm: Positive | None = Field(default=None, description="仅 SPACER，隔圈外半径（mm）")
     frequency_lp_mm: Positive | None = None
     zernike_j: int | None = Field(default=None, ge=0, le=231, description="仅 ZERN 使用，按所选制式编号")
+    wave_settings: WaveSettings | None = Field(default=None, description="MECS/T/A 的网格与去项，FOUC 另需实测灰度图、刀口及配准")
     zernike_settings: ZernikeSettings | None = Field(default=None, description="ZERN 拟合基，默认 OSA/ANSI 28 项")
     pupil_sampling: PupilSampling | None = Field(default=None, description="仅渐晕操作数，环数沿用评价方案")
     px: float = 0
@@ -287,7 +312,18 @@ class Operand(BoreFields):
             raise ValueError("仅 ZERN 可指定 Zernike 序号和拟合设置。")
         if self.pupil_sampling is not None and self.metric not in VIGNETTING_METRICS:
             raise ValueError("仅 VIGN、VCX、VCY、VDX、VDY 可指定有效入瞳采样。")
-        if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
+        if self.metric == "FOUC":
+            if self.wave_settings is None or self.wave_settings.shadow_image is None:
+                raise ValueError("FOUC 需要实测灰度图，请先在傅科分析或评价行载入。")
+        elif self.wave_settings is not None:
+            if self.metric not in CONTRAST_METRICS:
+                raise ValueError("仅 FOUC、MECS、MECT、MECA 可指定 wave_settings。")
+            changes = self.wave_settings.model_dump(exclude_defaults=True)
+            if changes.keys() - {"grid", "remove_tilt"}:
+                raise ValueError("剪切 MTF 只使用网格和去项设置，请移除刀口与实测图参数。")
+            if not changes:
+                self.wave_settings = None
+        if (self.metric in MTF_METRICS) != (self.frequency_lp_mm is not None):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
             raise ValueError("多色 MTF 使用镜头数据的全部谱线。")
@@ -550,6 +586,11 @@ def _operand_report(lens, rows, operands, rings, grid=128):
     report = []
     history, units = {}, {}
     combined, paths, analyses = {}, {}, {}
+    wave_rows = {i: op for i, op in operands.items() if op.metric in WAVE_METRICS}
+    if wave_rows:
+        from .wave_optics import wave_operand_values
+
+        wave_values = wave_operand_values(lens, wave_rows)
     for op in operands.values():
         if op.metric in ("POLYT", "POLYS"):
             for angle in lens.fields:
@@ -564,6 +605,8 @@ def _operand_report(lens, rows, operands, rings, grid=128):
             if source is not None:
                 extra["source_scope"] = source
             values = [(f"{formula} / {unit}", value)]
+        elif operand.metric in WAVE_METRICS:
+            values = wave_values[number]
         elif operand.metric == "MINGAP":
             gap = minimum_gap(lens, operand.surface)
             extra["height_mm"] = gap["height_mm"]

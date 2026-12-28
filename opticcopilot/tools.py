@@ -183,6 +183,8 @@ TOOLS = {
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
             "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
             "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °。"
+            "剪切 MTF 的 MECS、MECT 和 MECA 分别取弧矢、子午及两者平均，必填 frequency_lp_mm。"
+            "wave_settings 可指定 grid、remove_tilt。FOUC 在其中指定刀口、配准和实测 shadow_image，返回阴影 RMS 差。"
             "ZERN 填 zernike_j，单位 λ，zernike_settings 可指定 basis、terms、obscuration，默认 OSA/ANSI 0 至 27。"
             "PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"
             "五项渐晕操作数可传 pupil_sampling 设置方位数、加密级数和容差，开启加密后未收敛会报错。"

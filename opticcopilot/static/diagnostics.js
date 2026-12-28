@@ -199,7 +199,7 @@ function drawDiagnostic(view, data, args={}, display=null) {
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
-  if(waveViews.has(view))return drawWaveOptics(panel,data);
+  if(waveViews.has(view))return drawWaveOptics(panel,data,args);
   if(view==="zernike")return drawZernike(panel,data);
   surveyPlots(view, data, args, panel);
   if (view === "energy") {

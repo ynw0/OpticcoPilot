@@ -8,23 +8,17 @@ from pydantic import Field
 from scipy.fft import fft, fftfreq, ifft
 from scipy.ndimage import map_coordinates
 
-from .aberrations import Diffraction, _field, wavefront_pupil
-from .design import Configuration, resolved_configurations
+from .aberrations import _field, wavefront_pupil
+from .design import Configuration, WaveSettings, resolved_configurations
 from .imaging import chief_intercept, optic
 from .jobs import progress
-from .model import Lens, Model, Positive
+from .model import Lens, Positive
 
 
-class ShadowImage(Model):
-    width: int = Field(ge=2, le=512)
-    height: int = Field(ge=2, le=512)
-    gray_u8: str = Field(max_length=349528, description="从左上起逐行的 8 位灰度字节，使用 Base64 编码")
-    name: str = Field(default="", max_length=255)
-
-
-class WaveOptics(Diffraction):
+class WaveOptics(WaveSettings):
+    line: int = Field(default=0, ge=0)
+    field_deg: float = Field(default=0, ge=0, lt=90)
     kind: Literal["interferogram", "foucault", "contrast_loss"]
-    remove_tilt: bool = Field(default=False, description="在每束实光线的参考球坐标上按强度去活塞和倾斜")
     configurations: list[Configuration] = Field(default_factory=list)
     beam_a: str = Field(default="基准", description="干涉图测量臂，填基准或结构名")
     beam_b: str | None = Field(default=None, description="干涉图参考臂，留空使用理想球面波")
@@ -32,13 +26,6 @@ class WaveOptics(Diffraction):
     tilt_x: float = Field(default=0, description="全瞳直径上的 X 载频条纹数")
     tilt_y: float = Field(default=0, description="全瞳直径上的 Y 载频条纹数")
     phase_waves: float = Field(default=0, description="附加相移 λ，零相差时为暗纹")
-    block_side: Literal["left", "right", "above", "below"] = "left"
-    knife_um: float = Field(default=0, description="相对像面主光线的刀口位置 μm")
-    shadow_image: ShadowImage | None = None
-    shift_x: float = Field(default=0, description="实测阴影偏心，单位为图幅宽度，向右为正")
-    shift_y: float = Field(default=0, description="实测阴影偏心，单位为图幅高度，向上为正")
-    scale_x: Positive = 1
-    scale_y: Positive = 1
     direction: Literal["sagittal", "tangential"] = "tangential"
     frequency: float = Field(default=50, ge=0, description="对比度损失图的像面空间频率 lp/mm")
 
@@ -58,13 +45,14 @@ def _phase_step(waves, valid):
     return float(max(steps)) if steps else None
 
 
-def _wave(lens, spec):
-    system = optic(lens, spec.line)
-    field = _field(system, lens, spec.field_deg)
+def _wave(lens, line, angle, n, remove_tilt):
+    if lens.polarization != "ignore":
+        raise ValueError("该分析使用标量复瞳，不能表示偏振分量的相对相位。请先选择忽略偏振。")
+    system = optic(lens, line)
+    field = _field(system, lens, angle)
     if chief_intercept(system, field) is None:
-        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
-    n = spec.grid
-    opd, data, values, passed, _ = wavefront_pupil(system, field, n, spec.remove_tilt, "uniform")
+        raise ValueError(f"{angle:g}° 主光线未通过，无法建立波前参考球。")
+    opd, data, values, passed, _ = wavefront_pupil(system, field, n, remove_tilt, "uniform")
     # 由 Optiland 实际发射的坐标回填网格，保留光阑、镜片和机械口径截光。
     x, y = (np.rint((np.asarray(a)[passed]+1)*(n-1)/2).astype(int)
             for a in (opd.distribution.x, opd.distribution.y))
@@ -89,7 +77,7 @@ def _interferogram(lens, spec):
         progress(f"追迹干涉臂 · {name}", len(beams), len(names))
         try:
             base = lens if name == "基准" else configs[name].build(lens)
-            _, _, w, intensity, stats = _wave(base, spec)
+            _, _, w, intensity, stats = _wave(base, spec.line, spec.field_deg, spec.grid, spec.remove_tilt)
         except ValueError as exc:
             raise ValueError(f"干涉臂「{name}」 · {exc}") from exc
         beams[name] = w, intensity > 0, stats
@@ -138,7 +126,7 @@ def _frequency_step(system, field, axis, n):
     return float(step), float(radius[i])
 
 
-def _measured(spec, shadow, passed):
+def _measured(spec, shadow, passed, detail):
     source = spec.shadow_image
     raw = b64decode(source.gray_u8, validate=True)
     if len(raw) != source.width*source.height:
@@ -156,10 +144,12 @@ def _measured(spec, shadow, passed):
                  shift_x=spec.shift_x, shift_y=spec.shift_y, scale_x=spec.scale_x, scale_y=spec.scale_y,
                  overlap=int(common.sum()), rms=float(np.sqrt(np.mean(error[common]**2))),
                  bias=float(np.mean(error[common])))
+    if not detail:
+        return stats, {}
     return stats, dict(measured=_grid(ref, np.isfinite(ref)), error=_grid(error, common))
 
 
-def _foucault(spec, pupil, intensity, axis, step):
+def _foucault(spec, pupil, intensity, axis, step, *, detail=True):
     # 直刀口沿刃线平移不变，平行方向的 FFT 和逆 FFT 抵消，只变换法向。
     # 沿法向补零至四倍。移动频率采样原点，使刀口正好位于相邻两个频点之间。
     n = spec.grid
@@ -179,26 +169,28 @@ def _foucault(spec, pupil, intensity, axis, step):
     transmitted = float(np.sum(np.abs(image)**2)/intensity.sum())
     near = ifft(image, axis=axis, norm="ortho").take(np.arange(n), axis=axis)
     shadow = np.abs(near)**2/intensity.max()
-    maps = dict(shadow=shadow.tolist())
+    maps = dict(shadow=shadow.tolist()) if detail else {}
     result = dict(knife_um=spec.knife_um, block_side=spec.block_side, pitch_um=pitch,
                   transmitted=transmitted, shadow_peak=float(shadow.max()), fft_length=length)
     if spec.shadow_image is not None:
-        result["comparison"], measured = _measured(spec, shadow, intensity > 0)
+        result["comparison"], measured = _measured(spec, shadow, intensity > 0, detail)
         maps.update(measured)
     return dict(**result, maps=maps, note="标量衍射。阴影以无遮挡瞳面峰值强度为 1，含边缘衍射。透过能量由整个像面频谱积分。")
 
 
-def _contrast(spec, pupil, intensity, axis, step):
+def _contrast(frequency, pupil, intensity, axis, step, *, detail=True):
     # 非整数剪切在两相邻复自相关值间插值，不对包裹相位或 MTF 模值插值。
-    n = spec.grid
+    n = len(pupil)
     delta = abs(step)
-    shift = spec.frequency/delta
+    shift = frequency/delta
     if shift > n-1:
-        raise ValueError(f"{spec.frequency:g} lp/mm 超出瞳面标定带宽 {(n-1)*delta:g} lp/mm。")
+        raise ValueError(f"{frequency:g} lp/mm 超出瞳面标定带宽 {(n-1)*delta:g} lp/mm。")
     g = np.moveaxis(pupil, axis, 0)
     total = intensity.sum()
-    otf = np.zeros_like(g)
-    limit = np.zeros_like(intensity)
+    resultant = 0j
+    if detail:
+        otf = np.zeros_like(g)
+        limit = np.zeros_like(intensity)
     samples = []
     low = int(shift)
     fraction = shift-low
@@ -210,47 +202,111 @@ def _contrast(spec, pupil, intensity, axis, step):
         if step < 0:
             pairs = pairs.conj()
         samples.append(dict(shear=lag, frequency_lp_mm=lag*delta, weight=weight, pairs=int(np.count_nonzero(pairs))))
+        resultant += pairs.sum()*(weight/total)
+        if not detail:
+            continue
         # 每对瞳点各分一半贡献。零剪切时两端重合，合并后贡献为该点的功率分数。
         for end in (a, b):
             otf[end] += pairs*(weight/(2*total))
             limit[end] += np.abs(pairs)*(weight/(2*total))
-    valid = limit > 0
-    if not valid.any():
+    if not any(item["pairs"] for item in samples):
         raise ValueError("该频率下没有共同通光的光线对，请检查频率、口径和采样。")
-    resultant = otf.sum()
     mtf = abs(resultant)
+    if not detail:
+        return dict(mtf=float(mtf))
+    valid = limit > 0
     rotation = resultant.conjugate()/mtf if mtf else 1
     projected = (otf*rotation).real
     loss = np.maximum(limit-projected, 0)
     maps = {key: _grid(np.moveaxis(values, 0, axis), np.moveaxis(valid, 0, axis))
             for key, values in (("loss", loss), ("in_phase", projected), ("limit", limit))}
-    return dict(maps=maps, direction=spec.direction, frequency_lp_mm=spec.frequency, shears=samples,
+    return dict(maps=maps, direction="sagittal" if axis else "tangential", frequency_lp_mm=frequency, shears=samples,
                 mtf=float(mtf), zero_phase_mtf=float(limit.sum()), contrast_loss=float(loss.sum()),
                 otf_phase_rad=float(np.angle(resultant)) if mtf else None, paired_points=int(valid.sum()),
                 note="复瞳自相关按合成 OTF 方向投影。每对贡献由两端平分，损失总和为同振幅零相位 MTF 减实际 MTF。空白处无有效光线对。")
 
 
+def _complex_pupil(waves, intensity):
+    # Optiland 的波前符号为参考光程减光线光程，与 ScalarFFTPSF 采用相同负号。
+    return np.sqrt(intensity)*np.exp(-2j*np.pi*waves)
+
+
 def wave_optics(lens: Lens, spec: WaveOptics):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在当前镜头中。")
-    if lens.polarization != "ignore":
-        raise ValueError("该分析使用标量复瞳，不能表示偏振分量的相对相位。请先选择忽略偏振。")
     common = dict(kind=spec.kind, grid=spec.grid, field_deg=spec.field_deg,
                   wavelength_nm=lens.wavelengths[spec.line], reference="chief_ray_sphere", remove_tilt=spec.remove_tilt)
     if spec.kind == "interferogram":
         result = _interferogram(lens, spec)
     else:
         progress("追迹实光线波前", 0, 2)
-        system, field, waves, intensity, stats = _wave(lens, spec)
+        system, field, waves, intensity, stats = _wave(lens, spec.line, spec.field_deg, spec.grid, spec.remove_tilt)
         knife = spec.kind == "foucault"
         along_x = spec.block_side in ("left", "right") if knife else spec.direction == "sagittal"
         axis = 1 if along_x else 0
         step, radius = _frequency_step(system, field, axis, spec.grid)
-        # Optiland 的波前符号为参考光程减光线光程，与 ScalarFFTPSF 采用相同负号。
-        pupil = np.sqrt(intensity)*np.exp(-2j*np.pi*waves)
+        pupil = _complex_pupil(waves, intensity)
         progress("刀口衍射" if knife else "复瞳自相关", 1, 2)
-        result = (_foucault if knife else _contrast)(spec, pupil, intensity, axis, step)
+        result = (_foucault(spec, pupil, intensity, axis, step) if knife else
+                  _contrast(spec.frequency, pupil, intensity, axis, step))
         result.update(**stats, axis="X" if along_x else "Y", calibration_radius=radius, step_lp_mm=abs(step))
         result["maps"]["opd"] = _grid(waves, intensity > 0)
     progress("完成", 2, 2)
     return dict(**common, **result)
+
+
+def wave_operand_values(lens, operands):
+    """同一结构按工况只追迹一次。只保留标量，不在后续迭代或其他结构中复用波前。"""
+    groups = {}
+    results = {number: [] for number in operands}
+    for number, op in operands.items():
+        settings = op.wave_settings or WaveSettings()
+        for line, wave in enumerate(lens.wavelengths):
+            if op.wavelength_nm not in (None, wave):
+                continue
+            for angle in lens.fields:
+                if op.field_deg in (None, angle):
+                    key = (line, angle, settings.grid, settings.remove_tilt)
+                    groups.setdefault(key, []).append((number, op, settings))
+
+    for (line, angle, grid, remove_tilt), group in groups.items():
+        scope = f"{lens.wavelengths[line]} nm / {angle}° / {grid} × {grid}"
+        scope += " / 去活塞和倾斜" if remove_tilt else " / 保留活塞和倾斜"
+        try:
+            system, field, waves, intensity, stats = _wave(lens, line, angle, grid, remove_tilt)
+        except ValueError as exc:
+            raise ValueError(f"{scope} · 波前追迹失败，{exc}") from exc
+        pupil = _complex_pupil(waves, intensity)
+        if (stats["max_step_waves"] or 0) > 0.5:
+            scope += " / 相邻相差超过半波，需加密复核"
+        calibration, mtf = {}, {}
+        for number, op, settings in group:
+            label = scope
+            knife = op.metric == "FOUC"
+            if knife:
+                axes = (int(settings.block_side in ("left", "right")),)
+            else:
+                axes = {"MECS": (1,), "MECT": (0,), "MECA": (1, 0)}[op.metric]
+                label += f" / {op.frequency_lp_mm} lp/mm"
+            try:
+                for axis in axes:
+                    if axis not in calibration:
+                        calibration[axis] = _frequency_step(system, field, axis, grid)
+                    step, radius = calibration[axis]
+                    if radius < 1:
+                        label += f" / {'X' if axis else 'Y'} 标定半径 {radius:g}"
+                    if knife:
+                        fit = _foucault(settings, pupil, intensity, axis, step, detail=False)["comparison"]
+                        value = fit["rms"]
+                        label += (f" / {settings.block_side} {settings.knife_um} μm / {fit['reference_name']}"
+                                  f" / 偏心 ({settings.shift_x}, {settings.shift_y})"
+                                  f" / 缩放 ({settings.scale_x}, {settings.scale_y}) / 重合 {fit['overlap']} 点")
+                    elif (axis, op.frequency_lp_mm) not in mtf:
+                        result = _contrast(op.frequency_lp_mm, pupil, intensity, axis, step, detail=False)
+                        mtf[axis, op.frequency_lp_mm] = result["mtf"]
+                if not knife:
+                    value = sum(mtf[axis, op.frequency_lp_mm] for axis in axes)/len(axes)
+            except ValueError as exc:
+                raise ValueError(f"第 {number} 行 {op.metric} · {label}，{exc}") from exc
+            results[number].append((label, value))
+    return results

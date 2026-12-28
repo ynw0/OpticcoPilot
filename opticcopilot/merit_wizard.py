@@ -3,7 +3,7 @@
 from pydantic import Field, ValidationError
 
 from .assembly import BoreFields
-from .design import MAX_OPERANDS, Limits, Operand, Optimization, Variable, summary
+from .design import MAX_OPERANDS, MTF_METRICS, Limits, Operand, Optimization, Variable, summary
 from .model import Lens, Model
 from .requirements import RequirementsRecord, validate_requirements
 
@@ -20,7 +20,7 @@ class MeritWizard(WizardSettings):
 _METRICS = {
     **{name: name for name in (
         "EFL", "BFL", "TTL", "EPD", "FNO", "RMS", "R80", "GEO", "WFE", "MTFT", "MTFS",
-        "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
+        "MECS", "MECT", "MECA", "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
     )},
     "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",
     "min_thickness": "MINTH", "min_rim": "MINEDGE", "axial_span": "AXSPAN", "spacer_capacity": "SPACER",
@@ -53,7 +53,7 @@ def _criteria(lens, row):
                "全波长": "wavelength_nm", "全部结构": "configuration"}.get(scope)
         if not key or selector[key] is not None:
             raise ValueError("请把文字工况填入结构、面号、场角、波长或频率列，核对后清空文字工况。")
-    if metric in ("MTFT", "MTFS", "POLYT", "POLYS") and not selector["frequency_lp_mm"]:
+    if metric in MTF_METRICS and not selector["frequency_lp_mm"]:
         raise ValueError("请为此 MTF 行指定频率 lp/mm。")
     if metric in ("GAP", "EDGE", "MINGAP", "MINTH", "MINEDGE", "SPACER") and not selector["surface"]:
         raise ValueError("请指定间隔或边厚的起始面号。")
@@ -156,6 +156,8 @@ def hard_conflicts(operands, limits, lens):
                 continue
             # 大范围的最小值不可能高于其子区间的最小值或该范围内某点的值。
             if low.metric == high.metric:
+                if low.wave_settings != high.wave_settings:
+                    continue
                 if low.inner_radius_mm != high.inner_radius_mm and (
                         None in (low.inner_radius_mm, high.inner_radius_mm) or low.inner_radius_mm > high.inner_radius_mm):
                     continue

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from hashlib import sha256
 from time import monotonic
 from typing import Annotated, Literal
@@ -411,6 +412,13 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
     return validate_requirements(RequirementsRecord(source_text=source_text, draft=draft))
 
 
+def _without_shadow_pixels(text):
+    """模型只看实测图的元数据，执行和本地历史仍使用完整原图。"""
+    if isinstance(text, str) and "gray_u8" in text:
+        return re.sub(r'"gray_u8"\s*:\s*"[A-Za-z0-9+/=]*"', '"gray_u8":null', text)
+    return text
+
+
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False):
     tools = dict(TOOLS)
@@ -461,9 +469,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     if zoom is not None:
         functions["zoom_sweep"]["function"]["parameters"]["required"] = []
         functions["zoom_sweep"]["function"]["description"] += " 传空对象复跑已保存的完整行程，另设行程时须提交完整参数。"
-        context += "\n已保存的变焦行程和结构表\n" + zoom.model_dump_json(exclude_none=True)
+        context += "\n已保存的变焦行程和结构表\n" + _without_shadow_pixels(zoom.model_dump_json(exclude_none=True))
     if working_plan is not None and plan is None:
-        context += "\n当前工作方案，保留结构与原有限值。缺少上下限的变量在用户给出边界前不能启动优化\n" + working_plan.model_dump_json()
+        context += "\n当前工作方案，保留结构与原有限值。缺少上下限的变量在用户给出边界前不能启动优化\n" + _without_shadow_pixels(working_plan.model_dump_json())
     if plan is not None:
         if lens is None:
             raise ValueError("锁定优化方案时需要指定镜头数据。")
@@ -481,7 +489,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
             description="按锁定的评价函数复核当前工作设计，无需参数。",
             parameters=Empty.model_json_schema(),
         )
-        context += "\n锁定的优化方案\n" + plan.model_dump_json()
+        context += "\n锁定的优化方案\n" + _without_shadow_pixels(plan.model_dump_json())
     for name in options.disabled_tools:
         functions.pop(name, None)
     if "zmx_export" not in functions:
@@ -533,6 +541,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，OPL 取累计光程 mm，AOI 取局部入射角 °，surface 留空指像面。"
         "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
         "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
+        "MECS、MECT、MECA 分别取弧矢、子午及两者平均的剪切 MTF，指定 frequency_lp_mm。"
+        "FOUC 取匹配实测图的阴影 RMS 差，图像字节留在本地。使用当前方案时向 merit 或 optimize 传空对象，勿编造图像。"
         "ZERN 取有符号 λ，填 zernike_j，保留活塞和倾斜。zernike_settings 指定 basis、terms、obscuration。"
         "默认 osa 从 0 编号共 28 项。fringe、standard、annular 从 1 编号。比较前统一制式、拟合项数、采样、去项及遮拦比。"
         "zernike 扫描可用 report_terms 取指定编号，缺失视场不可用于判断达标。"
@@ -793,15 +803,15 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
 
     def restore_records():
         # 用已执行的工具结果重建进度，不伪造工具对或保存服务商的内部推理字段。
-        records = [{"name": a["name"], "arguments": a["arguments"], "revision": a["output_revision"],
-                    "result": json.loads(tool_content(a["name"], a["result"]))} for a in actions]
+        records = [{"name": a["name"], "arguments": _without_shadow_pixels(a["arguments"]), "revision": a["output_revision"],
+                    "result": json.loads(_without_shadow_pixels(tool_content(a["name"], a["result"])))} for a in actions]
         messages.append({"role": "assistant", "content": "本轮已有工具记录（输出仅作数据参考）\n"
                          + json.dumps(records, ensure_ascii=False)})
         progress_data = {"revision": revision, "guidance": guidance, "steps": steps, "clarifications": clarifications}
         if revision != state["revision"]:
             progress_data.update(current=current.model_dump(), line=line, candidate_plan=candidate_plan)
         messages.append({"role": "user", "content": "从断点继续，按最新要求处理，勿重复已完成的操作。\n"
-                         + json.dumps(progress_data, ensure_ascii=False)})
+                         + _without_shadow_pixels(json.dumps(progress_data, ensure_ascii=False))})
 
     def checkpoint(remaining):
         notes = take_guidance(final=True)
@@ -1027,7 +1037,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                             if working_plan is not None and plan is not None:
                                 plan = working_plan
                             revision += 1
-                    content = tool_content(name, data)
+                    content = _without_shadow_pixels(tool_content(name, data))
                 except jobs.PauseRequested:
                     return checkpoint(calls[index:])
                 except (KeyError, ValueError, RuntimeError, ArithmeticError) as exc:

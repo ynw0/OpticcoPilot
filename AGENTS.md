@@ -153,7 +153,9 @@ ruff format --check opticcopilot tests
 - [x] 傅科刀口阴影图。在像面按方向和 μm 位置遮挡复振幅，逆传播到近场，支持实测灰度图配准及 RMS 差值。（wave_optics.py · _foucault / _measured、static/wave-optics.js · drawWaveOptics、tools.py · wave_optics、agent.py · tool_content，未运行测试）
 - [x] 对比度损失图。按给定频率、子午或弧矢方向分解复瞳自相关，分别输出同振幅零相位 MTF、实际 MTF 和局部相位损失。（wave_optics.py · _contrast、static/wave-optics.js · drawWaveOptics、tools.py · wave_optics、agent.py · tool_content，未运行测试）
 - [ ] 扩展干涉仪的主光线绝对光程偏置、子孔径、顶点参考与出瞳投影。
-- [ ] 将实测阴影误差和光瞳剪切相差接入优化评价，分别核对 FOUC、MECA、MECS、MECT 的定义。
+- [x] FOUC 按指定刀口和实测图的配准条件计算通光交集内的阴影 RMS 差，接入评价、优化与公差。（wave_optics.py · _foucault / _measured、design.py · _operand_report，未运行测试）
+- [x] MECS、MECT、MECA 复用对比度图的剪切复瞳自相关，分别评价弧矢、子午和两方向平均 MTF，同工况共用波前。（wave_optics.py · wave_operand_values / _contrast、design.py · Operand、merit_wizard.py，未运行测试）
+- [x] 波前分析结果可直接追加到评价草稿，保留频率、网格、去项及实测图，支持表格往返和澄光调用。（static/wave-optics.js · addWaveCriterion / waveOperand、static/plans.js、agent.py · prepare_agent，未运行测试）
 - [x] 分别实现 Fringe、Standard、Annular Zernike，保留 OSA/ANSI，输出编号、归一化、遮拦比、拟合残差和条件数。（zernike.py · fit_grid / fit_coefficients，aberrations.py · zernike，对照 OpticStudio 19.4 手册第 780–789 页，未运行测试）
 - [x] 以实光线参考球计算 Zernike 系数随 ±X、±Y 视场变化，支持工作台选项、明细和 CSV、澄光与 HTTP/MCP，逐场说明缺失项。（aberrations.py · zernike、static/zernike.js · drawZernike、tools.py、agent.py · tool_content，未运行测试）
 - [x] ZERN 评价行按所选制式、项数和遮拦比求解，复用同工况拟合，支持优化、公差及表格往返。（design.py · Operand / _operand_values，static/zernike.js · zernikeOperand、static/plans.js，未运行测试）
@@ -396,6 +398,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 固定结构、光谱、视场、网格、去项和实测图配准，逐行对照 FOUC 与傅科分析的 RMS、重合点数，MECS、MECT 与各方向对比度图的 MTF，以及 MECA 与双向平均。核对工作台追加与取消、TSV、方案保存、澄光复算、优化候选和公差抽样，再与授权 OpticStudio 对照并记录误差。
 - [ ] 按 README 的同臂、半波、互补刀口、零频和剪切自相关条件复核 wave_optics。核对实测图上下方向、配准、缺失区、偏振限制、采样收敛、历史与 CSV，再用相同条件对照 OpticStudio，记录尺度、残差和误差来源。
 - [ ] 用 README 的解析离焦波前核对四种 Zernike 制式、环形 ε=0 的退化和 Fringe 第 37 项。固定参考球、瞳轴、采样、去项、谱线和项数，对照授权 OpticStudio 和 ZERN 逐行系数。检查截光、秩不足、视场缺项、旧工程、快照与 CSV。
 - [x] 对照手写评价表与 merit_wizard 的逐行结果，核对 ±、范围、单位、精确等号、重叠场点与结构限值冲突、零权重监视、旧行公式引用、重复生成、无界变量、原文和未映射项。复核草案与原方案隔离、澄光权限、工程往返及过期结果。（tests/test_optimization_wizard.py、tests/workbench_smoke.py。反远距基准与小孔径结构各 8 环，实测值、残差及贡献逐行相同。澄光使用工具权限及模拟协议测试，Chromium 复算 16 环后改名阻止旧草案写入。）

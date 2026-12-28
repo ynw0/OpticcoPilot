@@ -13,6 +13,7 @@ const metrics = {
   ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
+  MECS:"MECS 弧矢剪切 MTF", MECT:"MECT 子午剪切 MTF", MECA:"MECA 平均剪切 MTF", FOUC:"FOUC 阴影 RMS 差",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
@@ -85,7 +86,7 @@ function operandEditor(current, operands, number, select) {
     outerInput.setAttribute("aria-label","隔圈外半径 mm");
     outerInput.placeholder="外半径";
     outerInput.min="0";
-    let zernike;
+    let zernike,waveForm;
     const formula = document.createElement("div");
     formula.className = "operandFormula";
     tr.cells[1].append(formula);
@@ -167,10 +168,13 @@ function operandEditor(current, operands, number, select) {
       if(key==="ZERN"&&!zernike)zernike=zernikeOperand(tr.cells[3],op,number);
       zernike?.show(key==="ZERN");
       pupilBox.hidden=!pupil;
-      surface.hidden=pupil||key==="ZERN";
-      tr.cells[3].colSpan=surface.hidden?4:1;
+      const contrast=["MECS","MECT","MECA"].includes(key),waveMetric=contrast||key==="FOUC";
+      if(waveMetric&&!waveForm)waveForm=waveOperand(tr.cells[3],op);
+      waveForm?.show(waveMetric,key==="FOUC");
+      surface.hidden=pupil||key==="ZERN"||waveMetric;
+      tr.cells[3].colSpan=contrast?3:surface.hidden?4:1;
       for(const field of pupilInputs)field.input.disabled=!pupil;
-      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined || (surface.hidden && i>3);
+      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined || (surface.hidden && i>3 && !(contrast&&i===6));
       for (const field of refs) {
         field.parentElement.hidden = field.disabled = !combined || (field === condition && key !== "IF")
           || (field === b && ["MIN","MAX"].includes(key));
@@ -192,7 +196,7 @@ function operandEditor(current, operands, number, select) {
       wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
-      freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
+      freqInput.disabled = !contrast && !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       const spacer=key==="SPACER";
       rimInput.disabled = rimInput.parentElement.hidden = !spacer && key !== "MINEDGE";
       rimInput.required = outerInput.required = spacer;
@@ -220,6 +224,7 @@ function operandEditor(current, operands, number, select) {
       px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
       ...(metric.value==="ZERN"?zernike.read():{zernike_j:null}),
+      ...(waveForm?.read()??{}),
       inner_radius_mm: rimInput.disabled ? null : innerRadius(),
       outer_radius_mm: outerInput.disabled ? null : outerRadius(),
       ...(metric.value==="BOREGAP"?Object.fromEntries(barrelInputs.map(f=>[f.key,f.read()])):{}),

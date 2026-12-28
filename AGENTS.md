@@ -131,7 +131,9 @@ ruff format --check opticcopilot tests
 - [ ] 支持矩形、椭圆、多边形、中心遮拦和组合孔径，逐面记录截光原因。
 - [ ] 自动计算通光半径、机械半径及安全余量，区分用户固定口径与自动口径。
 - [x] 按谱线和视场在归一化单位瞳内追迹圆形实体口径的有效入瞳边界。保留采样发现的多段通光、首截光面、边缘投影与瞄准残差，中心通光且单一外缘时报告四轴截距渐晕因子，支持快照、历史和 CSV。（pupil.py · pupil_boundary、engineering.py · engineering、static/engineering.js · drawPupilBoundary，未运行测试）
-- [ ] 对有效入瞳做自适应方位与径向加密，报告窄通光区间和面积收敛误差。扩展到非圆口径后再支持旋转和偏心瞳拟合。
+- [x] 对有效入瞳做自适应方位与径向加密，报告窄通光区间、截光面及面积收敛误差。按扇区累计两级差及边界括区面积，仍可能漏掉采样之间的窄带。（pupil.py · _radial_crossings / _integrate_spokes，engineering.py，未运行测试）
+- [x] 工作台展示逐轮收敛、通光区间与最窄带，支持快照原数据重绘及 CSV。澄光摘要包括最窄带与最后一级估计。（static/engineering.js · drawPupilBoundary / drawPupilBands、static/desktop.js、agent.py · _brief，未运行测试）
+- [ ] 扩展到非圆口径后再支持旋转和偏心瞳拟合。
 
 ### 像质、像差与波前
 
@@ -190,6 +192,7 @@ ruff format --check opticcopilot tests
 - [x] 逐面显示分段与累计光程、局部入射角、入射轴夹角，支持 OPL、AOI 和物像方远心偏差 TCOB、TCIM 操作数。（aberrations.py · single_ray、model.py · sag_slope、design.py · _operand_values、static/diagnostics.js，未运行测试）
 - [x] 按波长和视场用实光线波前拟合六阶 OSA/ANSI 系数，ZERN 操作数支持 j=0 至 27。（aberrations.py · zernike、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
 - [x] 复用有效入瞳和 Optiland 光瞳像差图计算 VCX、VCY、VDX、VDY、VIGN、PUPX、PUPY，工作台评价函数与澄光共用数值和失效条件。（pupil.py · pupil_aberrations、design.py · _operand_values、static/studies.js · operandEditor，未运行测试）
+- [x] 评价表 VIGN、VCX、VCY、VDX、VDY 可按行指定采样与面积收敛条件，优化、公差共用实光线复算，标出未收敛的工况。（design.py · _operand_values，static/studies.js · operandEditor、static/plans.js，未运行测试）
 - [x] 增加主光线逐面偏离光轴的距离及光阑中心瞄准残差操作数，复用逐面光线与有效入瞳数据。（design.py · _operand_values、pupil.py · pupil_boundary、static/studies.js · operandEditor。CHRD 按指定面或全部处方面取距离 mm，AIMERR 取有效入瞳中心残差 μm。tests/test_chief_operands.py 的 6 项回归通过，12 mm 平板两色 Snell 对照容差 1e-9 mm、1e-6 μm，覆盖截光、硬约束、优化和多结构复核。双高斯 546.074 nm、15° 三种瞄准经 HTTP 与有效入瞳对照。Chromium 验证工程往返、改参失效、逐行 CSV 及平板优化候选采用与撤销。Python 3.12 全量 142 项通过，缺授权 ZAR 样本跳过 1 项。MCP stdio 和澄光模拟协议调用真实计算通过。）
 - [x] 在评价函数中按面计算全口径最小轴向间隙采样值，报告最小值所在半径，核对与变焦行程的一致性。（model.py · minimum_gap，design.py · MINGAP，zoom.py · _clearance。tests/test_optimization_wizard.py 在公共通光半径内等距取 129 点，解析非球面在 r = 2 mm 处的间隙为 1.84 mm，行程三点复核误差小于 1e-12 mm。未判定样点之间的连续极小值。）
 - [x] 复用矢高与 SciPy 求解采样点间的极小值，统一光学相交、间隙操作数和变焦装配的径向计算。（model.py · minimum_sag_difference / minimum_gap，assembly.py · assembly_limits，tests/test_spacer.py、tests/test_workbench.py 已核对样点间极值和禁入区）
@@ -390,6 +393,7 @@ ruff format --check opticcopilot tests
 - [ ] 核对 SCHOTT SK16 与 AR 在无外部目录时的来源、附件优先、工程往返、物高权重、奇偶非球面、常数 AGF 及膜层顺序。用授权 OpticStudio 回读并比较逐面光线。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对规划工具权限、锁定方案、模型请求和工具执行时的追加消息、取消与任务结束竞争。（tests/test_agent_integrated_tools.py，未运行）
 - [ ] 用平面限光的圆盘面积、离轴截距和中心遮挡核对入瞳边界，检查三种瞄准、截光面、未收敛、257 点光瞳截面、操作数和 CSV。（tests/test_pupil.py，未运行）
+- [ ] 对照 README 有效入瞳窄带算例。12 环、144 方位、5 级、半径容差 1e-8、面积比容差 1e-6，270° 区间端点绝对误差目标 2e-8，面积比绝对误差目标 2e-6。核对未发现通光与未收敛、非均匀方位权重、首截光面统计、旧预设、快照与 TSV、澄光摘要及优化与公差判据。
 - [ ] 对照有限物距和无穷远轴上光程、球面 Snell 角、非球面离轴法线、截光和远心偏差，核对 ZERN 同环数分析与优化复核。
 - [ ] 核对本地 Hammer 固定种子重放、分层起点、约束不可行、合格未改善和多结构独立增量，核对候选采用、历史导出及任务取消。
 - [ ] 核对耦合二次目标的方向正交性、盒角可行步、失效试探、评价预算与实光线复核，核对工作台试步 CSV。

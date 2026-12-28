@@ -151,7 +151,8 @@ function validateAnalysisPreset(entry) {
     throw Error("该分析入口在当前版本中不可用。");
   const ids=analysisPresetControls(view),values={};
   for(const id of ids) {
-    if(view==="huygens" && id.startsWith("huygens_") && !Object.hasOwn(sampling,id)){
+    if(!Object.hasOwn(sampling,id) && ((view==="huygens" && id.startsWith("huygens_")) ||
+        (view==="vignetting" && ["pupil_refinements","pupil_area_tolerance"].includes(id)))){
       values[id]=String(engineeringInputs[id][2]);continue;
     }
     if(!Object.hasOwn(sampling,id)) throw Error("缺少 "+analysisPresetLabel(id));

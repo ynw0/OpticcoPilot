@@ -21,6 +21,13 @@ const metrics = {
   ...rowMetrics,
 };
 
+// 有效入瞳分析与渐晕操作数共用输入范围。径向环数由分析或优化方案提供。
+const pupilControls={
+  pupil_spokes:["初始方位数",48,8,144,4],
+  pupil_tolerance:["半径容差",0.00001,1e-8,0.001,"any"],
+  pupil_refinements:["加密级数（0 关闭）",0,0,5,1],
+  pupil_area_tolerance:["面积比容差",0.0001,1e-8,0.1,"any"],
+};
 function operandEditor(current, operands, number, select) {
   const isRay = key => key.startsWith("REA") || key === "OPL" || key === "AOI";
   const options = values => [["", "全部"], ...values.map(v => [v, v])];
@@ -94,6 +101,15 @@ function operandEditor(current, operands, number, select) {
       return field;
     }
     const condition = reference("条件行", op.condition_row);
+    const pupilBox=document.createElement("div");
+    pupilBox.className="operandFormula";
+    tr.cells[3].append(pupilBox);
+    const pupilInputs=Object.entries(pupilControls).map(([key,[title,value,min,max,step]])=>{
+      const read=number(pupilBox,title,op.pupil_sampling?.[key]??value,true);
+      const input=pupilBox.lastElementChild.querySelector("input");
+      Object.assign(input,{min,max,step});
+      return {key,read,input,value};
+    });
     const a = reference("来源行 A", op.row_a), b = reference("来源行 B", op.row_b);
     const refs = [condition, a, b];
     tr.refreshRefs = () => {
@@ -149,7 +165,12 @@ function operandEditor(current, operands, number, select) {
       if(barrel)relation.value=">=";
       relation.disabled=barrel;
       tr.cells[1].colSpan = combined ? 6 : 1;
-      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined;
+      const pupil=["VIGN","VCX","VCY","VDX","VDY"].includes(key);
+      pupilBox.hidden=!pupil;
+      surface.hidden=pupil;
+      tr.cells[3].colSpan=pupil?4:1;
+      for(const field of pupilInputs)field.input.disabled=!pupil;
+      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined || (pupil && i>3);
       for (const field of refs) {
         field.parentElement.hidden = field.disabled = !combined || (field === condition && key !== "IF")
           || (field === b && ["MIN","MAX"].includes(key));
@@ -203,6 +224,8 @@ function operandEditor(current, operands, number, select) {
       inner_radius_mm: rimInput.disabled ? null : innerRadius(),
       outer_radius_mm: outerInput.disabled ? null : outerRadius(),
       ...(metric.value==="BOREGAP"?Object.fromEntries(barrelInputs.map(f=>[f.key,f.read()])):{}),
+      ...(!pupilBox.hidden && pupilInputs.some(f=>f.read()!==f.value)
+        ?{pupil_sampling:Object.fromEntries(pupilInputs.map(f=>[f.key,f.read()]))}:{}),
     });
   }
   for (const op of operands) add(op);

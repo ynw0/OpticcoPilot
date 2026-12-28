@@ -14,6 +14,7 @@ from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap
+from .pupil import PupilSampling
 
 
 class Parameter(Model):
@@ -221,6 +222,7 @@ RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
+VIGNETTING_METRICS = {"VCX", "VCY", "VDX", "VDY", "VIGN"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 OPERAND_UNITS = {
     **dict.fromkeys((*SIZE_METRICS, "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
@@ -248,6 +250,7 @@ class Operand(BoreFields):
     outer_radius_mm: Positive | None = Field(default=None, description="仅 SPACER，隔圈外半径（mm）")
     frequency_lp_mm: Positive | None = None
     zernike_j: int | None = Field(default=None, ge=0, le=27, description="仅 ZERN 使用，OSA/ANSI 序号 j")
+    pupil_sampling: PupilSampling | None = Field(default=None, description="仅渐晕操作数，环数沿用评价方案")
     px: float = 0
     py: float = 0
     relation: Literal["=", "<=", ">="] = "="
@@ -276,6 +279,8 @@ class Operand(BoreFields):
             raise ValueError("仅组合运算可以引用评价行。")
         if (self.metric == "ZERN") != (self.zernike_j is not None):
             raise ValueError("仅 ZERN 需要指定 OSA/ANSI 序号 j（0 至 27）。")
+        if self.pupil_sampling is not None and self.metric not in VIGNETTING_METRICS:
+            raise ValueError("仅 VIGN、VCX、VCY、VDX、VDY 可指定有效入瞳采样。")
         if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
             raise ValueError("仅 MTF 操作数需要指定空间频率。")
         if self.metric in ("POLYT", "POLYS") and self.wavelength_nm is not None:
@@ -458,20 +463,31 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                     value = abs(value)
             elif key in ("CHIEF", "CRA"):
                 value = f["chief"] and f["chief"]["angle_deg" if key == "CRA" else "height_mm"]
-            elif key in ("VCX", "VCY", "VDX", "VDY", "VIGN", "AIMERR"):
-                from .pupil import pupil_boundary
-
-                scope = ("vignetting", i, angle)
+            elif key in VIGNETTING_METRICS or key == "AIMERR":
+                sampling = operand.pupil_sampling or PupilSampling()
+                scope = ("vignetting", i, angle, *sampling.model_dump().values())
                 if scope not in analyses:
-                    analyses[scope] = pupil_boundary(lens, i, [angle], rings=rings)
-                boundary = analyses[scope]
-                pupil = boundary["fields"][0]
+                    boundary = sampling.boundary(lens, i, [angle], rings)
+                    # 同一轮评价只复用判据，避免跨色跨场缓存全部边缘光线和通光区间。
+                    pupil = boundary["fields"][0]
+                    analyses[scope] = dict(stop=boundary["stop"], **{
+                        k: v for k, v in pupil.items() if k not in ("edges", "bands", "history")})
+                pupil = analyses[scope]
                 if key == "AIMERR":
-                    label += f" / 光阑 S{boundary['stop']} / {boundary['aiming']} / μm"
+                    label += f" / 光阑 S{pupil['stop']} / {lens.aiming} / μm"
                 else:
-                    label += f" / 48 方位 × {rings} 环"
+                    label += f" / {sampling.pupil_spokes} 方位 × {rings} 环"
+                    if operand.pupil_sampling:
+                        label += f" · 半径容差 {sampling.pupil_tolerance:g}"
                 if "error" in pupil:
                     raise ValueError(f"{label} · {key} 求解失败，{pupil['error']}")
+                if sampling.pupil_refinements:
+                    label += (f" / 加密至 {pupil['actual_spokes']} 方位"
+                              f" · 面积误差估计 {pupil['estimated_error']:.4g}")
+                    if not pupil["converged"]:
+                        reason = ("未找到正面积通光区间" if pupil["area_fraction"] == 0 else
+                                  f"未达到面积容差 {sampling.pupil_area_tolerance:g}")
+                        raise ValueError(f"{label} · {key} {reason}，请复核有效入瞳。")
                 if key == "AIMERR":
                     if pupil["center"] is None:
                         raise ValueError(f"{label} · AIMERR 瞳中心光线未到达像面，无法评价。")

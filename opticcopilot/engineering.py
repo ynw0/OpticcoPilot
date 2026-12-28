@@ -15,9 +15,10 @@ from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, shared_aperture, trace
 from .jobs import progress
 from .model import Lens, Positive
+from .pupil import PupilSampling
 
 
-class Engineering(Diffraction):
+class Engineering(Diffraction, PupilSampling):
     kind: Literal[
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
@@ -29,8 +30,6 @@ class Engineering(Diffraction):
     ]
     surface: int = Field(default=1, ge=1)
     rings: int = Field(default=12, ge=2, le=64)
-    pupil_spokes: int = Field(default=48, ge=8, le=144, multiple_of=4, description="有效入瞳方位数")
-    pupil_tolerance: float = Field(default=1e-5, ge=1e-8, le=1e-3, description="归一化瞳半径求根容差")
     frequency: Positive = 50
     incidence_deg: float = Field(default=0, ge=0, lt=90)
     waist_mm: Positive = 1
@@ -434,10 +433,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         progress("完成", 1, 1)
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind == "vignetting":
-        from .pupil import pupil_boundary
-
-        result = pupil_boundary(lens, spec.line, lens.fields, spokes=spec.pupil_spokes,
-                                rings=spec.rings, tolerance=spec.pupil_tolerance)
+        result = spec.boundary(lens, spec.line, lens.fields, spec.rings)
         progress("完成", 1, 1)
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind in WAVE_KINDS | ENERGY_KINDS | TRANSFER_KINDS | {"poly_mtf", "spectrum", "rms_field", "mtf_field"}:

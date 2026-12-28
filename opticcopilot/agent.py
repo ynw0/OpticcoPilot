@@ -201,9 +201,12 @@ def _brief(data):
         report.update(section_points=data["section_points"], pupil_peaks=data["pupil_peaks"], note=data["note"])
     if data.get("kind") == "vignetting":
         report.update({k: data[k] for k in ("aiming", "stop", "stop_scale_mm", "epd_mm", "pupil_z_mm",
-                                            "spokes", "rings", "tolerance", "note")})
+                                            "spokes", "rings", "tolerance", "pupil_refinements",
+                                            "pupil_area_tolerance", "note") if k in data})
         report["fields"] = [
-            dict({k: v for k, v in f.items() if k not in ("edges", "center")},
+            dict({k: v for k, v in f.items() if k not in ("edges", "center", "bands", "history")},
+                 last_level=f["history"][-1] if f.get("history") else None,
+                 narrowest=min(f.get("bands", []), key=lambda b: b["width"], default=None),
                  center_error_um=(f.get("center") or {}).get("aim_error_um"),
                  blocking_surfaces=sorted({r["blocking_surface"] for r in f["edges"] if r["blocking_surface"]}))
             for f in data["fields"]
@@ -522,6 +525,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
         "ZERN 取 OSA/ANSI 六阶波前拟合系数，单位 λ，必须指定 zernike_j（0 至 27），保留活塞和倾斜。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+        "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
+        "converged=false 时说明未收敛，不能据此判定达标或完全遮挡。评价表渐晕行用 pupil_sampling 指定同组设置。"
         "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
         "TCOB/TCIM 分别取中心瞳光线在物方和像方的远心偏差绝对值 °，无需指定面号和瞳坐标。"
         "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 取主光线到光轴的距离 mm，surface 留空逐面展开（不含像面）。AIMERR 取有效入瞳中心光线的光阑瞄准残差 μm，自动选光阑。两者均固定 px=py=0。"
@@ -644,6 +649,8 @@ def tool_content(name, data):
                                                          -pair[1].get("gain", float("-inf"))))[:8]],
         )
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "engineering" and data.get("kind") == "vignetting":
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
     if name == "engineering" and "seidel" in data:
         visible = dict(wavelength_nm=data["wavelength_nm"], **data["seidel"])
     if name == "engineering" and data.get("kind") == "axial_color":

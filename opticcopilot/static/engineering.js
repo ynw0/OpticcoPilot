@@ -30,8 +30,7 @@ const engineeringInputs = {
   huygens_pitch_um:[huygensViews,"像面间距 μm（0 自动）",0],
   huygens_all:[huygensScans,"全部谱线（取消后用工作谱线）",true],
   field_points:["huygens_field_mtf","视场点数（0 原场点）",0],
-  pupil_spokes:["vignetting","方位数（4 的倍数）",48],
-  pupil_tolerance:["vignetting","归一化半径容差",0.00001],
+  ...Object.fromEntries(Object.entries(pupilControls).map(([key,[title,value]])=>[key,["vignetting",title,value]])),
   energy_radius_um:[[...energyViews],"圈半径 / 显示半宽 μm（0 自动）",0],
   energy_bins:[[...energyViews],"线扩散分箱数",401],
   source_width_um:[[...energyViews],"等效线源宽 μm（0 点源）",0],
@@ -65,6 +64,10 @@ function setupEngineering() {
     const input = document.createElement("input");
     if(typeof value==="boolean")Object.assign(input,{id,type:"checkbox",checked:value});
     else Object.assign(input, {id,type:"number",step:"any",value});
+    if(pupilControls[id]){
+      const [,,min,max,step]=pupilControls[id];
+      Object.assign(input,{min,max,step,required:true});
+    }
     label.hidden = true;
     label.append(name + " ", input);
     $("footLabel").after(label);
@@ -454,50 +457,119 @@ function drawEnergy(panel, data) {
   panel.append(bar(control("导出能量指标与通量 CSV",()=>saveTableCsv(data.kind+"-summary",headings,rows))));
 }
 
+function drawPupilBands(plot,bands,num,condition) {
+  const canvas=document.createElement("canvas"), caption=document.createElement("figcaption");
+  canvas.width=800;canvas.height=380;canvas.className="fieldMap";
+  caption.textContent=condition+" · 归一化瞳半径随方位变化。每条竖线为一个通光区间，橙线宽度小于初始径向步长。";
+  const ctx=canvas.getContext("2d"), x=a=>66+a*2, y=r=>326-r*296;
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,800,380);
+  ctx.font="16px sans-serif";ctx.fillStyle="#354d64";ctx.strokeStyle="#dce5ed";ctx.beginPath();
+  ctx.textAlign="center";
+  for(let a=0;a<=360;a+=45){
+    ctx.moveTo(x(a),y(1));ctx.lineTo(x(a),y(0));ctx.fillText(a+"°",x(a),350);
+  }
+  ctx.textAlign="right";
+  for(let i=0;i<=5;i++){
+    const r=i/5;
+    ctx.moveTo(x(0),y(r));ctx.lineTo(x(360),y(r));ctx.fillText(String(r),54,y(r)+5);
+  }
+  ctx.stroke();ctx.lineCap="round";
+  for(const b of bands){
+    ctx.lineWidth=b.narrow?3:1.5;ctx.strokeStyle=b.narrow?"#ce5c12":"#1674ae";
+    ctx.beginPath();ctx.moveTo(x(b.azimuth_deg),y(b.inner));ctx.lineTo(x(b.azimuth_deg),y(b.outer));ctx.stroke();
+  }
+  const readout=document.createElement("output");
+  const closest=(a,r)=>bands.reduce((best,b)=>{
+    const d=Math.hypot(x(a)-x(b.azimuth_deg),296*Math.max(0,b.inner-r,r-b.outer));
+    return d<best.d?{b,d}:best;
+  },{d:10}).b;
+  function show(b){
+    readout.textContent=b?num(b.azimuth_deg)+"° · r "+num(b.inner)+" – "+num(b.outer)+" · 宽 "+num(b.width)+
+      " · "+(b.inner_surface?"S"+b.inner_surface:"中心")+" → "+(b.outer_surface?"S"+b.outer_surface:"单位瞳边缘")
+      :"移到通光区间上查看半径及截光面";
+  }
+  canvas.onpointermove=e=>{
+    const box=canvas.getBoundingClientRect();
+    show(closest(((e.clientX-box.left)*800/box.width-66)/2,(326-(e.clientY-box.top)*380/box.height)/296));
+  };
+  show(null);
+  plot.append(caption,canvas,readout);
+}
 function drawPupilBoundary(panel,data) {
   const pick=document.createElement("select"), plot=document.createElement("figure");
-  const rays=document.createElement("details"), title=document.createElement("summary");
+  const mode=document.createElement("select"), detail=document.createElement("div");
+  mode.setAttribute("aria-label","入瞳图形");
+  mode.add(new Option("入瞳投影","projection"));
+  if(data.fields.some(f=>f.bands))mode.add(new Option("通光区间","bands"));
   const num=v=>typeof v==="number"?Number(v.toPrecision(7)):v??"—";
   const labels={inner:"内缘",outer:"外缘",nominal:"单位瞳边缘",center:"中心"};
-  const summary=["视场 °","通光面积比","VCX","VCY","VDX","VDY","中心残差 μm","边缘最大残差 μm","初采样数","初采样首截光面 / 条数","总追迹数","状态"];
-  const stats=f=>[f.field_deg,f.area_fraction,f.factors?.vcx,f.factors?.vcy,f.factors?.vdx,f.factors?.vdy,
-    f.center?.aim_error_um,f.max_edge_error_um,f.sampled,
-    Object.entries(f.first_clips??{}).map(([s,n])=>"S"+s+" × "+n).join("、")||"—",f.launched,
-    f.error??(f.simple?"单一外缘":f.edges.length?"中心遮挡或多段通光":"采样未发现通光")];
+  const summary=["视场 °","通光面积比","面积误差估计","收敛","实际方位","窄带数","状态","VCX","VCY","VDX","VDY","中心残差 μm","边缘最大残差 μm","初采样数","初采样首截光面 / 条数","总追迹数"];
+  const stats=f=>[f.field_deg,f.area_fraction,f.estimated_error,
+    f.error?"无效":f.converged==null?"固定采样":f.converged?"已收敛":"未收敛",
+    f.actual_spokes??(f.error?null:data.spokes),f.narrow_count,
+    f.error??(f.simple?"单一外缘":f.edges.length?"中心遮挡或多段通光":"采样未发现通光"),
+    f.factors?.vcx,f.factors?.vcy,f.factors?.vdx,f.factors?.vdy,f.center?.aim_error_um,f.max_edge_error_um,f.sampled,
+    Object.entries(f.first_clips??{}).map(([s,n])=>"S"+s+" × "+n).join("、")||"—",f.launched];
   const header=["位置","方位 °","归一化半径","截光面","入瞳 X mm","入瞳 Y mm","残差 μm","Px","Py","半径区间宽",
     "光阑 X mm","光阑 Y mm","目标 X mm","目标 Y mm","ΔX mm","ΔY mm","入射 L","入射 M","入射 N","像面 X mm","像面 Y mm"];
   const row=r=>[labels[r.kind],r.azimuth_deg,r.radius,r.blocking_surface,...r.pupil_mm,r.aim_error_um,
     r.px,r.py,r.bracket_width,...r.stop_mm,...r.target_mm,...r.residual_mm,...r.incoming_lmn,...r.image_mm];
   const records=f=>f.center?[{...f.center,kind:"center",radius:0},...f.edges]:f.edges;
-  function exportAll() {
+  const bandHeader=["方位 °","内半径","外半径","宽度","内侧截光面","外侧截光面","窄带","方位权重","面积比贡献"];
+  const band=b=>[b.azimuth_deg,b.inner,b.outer,b.width,b.inner_surface,b.outer_surface,b.narrow?"是":"否",b.weight,b.area_fraction];
+  const levelHeader=["方位加密级","方位数","通光面积比","面积比变化","方位差估计","径向括区面积比","总误差估计","累计径向补追数","累计新增边界对","累计追迹数"];
+  const level=h=>[h.level,h.spokes,h.area_fraction,h.area_change,h.angular_error,h.bracket_error,h.estimated_error,
+    h.radial_probes,h.added_edge_pairs,h.launched];
+  function exportAll(name,columns,items,values) {
     const meta=[data.wavelength_nm,data.aiming,data.stop,data.stop_scale_mm,data.epd_mm,data.pupil_z_mm,
-      data.spokes,data.rings,data.tolerance];
+      data.spokes,data.rings,data.tolerance,data.pupil_refinements,data.pupil_area_tolerance];
     const rows=data.fields.flatMap(f=>{
-      const prefix=[...meta,...stats(f)], list=records(f);
-      return list.length?list.map(r=>[...prefix,...row(r)]):[[...prefix,...Array(header.length).fill(null)]];
+      const prefix=[...meta,...stats(f)], list=items(f);
+      return list.length?list.map(r=>[...prefix,...values(r)]):[[...prefix,...Array(columns.length).fill(null)]];
     });
-    saveTableCsv("有效入瞳-"+data.wavelength_nm+"nm",
-      ["波长 nm","瞄准","光阑面","目标半径 mm","EPD mm","入瞳 Z mm","方位数","径向分段","容差",...summary,...header],rows);
+    saveTableCsv(name+"-"+data.wavelength_nm+"nm",
+      ["波长 nm","瞄准","光阑面","目标半径 mm","EPD mm","入瞳 Z mm","初始方位数","径向分段","半径容差","加密上限","面积比容差",...summary,...columns],rows);
   }
   pick.setAttribute("aria-label","入瞳视场");
   data.fields.forEach((f,i)=>pick.add(new Option(f.field_deg+"°",i)));
-  panel.append(bar(pick,data.wavelength_nm+" nm · "+data.aiming+" · 光阑 S"+data.stop+" · 目标半径 "+
+  const toolbar=bar(pick,mode,data.wavelength_nm+" nm · "+data.aiming+" · 光阑 S"+data.stop+" · 目标半径 "+
     num(data.stop_scale_mm)+" mm · 入瞳 Z "+num(data.pupil_z_mm)+" mm · "+data.spokes+" 方位 × "+data.rings+
-    " 环 · 容差 "+data.tolerance,control("全部光线 CSV",exportAll)));
+    " 环 · 半径容差 "+data.tolerance+(data.pupil_refinements?" · 最多 "+data.pupil_refinements+" 级 · 面积比容差 "+data.pupil_area_tolerance:""),
+    control("全部光线 CSV",()=>exportAll("有效入瞳",header,records,row)));
+  if(mode.options.length>1)toolbar.append(control("通光区间 CSV",()=>exportAll("通光区间",bandHeader,f=>f.bands??[],band)));
+  if(data.pupil_refinements)toolbar.append(control("收敛 CSV",()=>exportAll("入瞳收敛",levelHeader,f=>f.history??[],level)));
+  panel.append(toolbar);
   analysisTable(summary,data.fields.map(f=>stats(f).map(num)),panel);
-  panel.append(plot,rays);
+  panel.append(plot,detail);
+
+  function fold(title,columns,items,values) {
+    const box=document.createElement("details"), heading=document.createElement("summary");
+    box.className="pupilTable";
+    heading.textContent=title;box.append(heading);
+    box.ontoggle=()=>{
+      if(box.open && !box.querySelector("table"))analysisTable(columns,items.map(item=>values(item).map(num)),box);
+    };
+    detail.append(box);
+  }
 
   function draw() {
     const f=data.fields[+pick.value], list=records(f);
-    plot.replaceChildren();
-    rays.hidden=!list.length;
+    plot.replaceChildren();detail.replaceChildren();
+    if(f.converged===false)detail.append(bar(f.area_fraction===0?"未发现正面积通光区间，无法确认完全遮挡。":
+      "未达到面积比容差。请对照方位差和径向括区面积，增加采样或收紧半径容差。"));
+    if(f.history?.length>1)analysisTable(levelHeader,f.history.map(h=>level(h).map(num)),detail);
     if (!list.length) {plot.append(f.error??"此视场的采样光线全部被挡。");return;}
-    title.textContent="视场 "+f.field_deg+"° · 查看 "+list.length+" 条光线";
-    rays.replaceChildren(title);
-    analysisTable(header,list.map(r=>row(r).map(num)),rays);
+    if(f.bands?.length){
+      const sorted=[...f.bands].sort((a,b)=>a.width-b.width);
+      fold("通光区间 "+sorted.length+" 段 · 最窄 "+num(sorted[0].width)+"（"+num(sorted[0].azimuth_deg)+"°） · 窄带阈值 1/"+data.rings,
+        bandHeader,sorted,band);
+    }
+    fold("视场 "+f.field_deg+"° · 查看 "+list.length+" 条光线",header,list,row);
+    const condition=data.wavelength_nm+" nm · "+f.field_deg+"°";
+    if(mode.value==="bands")return drawPupilBands(plot,f.bands,num,condition);
     const canvas=document.createElement("canvas"), caption=document.createElement("figcaption");
     canvas.width=800; canvas.height=600; canvas.className="fieldMap";
-    caption.textContent="虚线为近轴入瞳（直径 "+num(data.epd_mm)+" mm）　蓝色为外缘　橙色为内缘　绿色为中心光线";
+    caption.textContent=condition+" · 虚线为近轴入瞳（直径 "+num(data.epd_mm)+" mm）　蓝色为外缘　橙色为内缘　绿色为中心光线";
     plot.append(caption,canvas);
     const ctx=canvas.getContext("2d"), half=data.epd_mm/2;
     const limit=list.reduce((max,r)=>Math.max(max,...r.pupil_mm.map(Math.abs)),half);
@@ -525,6 +597,6 @@ function drawPupilBoundary(panel,data) {
       ctx.beginPath();ctx.arc(x(r),y(r),r.kind==="center"?5:3,0,2*Math.PI);ctx.fill();
     }
   }
-  pick.onchange=draw;
+  pick.onchange=mode.onchange=draw;
   draw();
 }

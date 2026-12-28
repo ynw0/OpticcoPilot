@@ -322,6 +322,7 @@ function snapshotConditions(record, analysisName) {
     ["rings","环数"],["sampling","采样密度"],["distribution","采样分布"],
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
     ["pupil_spokes","入瞳方位数"],["pupil_tolerance","归一化半径容差"],
+    ["pupil_refinements","入瞳加密级数"],["pupil_area_tolerance","通光面积比容差"],
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
     ["huygens_pupil","积分瞳点数 / 轴"],["huygens_image","像面点数 / 轴"],["huygens_pitch_um","间距 μm（0 自动）"],
@@ -490,6 +491,10 @@ async function validateSnapshotEntries(entries) {
   }
   return entries;
 }
+function pupilSnapshotTools(item) {
+  if(item.name!=="engineering"||item.result?.kind!=="vignetting")return "";
+  return control("查看原入瞳数据",()=>drawArchivedCalculation(item,info("入瞳快照 · 原始追迹结果")));
+}
 function restoreArchivedSnapshot(entry,filename) {
   const win=document.createElement("section");
   win.id="snapshot"+(++snapshotNumber);win.className="snapshot";
@@ -513,7 +518,8 @@ function restoreArchivedSnapshot(entry,filename) {
   const graphs=document.createElement("div");
   renderArchivedGraphs(entry.graphs,graphs);
   if(!entry.graphs.length)graphs.append("原快照无图像记录，请查看原始文字和计算数据。");
-  win.append(provenance,bar(control("导出原计算数据",()=>download(entry.calculation,entry.calculation.name))),conditions,graphs,text);
+  win.append(provenance,bar(control("导出原计算数据",()=>download(entry.calculation,entry.calculation.name)),
+    pupilSnapshotTools(entry.calculation)),conditions,graphs,text);
   $("desktop").append(win);initWindow(win);openWindow(win.id,entry.title);
   return win;
 }
@@ -604,7 +610,7 @@ function keepAnalysis() {
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
+  win.append(save,pupilSnapshotTools(src),"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
   $("desktop").append(win);
   initWindow(win);
   openWindow(win.id,"快照 "+snapshotNumber+" · "+analysisName);

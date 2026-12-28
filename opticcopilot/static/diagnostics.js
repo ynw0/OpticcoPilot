@@ -199,6 +199,7 @@ function drawDiagnostic(view, data, args={}, display=null) {
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
   if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
+  if(view==="zernike")return drawZernike(panel,data);
   surveyPlots(view, data, args, panel);
   if (view === "energy") {
     const field = data.fields.find(f => f.field_deg === fieldAngle);
@@ -523,6 +524,7 @@ function analysisOptions() {
   $("diagnostic").hidden = view === "quality";
   $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
   $("cutLabel").hidden = view!=="opd";
+  showZernikeOptions(view);
   for(const label of ["spotWaveLabel","spotFieldLabel","spotColorLabel","spotSymbolsLabel","spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotRefWaveLabel","spotScaleLabel","spotAiryLabel","spotCompareLabel"])
     $(label).hidden=view!=="standard_spot";
   if(view==="standard_spot") $("spotRefWave").disabled=$("spotWave").value!=="";
@@ -608,6 +610,7 @@ function analysisRequest(view) {
       rings: $("rings").valueAsNumber,
       remove_tilt: $("removeTilt").checked,
     });
+    if(view==="zernike")Object.assign(args,zernikeParameters());
   } else if(view!=="field_survey")args.projection = $("projection").value;
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};
@@ -627,7 +630,7 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
-  if (view === "through_focus" || name === "engineering" || ["spot_matrix","standard_spot"].includes(view))
+  if (view === "through_focus" || name === "engineering" || ["spot_matrix","standard_spot","zernike"].includes(view))
     return queueCalculation(name, {lens:current, args}, result =>
       finishAnalysis(current,name,args,view,result,line,sequence,angle));
   finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args}),line,sequence,angle);
@@ -732,17 +735,5 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     drawTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
       data.fields.map(f => [f.field_deg, f.passed + " / " + f.launched, fmt(f.radius_mm, 5), fmt(f.margin_mm, 5)]));
     panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));
-  }
-  if (view === "zernike") {
-    panel.append("OSA/ANSI · 六阶拟合残差 " + fmt(data.residual_waves, 6) +
-      " λ RMS · 条件数 " + fmt(data.condition, 2));
-    panel.append(bar(control("导出 Zernike 系数 CSV",()=>saveTableCsv("Zernike-OSA-ANSI",
-      ["编号标准","波长 nm","视场 °","环数","去除倾斜与活塞","参考基准","拟合残差 λ RMS","条件数","j","n","m","系数 λ"],
-      data.coefficients.map(t=>[data.convention,data.wavelength_nm,data.field_deg,data.rings,
-        data.remove_tilt,data.reference,data.residual_waves,data.condition,t.j,t.n,t.m,t.waves])))));
-    drawChart("Zernike 系数 λ / 序号", data.coefficients.map(t => t.j),
-      [{name:data.field_deg + "°", y:data.coefficients.map(t => t.waves)}]);
-    drawTable(["j", "径向阶 n", "方位阶 m", "系数 λ"],
-      data.coefficients.map(t => [t.j, t.n, t.m, fmt(t.waves, 7)]));
   }
 }

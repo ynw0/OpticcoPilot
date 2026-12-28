@@ -7,9 +7,10 @@ import numpy as np
 from pydantic import Field
 
 from .design import Configuration, resolved_configurations
-from .imaging import chief_ray, distortion, field_axis, normalized_field, optic, shared_aperture
+from .imaging import chief_intercept, chief_ray, distortion, field_axis, normalized_field, optic, shared_aperture
 from .jobs import progress
 from .model import Lens, Model
+from .zernike import ZernikeSettings, fit_coefficients, fit_grid
 
 
 class Aberrations(Model):
@@ -38,6 +39,14 @@ class Wavefront(Model):
     remove_tilt: bool = False
     section_points: int | None = Field(default=None, ge=3, le=513,
         description="每轴独立追迹的奇数点数。省略时只提取六角环上的轴点。")
+
+
+class ZernikeAnalysis(Wavefront, ZernikeSettings):
+    scan: Literal["single", "+X", "-X", "+Y", "-Y"] = Field(
+        default="single", description="单场用 field_deg，扫描沿所选视场方向，瞳坐标系固定")
+    field_points: int = Field(default=0, ge=0, le=101, description="0 取原有场点，扫描时可设 2 至 101 点")
+    report_terms: list[int] = Field(default_factory=list, max_length=231,
+                                   description="仅返回指定 j 的系数，空列表返回全部。仍联合拟合 terms 项")
 
 
 def _values(samples):
@@ -226,12 +235,12 @@ def _opd_sections(px, py, values, passed):
     return sections
 
 
-def wavefront_pupil(system, field, rings, remove_tilt):
+def wavefront_pupil(system, field, rings, remove_tilt, distribution="hexapolar", area_weights=None):
     """Trace one OPD pupil and use the same plane fit for all wavefront analyses."""
     from optiland.wavefront.opd import OPD
 
     opd = OPD(system, field, "primary", num_rays=rings,
-              strategy="chief_ray", distribution="hexapolar")
+              strategy="chief_ray", distribution=distribution)
     data = opd.get_data(field, system.primary_wavelength)
     passed = np.asarray(data.intensity) > 0
     all_values = np.asarray(data.opd)
@@ -243,6 +252,8 @@ def wavefront_pupil(system, field, rings, remove_tilt):
         x, y = np.asarray(data.pupil_x)[passed], np.asarray(data.pupil_y)[passed]
         basis = np.column_stack((np.ones_like(x), x, y))
         w = np.sqrt(np.asarray(data.intensity)[passed])
+        if area_weights is not None:
+            w *= np.sqrt(area_weights[passed])
         plane, _, rank, _ = np.linalg.lstsq(basis*w[:, None], all_values[passed]*w, rcond=None)
         if rank < 3:
             raise ValueError("有效瞳点无法独立拟合活塞与两个方向的倾斜。")
@@ -251,21 +262,9 @@ def wavefront_pupil(system, field, rings, remove_tilt):
     return opd, data, all_values, passed, plane
 
 
-def wavefront(lens: Lens, spec: Wavefront, detail: bool):
+def _sections(system, field, spec, px, py, all_values, passed, plane):
     from optiland.wavefront.opd import OPD
 
-    system = _system(lens, spec.line)
-    field = _field(system, lens, spec.field_deg)
-    if chief_ray(system, spec.field_deg) is None:
-        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
-    if spec.section_points is not None and spec.section_points % 2 == 0:
-        raise ValueError("截面点数须为奇数，确保包含主光线。")
-    opd, _data, all_values, passed, plane = wavefront_pupil(
-        system, field, spec.rings, spec.remove_tilt
-    )
-    px = np.asarray(opd.distribution.x)
-    py = np.asarray(opd.distribution.y)
-    values = all_values[passed]
     if spec.section_points is None:
         sections = _opd_sections(px, py, all_values, passed)
     else:
@@ -281,6 +280,23 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
             raise ValueError("光程差截面包含无效的通光数据。")
         sections = _opd_sections(np.asarray(cross.distribution.x),
                                  np.asarray(cross.distribution.y), residual, mask)
+    return sections
+
+
+def wavefront(lens: Lens, spec: Wavefront, detail: bool):
+    system = _system(lens, spec.line)
+    field = _field(system, lens, spec.field_deg)
+    if chief_ray(system, spec.field_deg) is None:
+        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
+    if spec.section_points is not None and spec.section_points % 2 == 0:
+        raise ValueError("截面点数须为奇数，确保包含主光线。")
+    opd, _data, all_values, passed, plane = wavefront_pupil(
+        system, field, spec.rings, spec.remove_tilt
+    )
+    px = np.asarray(opd.distribution.x)
+    py = np.asarray(opd.distribution.y)
+    values = all_values[passed]
+    sections = _sections(system, field, spec, px, py, all_values, passed, plane)
     result = {
         "wavelength_nm": lens.wavelengths[spec.line],
         "field_deg": spec.field_deg,
@@ -482,34 +498,73 @@ def through_focus(lens: Lens, spec: FocusSeries):
             "wavelength_nm": lens.wavelengths[spec.line], "frequency": spec.frequency}
 
 
-def zernike(lens: Lens, spec: Wavefront):
-    """OSA/ANSI 单位圆正交归一基，使用通过瞳孔的实际 OPD 样点拟合到六阶。"""
-    from math import factorial
-
-    report = wavefront(lens, spec, True)
-    x, y, values = np.asarray(report.pop("samples")).T
-    r, theta = np.hypot(x, y), np.arctan2(y, x)
-    terms, columns = [], []
-    for n in range(7):
-        for m in range(-n, n + 1, 2):
-            k = abs(m)
-            radial = sum(
-                (-1)**j * factorial(n-j) * r**(n-2*j)
-                / (factorial(j) * factorial((n+k)//2-j) * factorial((n-k)//2-j))
-                for j in range((n-k)//2 + 1)
-            )
-            phase = np.sin(k*theta) if m < 0 else np.cos(k*theta)
-            columns.append(np.sqrt((n+1) * (2 if k else 1)) * radial * phase)
-            terms.append({"j": len(terms), "n": n, "m": m})
-    matrix = np.column_stack(columns)
-    fit, _, rank, singular = np.linalg.lstsq(matrix, values, rcond=None)
-    if rank != len(terms):
-        raise ValueError("有效瞳面采样不足以独立拟合 28 项，请增加环数或核对遮挡。")
-    for term, coef in zip(terms, fit, strict=True):
-        term["waves"] = float(coef)
-    return dict(report, convention="OSA/ANSI", coefficients=terms,
-                condition=float(singular[0] / singular[-1]),
-                residual_waves=float(np.sqrt(np.mean((matrix @ fit - values)**2))))
+def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
+    """同一谱线、拟合基与瞳面坐标。逐场重建实光线主光线参考球。"""
+    if not isinstance(spec, ZernikeAnalysis):
+        spec = ZernikeAnalysis(**spec.model_dump())
+    single = spec.scan == "single"
+    selected = set(spec.report_terms)
+    if not selected.issubset(range(spec.first, spec.first+spec.count)):
+        raise ValueError(f"{spec.basis} 报告序号须在 {spec.first} 至 {spec.first+spec.count-1} 之间。")
+    system = _system(lens, spec.line)
+    if spec.field_points == 1 or (single and spec.field_points):
+        raise ValueError("单视场不填扫描点数。随视场分析使用原有场点或 2 至 101 个采样点。")
+    if spec.section_points is not None and (not single or spec.basis != "osa" or spec.section_points % 2 == 0):
+        raise ValueError("仅单场 OSA/ANSI 可附加独立 OPD 截面，点数须为奇数。")
+    if single:
+        angles = [spec.field_deg]
+    else:
+        angles = field_axis(lens, spec.field_points) if spec.field_points else lens.fields
+        if len(angles) < 2:
+            raise ValueError("随视场分析需要至少一个非零视场。")
+    pupil, weights, matrix, terms = fit_grid(spec, spec.rings)
+    wave = lens.wavelengths[spec.line]
+    report = dict(basis=spec.basis, terms=spec.count, obscuration=spec.obscuration, scan=spec.scan,
+                  convention={"osa": "OSA/ANSI", "fringe": "Fringe", "standard": "Standard (Noll)",
+                              "annular": "Annular (Noll)"}[spec.basis],
+                  normalization={"fringe": "边缘径向值 1", "annular": "环形域单位 RMS"}.get(
+                      spec.basis, "单位圆 RMS 归一"),
+                  sampling="hexapolar" if spec.basis == "osa" else "gaussian_quad",
+                  rings=spec.rings, wavelength_nm=wave, reference="chief_ray_sphere", remove_tilt=spec.remove_tilt)
+    rows = []
+    for index, angle in enumerate(angles):
+        angle = float(angle)
+        if single:
+            field = _field(system, lens, angle)
+        else:
+            progress("Zernike · "+spec.scan, index, len(angles))
+            if index and lens.aiming == "robust":
+                system = _system(lens, spec.line)
+            h = float(normalized_field(system, angle)) * (-1 if spec.scan[0] == "-" else 1)
+            field = (h, 0.) if spec.scan[1] == "X" else (0., h)
+        row = dict(field_deg=angle, hx=float(field[0]), hy=float(field[1]))
+        try:
+            if chief_intercept(system, field) is None:
+                raise ValueError("主光线未通过，无法建立参考球。")
+            _, _, values, passed, plane = wavefront_pupil(
+                system, field, spec.rings, spec.remove_tilt, pupil, weights if spec.basis != "osa" else None)
+            row.update(arrived=int(passed.sum()), launched=len(passed))
+            fit, fitted = fit_coefficients(matrix, weights, terms, values, passed, wave)
+            row.update(fit)
+            if selected:
+                row["coefficients"] = [t for t in row["coefficients"] if t["j"] in selected]
+            if single and spec.basis == "osa":
+                row.update(sections=_sections(system, field, spec, pupil.x, pupil.y, values, passed, plane),
+                           section_points=spec.section_points)
+            if detail and single:
+                row["fit_samples"] = np.column_stack((pupil.x[passed], pupil.y[passed], weights[passed],
+                                                      values[passed], fitted, values[passed]-fitted)).tolist()
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+            if single:
+                raise ValueError(f"{wave:g} nm / {angle:g}° · {exc}") from exc
+            row["error"] = str(exc)
+        if single:
+            return dict(report, **row)
+        rows.append(row)
+    progress("完成", len(rows), len(rows))
+    return dict(report, fields=rows, complete=all("error" not in r for r in rows),
+                field_sampling="镜头场点" if not spec.field_points else
+                "等物高" if lens.object_distance_mm is not None else "等场角")
 
 
 class SpotMatrix(Model):

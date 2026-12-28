@@ -529,7 +529,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "实光线操作数 REAX/Y/Z 取指定瞳坐标 px,py 的交点，REAA/B/C 取方向余弦，OPL 取累计光程 mm，AOI 取局部入射角 °，surface 留空指像面。"
         "评价函数操作数可指定谱线、视场。RMS/R80/GEO 为 μm，DIST 为绝对百分比，PASS 为比例，"
         "FLUX 是相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm，多色不指定单条谱线。CRA 为度，WFE 为去倾斜和活塞后 RMS 波数，STREHL 为比值，"
-        "ZERN 取 OSA/ANSI 六阶波前拟合系数，单位 λ，必须指定 zernike_j（0 至 27），保留活塞和倾斜。"
+        "ZERN 取有符号 λ，填 zernike_j，保留活塞和倾斜。zernike_settings 指定 basis、terms、obscuration。"
+        "默认 osa 从 0 编号共 28 项。fringe、standard、annular 从 1 编号。比较前统一制式、拟合项数、采样、去项及遮拦比。"
+        "zernike 扫描可用 report_terms 取指定编号，缺失视场不可用于判断达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
         "converged=false 时说明未收敛，不能据此判定达标或完全遮挡。评价表渐晕行用 pupil_sampling 指定同组设置。"
@@ -615,6 +617,22 @@ def available_tools(functions, current):
 
 def tool_content(name, data):
     visible = data
+    if name == "zernike" and "convention" in data:
+        visible = {k: v for k, v in data.items() if k not in ("fields", "sections", "fit_samples", "coefficients")}
+        rows = data.get("fields", [data])
+        coefficients = next((r["coefficients"] for r in rows if "coefficients" in r), [])
+        # 长扫描只节选系数列。逐场保留误差、采样是否有效以及原有失败原因。
+        limit = max(1, 600//len(rows))
+        visible["columns_jnm"] = [[t["j"], t["n"], t["m"]] for t in coefficients[:limit]]
+        if len(coefficients) > limit:
+            visible["notice"] = "仅列出部分系数。可保持相同拟合项数，用 report_terms 指定其他编号。"
+        visible["fields"] = [
+            dict(field_deg=r["field_deg"], hx=r.get("hx"), hy=r.get("hy"), error=r.get("error"),
+                 arrived=r.get("arrived"), launched=r.get("launched"), condition=r.get("condition"),
+                 residual_waves=r.get("residual_waves"), rms_waves=r.get("rms_waves"),
+                 waves=[t["waves"] for t in r.get("coefficients", [])[:limit]]) for r in rows
+        ]
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "zos_lde" and "state" in data:
         visible = {k: v for k, v in data.items() if k not in ("candidate", "candidate_plan")}
         for stage in ("before", "after"):

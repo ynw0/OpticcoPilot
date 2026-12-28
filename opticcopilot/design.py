@@ -15,6 +15,7 @@ from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap
 from .pupil import PupilSampling
+from .zernike import ZernikeSettings
 
 
 class Parameter(Model):
@@ -249,7 +250,8 @@ class Operand(BoreFields):
     inner_radius_mm: float | None = Field(default=None, ge=0, description="MINEDGE 环带内半径，或 SPACER 隔圈内半径（mm）")
     outer_radius_mm: Positive | None = Field(default=None, description="仅 SPACER，隔圈外半径（mm）")
     frequency_lp_mm: Positive | None = None
-    zernike_j: int | None = Field(default=None, ge=0, le=27, description="仅 ZERN 使用，OSA/ANSI 序号 j")
+    zernike_j: int | None = Field(default=None, ge=0, le=231, description="仅 ZERN 使用，按所选制式编号")
+    zernike_settings: ZernikeSettings | None = Field(default=None, description="ZERN 拟合基，默认 OSA/ANSI 28 项")
     pupil_sampling: PupilSampling | None = Field(default=None, description="仅渐晕操作数，环数沿用评价方案")
     px: float = 0
     py: float = 0
@@ -277,8 +279,12 @@ class Operand(BoreFields):
                 raise ValueError("组合运算的谱线和视场由来源行指定。")
         elif any(ref is not None for ref in (self.row_a, self.row_b, self.condition_row)):
             raise ValueError("仅组合运算可以引用评价行。")
-        if (self.metric == "ZERN") != (self.zernike_j is not None):
-            raise ValueError("仅 ZERN 需要指定 OSA/ANSI 序号 j（0 至 27）。")
+        if self.metric == "ZERN":
+            basis = self.zernike_settings or ZernikeSettings()
+            if self.zernike_j is None or not basis.first <= self.zernike_j < basis.first+basis.count:
+                raise ValueError(f"ZERN · {basis.basis} 需要序号 j（{basis.first} 至 {basis.first+basis.count-1}）。")
+        elif self.zernike_j is not None or self.zernike_settings is not None:
+            raise ValueError("仅 ZERN 可指定 Zernike 序号和拟合设置。")
         if self.pupil_sampling is not None and self.metric not in VIGNETTING_METRICS:
             raise ValueError("仅 VIGN、VCX、VCY、VDX、VDY 可指定有效入瞳采样。")
         if (self.metric in ("MTFT", "MTFS", "POLYT", "POLYS")) != (self.frequency_lp_mm is not None):
@@ -368,7 +374,7 @@ def _combine_rows(number, op, history):
 
 
 def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
-    from .aberrations import Diffraction, Wavefront, diffraction, wavefront, yni_contributions, zernike
+    from .aberrations import Diffraction, Wavefront, ZernikeAnalysis, diffraction, wavefront, yni_contributions, zernike
 
     # 极值来源和 CSV 用工况文字匹配，不能把相近的视场或波长舍入到同名。
     def display(value):
@@ -512,14 +518,19 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                 if value is None:
                     raise ValueError(f"{label} · {key} 光阑截面有光线被挡或无效。")
             elif key == "ZERN":
-                if (i, angle) not in analyses:
-                    spec = Wavefront(line=i, field_deg=angle, rings=rings, remove_tilt=False)
+                basis = operand.zernike_settings or ZernikeSettings()
+                scope = ("ZERN", i, angle, basis.basis, basis.count, basis.obscuration)
+                if scope not in analyses:
+                    spec = ZernikeAnalysis(line=i, field_deg=angle, rings=rings, **basis.model_dump())
                     try:
-                        analyses[i, angle] = zernike(lens, spec)["coefficients"]
+                        analyses[scope] = zernike(lens, spec)["coefficients"]
                     except ValueError as exc:
-                        raise ValueError(f"{label} · ZERN {rings} 环拟合失败，{exc}") from exc
-                term = analyses[i, angle][operand.zernike_j]
-                label += f" / OSA j={term['j']} (n={term['n']}, m={term['m']}) / {rings} 环"
+                        raise ValueError(f"ZERN · {basis.basis} {basis.count} 项 {rings} 环拟合失败，{exc}") from exc
+                term = analyses[scope][operand.zernike_j-basis.first]
+                label += (f" / {basis.basis.upper()} j={term['j']} (n={term['n']}, m={term['m']})"
+                          f" / {basis.count} 项 · {rings} 环")
+                if basis.basis == "annular":
+                    label += f" · ε={basis.obscuration:g}"
                 value = term["waves"]
             elif key == "WFE":
                 spec = Wavefront(line=i, field_deg=angle, remove_tilt=True)

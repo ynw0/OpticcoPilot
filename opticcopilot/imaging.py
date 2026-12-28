@@ -193,6 +193,12 @@ def sample_curve(x, y, frequency):
     return float(np.interp(frequency, x, y))
 
 
+def chief_intercept(system, field):
+    ray = system.trace_generic(*field, 0.0, 0.0, system.primary_wavelength)
+    xy = np.array([ray.x[0], ray.y[0]], dtype=float)
+    return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
+
+
 def chief_ray(system, angle):
     hy = normalized_field(system, angle)
     ray = system.trace_generic(0.0, hy, 0.0, 0.0, system.primary_wavelength)

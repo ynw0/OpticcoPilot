@@ -9,11 +9,12 @@ const planTableFields={
     ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
     ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"],
     ["diameter_mm","optional"],["start_mm","optional"],["end_mm","optional"],["inner_diameter_mm","optional"],
-    ...Object.keys(pupilControls).map(key=>[key,"optional"])]
+    ...Object.keys(pupilControls).map(key=>[key,"optional"]),
+    ["basis","basis"],["terms","optional"],["obscuration","optional"]]
 };
 function planRowsText(kind,rows) {
   const keys=planTableFields[kind].map(([key])=>key);
-  return [keys.join("\t"),...rows.map(row=>keys.map(key=>row[key]??row.pupil_sampling?.[key]??"").join("\t"))].join("\n");
+  return [keys.join("\t"),...rows.map(row=>keys.map(key=>row[key]??row.pupil_sampling?.[key]??row.zernike_settings?.[key]??"").join("\t"))].join("\n");
 }
 function parsePlanRows(kind,text) {
   const fields=planTableFields[kind], keys=fields.map(([key])=>key);
@@ -21,7 +22,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,18,19,23,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,19,23,27,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -30,7 +31,7 @@ function parsePlanRows(kind,text) {
     while(cells.length<fields.length)cells.push("");
     const row=Object.fromEntries(fields.map(([key,type],j)=>{
       const value=cells[j];
-      if(type==="configuration")return [key,value || null];
+      if(type==="configuration"||type==="basis")return [key,value || null];
       const fail=()=>{throw Error("第 "+(i+1)+" 行 · "+key+" 无效："+value);};
       const ray=kind==="operands"&&(cells[0].startsWith("REA")||["OPL","AOI"].includes(cells[0]));
       if(kind==="variables" && (key==="lower" || key==="upper") && !value)return [key,undefined];
@@ -51,9 +52,13 @@ function parsePlanRows(kind,text) {
       if(!value||!Number.isFinite(numeric))return fail();
       return [key,numeric];
     }));
-    if(kind==="operands")for(const key of Object.keys(pupilControls)){
-      if(row[key]!=null)(row.pupil_sampling??={})[key]=row[key];
-      delete row[key];
+    if(kind==="operands"){
+      for(const [section,names] of [["pupil_sampling",Object.keys(pupilControls)],["zernike_settings",["basis","terms","obscuration"]]]){
+        for(const key of names){
+          if(row[key]!=null)(row[section]??={})[key]=row[key];
+          delete row[key];
+        }
+      }
     }
     return row;
   });

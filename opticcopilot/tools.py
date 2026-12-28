@@ -14,6 +14,7 @@ from .aberrations import (
     footprint,
     through_focus,
     zernike,
+    ZernikeAnalysis,
     SingleRay,
     SpotMatrix, spot_matrix,
     Wavefront,
@@ -179,7 +180,8 @@ TOOLS = {
             "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
             "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"
-            "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °，ZERN 指定 OSA/ANSI 序号 zernike_j，系数单位 λ。"
+            "OPL、AOI 用指定光线的累计光程 mm 和入射角 °，TCOB、TCIM 为物方和像方远心偏差 °。"
+            "ZERN 填 zernike_j，单位 λ，zernike_settings 可指定 basis、terms、obscuration，默认 OSA/ANSI 0 至 27。"
             "PUPX/PUPY 为光瞳像差截面峰值绝对值 %，VCX/VCY 和 VDX/VDY 分别为轴截距压缩和偏移，VIGN 为单位瞳遮挡面积比例。"
             "五项渐晕操作数可传 pupil_sampling 设置方位数、加密级数和容差，开启加密后未收敛会报错。"
         ),
@@ -197,7 +199,9 @@ TOOLS = {
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
-    "zernike": (Wavefront, "根据实光线波前拟合 OSA/ANSI 六阶 Zernike 系数，单位 λ。"),
+    "zernike": (ZernikeAnalysis, "实光线主光线参考球 OPD 拟合。basis=osa 从 0 编号，fringe、standard、annular 从 1 编号。"
+                "terms 为项数，annular 的 obscuration 为遮拦半径比。scan=single 时选 field_deg，±X 或 ±Y 扫描可用原场点或指定 field_points。"
+                "逐项返回有符号 λ 和 nm，附有效点数、条件数和拟合残差。"),
     "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram；默认全视场、全波长共用参考叠加。line=null 全波长，field_deg=null 全视场，reference_line 指定多色主光线，颜色/符号/图格宽度/六角方格随机采样可选。include_points=true 返回各波长实际绝对落点；可选 OS 同瞳复算。"),
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
@@ -317,7 +321,7 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if name == "through_focus":
         return through_focus(lens, params)
     if name == "zernike":
-        return zernike(lens, params)
+        return zernike(lens, params, detail)
     if name == "aberrations":
         return aberrations(lens, params)
     if name == "standard_spot":

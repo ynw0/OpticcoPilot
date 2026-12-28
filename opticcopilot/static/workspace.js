@@ -207,7 +207,7 @@ function showHistoricalInput(item,time) {
 async function rerunHistoricalCalculation(item,time) {
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["merit_wizard","diagnose","candidate_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["merit_wizard","diagnose","candidate_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -282,7 +282,8 @@ function drawArchivedCalculation(item,target) {
   const graph=document.createElement("div");target.append(graph);
   try{
     // 这些既有绘图入口只读取传入的结果，不读取当前镜头或调用计算工具。
-    if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
+    if(item.name==="zernike"&&data.convention)drawZernike(graph,data);
+    else if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
       drawStandardSpot(data,graph);
     else if(item.name==="spot_matrix"&&Number.isFinite(data.extent_um)&&data.extent_um>0&&
       Array.isArray(data.lines)&&data.lines.length&&data.lines.every(line=>Array.isArray(line.fields)&&line.fields.length&&
@@ -417,6 +418,8 @@ function showRecords() {
       if (item.name==="candidate_study")
         row.append(control("查看多方案比较",()=>candidateStudyPanel(item.result)));
       for(const action of item.result?.actions??[]){
+        if(action.name==="zernike"&&action.result?.convention)
+          row.append(control("Zernike · v"+action.input_revision,()=>drawZernike(info("澄光 · Zernike 系数"),action.result)));
         if(action.name==="optimization_targets"&&action.result?.dimensions?.length)
           row.append(savedDimensions(action));
         if(action.name==="merit_wizard"&&action.result?.links)
@@ -428,6 +431,10 @@ function showRecords() {
       }
       if (item.name==="candidate_comparison" && item.result?.format==="opticcopilot.candidate-comparison/1")
         row.append(control("查看多候选复算",()=>candidateComparisonPanel(item.result)));
+      if(item.name==="zernike")row.append(control("查看 Zernike",()=>{
+        const p=info("历史 Zernike · "+item.lens.name+" · "+time);
+        p.append(control("返回记录",showRecords));drawZernike(p,item.result);
+      }));
       if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
         const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
         drawStandardSpot(item.result,p);
@@ -910,7 +917,7 @@ function jobContext(target) {
 
 const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_study:"多方案比较",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
-  scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",engineering:"工程分析",substitute:"玻璃替换",
+  scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",engineering:"工程分析",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
 const jobStateLabels={pausing:"正在暂停",paused:"已暂停",queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
 // 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。
@@ -1351,7 +1358,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   const secret=modelTask?modelKey:"";
   const notes=name==="agent"?agentMemorySnapshot():null;
   const baseWindow=!replay&&!destination?(modelTask?$("assistant"):
-    ["standard_spot","spot_matrix","through_focus","engineering"].includes(name)?$("analysis"):null):null;
+    ["standard_spot","spot_matrix","through_focus","zernike","engineering"].includes(name)?$("analysis"):null):null;
   const target=modelTask?name:baseWindow?.id??"workspace";
   const latest=projectTabs.get(projectId).latestJobs,session=conversation;
   const context=replay||destination?null:jobContext(target);

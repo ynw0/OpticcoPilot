@@ -303,7 +303,7 @@ function snapshotConditions(record, analysisName) {
   const entries = values => [...new Set(values.filter(v=>v!=null))];
   const asList = v => Array.isArray(v)?v:v==null?[]:[v];
   const fields = entries([
-    ...asList(r.field_deg), ...asList(a.field_deg),
+    ...asList(r.field_deg), ...asList(record.name==="zernike"&&r.fields?null:a.field_deg),
     ...asList(r.samples).map(row=>row?.field_deg),
     ...asList(r.fields).map(f=>typeof f==="number"?f:f?.field_deg),
     ...asList(r.lines).flatMap(line=>asList(line.fields).map(f=>f?.field_deg)),
@@ -323,6 +323,7 @@ function snapshotConditions(record, analysisName) {
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
     ["pupil_spokes","入瞳方位数"],["pupil_tolerance","归一化半径容差"],
     ["pupil_refinements","入瞳加密级数"],["pupil_area_tolerance","通光面积比容差"],
+    ["basis","Zernike 制式"],["terms","拟合项数"],["obscuration","遮拦比 ε"],["scan","扫描方向"],
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
     ["huygens_pupil","积分瞳点数 / 轴"],["huygens_image","像面点数 / 轴"],["huygens_pitch_um","间距 μm（0 自动）"],
@@ -491,7 +492,9 @@ async function validateSnapshotEntries(entries) {
   }
   return entries;
 }
-function pupilSnapshotTools(item) {
+function snapshotDataTools(item) {
+  if(item.name==="zernike"&&item.result?.convention)
+    return control("查看原 Zernike 数据",()=>drawArchivedCalculation(item,info("Zernike 快照 · 原始拟合结果")));
   if(item.name!=="engineering"||item.result?.kind!=="vignetting")return "";
   return control("查看原入瞳数据",()=>drawArchivedCalculation(item,info("入瞳快照 · 原始追迹结果")));
 }
@@ -519,7 +522,7 @@ function restoreArchivedSnapshot(entry,filename) {
   renderArchivedGraphs(entry.graphs,graphs);
   if(!entry.graphs.length)graphs.append("原快照无图像记录，请查看原始文字和计算数据。");
   win.append(provenance,bar(control("导出原计算数据",()=>download(entry.calculation,entry.calculation.name)),
-    pupilSnapshotTools(entry.calculation)),conditions,graphs,text);
+    snapshotDataTools(entry.calculation)),conditions,graphs,text);
   $("desktop").append(win);initWindow(win);openWindow(win.id,entry.title);
   return win;
 }
@@ -610,7 +613,7 @@ function keepAnalysis() {
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,pupilSnapshotTools(src),"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
+  win.append(save,snapshotDataTools(src),"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
   $("desktop").append(win);
   initWindow(win);
   openWindow(win.id,"快照 "+snapshotNumber+" · "+analysisName);
@@ -635,7 +638,7 @@ function openAnalysis(view, plot="both") {
 // Only the current engineering lens is read on an explicit update. No result is
 // redirected through the primary analysis element or inferred from a snapshot.
 let independentNumber=0;
-const independentBackgroundTools=new Set(["through_focus","engineering","spot_matrix","standard_spot"]);
+const independentBackgroundTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike"]);
 function independentWindows() {
   return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
 }
@@ -655,7 +658,7 @@ function independentParameterLabel(key,view) {
     selected_configuration:"结构名（空白为所有已选结构）",defocus_mm:"离焦 mm 列表 JSON",
     reference:"参考基准"
   };
-  const id=independentParameterControls[key]??key;
+  const id=(view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
   return labels[key]??analysisPresetLabel(id);
 }
 
@@ -706,7 +709,7 @@ function addIndependentParameter(state,key,value) {
     };
   }else{
     const id=key==="reference"?(state.view==="standard_spot"?"spotReference":"matrixReference"):
-      independentParameterControls[key]??key;
+      (state.view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
     const source=$(id);
     input=source&&source.matches("input,select")?source.cloneNode(true):document.createElement("input");
     input.removeAttribute("id");input.removeAttribute("name");input.disabled=false;input.hidden=false;
@@ -737,6 +740,7 @@ function addIndependentParameter(state,key,value) {
   input.setAttribute("aria-label",independentParameterLabel(key,state.view));
   row.append(input);state.form.append(row);
   state.readers.push([key,readValue]);
+  return input;
 }
 
 function independentArgs(state) {
@@ -926,7 +930,11 @@ function createIndependentAnalysis(spec,current=read()) {
   const details=document.createElement("details"),summary=document.createElement("summary");
   summary.textContent="本窗口独立计算参数";details.open=true;
   details.append(summary,"参数来自创建时当前分析入口；仅本窗口使用。修改主镜头后保留旧结果并提示更新。",state.form);
-  for(const [key,value] of Object.entries(args))addIndependentParameter(state,key,value);
+  if(view==="zernike"){
+    const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
+    const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));
+    setupIndependentZernike(fields);
+  }else for(const [key,value] of Object.entries(args))addIndependentParameter(state,key,value);
   if(view==="quality"||view==="energy"){
     const line=document.createElement("select"),label=document.createElement("label");
     line.setAttribute("aria-label","结果显示谱线");label.append("显示谱线 ",line);state.form.append(label);

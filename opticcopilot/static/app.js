@@ -670,6 +670,7 @@ setupAgentPanel();
 setupSpace();
 setupWorkspace();
 setupEngineering();
+setupZernike();
 setupManual();
 setupZemaxLibrary();
 setupDesktop();

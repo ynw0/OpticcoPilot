@@ -150,7 +150,9 @@ ruff format --check opticcopilot tests
 - [x] 光瞳光程差子午与弧矢截面，采用主光线参考球，可去除倾斜和活塞；保留实际瞳轴样点与截光空值，统一坐标范围。（aberrations.py · wavefront、static/diagnostics.js；Python 3.12 新增两项截光与去项 API 回归通过，Chromium 核对双高斯离轴、截光、切换去项、报告与副窗；按用户要求删除两项过期测试，全量 27 项通过）
 - [x] OPD 独立十字采样覆盖两轴瞳边，截面沿用全瞳去项平面。保留只提取六角环轴点的接口模式。（aberrations.py · wavefront、static/diagnostics.js，未运行测试）
 - [ ] 增加干涉图、傅科分析和对比度损失图，明确参考球和去项方式。
-- [ ] 分别实现 Fringe、Standard、Annular Zernike，显示编号、归一化、遮拦比、拟合残差与系数随视场变化。
+- [x] 分别实现 Fringe、Standard、Annular Zernike，保留 OSA/ANSI，输出编号、归一化、遮拦比、拟合残差和条件数。（zernike.py · fit_grid / fit_coefficients，aberrations.py · zernike，对照 OpticStudio 19.4 手册第 780–789 页，未运行测试）
+- [x] 以实光线参考球计算 Zernike 系数随 ±X、±Y 视场变化，支持工作台选项、明细和 CSV、澄光与 HTTP/MCP，逐场说明缺失项。（aberrations.py · zernike、static/zernike.js · drawZernike、tools.py、agent.py · tool_content，未运行测试）
+- [x] ZERN 评价行按所选制式、项数和遮拦比求解，复用同工况拟合，支持优化、公差及表格往返。（design.py · Operand / _operand_values，static/zernike.js · zernikeOperand、static/plans.js，未运行测试）
 - [x] 惠更斯离焦与随视场 MTF，记录像面间距、积分采样和频率上限。支持单色与多色、监测频率下的离散极值、双向曲线、逐色 CSV 和澄光摘要。（advanced_analysis.py · huygens_image / transfer_analysis，engineering.py · engineering，static/engineering.js · drawTransferAnalysis，agent.py · _brief，未运行测试）
 - [ ] 核对惠更斯扫描。对同场同色零离焦的原生频率点，与单独计算的二维 PSF 分别沿 X、Y 积分后得到的归一化傅里叶模值对照，检查 MTF(0) = 1（绝对误差 ≤ 1e-8）。指定 2 μm 间距时，检查 250 lp/mm 以上留空。固定物距、入瞳、谱线、偏振和采样，与 OpticStudio 对照离焦及随视场双向曲线和多色像移，记录差异。
 - [x] 增加多色离焦 MTF、三维空间频率 MTF 和几何离焦 MTF，保留谱线权重、透过通量与共用像面参考下的像移。（advanced_analysis.py · transfer_analysis；真实两色追迹及复 OTF，验证中心截面、零频、Nyquist 边界、离焦与真实落点，Chromium 验证及数据导出）
@@ -387,6 +389,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 用 README 的解析离焦波前核对四种 Zernike 制式、环形 ε=0 的退化和 Fringe 第 37 项。固定参考球、瞳轴、采样、去项、谱线和项数，对照授权 OpticStudio 和 ZERN 逐行系数。检查截光、秩不足、视场缺项、旧工程、快照与 CSV。
 - [x] 对照手写评价表与 merit_wizard 的逐行结果，核对 ±、范围、单位、精确等号、重叠场点与结构限值冲突、零权重监视、旧行公式引用、重复生成、无界变量、原文和未映射项。复核草案与原方案隔离、澄光权限、工程往返及过期结果。（tests/test_optimization_wizard.py、tests/workbench_smoke.py。反远距基准与小孔径结构各 8 环，实测值、残差及贡献逐行相同。澄光使用工具权限及模拟协议测试，Chromium 复算 16 环后改名阻止旧草案写入。）
 - [x] 对照 README 解析非球面，检查 129 点间的 1.84 mm 极小值（绝对误差目标 1e-9 mm）、不等口径、环带边界、等高边台、胶合件、末面到像面及相交。核对实体轴向包络两端、变焦镜筒禁入区、逐结构制造预览与评价/优化/公差的同条件尺寸、TSV 往返和澄光记录。（tests/test_spacer.py、tests/test_workbench.py、tests/workbench_smoke.py。MINTH、MINEDGE 在 1e-9 mm 内符合解析值，已核对几何边界、评价、优化、公差、Chromium 及模拟模型协议下的实际计算记录。）
 - [ ] 用逐面系数求和对照 Optiland 的 `seidels()`，核对最大场、轴上和有限物距指定场、相消项、奇次非球面说明。以无限远首面 y = EPD/2 的 YNI = y²/R 及平面零值核对符号，再对照授权 OpticStudio 逐面 YNIP、不同长度单位 ZMX 进出与权重。

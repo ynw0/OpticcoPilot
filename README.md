@@ -238,7 +238,9 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 **逐面光线 CSV**　逐面光线：导出原始面号、XYZ、入射/出射方向余弦、入射角/轴夹角、介质、分段/累计光程、强度与状态，以及波长、场角、Px/Py、光程参考和中止面；不补造失败数据。直接读取当前显示的计算结果，不发起复算。
 
-**Zernike 系数 CSV**　按原始 OSA/ANSI j、n、m、有符号波数输出，包括波长、视场、采样、去项状态、拟合残差及条件数。直接读取当前显示的计算结果，不发起复算。
+**分析 → Zernike**　选择谱线、制式和拟合项数。单场可在追迹 OPD、拟合波前、残差之间切换，指向瞳点可读数，支持样点 CSV。切换到 +X、−X、+Y、−Y 可画系数随视场变化的曲线，输入 `4,7-9` 选项，切换 λ 或 nm。场点数 0 用镜头原有场点，2 至 101 点从轴上到最大场等场角采样，有限物距时等物高采样。横轴为场角幅值，Hx、Hy 带方向，瞳坐标轴固定。主光线未通过或拟合缺秩的场点断线，保留原因。
+
+**系数 CSV**　从当前结果、历史或快照导出制式、拟合项数、遮拦比、采样、谱线、视场、去项、有效权重、拟合残差、条件数、j、n、m 及有符号系数（λ、nm）。查看或导出历史数据不调用当前镜头复算。
 
 **光程差双轴截面 CSV**　分别按子午与弧矢轴独立采样顺序导出实际瞳坐标、波数与遮挡空值、参考基准、采样与去项方式。直接读取当前显示的计算结果，不发起复算。
 
@@ -815,7 +817,7 @@ HTTP 调用 `POST /api/tool/optimization_targets`，请求体内的 `lens` 用 [
 | `VCX`、`VCY`、`VDX`、`VDY` | 有效入瞳 X、Y 两轴的压缩量和有符号偏移，归一化无量纲 |
 | `VIGN` | 遮挡面积比例 `1 − area_fraction`，0 至 1，常用上限约束 |
 | `PUPX`、`PUPY` | X、Y 截面光瞳像差最大绝对值，单位 % |
-| `ZERN` | 指定 `zernike_j` 的 OSA/ANSI 六阶拟合系数 λ，按有符号值评价 |
+| `ZERN` | 指定 `zernike_j`，取有符号波前系数 λ。可用 `zernike_settings` 设置制式、拟合项数和遮拦比 |
 | `CURV`、`CONIC` | 指定面的有符号顶点曲率 mm⁻¹（平面为 0）和圆锥系数 |
 | `TTL`、`GAP`、`EDGE` | 首面至像面总长、指定面后的轴向间距及公共通光半径处边厚，mm |
 | `MINGAP` | 相邻面公共通光半径内的最小轴向距离，mm。先取 129 点，再搜索区间极小值。返回所在半径 `height_mm`。指定末面时与平面像面比较 |
@@ -857,7 +859,30 @@ HTTP 调用 `POST /api/tool/optimization_targets`，请求体内的 `lens` 用 [
  "pupil_sampling":{"pupil_spokes":48,"pupil_tolerance":1e-7,"pupil_refinements":4,"pupil_area_tolerance":0.0001}}
 ```
 
-**波前系数**　在评价函数中选择 Zernike 系数并选择 j（0 至 27），例如 j=4 为离焦，j=12 为初级球差。复用波前分析的主光线参考球和有效瞳点，保留活塞与倾斜。同一结构、谱线和视场只拟合一次，秩不足时报告失败。搜索与复核沿用方案中的环数。和分析窗口对照时请匹配环数并关闭去倾斜。
+**波前系数**　在 **优化 → 评价函数** 选择 ZERN，按对应制式填序号 j。旧工程省略 `zernike_settings` 时沿用 OSA/ANSI 28 项。分析和评价共用 Optiland 实光线主光线参考球 OPD，按归一化入瞳坐标联合拟合。ZERN 保留活塞与倾斜，同一结构、谱线、视场和拟合设置下的多行系数共用一次拟合。对照分析窗口时请使用相同的环数和项数，关闭去倾斜。
+
+| 制式 | 首项 j | 默认 / 最多项数 | 离焦 / 初级球差 j | 采样及归一化 |
+| --- | ---: | ---: | --- | --- |
+| `osa` | 0 | 28 / 231 | 4 / 12 | 六角环等权，单位圆 RMS 归一 |
+| `fringe` | 1 | 37 / 37 | 4 / 9 | 高斯求积，径向多项式在外缘取 1，第 37 项为 R₁₂⁰ |
+| `standard` | 1 | 28 / 231 | 4 / 11 | 高斯求积，Noll 编号，单位圆 RMS 归一 |
+| `annular` | 1 | 28 / 231 | 4 / 11 | 环形高斯求积，Noll 编号，完整环形域 RMS 归一 |
+
+Annular 的 `obscuration` 是遮拦半径与外半径之比 ε，0 ≤ ε < 1。ε=0 沿用 Standard。该设置只限定发射采样和拟合域，不改变镜头的物理光阑，建立参考球仍需主光线通过。环形基按方位阶分组，在完整环带上正交化，截光只剔除无效样点。有效权重为通过样点的原始权重之和，不能代替能量透过率。
+
+通过澄光、HTTP 或 MCP 调用 `zernike`，例如沿 +Y 取 7 个场点，联合拟合 28 项后仅返回 4 个系数。省略 `report_terms` 返回全部项。扫描结果中 `complete=false` 表示存在失败场点。
+
+```json
+{"line":0,"basis":"annular","terms":28,"obscuration":0.3,"rings":15,"scan":"+Y","field_points":7,"report_terms":[4,7,8,11]}
+```
+
+对应的初级球差评价行示例，环数由评价方案指定。
+
+```json
+{"metric":"ZERN","zernike_j":11,"zernike_settings":{"basis":"annular","terms":28,"obscuration":0.3},"target":0,"scale":0.01}
+```
+
+**解析对照条件（待验证）**　无截光、保留活塞和倾斜、采样充分时，输入 W = 2ρ² − 1 波，OSA 和 Standard 的 j=4 应为 1/√3，Fringe 的 j=4 应为 1，Annular 的 j=1 应为 ε²、j=4 应为 (1−ε²)/√3，其余项应为零。实现复用 Optiland 0.7.0（MIT）的采样与 Zernike 多项式。编号与归一化参考 OpticStudio 19.4 中文手册第 780–789 页、Noll（JOSA 66, 207, 1976）和 Mahajan（JOSA 71, 75, 1981）。
 
 下列评价函数可直接作为 `merit` 工具的 `args`。它以全场 RMS 为目标，要求所有视场在 50 lp/mm 的两个多色方向达到 0.3。
 
@@ -940,7 +965,7 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `analyze`、`compare` | `lens`、`args` | 追迹、单色 MTF、核对近轴结果。`compare` 的 `args` 填 `{}` |
 | `aberrations`、`single_ray` | `lens`、`args` | 光扇、纵向像差、场曲、畸变，或逐面实光线数据。谱线编号 `line` 从 0 开始 |
 | `diffraction`、`wavefront` | `lens`、`args` | 指定 `line`、`field_deg` 获取 PSF 和 Strehl 比或波前统计量。HTTP 结果另含图像或瞳面样点 |
-| `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、OSA/ANSI 至六阶拟合 |
+| `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、四种 Zernike 制式的单场拟合与视场曲线 |
 | `engineering` | `lens`、`args` | 按 `kind` 调用[工程计算](opticcopilot/engineering.py)，如 `poly_mtf`、`huygens`、`scatter`、`coating_angle`。图形输出在工作台与 HTTP 接口提供 |
 | `zemax_library` | `args` | 按 `query` 搜索本机 ZMX 路径，使用 `offset`、`limit` 分页，返回登记键和可用 AGF 目录 |
 | `zemax_sample` | `args` | 用搜索返回的完整 `key` 转换并追迹镜头数据，返回候选、各色各场结果及未映射记录 |

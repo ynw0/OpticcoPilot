@@ -187,7 +187,7 @@
               <option value="through_focus">离焦 MTF 与 RMS</option>
               <option value="field_survey">相对照度、主光线角与横向色差</option>
               <option value="footprint">镜面足迹</option>
-              <option value="zernike">Zernike 系数</option>
+              <option value="zernike">Zernike 系数与视场曲线</option>
               <option value="fans">光线像差扇形图</option>
               <option value="field">场曲与畸变</option>
               <option value="longitudinal">纵向像差</option>
@@ -215,6 +215,16 @@
             </label>
             <label hidden id="configLabel">结构 <select id="matrixConfig"></select></label>
             <label hidden id="defocusLabel">离焦 mm <input id="matrixDz" value="0" size="13" title="逗号分隔，正值远离末面"></label>
+            <label hidden>制式 <select id="zernBasis">
+              <option value="osa">OSA/ANSI</option><option value="fringe">Fringe</option>
+              <option value="standard">Standard (Noll)</option><option value="annular">Annular</option>
+            </select></label>
+            <label hidden>拟合项数 <input id="zernTerms" type="number" min="1" max="231" value="28" required></label>
+            <label hidden>遮拦比 ε <input id="zernMask" type="number" min="0" step="any" value="0" required></label>
+            <label hidden>视场 <select id="zernScan">
+              <option value="single">单场</option><option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
+            </select></label>
+            <label hidden>场点数（0 原场点） <input id="zernPoints" type="number" min="0" max="101" value="0" required></label>
             <label hidden id="cutLabel">每轴点数 <input id="cutPoints" type="number" min="3" step="2" max="513" value="65"></label>
             <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
             <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
@@ -541,6 +551,7 @@
     <script src="/space.js"></script>
     <script src="/plots.js"></script>
     <script src="/reports.js"></script>
+    <script src="/zernike.js"></script>
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>
     <script src="/configurations.js"></script>

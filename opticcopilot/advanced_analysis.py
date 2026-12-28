@@ -3,7 +3,7 @@
 import numpy as np
 
 from .aberrations import Diffraction, diffraction, wavefront_pupil
-from .imaging import field_axis, normalized_field, optic
+from .imaging import chief_intercept, field_axis, normalized_field, optic
 from .jobs import progress
 from .model import Lens
 
@@ -23,12 +23,6 @@ def _shifted(lens, dz):
 
 def _focus_positions(spec):
     return np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1)
-
-
-def _chief(system, field):
-    ray = system.trace_generic(*field, 0.0, 0.0, system.primary_wavelength)
-    xy = np.array([ray.x[0], ray.y[0]], dtype=float)
-    return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
 
 
 def _rays(system, field, rings):
@@ -52,7 +46,7 @@ def _wave_point(system, field, wave, spec):
         "flux": None,
     }
     try:
-        if _chief(system, field) is None:
+        if chief_intercept(system, field) is None:
             raise ValueError("主光线未通过，无法建立波前参考球。")
         _, data, values, passed, _ = wavefront_pupil(
             system, field, spec.rings, spec.remove_tilt
@@ -245,7 +239,7 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
                 source["error"] = "全部光线被截；透过通量为零。"
                 continue
             if diffraction_mode:
-                center = _chief(system, field)
+                center = chief_intercept(system, field)
                 if center is None:
                     raise ValueError("主光线未通过，不能对齐单色 PSF。")
             else:

@@ -85,9 +85,7 @@ function operandEditor(current, operands, number, select) {
     outerInput.setAttribute("aria-label","隔圈外半径 mm");
     outerInput.placeholder="外半径";
     outerInput.min="0";
-    const term = select(cell, Array.from({length:28}, (_,j) => [j, "j = "+j]),
-      op.zernike_j ?? 4, "OSA/ANSI 序号 j");
-    term.title = "OSA/ANSI 六阶拟合，保留活塞与倾斜";
+    let zernike;
     const formula = document.createElement("div");
     formula.className = "operandFormula";
     tr.cells[1].append(formula);
@@ -166,11 +164,13 @@ function operandEditor(current, operands, number, select) {
       relation.disabled=barrel;
       tr.cells[1].colSpan = combined ? 6 : 1;
       const pupil=["VIGN","VCX","VCY","VDX","VDY"].includes(key);
+      if(key==="ZERN"&&!zernike)zernike=zernikeOperand(tr.cells[3],op,number);
+      zernike?.show(key==="ZERN");
       pupilBox.hidden=!pupil;
-      surface.hidden=pupil;
-      tr.cells[3].colSpan=pupil?4:1;
+      surface.hidden=pupil||key==="ZERN";
+      tr.cells[3].colSpan=surface.hidden?4:1;
       for(const field of pupilInputs)field.input.disabled=!pupil;
-      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined || (pupil && i>3);
+      for (let i = 2; i <= 6; i++) tr.cells[i].hidden = combined || (surface.hidden && i>3);
       for (const field of refs) {
         field.parentElement.hidden = field.disabled = !combined || (field === condition && key !== "IF")
           || (field === b && ["MIN","MAX"].includes(key));
@@ -193,13 +193,12 @@ function operandEditor(current, operands, number, select) {
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
-      term.disabled = term.hidden = key !== "ZERN";
       const spacer=key==="SPACER";
       rimInput.disabled = rimInput.parentElement.hidden = !spacer && key !== "MINEDGE";
       rimInput.required = outerInput.required = spacer;
       rimInput.placeholder=spacer?"内半径":"公共半径";
       outerInput.disabled = outerInput.parentElement.hidden = !spacer;
-      freqInput.parentElement.hidden = !term.hidden || !rimInput.disabled;
+      freqInput.parentElement.hidden = !rimInput.disabled;
       hard.disabled = relation.value === "=" || weight() === 0;
     };
     weightInput.oninput = relation.onchange = refresh;
@@ -220,7 +219,7 @@ function operandEditor(current, operands, number, select) {
       surface: surface.disabled || ["image","all"].includes(surface.value) ? null : +surface.value,
       px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
-      zernike_j: term.disabled ? null : +term.value,
+      ...(metric.value==="ZERN"?zernike.read():{zernike_j:null}),
       inner_radius_mm: rimInput.disabled ? null : innerRadius(),
       outer_radius_mm: outerInput.disabled ? null : outerRadius(),
       ...(metric.value==="BOREGAP"?Object.fromEntries(barrelInputs.map(f=>[f.key,f.read()])):{}),

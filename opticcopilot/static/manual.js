@@ -395,6 +395,7 @@ function previewReportAttachment(page) {
   dialog.append(header,panel);
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
   document.body.append(dialog);
+  setupResize(dialog);
   dialog.showModal();
 }
 

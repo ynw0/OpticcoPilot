@@ -12,7 +12,7 @@ from .assembly import BoreFields, axial_envelope, bore_clearance, check_blank, g
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
-from .jobs import progress
+from .jobs import preview_lens, progress
 from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap
 from .pupil import PupilSampling
 from .zernike import ZernikeSettings
@@ -1037,6 +1037,7 @@ def optimize(lens: Lens, plan: Optimization):
         raise ValueError("评价表只有零权重监视行，优化前请设置正权重目标。")
     x, bounds = plan.bounds(lens)
     before = summary(lens, plan.limits)
+    preview_lens(lens, "优化基准", report=before, plan=plan, values=x)
     rng = np.random.default_rng(plan.seed)
     runs = []
     best_merit = math.inf
@@ -1182,6 +1183,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             values = residual(report)
             if not np.isfinite(values).all():
                 raise ValueError("优化残差非有限值。")
+            preview_lens(candidate, "搜索试算", report=report, start=run_number,
+                         plan=plan, values=y, evaluation=counts["evaluations"])
             return values, None if report["violations"] else report["merit"]
         except (ValueError, ArithmeticError):
             counts["invalid"] += 1
@@ -1249,6 +1252,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             if hammer:
                 check.update(state="invalid", error=str(exc))
             return None
+        preview_lens(design, "加密复核", report=report, start=run_number,
+                     plan=plan, values=point, evaluation=len(checked) + 1)
         # 回退二分可能命中已复核的点，仅缓存判定所需的状态。
         checked[key] = {"violations": report["violations"]}
         if hammer:

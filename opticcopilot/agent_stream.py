@@ -1,8 +1,19 @@
 """OpenAI-compatible chat completions, with incremental text and tool arguments."""
 
 import json
+import re
 
 from .jobs import check_cancelled, publish
+
+_THINK = re.compile(r"<(think|thinking|reasoning)\b[^>]*>.*?(?:</\1\s*>|$)", re.IGNORECASE | re.DOTALL)
+_PARTIAL = re.compile(r"<[^>]*$")
+
+
+def public_text(text, *, partial=False):
+    # Hold an incomplete opening tag across SSE chunks. Never publish hidden blocks.
+    if partial:
+        text = _PARTIAL.sub("", text)
+    return _THINK.sub("", text)
 
 
 def _message(response):
@@ -12,7 +23,10 @@ def _message(response):
         raise ValueError("模型服务未返回对话消息。")
     if choices[0].get("finish_reason") not in (None, "stop", "tool_calls"):
         raise ValueError("模型响应被截断或拦截，未执行本批工具。")
-    return choices[0]["message"]
+    message = choices[0]["message"]
+    if message.get("content"):
+        message["content"] = public_text(message["content"])
+    return message
 
 
 def completion(client, url, payload, stream):
@@ -47,7 +61,7 @@ def completion(client, url, payload, stream):
             delta = choice.get("delta", {})
             if delta.get("content"):
                 text.append(delta["content"])
-                publish(reply="".join(text))
+                publish(reply=public_text("".join(text), partial=True))
             # Some providers require reasoning_content on the next tool round only.
             if delta.get("reasoning_content"):
                 reasoning.append(delta["reasoning_content"])
@@ -64,7 +78,7 @@ def completion(client, url, payload, stream):
                 finished = True
     if not finished or any(not c["id"] or not c["function"]["name"] for c in calls.values()):
         raise ValueError("模型流中断或工具调用不完整，未执行本批工具。可在模型设置关闭流式回复。")
-    message = {"role": "assistant", "content": "".join(text) or None}
+    message = {"role": "assistant", "content": public_text("".join(text)) or None}
     if calls:
         message["tool_calls"] = [calls[i] for i in sorted(calls)]
         if reasoning:

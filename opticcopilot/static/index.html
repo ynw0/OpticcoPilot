@@ -102,12 +102,16 @@
             <button data-sheet="summary">系统摘要</button>
             <span class="grow"></span><button id="surfaceColumns">显示列</button><label><input type="checkbox" id="advanced">非球面系数</label>
           </div>
+          <div id="previewBar" hidden>
+            <button id="togglePreview"></button><strong id="previewStage"></strong>
+            <span id="previewMetrics"></span>
+          </div>
           <div id="surfaceGrid" class="scroll">
             <table id="lde">
               <thead><tr><th>#</th><th>面型</th><th>备注</th><th>曲率半径</th><th>轴向间隔</th><th>面后介质</th>
                 <th>通光半径</th><th>圆锥系数</th><th>光阑</th><th>膜层</th><th>变量</th>
                 <th>A3</th><th>A4</th><th>A5</th><th>A6</th><th>A7</th><th>A8</th><th>A9</th><th>A10</th>
-              </tr></thead><tbody id="objectRow"></tbody><tbody id="rows"></tbody><tbody id="imageRow"></tbody>
+              </tr></thead><tbody id="previewRows" hidden></tbody><tbody id="objectRow"></tbody><tbody id="rows"></tbody><tbody id="imageRow"></tbody>
             </table>
             <div class="bar rowTools"><span id="selection"></span><output id="surfaceRangeStatus" aria-live="polite"></output>
               <button id="copySurfaceRange" disabled>复制选区</button><button id="copySurfaceHeaders" disabled>带表头复制</button><button id="fillSurfaceRange" disabled>向下填充</button><button id="batchSurfaceVariables" disabled>批量固定 / 变量</button>
@@ -302,10 +306,13 @@
           <button id="chatSessions">会话</button>
           <button id="newChat" title="保留当前会话，开启新对话">＋ 新对话</button>
           <button id="agentConfig">设置</button>
+          <button id="agentMore" popovertarget="agentMenu">更多 ▾</button>
         </div>
         <div class="panel assistantMain">
           <div id="chatBlock">
-            <div class="agentNav">
+            <div class="agentNav" id="agentMenu" popover>
+              <button id="withoutLens">不附带当前镜头</button>
+              <button id="manualTools">手动计算</button>
               <button id="agentContext">上下文</button><button id="agentTools">工具</button>
               <button id="agentNotes">记忆</button><button id="agentShell">终端</button>
               <button id="agentRequirements">需求</button><button id="agentCheckpoints">断点</button>
@@ -346,8 +353,8 @@
           </div>
           <div class="agentComposer">
             <select id="mode" aria-label="设计工具">
-              <option value="agent">分析与优化当前设计</option>
-              <option value="design">从需求新建设计</option>
+              <option value="agent">返回澄光对话</option>
+              <option value="design" hidden>不附带当前镜头</option>
               <option value="continue" hidden>继续优化候选设计</option>
               <option value="optimize">多变量优化</option>
               <option value="tolerance">蒙特卡洛公差</option>
@@ -362,15 +369,20 @@
             <p class="hint" id="desc"></p>
             <button id="editPlan" hidden>编辑变量与约束</button>
             <div class="agentScope">
-              <select id="agentMode" aria-label="澄光权限">
-                <option value="design">设计</option>
-                <option value="plan">规划 · 只读</option>
-              </select>
-              <label id="lockLabel" hidden><input type="checkbox" id="lockPlan">锁定优化方案</label>
-              <button id="mentionSurface" title="引用镜头表当前选中面">＠ 选中面</button>
+              <button id="agentSource" hidden></button>
+              <label id="lockLabel" hidden><input type="checkbox" id="lockPlan">锁定方案</label>
             </div>
-            <textarea rows="3" id="args" spellcheck="false" aria-label="任务或计算参数"></textarea>
+            <textarea rows="1" id="args" spellcheck="false" aria-label="任务或计算参数"></textarea>
             <div class="agentSend">
+              <button id="mentionSurface" title="引用镜头表当前选中面" aria-label="引用选中面">＠</button>
+              <select id="reasoningEffort" aria-label="思考等级" title="思考等级 · 自选等级需模型支持 reasoning_effort">
+                <option value="auto">思考 · 自动</option><option value="low">思考 · 低</option>
+                <option value="medium">思考 · 中</option><option value="high">思考 · 高</option>
+              </select>
+              <select id="agentMode" aria-label="澄光权限" title="只读时禁止生成或优化候选">
+                <option value="design">可执行</option>
+                <option value="plan">只读</option>
+              </select>
               <button id="agentSettings" title="模型设置"><span id="model"></span> ⌄</button>
               <form id="guideForm" hidden>
                 <select id="guideJob" aria-label="追加要求的任务"></select>
@@ -386,13 +398,19 @@
         </div>
         <div id="log"></div>
         <div class="panel" id="candidate" hidden>
-          <div id="changes"></div>
-          <button id="reviewCandidate">同条件复算与对比</button>
-          <button id="archiveCandidate">收藏候选</button>
-          <div id="comparison"></div>
-          <button id="apply" class="primary">采用此候选设计</button>
-          <button id="discuss">与澄光继续优化候选</button>
-          <button id="discard">放弃候选</button>
+          <div class="candidateHead">
+            <button id="candidateToggle" aria-expanded="false" aria-controls="candidateDetails">候选详情</button>
+            <button id="apply" class="primary">采用候选</button>
+            <button id="discard">放弃</button>
+          </div>
+          <div id="candidateDetails" hidden>
+            <div id="changes"></div>
+            <button id="inspectCandidate">在镜头表预览</button>
+            <button id="reviewCandidate">同条件复算与对比</button>
+            <button id="archiveCandidate">收藏候选</button>
+            <button id="discuss">继续讨论候选</button>
+            <div id="comparison"></div>
+          </div>
         </div>
       </section>
       </div>

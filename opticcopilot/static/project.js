@@ -73,7 +73,7 @@ function captureProjectControls() {
   const roots=["system",...fixedProjectWindows].map(id=>$(id));
   const elements=[...roots.flatMap(root=>[...root.querySelectorAll("[id]")]),$("editor"),$("name"),$("advanced"),$("goSurface"),$("surfaceGrid"),$("sheetBody")];
   // 站点级模型设置、分析更新偏好和显示列偏好继续共用；不从其他工程复制这些值。
-  return [...new Set(elements)].filter(el=>el&& !["model","agentLive","guideJob","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
+  return [...new Set(elements)].filter(el=>el&& !["model","reasoningEffort","agentLive","guideJob","guideForm","analysisRetention","analysisUpdatePolicy"].includes(el.id)&&
     !content.some(root=>root!==el&&root.contains(el))).map(el=>({
       id:el.id,attributes:projectTabAttributes(el),value:"value" in el?el.value:undefined,
       checked:"checked" in el?el.checked:undefined,

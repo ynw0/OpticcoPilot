@@ -249,3 +249,73 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .zosSpots>div:last-child{max-width:100%;overflow-x:auto}
 #infoContent .zosSpots table{white-space:nowrap;font-variant-numeric:tabular-nums}
 .zosSpots .error{font-weight:600}
+
+/* The question and the answer own the scroll area. Keep calculation forms separate. */
+#assistant .windowBody:has(#chatBlock:not([hidden])){padding:6px 12px;gap:4px}
+#assistant .agentHeader{flex-wrap:nowrap;gap:3px}
+#assistant .agentTitle{min-width:0}
+#agentMore{anchor-name:--agent-more}
+#agentMenu:not(:popover-open){display:none}
+#agentMenu:popover-open{display:grid;grid-template-columns:repeat(2,auto);position:fixed;inset:auto 12px auto auto;top:15vh;margin:0;padding:8px;background:white;color:var(--navy);border:1px solid var(--border);border-radius:9px;box-shadow:0 6px 24px #172f4a25;max-height:70dvh;overflow:auto}
+@supports (position-area:bottom span-left){
+  #agentMenu:popover-open{position-anchor:--agent-more;position-area:bottom span-left;inset:auto;justify-self:end;position-try-fallbacks:flip-block,flip-inline}
+}
+#assistant #agentMenu button{padding:7px 12px;text-align:left;color:var(--navy);font-size:15px}
+#chatManageToggle{margin-left:0}
+#chatBlock[hidden]+.agentComposer :is(#reasoningEffort,#agentMode),#assistant:has(#chatBlock[hidden]) #agentMore,
+#chatBlock:not([hidden])+.agentComposer #mode,.agentScope:not(:has(>:not([hidden]))){display:none}
+#chatBlock:not([hidden])+.agentComposer{grid-template-columns:minmax(0,1fr);padding:5px 8px;gap:3px;flex:none}
+#chatBlock:not([hidden])+.agentComposer #args{field-sizing:content;min-height:36px;max-height:min(16vh,105px);line-height:1.45;resize:vertical;font-family:inherit}
+.agentScope{justify-content:flex-start;font-size:.93em}
+.agentScope #agentSource{font-size:14px;color:var(--blue);background:var(--pale);padding:2px 7px}
+#assistant .agentSend{gap:4px;flex-wrap:nowrap}
+#assistant .agentSend :is(#agentMode,#reasoningEffort){background:var(--wash);font-size:14px;padding:5px 3px;color:var(--navy);border:none;border-radius:5px}
+#assistant .agentSend #mentionSurface{font-size:17px;color:var(--blue);padding:2px 4px}
+#assistant .agentSend #launch{min-width:54px;padding:4px 8px}
+#assistant .agentSend #agentSettings{min-width:0}
+#assistant #chat article button{font-size:14px}
+#assistant #chatBlock{min-height:110px}
+#assistant .assistantMain:has(#chatBlock:not([hidden])){min-height:210px}
+#assistant #chatFeed{min-height:88px;padding:0 3px 6px}
+#assistant #chatFeed .toolGroup{font-size:.95em;line-height:1.6;background:var(--wash);border:1px solid var(--line);color:var(--dim);border-radius:8px;padding:7px 10px;margin:6px 0}
+.toolGroup>summary{color:#284b66}
+#chatFeed .agentTrace,#chatFeed .toolGroup details{font-size:1em}
+#chatFeed .agentTrace{white-space:normal}
+#chatFeed .toolGroup .agentMarkdown{color:var(--navy)}
+#chatFeed .agentMarkdown{line-height:1.72;color:#162f45}
+#chatFeed .agentMarkdown :is(h1,h2,h3,h4){font-weight:700;line-height:1.45;color:#133959;font-size:1.12em}
+#chatFeed .agentMarkdown :is(h1,h2){font-size:1.2em}
+#chatFeed .agentMarkdown :is(th,td){font-size:.96em;padding:6px 9px}
+#chatFeed .agentMarkdown pre{white-space:pre;word-break:normal;overflow:auto;font-size:15px;background:#eff4f9;padding:10px 12px}
+#chatFeed .agentMarkdown code{color:#075777;border-radius:4px;padding:1px 3px}
+#chatFeed .agentMarkdown blockquote{margin:.6em 0;padding:1px 12px;border-left:3px solid var(--blue);background:var(--wash)}
+.trialTable{overflow:auto;max-height:34vh}
+.trialTable table{white-space:nowrap;background:white;font-size:.93em}
+#assistant .windowBody:has(#chatBlock:not([hidden])) #candidate{padding:3px 0;font-size:.94em;max-height:40%}
+#candidate button{padding:3px 7px}
+#changes>strong{display:inline-block;margin-right:8px}
+@container(max-width:420px){
+  #assistant .agentHeader .orb,#assistant .agentSend #agentSettings{display:none}
+  #assistant .agentSend{flex-wrap:wrap}
+  #assistant .agentHeader button{padding-inline:2px}
+}
+.candidateHead{display:flex;align-items:center;gap:6px;position:sticky;top:0;background:white;z-index:1}
+#candidate .candidateHead button{margin:0}
+#candidate .candidateHead #candidateToggle{margin-right:auto;background:var(--wash);color:var(--navy)}
+#candidateToggle::after{content:" ▾"}
+#candidateToggle[aria-expanded=true]::after{content:" ▴"}
+@media(max-height:800px){
+  #assistant .agentTitle b,#assistant .agentHeader .orb{display:none}
+  #assistant .windowBody:has(#chatBlock:not([hidden])){gap:2px;padding-block:3px}
+  #assistant .agentFooter:has(#status:not(.error)) #download:disabled{display:none}
+  #agentWelcome{padding:3px 0}
+  #agentWelcome .welcomeLens{display:none}
+  #agentWelcome h3{font-size:1.1em;margin:3px 0}
+  #agentStarters button{padding:4px 8px}
+}
+@media(max-height:800px){
+  @container(min-width:420px){
+    #chatBlock:not([hidden])+.agentComposer:has(.agentScope>:not([hidden])){grid-template-columns:auto minmax(0,1fr)}
+    #chatBlock:not([hidden])+.agentComposer:has(.agentScope>:not([hidden])) #args{grid-column:2}
+  }
+}

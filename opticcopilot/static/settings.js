@@ -5,7 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
-  analysisPresets:[], stream:true, terminal:false, system_prompt:"", max_rounds:16, history_turns:0,
+  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", max_rounds:16, history_turns:0,
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={
@@ -72,7 +72,7 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
   const mode=$("agentMode").value;
   return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active,
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
-    stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
+    reasoning_effort:$("reasoningEffort").value,stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
     max_rounds:preferences.max_rounds,history_turns:preferences.history_turns};
 }
 function agentBusy(yes) {
@@ -81,6 +81,7 @@ function agentBusy(yes) {
 }
 function applyPreferences(defaultModel=serverModel) {
   serverModel=defaultModel;
+  $("reasoningEffort").value=["low","medium","high"].includes(preferences.reasoning_effort)?preferences.reasoning_effort:"auto";
   document.body.dataset.accent=preferences.accent;
   document.body.dataset.density=preferences.density;
   document.body.classList.toggle("still",!preferences.motion);

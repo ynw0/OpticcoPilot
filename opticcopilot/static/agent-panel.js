@@ -38,6 +38,7 @@ function switchChat(index=-1){
     chatViews.set(conversation,{nodes:[...log.childNodes],draft});
   }
   clearChat();
+  if(!next&&$("mode").value==="continue")selectMode("agent");
   if(next){
     const view=chatViews.get(next.history);
     chatTitle=next.title;
@@ -111,7 +112,9 @@ function expandable(title,body){
 function toolLabel(step){
   const outcome=step.error?"失败":step.stale?"记忆建议已失效":step.name==="memory"?"已提议":step.timed_out?"超时":step.exit_code!=null?"退出 "+step.exit_code:
     step.output_revision!==step.input_revision?"候选 v"+step.output_revision:"完成";
-  return step.name+" · "+outcome+" · "+step.elapsed_s+" s";
+  const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
+    search:"检索镜头",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
+  return (label?label+" ("+step.name+")":step.name)+" · "+outcome+" · "+step.elapsed_s+" s";
 }
 function toolCard(action){
   const data=action.result,failed=data.error||data.timed_out||data.exit_code;
@@ -427,8 +430,116 @@ async function resumeAgent(id,saved,newTab){
   scrollChatEnd();
 }
 
+// Trial rows share the editor's columns, but never its input controls, solves or undo state.
+let previewOwner=null,previewSequence=0;
+const originalView=new WeakSet(),candidateViews=new WeakMap(),revealedChange=new WeakSet();
+function metricText(point){
+  const compact=n=>Number(n.toPrecision(6));
+  return [
+    point.method && point.method.toUpperCase()+" · "+point.variables+" 个变量",
+    point.start && "起点 "+point.start+"/"+point.starts+" · 第 "+point.evaluation+" 次",
+    point.merit!=null && "评价值 "+compact(point.merit),
+    point.rms_um!=null && "加权 RMS "+compact(point.rms_um)+" μm",
+    point.violations!=null && "超限 "+point.violations+" 项"
+  ].filter(Boolean).join("　");
+}
+function fillPreviewRows(design,baseline){
+  const rows=document.createDocumentFragment();
+  const text=value=>value==null?"∞":typeof value==="number"?String(+value.toPrecision(10)):String(value);
+  const edge=(index,title,dist)=>[index,title,"","∞",dist,"空气","—","—","—","—","—",...asphericKeys.map(()=>"")];
+  function values(s,index){
+    return [index+1,asphericKeys.some(k=>s[k])?"非球面":"标准",s.comment??"",s.radius,s.gap,s.n,s.clear,
+      s.conic??0,s.stop?"是":"",({ideal:"理想",fresnel:"裸面",film:"薄膜"})[s.coating??"ideal"],"—",
+      ...asphericKeys.map(k=>s[k]??0)];
+  }
+  function append(cells,old){
+    const row=document.createElement("tr");
+    cells.forEach((value,i)=>{
+      const cell=row.insertCell();
+      cell.textContent=text(value);
+      const changed=!old||JSON.stringify(value)!==JSON.stringify(old[i]);
+      if(changed&&i)cell.className="previewChange";
+      cell.title=!old?"新增面":changed?"原值 "+(old[i]??"∞")+" → "+(value??"∞"):String(value??"∞");
+    });
+    rows.append(row);
+  }
+  append(edge(0,"物面",design.object_distance_mm),edge(0,"物面",baseline.object_distance_mm));
+  design.surfaces.forEach((s,i)=>append(values(s,i),baseline.surfaces[i]&&values(baseline.surfaces[i],i)));
+  const image=edge(design.surfaces.length+1,"像面","—");
+  append(image,image);
+  $("previewRows").replaceChildren(rows);
+}
+function fitLensPreview(){
+  const sheet=$("sheet");
+  if(!sheet.classList.contains("previewing"))return;
+  const editor=sheet.getBoundingClientRect(),assistant=$("assistant").getBoundingClientRect();
+  const room=assistant.width&&assistant.left>editor.left+340?Math.max(0,editor.right-assistant.left+6):0;
+  sheet.style.setProperty("--preview-space",room+"px");
+}
+function refreshLensPreview(active){
+  const job=active.find(d=>d.live?.frame&&d.state==="running"&&!d.clientError&&!d.cancelPending&&d.canPreview?.());
+  const saved=candidate&&candidateViews.get(candidate);
+  const review=!active.length&&saved?.session===conversation;
+  const owner=job||(review?candidate:null);
+  const frame=job?.live.frame??(review?{seq:1,lens:candidate,stage:"待采用候选",...saved.metrics}:null);
+  let baseline;
+  if(owner&&!originalView.has(owner)){
+    try{baseline=read();}catch{/* Keep any incomplete edit visible. */}
+  }
+  const show=!!baseline;
+  $("previewBar").hidden=!owner;
+  if(show!==$("sheet").classList.contains("previewing")){
+    $("sheet").classList.toggle("previewing",show);
+    fitLensPreview();
+  }
+  $("previewRows").hidden=!show;
+  if(!show){
+    $("previewRows").replaceChildren();
+    previewSequence=0;
+  }
+  if(owner){
+    $("togglePreview").textContent=show?"查看原稿":job?"跟随试算":"查看候选";
+    if(owner!==previewOwner||frame.seq!==previewSequence){
+      $("previewStage").textContent=(show?frame.stage+" · 只读":"原稿")+" · "+frame.lens.name+
+        " · "+frame.lens.surfaces.length+" 面"+(frame.revision!=null?" · v"+frame.revision:"");
+      $("previewMetrics").textContent=show?metricText(frame):"";
+      if(show){
+        fillPreviewRows(frame.lens,baseline);
+        if(owner!==previewOwner||!previewSequence||!revealedChange.has(owner)){
+          const first=[...$("previewRows").querySelectorAll(".previewChange")].find(cell=>cell.offsetWidth);
+          if(first&&!$("surfaceGrid").hidden){
+            first.scrollIntoView({block:"center",inline:"nearest"});
+            revealedChange.add(owner);
+          }
+        }
+      }
+      if(show)previewSequence=frame.seq;
+    }
+  }
+  previewOwner=owner;
+}
+
+function trialTable(trials){
+  const box=document.createElement("details");
+  box.className="trialTable";
+  box.append(reportElement("summary","收敛记录 · 最近 "+trials.length+" 次有效评价"));
+  const table=document.createElement("table"),heading=table.createTHead().insertRow();
+  for(const label of ["阶段","起点","次数","评价值","加权 RMS (μm)","超限","变量值（前 4 项）"])
+    heading.append(reportElement("th",label));
+  const body=table.createTBody();
+  for(const t of trials){
+    const row=body.insertRow();
+    const values=Object.entries(t.parameters??{}).map(([key,val])=>key+" = "+Number(val.toPrecision(9)));
+    for(const value of [t.stage,t.start,t.evaluation,+t.merit.toPrecision(7),+t.rms_um.toPrecision(7),t.violations,values.join("　")])
+      row.insertCell().textContent=value??"—";
+  }
+  box.append(table);
+  return box;
+}
+
 function refreshAgentLive(ownerJobs){
   const live=$("agentLive"),active=ownerJobs.filter(d=>d.name==="agent"&&d.session===conversation&&!d.reconnected);
+  refreshLensPreview(active);
   const ids=active.map(d=>String(d.key)),follow=atChatEnd();
   live.hidden=!active.length;
   $("agentWelcome").hidden=!!$("chat").childElementCount||!!active.length;
@@ -442,12 +553,16 @@ function refreshAgentLive(ownerJobs){
       const stop=control("停止",()=>cancelJobDetail(d));
       const review=control("审阅终端命令",()=>confirmCommand(d,d.live.approval));
       review.className="reviewCommand";
-      row.append(reportElement("p",d.question),bar(stage,pause,stop),document.createElement("div"),
-        document.createElement("div"),document.createElement("div"),document.createElement("div"),
-        review,document.createElement("div"));
+      const process=document.createElement("details");
+      process.className="toolGroup";process.open=true;
+      process.append(reportElement("summary","思考过程"),document.createElement("div"),
+        document.createElement("div"),reportElement("p",""));
+      row.append(reportElement("p",d.question),bar(stage,pause,stop),process,
+        document.createElement("div"),document.createElement("div"),review,document.createElement("div"));
       live.append(row);
     }
-    const [,head,plan,trace,answers,reply,review,question]=row.children,s=d.live??{};
+    const [,head,process,answers,reply,review,question]=row.children,s=d.live??{};
+    const [title,plan,trace,activity]=process.children;
     const pause=head.children[1];
     pause.disabled=!jobCanCancel(d)||d.accepting===false||d.pauseRequested;
     pause.textContent=d.pauseRequested?"正在暂停…":"暂停";
@@ -463,13 +578,21 @@ function refreshAgentLive(ownerJobs){
       trace.dataset.count=events.length;
       const lines=events.filter(t=>t.text||t.error||!["ask_user","update_plan"].includes(t.name));
       trace.className="agentTrace";
-      trace.replaceChildren(...lines.map(t=>reportElement("div",d.redact(t.text??toolLabel(t)))));
+      trace.replaceChildren(...lines.map(t=>t.text?agentMessage(d.redact(t.text)):reportElement("div",d.redact(toolLabel(t)))));
     }
     if(s.clarifications?.length&&answers.dataset.count!==String(s.clarifications.length)){
       answers.dataset.count=s.clarifications.length;
       answers.replaceChildren(clarificationView(s.clarifications));
     }
     const value=d.redact(s.reply||s.console||"");
+    const state=s.reply?"answer":s.tool?"tool":"waiting";
+    if(process.dataset.phase!==state){
+      process.open=state!=="answer";
+      process.dataset.phase=state;
+    }
+    title.textContent="思考过程 · "+(s.tool?"正在执行 "+s.tool:s.reply?"正在回答":events.length?"整理结果":"等待模型响应");
+    activity.textContent=s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
+      s.tool?jobProgressText(d):!events.length?"已发送本轮问题和上下文，等待公开摘要或工具调用。":"";
     if(row.lastReply!==value){
       row.lastReply=value;
       reply.replaceChildren();
@@ -541,6 +664,36 @@ async function terminalDialog(){
   $("workspaceInfo").addEventListener("close",()=>{key.value="";clearInterval(timer);},{once:true});
 }
 function setupAgentPanel(){
+  $("candidateToggle").onclick=()=>expandCandidate($("candidateDetails").hidden);
+  const layout=new ResizeObserver(fitLensPreview);
+  layout.observe($("sheet"));layout.observe($("assistant"));
+  new MutationObserver(fitLensPreview).observe($("assistant"),{attributes:true,attributeFilter:["style","hidden"]});
+  $("reasoningEffort").onchange=()=>storePreferences({reasoning_effort:$("reasoningEffort").value});
+  $("agentSource").onclick=()=>{
+    if(candidate)originalView.add(candidate);
+    selectMode("agent");refreshProjectJobs();
+  };
+  $("manualTools").onclick=()=>selectMode("optimize");
+  $("withoutLens").onclick=()=>{
+    if($("lockPlan").checked)return status("当前方案已锁定，请先解除锁定。",true);
+    selectMode("design");
+  };
+  $("agentMenu").addEventListener("click",event=>{
+    if(event.target.closest("button"))$("agentMenu").hidePopover();
+  },true);
+  $("togglePreview").onclick=()=>{
+    if(!previewOwner)return;
+    if(originalView.has(previewOwner))originalView.delete(previewOwner);
+    else originalView.add(previewOwner);
+    refreshProjectJobs();
+    if(!$("previewRows").hidden)switchSheet("surfaces");
+  };
+  $("inspectCandidate").onclick=()=>{
+    if(!candidate)return;
+    originalView.delete(candidate);
+    candidateViews.set(candidate,{...candidateViews.get(candidate),session:conversation});
+    switchSheet("surfaces");refreshProjectJobs();
+  };
   refreshConversationExports();
   $("chatFeed").onscroll=()=>{$("jumpChat").hidden=atChatEnd();};
   $("jumpChat").onclick=scrollChatEnd;
@@ -564,12 +717,12 @@ function setupAgentPanel(){
     });
     $("args").focus();
   };
-  for(const [label,mode,message] of [
-    ["设计新镜头","design","请帮我设计一支镜头。先核对用途、波段、焦距、孔径和尺寸要求，缺少必要条件时向我提问。"],
-    ["诊断当前像质","agent","请用真实追迹检查当前设计各视场的点列图和 MTF，找出最弱场点并解释可能原因。"],
-    ["拟定优化计划","agent","请先核对现有设计的约束和求解，提出可调变量、优化步骤和复核方法。"]
+  for(const [label,message] of [
+    ["设计新镜头","请帮我新设计一支镜头。先核对用途、波段、焦距、孔径和尺寸要求，缺少必要条件时向我提问。"],
+    ["诊断当前像质","请用真实追迹检查当前设计各视场的点列图和 MTF，找出最弱场点并解释可能原因。"],
+    ["拟定优化计划","请先核对现有设计的约束和求解，提出可调变量、优化步骤和复核方法。"]
   ])$("agentStarters").append(control(label,()=>{
-    selectMode(mode);$("agentMode").value=mode==="design"?"design":"plan";applyPreferences();composeAgent(message);
+    composeAgent(message);
   }));
   $("agentConfig").onclick=()=>settingsDialog("agent");
   $("agentTools").onclick=()=>settingsDialog("tools");

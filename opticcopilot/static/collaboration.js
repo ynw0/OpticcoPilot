@@ -34,6 +34,8 @@ function setupChatSearch() {
     if (active) {
       active.classList.add("chatSearchHit");
       if(scroll){
+        const process=active.closest(".toolGroup");
+        if(process)process.open=true;
         const plan=active.closest(".agentPlan");
         if(plan)plan.open=true;
         active.scrollIntoView({block:"nearest"});
@@ -91,7 +93,10 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
   if (response.guidance?.length) task += "\n"+response.guidance.map(t=>"追加 · "+t).join("\n");
   const steps=response.steps??[],clarifications=response.clarifications??[],turn=history.length;
   const follow=history===conversation&&atChatEnd();
-  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications});
+  let processGroup;
+  const timeline=response.timeline??[];
+  const process=response.process??timeline.map(t=>t.text??toolLabel(t));
+  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications,process});
   for (const [who, message] of [
     ["我", task],
     [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
@@ -112,17 +117,29 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
       actions.append(control("编辑分支",()=>forkChat(turn,message)));
       actions.append(control("再次提问",()=>composeAgent(message)));
       target.append(entry);
-      if(steps.length)target.append(planView(steps,false));
       if(clarifications.length)target.append(clarificationView(clarifications));
       const calls=response.actions.filter(a=>a.result.error||!["ask_user","update_plan"].includes(a.name));
-      if(calls.length){
+      if(calls.length||steps.length||process.length){
         const group=document.createElement("details");
         group.className="toolGroup";
         const failures=calls.filter(a=>a.result.error||a.result.timed_out||a.result.exit_code).length;
-        group.append(reportElement("summary",calls.length+" 次工具调用"+(failures?" · "+failures+" 项异常":"")+
-          " · "+calls.reduce((sum,a)=>sum+a.elapsed_s,0).toFixed(1)+" s"));
-        for(const action of calls)group.append(toolCard(action));
-        target.append(group);
+        const stats=calls.length?" · "+calls.length+" 次工具调用"+(failures?" · "+failures+" 项异常":"")+
+          " · "+calls.reduce((sum,a)=>sum+a.elapsed_s,0).toFixed(1)+" s":"";
+        group.append(reportElement("summary","思考过程"+stats));
+        if(steps.length)group.append(planView(steps,true));
+        if(timeline.length){
+          let index=0;
+          for(const event of timeline){
+            if(event.text){group.append(agentMessage(event.text));continue;}
+            const action=response.actions[index++];
+            if(calls.includes(action))group.append(toolCard(action));
+            if(event.trials?.length)group.append(trialTable(event.trials));
+          }
+        }else{
+          for(const text of process)group.append(agentMessage(text));
+          for(const action of calls)group.append(toolCard(action));
+        }
+        processGroup=group;target.append(group);
       }
       for(const action of calls)if(action.name==="memory"&&!action.stale&&action.result.proposal&&notes)
         target.append(memoryCard(action.result.proposal,notes));
@@ -178,7 +195,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
           throw Error("手工方案已锁定。需要替换时请先解除锁定。");
         openPlan("optimize", "optimize", args);
       });
-      target.append(edit);
+      (processGroup??target).append(edit);
     }
   }
   if(history!==conversation)return;
@@ -399,10 +416,16 @@ function candidateCompareDialog() {
   panel.append(bar(execute,control("返回候选档案",()=>candidateArchiveDialog())),message,error);
 }
 
+function expandCandidate(open){
+  $("candidateToggle").setAttribute("aria-expanded",String(open));
+  $("candidateDetails").hidden=!open;
+}
 function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
+  expandCandidate(!!next&&!chatModes.includes($("mode").value));
   candidatePlan=next?plan:null;
   candidateProvenance=next?candidateArchiveSource(next,candidatePlan,sourceRecord,sourceTime):null;
   candidate = next;
+  if(!next)refreshLensPreview([]);
   $("comparison").replaceChildren();
   $("candidate").hidden = !next;
   $("mode").querySelector('[value="continue"]').hidden = !next;
@@ -643,6 +666,11 @@ function finishChat(mode, body, response, notes) {
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
     setCandidate(response.candidate,response.candidate_plan,record);
+    const latest=response.actions.findLast(action=>action.result.adopted);
+    const after=latest?.name==="optimize"?latest.result.after:null;
+    const metrics=after?{merit:after.merit,rms_um:after.weighted_rms_um,violations:after.violations.length}:{};
+    candidateViews.set(response.candidate,{session:conversation,metrics});
+    if(previewOwner&&originalView.has(previewOwner))originalView.add(response.candidate);
     if(editingChat&&!$("args").value.trim()){
       $("mode").value = "continue";
       updateMode();

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from .design import MAX_OPERANDS, Limits, Optimization, summary
+from .jobs import preview_lens, progress
 from .model import MAX_WAVELENGTHS, Lens, Model
 from .zos_compare import ZosCompare, ZosOptimize, _json, local_cases, prepare_reference
 from .zos_runner import expected_readback, matches, spot_check
@@ -178,6 +179,7 @@ def _evaluation(lens, plan, rings, *, mfe=False):
 
 
 def review_lde(lens: Lens, spec: ZosLde):
+    progress("ZOS-API · 核对回读来源和变量", 0)
     report = spec.report
     stage = report.checks[0]
     optimize = stage.stage == "optimization"
@@ -273,6 +275,8 @@ def review_lde(lens: Lens, spec: ZosLde):
     result.update(state="blocked", rings=rings)
     try:
         new = Lens.model_validate(data)
+        progress("ZOS-API · 复算回读处方", 1)
+        preview_lens(new, "ZOS-API 回读复核中")
         result["before"] = _evaluation(lens, spec.plan, rings, mfe=optimize)
         result["after"] = _evaluation(new, spec.plan, rings, mfe=optimize)
         if optimize:

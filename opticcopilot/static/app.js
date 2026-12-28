@@ -419,12 +419,15 @@ function updateMode() {
   $("editPlan").hidden = !["optimize", "tolerance"].includes(mode);
   $("launch").textContent = isChat ? ($("guideForm").hidden?"发送":"另发") : "执行任务";
   $("mentionSurface").hidden=mode!=="agent";
+  $("agentSource").hidden=mode==="agent";
+  $("agentSource").textContent=mode==="continue"?"基于候选 ×":"未附镜头 ×";
+  $("agentSource").title="切回当前镜头";
   if (mode === "optimize" || mode === "tolerance")
     $("desc").textContent +=
       ' 可在 limits 中添加 "field_rms": [{"field_deg": 0, "max_rms_um": 20}]，限制指定视场的 RMS 半径。';
   $("sourceBlock").hidden = mode !== "reference";
   $("args").placeholder =
-    mode === "design" ? "描述要设计的光学系统…" : "输入分析或优化要求…";
+    mode === "continue" ? "继续讨论候选设计…" : "描述需求、提问或直接说想改什么…";
   $("args").value = isChat
     ? $("chat").dataset.draft || ""
     : (savedPlans.get(mode) ?? JSON.stringify(data, null, 2));

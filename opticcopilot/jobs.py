@@ -34,6 +34,50 @@ def publish(**changes):
             job.update(changes)
 
 
+def preview_lens(lens, stage, *, report=None, start=None, plan=None, values=None,
+                 evaluation=None, revision=None):
+    """Publish a read-only LDE snapshot. Keep only the latest geometry and bounded metrics."""
+    job = _current.get()
+    if job is None or "pending" not in job or not job.get("active_tool"):
+        return
+    check_cancelled()
+    point = {"stage": stage, "tool": job["active_tool"], "start": start,
+             "evaluation": evaluation, "revision": revision}
+    if plan is not None:
+        labels = [f"S{v.surface}.{v.parameter}" for v in plan.variables]
+        labels.extend(f"{c.name} ΔS{o.surface}.{o.parameter}" for c, o in plan.local_variables)
+        point.update(method=plan.method, starts=plan.starts, variables=len(labels),
+                     parameters={label: float(value) for label, value in zip(labels[:4], values[:4], strict=True)})
+    if report is not None:
+        point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
+                     violations=len(report["violations"]))
+    frame = dict(point, seq=job.get("preview_seq", 0) + 1,
+                 lens=lens.model_dump(mode="json", include={"name", "surfaces", "object_distance_mm"}))
+    with _lock:
+        job.update(lens_preview=frame, preview_seq=frame["seq"])
+        if plan is not None:
+            job["trials"] = [*job.get("trials", [])[-47:], point]
+
+
+def finish_preview(current, revision, adopted, data):
+    job = _current.get()
+    if job is None or "pending" not in job:
+        return {}
+    trials = job.get("trials", [])
+    if current is not None and (adopted or trials):
+        report = data.get("after") if job["active_tool"] == "optimize" else None
+        preview_lens(current, "工作副本" if adopted else "保留原版本", revision=revision, report=report)
+    elif job["active_tool"] in ("zos_lde", "zos_compare", "zos_optimize"):
+        # A native readback must never become the agent's working revision.
+        if revision and current is not None:
+            preview_lens(current, "工作副本", revision=revision)
+        else:
+            publish(lens_preview=None)
+    elif trials:
+        publish(lens_preview=None)
+    return {"trials": trials} if trials else {}
+
+
 class PauseRequested(Exception):
     """当前工具尚未执行，恢复时需要新的提问或授权。"""
 
@@ -152,6 +196,8 @@ def _run(key, job, calculate, interactive):
             if update["state"] == "paused":
                 checkpoints.path(key).unlink(missing_ok=True)
             update = {"state": "cancelled"}
+        job.pop("lens_preview", None)
+        job.pop("trials", None)
         job.update(update, finished=monotonic())
 
 

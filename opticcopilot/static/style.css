@@ -1,31 +1,31 @@
 @import url("/workbench.css");
 @import url("/workspace.css");
 :root {
-  font: 14px/1.5 "Inter","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  font: 16px/1.5 "Inter","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
   color:#1e374a;
   --navy:#20384c;
   --line:#cad7e1;
   --border:#b5c8d6;
-  --dim:#637e92;
+  --dim:#415b70;
   --wash:#f2f6fa;
   --paper:#fff;
-  --blue:#116cab;
+  --blue:#075f9d;
   --pale:color-mix(in srgb,var(--blue) 10%,white);
-  --row:35px;
+  --row:38px;
   --editor-width:clamp(244px,17vw,320px);
   font-variant-numeric:tabular-nums;
 }
-body[data-accent=jade]{--blue:#007c75;--navy:#123c43}
+body[data-accent=jade]{--blue:#006a64;--navy:#123c43}
 body[data-accent=indigo]{--blue:#4b55b2;--navy:#292f53}
-body[data-density=compact]{--row:27px;font-size:13px}
-body[data-density=airy]{--row:43px;font-size:15px}
+body[data-density=compact]{--row:32px;font-size:15px}
+body[data-density=airy]{--row:45px;font-size:17px}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#bdcdd9 transparent}
 [hidden]{display:none!important}
 body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:#e4ebf1}
 button,select,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:3px;background:white;min-width:0;padding:4px 9px}
 input,textarea,select{padding:4px 7px;accent-color:var(--blue)}
 input[type=checkbox],input[type=radio]{width:15px;height:15px;vertical-align:middle;margin:0 4px 2px 0}
-input::placeholder,textarea::placeholder{color:#8599aa}
+input::placeholder,textarea::placeholder{color:#526c81}
 button,summary,select{cursor:pointer}
 button{white-space:nowrap;line-height:1.5}
 button:disabled{opacity:.45;cursor:default}
@@ -46,7 +46,7 @@ summary{user-select:none;font-weight:550}
 .bar,.legend,.metrics{flex-wrap:wrap;margin:8px 0}
 .error,#planError{color:#b7382b}
 pre,textarea,#log,#chat,article{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
-pre{font:13px/1.6 ui-monospace,Consolas,monospace}
+pre{font:14px/1.6 ui-monospace,Consolas,monospace}
 table{width:100%;border-collapse:separate;border-spacing:0;border-top:1px solid var(--line);border-left:1px solid var(--line);text-align:center}
 th,td{padding:6px 9px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
 th{background:#dde8f1;color:#3c5a70;font-weight:600;white-space:nowrap}
@@ -62,7 +62,8 @@ header button{padding:3px 7px}
 #projectState{white-space:nowrap;font-size:.9em}
 #projectState.error{color:#ffca9f}
 .quick{display:flex;gap:2px;border-left:1px solid #ffffff30;padding-left:12px}
-#name{position:absolute;left:50%;transform:translateX(-50%);width:min(26vw,440px);color:#ecf5fc;text-align:center}
+#name{flex:1;color:#ecf5fc;text-align:center}
+#name+.grow{display:none}
 #fullScreen{font-size:21px}
 #commands{background:white;box-shadow:0 1px 0 var(--line);z-index:2}
 #tabs{display:flex;align-items:center;border-bottom:1px solid var(--line);padding:0 15px;gap:5px;background:#f7f9fc;overflow-x:auto}
@@ -75,7 +76,7 @@ header button{padding:3px 7px}
 .ribbonPage{display:flex;width:max-content;height:100%}
 .ribbonPage section{display:flex;position:relative;border-right:1px solid #d8e2eb;padding:0 clamp(5px,.65vw,15px) 19px;gap:1px}
 .ribbonPage section:first-child{padding-left:0}
-.ribbonPage section small{position:absolute;bottom:0;width:100%;left:0;text-align:center;color:#728fa5}
+.ribbonPage section small{position:absolute;bottom:0;width:100%;left:0;text-align:center;color:var(--dim)}
 .ribbonPage button{border:1px solid transparent;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;padding:3px clamp(7px,.66vw,15px);min-width:clamp(65px,5vw,95px)}
 .ribbonPage svg{width:31px;height:31px;color:var(--blue)}
 .ribbonPage button:hover:not(:disabled){border-color:#b8d6ea}
@@ -104,3 +105,18 @@ footer{justify-content:space-between;color:#526f85;gap:24px;background:#f8fafc;b
 #cancelJob{margin-left:auto}
 @media(max-width:1120px){#name{position:static;transform:none;flex:1}.quick{padding:0}.brandText,#engineTag{display:none}#tabs{padding:0 7px}#tabs button{padding:7px 11px}}
 @media(max-width:780px){header{padding:0 8px;gap:5px}header b,.quick button:nth-child(n+3),#toggleAgent>span+span,#modeTag{display:none}#toggleAgent{margin:0;padding:6px}.orb{width:34px}#strip{padding:3px;height:87px}#tabs button{font-size:14px;padding:6px 8px}footer{gap:15px;padding:4px 8px}.indicator{margin-right:-7px}}
+
+/* Leave room for the editor and conversation on a short laptop display. */
+@media(max-height:800px){
+  header{height:40px}
+  #tabs button{padding-block:4px}
+  #strip{height:46px;padding-block:3px}
+  .ribbonPage section{padding-bottom:0}
+  .ribbonPage section small,#toggleAgent small{display:none}
+  .ribbonPage button{flex-direction:row;padding-inline:7px}
+  .ribbonPage svg{width:21px;height:21px}
+  #toggleAgent{padding-block:3px}
+  #toggleAgent .orb{width:30px}
+  main{margin-block:6px}
+  #jobBar{padding-block:2px}
+}

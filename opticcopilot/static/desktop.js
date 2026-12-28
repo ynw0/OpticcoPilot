@@ -188,6 +188,47 @@ function windowMenu(win, head, before) {
     e.preventDefault();e.stopPropagation();menu.hidePopover();toggle.focus();
   };
 }
+// Anchor the opposite edge even when reaching minimum size or the desktop boundary.
+function setupResize(win){
+  const modal=win instanceof HTMLDialogElement;
+  for(const edge of ["n","s","e","w","nw","ne","se","sw"]){
+    const handle=document.createElement("span");
+    handle.className="resizeHandle";handle.dataset.edge=edge;
+    handle.setAttribute("aria-hidden","true");
+    handle.style.cursor=edge+"-resize";
+    win.append(handle);
+    handle.onpointerdown=event=>{
+      if(event.button!==0||!event.isPrimary||win.classList.contains("full"))return;
+      event.preventDefault();
+      const parent=modal?document.documentElement:$("desktop");
+      const rect=win.getBoundingClientRect(),origin=parent.getBoundingClientRect();
+      const left=rect.left-(modal?0:origin.left),top=rect.top-(modal?0:origin.top);
+      const right=left+rect.width,bottom=top+rect.height;
+      const minWidth=Math.min(rect.width,modal?300:350),minHeight=Math.min(rect.height,modal?160:225);
+      handle.setPointerCapture(event.pointerId);
+      handle.onpointermove=e=>{
+        if(e.pointerId!==event.pointerId||!handle.hasPointerCapture(e.pointerId))return;
+        const dx=e.clientX-event.clientX,dy=e.clientY-event.clientY;
+        const x=edge.includes("w")?Math.max(0,Math.min(left+dx,right-minWidth)):left;
+        const y=edge.includes("n")?Math.max(0,Math.min(top+dy,bottom-minHeight)):top;
+        const r=edge.includes("e")?Math.min(parent.clientWidth,Math.max(left+minWidth,right+dx)):right;
+        const b=edge.includes("s")?Math.min(parent.clientHeight,Math.max(top+minHeight,bottom+dy)):bottom;
+        if(modal)win.classList.add("resized");
+        else{
+          if(win.classList.contains("docked"))clearWindowDock(win);
+          win.classList.remove("compareHalf");delete win.dataset.compareSide;
+        }
+        Object.assign(win.style,{left:x+"px",top:y+"px",width:r-x+"px",height:b-y+"px"});
+      };
+      handle.onlostpointercapture=()=>{handle.onpointermove=null;};
+    };
+  }
+  if(modal)win.addEventListener("close",()=>{
+    if(!win.classList.contains("resized"))return;
+    win.classList.remove("resized");
+    for(const key of ["left","top","width","height"])win.style.removeProperty(key);
+  });
+}
 function initWindow(win) {
   win.hidden = true;
   win.classList.add("floating");
@@ -212,6 +253,7 @@ function initWindow(win) {
   body.className = "windowBody";
   body.append(...win.childNodes);
   win.append(head,body);
+  setupResize(win);
   win.tab = document.createElement("button");
   win.tab.onclick = () => openWindow(win.id,win.tab.textContent);
   win.onpointerdown = () => front(win);
@@ -1366,6 +1408,7 @@ function surfaceColumnDialog() {
     bar(defaultColumns,save),list);
 }
 function setupDesktop() {
+  for(const dialog of document.querySelectorAll("dialog"))setupResize(dialog);
   for (const w of $("desktop").children) initWindow(w);
   try {
     const stored=JSON.parse(localStorage.getItem(surfaceColumnKey)??"[]");
@@ -1393,7 +1436,7 @@ function setupDesktop() {
     for (const w of $("desktop").children) if (!w.hidden) fitWindow(w);
   });
   document.addEventListener("keydown",e => {
-    if (document.querySelector("dialog[open], .windowMenu:popover-open")) return;
+    if (document.querySelector("dialog[open], :popover-open")) return;
     if (e.key === "Escape" && surfaceRange && !e.isComposing) {
       clearSurfaceRange();e.preventDefault();return;
     }

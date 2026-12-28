@@ -22,10 +22,12 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #sheet h2 button{min-width:max-content;padding:3px 11px}
 #count{margin-left:9px}
 #sheetTabs,#dock{display:flex;align-items:center;flex:none;background:#ecf2f7;padding:0 12px;gap:6px;overflow-x:auto;white-space:nowrap}
-#sheetTabs button{color:var(--dim);border:none;background:none;padding:7px 16px;border-radius:0}
+#sheetTabs button{flex:none;color:var(--dim);border:none;background:none;padding:7px 16px;border-radius:0}
 #sheetTabs button.active{box-shadow:inset 0 -3px var(--blue);color:var(--blue);font-weight:650}
 #sheetTabs button:hover{background:#fafcfd}
 .scroll{flex:1;overflow:auto;min-height:0;padding:10px}
+#surfaceGrid{padding-top:0}
+#lde{margin-top:10px}
 #lde th{position:sticky;top:0;z-index:1;padding:6px 8px}
 #lde td{padding:0;height:var(--row);color:#2d465a;white-space:nowrap}
 #lde tr>:first-child{position:sticky;left:0;min-width:44px;color:#557388;background:#edf3f8}
@@ -54,7 +56,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #tray:empty::before{content:"暂无打开的窗口";font-size:.9em;color:#70899b}
 #tray button{padding:3px 14px;min-width:max-content}
 #desktop{position:absolute;inset:0 0 45px;pointer-events:none;overflow:hidden}
-.floating{position:absolute;pointer-events:auto;resize:both;display:flex;flex-direction:column;overflow:hidden;top:6%;left:25%;width:min(68%,870px);height:min(80%,650px);min-height:min(100%,225px);min-width:min(100%,350px);max-width:100%;max-height:100%;border-radius:5px;border:1px solid #a5bbcd;background:white;box-shadow:0 6px 20px #1a354524}
+.floating{position:absolute;pointer-events:auto;resize:none;display:flex;flex-direction:column;overflow:hidden;top:6%;left:25%;width:min(68%,870px);height:min(80%,650px);min-height:min(100%,225px);min-width:min(100%,350px);max-width:100%;max-height:100%;border-radius:5px;border:1px solid #a5bbcd;background:white;box-shadow:0 6px 20px #1a354524}
 .floating.front{border-color:#79a5c5;box-shadow:0 12px 36px #1a354537}
 .floating.full{inset:0!important;width:100%!important;height:100%!important;resize:none}
 #desktop .floating.compareHalf{top:0;left:0;width:50%;height:100%;min-width:0;resize:none}
@@ -131,3 +133,32 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 
 #goSurface{width:64px}
 #chat .chatSearchHit{outline:2px solid var(--blue);outline-offset:-2px}
+
+/* Four edges and four corners, including snapshots and independent analyses. */
+.resizeHandle{position:absolute;z-index:10;touch-action:none;user-select:none}
+.floating.full>.resizeHandle{display:none}
+.resizeHandle[data-edge^=n]{top:0}
+.resizeHandle[data-edge^=s]{bottom:0}
+.resizeHandle[data-edge$=e]{right:0}
+.resizeHandle[data-edge$=w]{left:0}
+.resizeHandle:is([data-edge=n],[data-edge=s]){height:6px;left:12px;right:12px}
+.resizeHandle:is([data-edge=e],[data-edge=w]){width:6px;top:12px;bottom:12px}
+.resizeHandle:not([data-edge=n],[data-edge=s],[data-edge=w],[data-edge=e]){width:12px;height:12px}
+.resizeHandle:hover,.resizeHandle:active{background:color-mix(in srgb,var(--blue) 20%,transparent)}
+dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+dialog[open]>:is(.panel,form){min-height:0;flex:1;overflow:auto}
+dialog[open]>.panel{padding-inline-end:20px}
+dialog.resized{position:fixed;inset:auto;margin:0;max-width:100vw;max-height:100dvh}
+dialog.resized :is(#planForm,#wizardForm){max-height:none}
+dialog.resized .plan-content{flex:1;min-height:0}
+
+#previewBar{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;background:#e2f4f3;color:#124f54;padding:6px 10px;font-size:.94em}
+#previewStage{overflow-wrap:anywhere}
+#togglePreview{border-color:#73a9a6;padding:2px 9px}
+#sheet:has(#surfaceGrid[hidden]) #previewBar,
+#sheet.previewing:has(#surfaceGrid:not([hidden])) h2 :is(button:not(#expandTable),#count),
+#sheet.previewing :is(#objectRow,#rows,#imageRow,.rowTools){display:none}
+#lde #previewRows td{padding:3px 8px}
+#lde #previewRows .previewChange{background:#fff0c7;box-shadow:inset 0 -2px #b87308;color:#683300;font-weight:650}
+#sheet.previewing :is(#surfaceGrid,#previewBar,#sheetTabs){margin-right:var(--preview-space,0px)}
+#previewMetrics:not(:empty){font-size:.96em;width:100%;overflow-wrap:anywhere}

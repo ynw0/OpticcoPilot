@@ -1,4 +1,6 @@
 import os
+from contextlib import asynccontextmanager
+from importlib import import_module
 from pathlib import Path
 from typing import Literal
 
@@ -20,7 +22,16 @@ from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 from .zoom import ZoomSettings, ZoomSweep, prepare_path
 
 root = Path(__file__).parent
-app = FastAPI(title="OpticcoPilot")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # 首次导入会递归加载材料子模块。在接收并发的工具请求和后台优化前完成初始化。
+    import_module("optiland")
+    yield
+
+
+app = FastAPI(title="OpticcoPilot", lifespan=lifespan)
 
 
 class Request(Model):

@@ -1112,14 +1112,15 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       detail.pauseRequested=!!state.pause_requested&&!["done","failed","cancelled"].includes(state.state);
       if(detail.name==="agent"||detail.name==="terminal"){
         const {round,reply,console,truncated,timeline,approval,question,steps,clarifications}=state;
-        detail.live={round,reply,console,truncated,timeline,approval,question,steps,clarifications};
+        detail.live={round,reply,console,truncated,timeline,approval,question,steps,clarifications,
+          frame:state.lens_preview,tool:state.active_tool};
       }
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();
       const p=state.progress;
       detail.progress=p?{...p,stage:detail.redact(p.stage)}:null;
       detail.error=state.error?detail.redact(state.error):"";detail.clientError="";
       if(["running","queued","cancelling"].includes(state.state)){
-        detail.timer=setTimeout(poll,detail.live&&state.state==="running"?300:850);return;
+        detail.timer=setTimeout(poll,state.state==="running"?(detail.live?.tool?125:300):850);return;
       }
       if(!["done","failed","cancelled","paused"].includes(state.state))throw Error("服务端返回未知任务状态："+String(state.state));
       detail.terminal=true;detail.endedAt=performance.now();
@@ -1145,7 +1146,7 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
     }
   }
   detail.poll=poll;
-  detail.timer=setTimeout(poll,350);
+  detail.timer=setTimeout(poll,detail.name==="agent"?100:350);
   refreshProjectJobs();
 }
 
@@ -1396,6 +1397,10 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   if(!replay&&!destination)latest.set(target,detail.key);
   const ownerStillPresent=()=>ownerRecords!=null&&projectRecordsFor(projectId)===ownerRecords;
   const ownerActive=()=>ownerStillPresent()&&currentProjectTabId===projectId;
+  if(name==="agent"&&!replay&&!destination)detail.canPreview=()=>
+    ownerActive()&&!detail.noApply&&latest.get(target)===detail.key&&session===conversation&&
+    (!targetWindow||targetWindow.tab?.isConnected&&(targetWindow.jobGeneration??0)===windowGeneration)&&
+    submitted.history.length===conversation.length&&context===jobContext(target);
   detail.settle=()=>{
     if(detail.destinationSettled)return;
     detail.destinationSettled=true;

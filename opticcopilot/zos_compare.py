@@ -15,6 +15,7 @@ from . import zos_runner
 from .design import Optimization, summary
 from .exchange import _zemax_lock
 from .imaging import normalized_field, optic
+from .jobs import preview_lens, progress
 from .model import Lens, Model
 from .zemax_data import decode
 from .zmx import _parse
@@ -251,6 +252,9 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
 
 
 def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
+    progress("ZOS-API · 构建本地基准", 0)
+    if spec.mode != "prepare":
+        preview_lens(lens, "ZOS-API 基准")
     export, zmx, ref, local = prepare_reference(lens, spec)
     report = {
         "mode": spec.mode,
@@ -298,6 +302,12 @@ def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
     outputs = {}
     if spec.mode != "prepare":
         with _zemax_lock:
+            progress(
+                "ZOS-API · 等待原生 DLS 与追迹"
+                if optimize
+                else "ZOS-API · 等待原生对照",
+                1,
+            )
             native, outputs = zos_runner.run(
                 ref,
                 zmx,
@@ -306,6 +316,7 @@ def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
                 optimize=optimize,
             )
         report.update(native)
+    progress("ZOS-API · 打包复核数据", 2)
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
         archive.writestr("design.zmx", zmx)

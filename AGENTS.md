@@ -392,6 +392,10 @@ ruff format --check opticcopilot tests
 
 - [ ] 统一管理多次计算的总预算与停止条件，分开报告耗尽预算、锁定冲突、没有找到合格方案和有依据的不可行。
 - [ ] 按任务、工程和镜头版本检索相关设计决策，显示出处和适用范围，标识过期或互相冲突的条件。保留人工审阅和禁用范围。
+- [x] 后台设计对话的优化试算和复核实时映射到镜头数据编辑器，隔离工作副本并保留收敛记录。（design.py · _solve，jobs.py · preview_lens，static/agent-panel.js · refreshLensPreview。tests/test_agent_live.py、tests/agent_smoke.py 真实 DLS 优化与取消。双高斯 S11 间隔目标 29.5 mm、反远距 S4 目标 30.5 mm，采用后绝对误差均小于 0.0001 mm，撤销恢复原稿。ZOS-API 显示原生调用阶段与回读复核，未在授权 Windows 验证原生执行）
+- [x] 统一设计对话入口，支持思考等级、自动折叠的公开过程摘要和 Markdown 回答。（agent.py · run_agent，agent_stream.py · completion，static/agent-panel.js · refreshAgentLive，static/collaboration.js · logTurn。Chromium 联调本地模拟模型流，验证等级传参、分块隐藏字段过滤、工具与回答折叠、表格渲染和跨工程切换）
+- [x] 提高工作台文字对比度与对话可读性，浮窗和对话框支持四边四角缩放。（static/desktop.js · setupResize，static/style.css、workspace.css。tests/agent_smoke.py 在 Chromium 逐边逐角拖动助手窗和设置框，核对尺寸与对边位置，另验证 1280 × 720 矮屏对话）
+- [x] 修复服务冷启动时澄光优化与 ZOS-API 导出并发加载 Optiland 导致的首次请求失败。（api.py · lifespan。复现首次并发请求导入 IdealMaterial 失败，冷启动后并发运行 tests/agent_smoke.py --double-gauss 和 tests/workbench_smoke.py 均通过）
 - [ ] 长对话按上下文预算压缩，保留硬约束、已确认决定、失败原因、候选版本及原文入口。
 - [ ] 在现有 MCP 服务端和 JSON 分析插件之外，支持澄光连接外部 MCP 服务，发现工具、按服务授权和回传结果。
 - [ ] 在现有逐条命令审批基础上增加交互终端，保留目录与运行进程，支持补充输入、停止和退出，明确隔离范围。

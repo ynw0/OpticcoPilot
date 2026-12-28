@@ -5,6 +5,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from scipy.optimize import brentq
 
 
 class Model(BaseModel):
@@ -117,8 +118,8 @@ class Surface(Model):
 
     def sag_slope(self, height):
         """有符号子午截面的一阶导数，height 可为标量或采样数组。"""
-        c = 1 / self.radius if self.radius else 0
-        slope = c * height / (1 - (1 + self.conic) * (height*c)**2)**0.5
+        u = height / self.radius if self.radius else 0.0 * height
+        slope = u / (1 - (1 + self.conic) * u**2)**0.5
         for k, coefficient in enumerate(self.asphere, 3):
             slope += k * coefficient * height * abs(height)**(k-2)
         return slope
@@ -500,31 +501,89 @@ class Lens(Model):
                 s = solve_image(self, focus)
                 self.surfaces[i] = s
             edge = min(s.clear, after.clear) if after else s.clear
-            for j in range(1, 33):
-                h = edge * j / 32
-                if i == 0 and self.object_distance_mm is not None:
-                    if self.object_distance_mm + s.sag(s.clear * j / 32) <= 0:
-                        raise ValueError("物面与首面相交。")
-                distance = s.gap + (after.sag(h) if after else 0) - s.sag(h)
-                if not math.isfinite(distance) or distance <= 0:
-                    raise ValueError(f"第 {i + 1} 面与下一面相交。")
+            if i == 0 and self.object_distance_mm is not None:
+                h, sag = minimum_sag_difference(None, s, 0, s.clear)
+                if self.object_distance_mm + sag <= 0:
+                    raise ValueError(f"物面与首面在半径 {h:g} mm 处相交。")
+            h, delta = minimum_sag_difference(s, after, 0, edge)
+            distance = s.gap + delta
+            if not math.isfinite(distance) or distance <= 0:
+                raise ValueError(f"第 {i + 1} 面与下一面相交或间距无效，半径 {h:g} mm。")
         return self
 
 
+def minimum_sag_difference(first, last, lo, hi, *, samples=0):
+    """返回使后面矢高减前面矢高最小的半径和矢高差。None 表示平面，口径外等高。"""
+    def value(r):
+        a = first.sag(min(r, first.clear)) if first else 0
+        b = last.sag(min(r, last.clear)) if last else 0
+        if not math.isfinite(b-a):
+            raise ValueError(f"半径 {r:g} mm 处的矢高差无效。")
+        return b-a
+
+    cuts = {lo, hi}
+    cuts.update(s.clear for s in (first, last) if s and lo < s.clear < hi)
+    cuts = sorted(cuts)
+    best = min((value(h), h) for h in cuts)
+    if samples:
+        for j in range(1, samples-1):
+            h = lo + (hi-lo)*j/(samples-1)
+            best = min(best, (value(h), h))
+
+    for left, right in zip(cuts, cuts[1:]):
+        # 每一段中参与求导的面固定。圆锥基底和各幂项的二阶导数在非负半径上分别单调。
+        active = [(sign, s) for sign, s in ((-1, first), (1, last)) if s and left < s.clear]
+        powers = [(k-2, k*(k-1)*sum(sign*getattr(s, f"a{k}") for sign, s in active))
+                  for k in range(3, 11)]
+        powers = [(p, c) for p, c in powers if c]
+        cones = [(sign/s.radius, s) for sign, s in active if s.radius]
+        if len(cones) == 2 and first.radius == last.radius and first.conic == last.conic:
+            cones = []
+
+        def slope(h):
+            return sum(sign*s.sag_slope(h) for sign, s in active)
+
+        pending = [(left, right, value(left), value(right))]
+        while pending:
+            a, b, va, vb = pending.pop()
+            lower = upper = 0.0
+            for c, s in cones:
+                ca = c / (1 - (1+s.conic)*(a/s.radius)**2)**1.5
+                cb = c / (1 - (1+s.conic)*(b/s.radius)**2)**1.5
+                lower += min(ca, cb)
+                upper += max(ca, cb)
+            for p, c in powers:
+                ca, cb = c*a**p, c*b**p
+                lower += min(ca, cb)
+                upper += max(ca, cb)
+            if upper <= 0:
+                continue  # 凹段的最小值必在端点
+            if lower >= 0:
+                if slope(a) < 0 < slope(b):
+                    h = brentq(slope, a, b)
+                    v = value(h)
+                    if v < best[0]:
+                        best = v, h
+                continue
+            # 线性插值误差给出整段下界。只有仍可能改善最小值的混合曲率段才继续二分。
+            if min(va, vb) - upper*(b-a)**2/8 >= best[0] - 1e-11:
+                continue
+            h = (a+b)/2
+            if not a < h < b:
+                raise ValueError(f"半径 {h:g} mm 附近无法分辨矢高极小值。")
+            v = value(h)
+            best = min(best, (v, h))
+            pending.extend(((a, h, va, v), (h, b, v, vb)))
+    return best[1], best[0]
+
+
 def minimum_gap(lens: Lens, surface: int):
-    """取相邻面公共通光半径上 129 个等距样点的最小轴向间隙，末面与像面比较。"""
+    """相邻面公共通光口径内先取 129 点，再搜索点间极小值。末面与平面像面比较。"""
     current = lens.surfaces[surface - 1]
     following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
     radius = min(current.clear, following.clear) if following else current.clear
-    best = None
-    for j in range(129):
-        h = radius * j / 128
-        distance = current.gap + (following.sag(h) if following else 0) - current.sag(h)
-        if not math.isfinite(distance):
-            raise ValueError(f"S{surface} 在半径 {h:g} mm 处的间隙无效。")
-        if best is None or distance < best["mm"]:
-            best = {"surface": surface, "height_mm": h, "mm": distance}
-    return best
+    h, delta = minimum_sag_difference(current, following, 0, radius, samples=129)
+    return {"surface": surface, "height_mm": h, "mm": current.gap + delta}
 
 
 def transfer_matrix(lens: Lens, line: int):

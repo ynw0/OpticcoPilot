@@ -2,7 +2,7 @@
 
 from pydantic import Field, model_validator
 
-from .model import Model, Positive
+from .model import Model, Positive, minimum_sag_difference
 
 
 class Blank(Model):
@@ -25,12 +25,38 @@ class Bore(Model):
         return self
 
 
-def _heights(lo, hi, first, last):
-    # 通光半径以外按平边台处理，采样显式包含两个面的过渡位置。
-    radii = {lo + (hi-lo)*j/128 for j in range(129)}
-    radii.update(s.clear for s in (first, last) if lo <= s.clear <= hi)
-    for h in sorted(radii):
-        yield h, first.sag(min(h, first.clear)), last.sag(min(h, last.clear))
+def glass_surfaces(lens):
+    """沿用向导的空气判据，所有谱线折射率均为 1 才是空气。胶合件逐层列出。"""
+    return [i for i, s in enumerate(lens.surfaces[:-1], 1)
+            if any(s.index(k) != 1 for k in range(len(lens.wavelengths)))]
+
+
+def minimum_thickness(lens, surface, *, rim=False, inner_radius_mm=None):
+    first, last = lens.surfaces[surface-1:surface+1]
+    small, large = sorted((first.clear, last.clear))
+    lo = inner_radius_mm if inner_radius_mm is not None else small if rim else 0
+    h, delta = minimum_sag_difference(first, last, lo, large)
+    return dict(surface=surface, height_mm=h, mm=first.gap+delta, start_mm=lo, end_mm=large)
+
+
+def axial_envelope(lens):
+    """所有实体层的轴向包络，坐标原点为第一面顶点。等高边台不改变极值。"""
+    glass = set(glass_surfaces(lens))
+    if not glass:
+        raise ValueError("轴向包络需要实体镜片。")
+    z = 0.0
+    ends = []
+    for i, s in enumerate(lens.surfaces, 1):
+        if i in glass or i-1 in glass:
+            h, low = minimum_sag_difference(None, s, 0, s.clear)
+            ends.append((z+low, i, h))
+            h, negative_high = minimum_sag_difference(s, None, 0, s.clear)
+            ends.append((z-negative_high, i, h))
+        z += s.gap
+    front, back = min(ends), max(ends)
+    return dict(mm=back[0]-front[0],
+                front=dict(z_mm=front[0], surface=front[1], height_mm=front[2]),
+                back=dict(z_mm=back[0], surface=back[1], height_mm=back[2]))
 
 
 def assembly_limits(lens, blanks, bores):
@@ -49,23 +75,24 @@ def assembly_limits(lens, blanks, bores):
         radius = sizes[i]
         if radius < max(first.clear, last.clear):
             raise ValueError(f"S{i} 镜片外径小于前后表面的通光直径。")
-        if any(first.gap+b-a <= 0 for _, a, b in _heights(0, radius, first, last)):
-            raise ValueError(f"S{i} 镜片在指定外径内存在非正厚度。")
+        thickness = minimum_thickness(lens, i)
+        if thickness["mm"] <= 0:
+            raise ValueError(f"S{i} 镜片在半径 {thickness['height_mm']:g} mm 处存在非正厚度。")
         for j in sorted(sizes):
             if j <= i+1:  # 共用胶合面不作为空气间隔
                 continue
-            h, a, b = min(_heights(0, min(radius, sizes[j]), last, surfaces[j-1]),
-                          key=lambda t: t[2]-t[1])
-            pairs.append((i, j, h, b-a))
+            h, delta = minimum_sag_difference(last, surfaces[j-1], 0, min(radius, sizes[j]))
+            pairs.append((i, j, h, delta))
         for number, bore in enumerate(bores, 1):
             inner = bore.inner_diameter_mm/2
             limit = inner-bore.radial_reserve_mm
             if radius < limit or (radius == limit and bore.radial_reserve_mm > 0):
                 continue
             # 在超出允许半径的环带内，各径向截面连续，轴向投影为一个区间。
-            ring = list(_heights(limit, radius, first, last))
-            low = bore.start_mm - first.gap - max(p[2] for p in ring)
-            high = bore.end_mm - min(p[1] for p in ring)
+            _, negative_high = minimum_sag_difference(last, None, limit, radius)
+            _, min_sag = minimum_sag_difference(None, first, limit, radius)
+            low = bore.start_mm - first.gap + negative_high
+            high = bore.end_mm - min_sag
             zones.append((i, number, low, high, inner-radius))
     return pairs, zones
 

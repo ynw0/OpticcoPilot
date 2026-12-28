@@ -46,6 +46,9 @@ dialog pre{max-height:52vh;overflow:auto}
 #wizardError{color:var(--danger,#a43031)}
 #wizardPreview{overflow-x:auto}
 #wizardPreview table{min-width:640px}
+.dimensionFail td:nth-child(7),.dimensionFail td:nth-child(8){color:var(--danger,#a43031);font-weight:700}
+.dimensionFail td{background:color-mix(in srgb,var(--danger,#a43031) 6%,var(--panel,#fff))}
+#wizardPreview td:last-child{white-space:normal;min-width:7em}
 .controls,#coefficients{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:10px 0 18px}
 .controls label,#coefficients label{display:grid;gap:4px}
 #planForm td input:not([type=checkbox]),#planForm td select{width:100%;min-width:73px}

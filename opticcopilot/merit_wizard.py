@@ -22,8 +22,9 @@ _METRICS = {
         "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
     )},
     "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",
+    "min_thickness": "MINTH", "min_rim": "MINEDGE", "axial_span": "AXSPAN",
 }
-_SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm")
+_SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm", "inner_radius_mm")
 
 
 def _criteria(lens, row):
@@ -51,7 +52,7 @@ def _criteria(lens, row):
             raise ValueError("请把文字工况填入结构、面号、场角、波长或频率列，核对后清空文字工况。")
     if metric in ("MTFT", "MTFS", "POLYT", "POLYS") and not selector["frequency_lp_mm"]:
         raise ValueError("请为此 MTF 行指定频率 lp/mm。")
-    if metric in ("GAP", "EDGE", "MINGAP") and not selector["surface"]:
+    if metric in ("GAP", "EDGE", "MINGAP", "MINTH", "MINEDGE") and not selector["surface"]:
         raise ValueError("请指定间隔或边厚的起始面号。")
     target, upper = row["value"], row["upper"]
     hard = row["priority"] == "hard"
@@ -142,14 +143,27 @@ def hard_conflicts(operands, limits, lens):
                     (op.relation == "<=" and lo is not None and op.target < lo)):
                 yield f"评价行 #{i} 与 {name} 的 {op.metric} 限值无交集。"
         for j, prior in enumerate(operands[:i-1], 1):
-            if not prior.hard or prior.metric != op.metric or prior.relation == op.relation:
-                continue
-            if any(a is not None and b is not None and a != b for a, b in
-                   ((getattr(op, k), getattr(prior, k)) for k in _SELECTORS)):
+            if not prior.hard or prior.relation == op.relation:
                 continue
             low, high = (op, prior) if op.relation == ">=" else (prior, op)
-            if low.target > high.target:
-                yield f"评价行 #{j} 与 #{i} 的 {op.metric} 硬约束在重叠工况下无交集。"
+            if low.target <= high.target:
+                continue
+            if any(a is not None and b is not None and a != b for a, b in
+                   ((getattr(op, k), getattr(prior, k)) for k in _SELECTORS if k != "inner_radius_mm")):
+                continue
+            # 大范围的最小值不可能高于其子区间的最小值或该范围内某点的值。
+            if low.metric == high.metric:
+                if low.inner_radius_mm != high.inner_radius_mm and (
+                        None in (low.inner_radius_mm, high.inner_radius_mm) or low.inner_radius_mm > high.inner_radius_mm):
+                    continue
+                label = low.metric
+            elif ((low.metric == "MINTH" and high.metric in ("MINGAP", "EDGE", "GAP", "MINEDGE"))
+                  or (low.metric == "MINGAP" and high.metric in ("EDGE", "GAP"))
+                  or (low.metric == "MINEDGE" and low.inner_radius_mm is None and high.metric == "EDGE")):
+                label = low.metric + " / " + high.metric
+            else:
+                continue
+            yield f"评价行 #{j} 与 #{i} 的 {label} 硬约束在重叠工况下无交集。"
 
 
 def _reason(exc):

@@ -107,7 +107,11 @@ class Exchange(Model):
 def _brief(data):
     report = {"notice": "结果已节选，完整数据在计算记录中。未列出的数据不能推断为达标。"}
     if "added_count" in data and "plan" in data:
-        return {**data, "plan": Optimization.model_validate(data["plan"]).model_dump(exclude_defaults=True)}
+        dimensions = data.get("dimensions", [])
+        return {**data, "plan": Optimization.model_validate(data["plan"]).model_dump(exclude_defaults=True),
+                "dimension_count": len(dimensions), "dimension_failures": sum(d["violated"] for d in dimensions),
+                "dimensions": sorted(dimensions, key=lambda d: d["margin_mm"])[:10],
+                "notice": "尺寸行按余量从小到大节选最多 10 项，完整结果见计算记录。"}
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
                 "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
@@ -360,6 +364,8 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
         "硬约束与优化目标仅按用户措辞区分，不确定则 unspecified。range 给 value 和 upper，± 给中心值 value 和公差幅值 upper；"
         "明确的结构名、起始面号、物方半场角 °、工作波长 nm 和该行 MTF 频率 lp/mm，分别填入 configuration、surface、"
         "field_deg、wavelength_nm、frequency_lp_mm。不要把已分列的条件重复写入 scope，无法确定的限定保留在 scope。"
+        "区分公共半径处边厚 edge_thickness、全径最小片厚 min_thickness、环带最小边厚 min_rim、相邻面最小间隙 min_gap，"
+        "指定环带内半径换成 mm 填入 inner_radius_mm。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"
         "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
         "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
@@ -521,7 +527,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "MIN/MAX 对 row_a 的全部样本取极值。ADD/SUB/MUL/DIV 对单值行 row_a 和 row_b 运算。IF 在条件行 condition_row 满足自身目标时取 A，否则取 B。"
         "加减及 IF 的两项单位须相同，乘法至少一项无量纲，除法须同单位或分母无量纲。可用零权重监视行提供输入。"
         "optimization_targets 用于补充 RMS 目标、瞳面采样和批量制造约束。仅生成可编辑方案，省略 plan 时沿用当前工作方案。不得把生成方案称为实测结果。"
-        "MINGAP 是指定面至下一面公共口径内 129 个径向样点的最小轴向距离 mm，不证明连续口径无干涉。"
+        "MINGAP 检查相邻面公共口径内的最小轴向距离。MINTH 用于整片玻璃，MINEDGE 用于边缘环带，均按等高边台求最小厚度。"
+        "AXSPAN 取全部实体镜片的轴向包络，不含像距。以上均为 mm，不能推断镜筒、隔圈和倒角是否合格。"
+        "dimensions 仅预览新增尺寸约束，报告超限时引用结构、面号、最薄半径或包络端点。像质须另行复算。"
         "根据追迹结果选择变量和边界，保留各视场的指标要求，优化后逐项复核。"
         "参考项目与照明计算独立于工作设计。说明工具无法建模的部分，勿用其他系统的结果代替。"
     )

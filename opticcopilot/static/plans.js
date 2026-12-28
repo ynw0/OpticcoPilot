@@ -7,7 +7,7 @@ const planTableFields={
   deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
   operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
     ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
-    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"]]
+    ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"]]
 };
 function planRowsText(kind,rows) {
   const keys=planTableFields[kind].map(([key])=>key);
@@ -19,12 +19,13 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  if(header===keys.join("\t") || (kind==="operands" && header===keys.slice(0,13).join("\t")))lines.shift();
+  const widths=kind==="operands"?[13,17,keys.length]:[keys.length];
+  if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
     const cells=split(line);
-    if(kind==="operands" && cells.length===13)cells.push("","","","");
-    if(cells.length!==fields.length)throw Error("第 "+(i+1)+" 行应有 "+fields.length+" 列："+keys.join(" / "));
+    if(!widths.includes(cells.length))throw Error("第 "+(i+1)+" 行应有 "+fields.length+" 列："+keys.join(" / "));
+    while(cells.length<fields.length)cells.push("");
     return Object.fromEntries(fields.map(([key,type],j)=>{
       const value=cells[j];
       if(type==="configuration")return [key,value || null];
@@ -479,6 +480,26 @@ function openPlan(mode, action = mode, proposal = null, manual = false) {
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
 }
 
+function savedDimensions(action) {
+  const label="制造尺寸 · v"+action.input_revision;
+  return control(label,()=>{
+    const panel=info(label+" · 调用时的镜头");
+    panel.classList.add("wizardReview");
+    dimensionPreview(panel,action.result.dimensions);
+  });
+}
+
+function dimensionPreview(panel,rows) {
+  const failed=rows.filter(r=>r.violated).length;
+  panel.append(reportElement("p","新增尺寸约束超限 "+failed+" / "+rows.length+" 项。负余量表示超限，像质需单独评价。"));
+  const columns=["结构","评价行","尺寸","范围","计算值 mm","约束 mm","余量 mm","判定","极值位置"];
+  const cells=rows.map(r=>[r.configuration,r.number,metrics[r.metric],r.scope,r.value,r.relation+" "+r.target,
+    r.margin_mm,r.violated?"超限":"满足",r.source_scope??""]);
+  const table=reportTable(columns,cells);
+  Array.from(table.tBodies[0].rows).forEach((tr,i)=>tr.classList.toggle("dimensionFail",rows[i].violated));
+  panel.append(bar(reportElement("strong","制造尺寸 · 逐结构"),control("导出 CSV",()=>saveTableCsv("制造尺寸",columns,cells))),table);
+}
+
 function openOptimizationWizard(current, draft, append) {
   const dialog=$("wizardDialog"), form=$("wizardForm"), fields=form.elements;
   const preview=$("wizardPreview"), error=$("wizardError"), apply=$("wizardAppend");
@@ -518,9 +539,10 @@ function openOptimizationWizard(current, draft, append) {
       for (const message of data.notices) preview.append(reportElement("p",message));
       analysisTable(["行","指标","范围 / 来源","关系","目标","尺度","权重","硬约束"],
         rows.map((r,i)=>[data.existing_count+i+1,metrics[r.metric],
-          r.surface ? "S"+r.surface : r.row_a ? "#"+r.row_a :
+          r.surface ? "S"+r.surface+(r.inner_radius_mm==null?"":" · r ≥ "+r.inner_radius_mm+" mm") : r.row_a ? "#"+r.row_a :
           [r.wavelength_nm && r.wavelength_nm+" nm",r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
           r.relation,r.target,r.scale,+r.weight.toPrecision(8),r.hard?"是":"否"]),preview);
+      if(data.dimensions.length)dimensionPreview(preview,data.dimensions);
       apply.disabled=false;
       preview.scrollIntoView({block:"nearest"});
     } catch (e) {

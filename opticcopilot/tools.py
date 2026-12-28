@@ -154,14 +154,17 @@ TOOLS = {
         (
             "在当前镜头的 plan 末尾追加评价行，返回可编辑 plan，不执行优化。weighted_rms 按镜头谱线与视场权重分配总权重，"
             "worst_rms 控制各结构内的最大 RMS，none 只追加约束。可设轴上 RMS 上限、镜片中心厚度、边厚、"
-            "内部空气间隙下限或总长上限。plan.search_rings 和 plan.limits.verification_rings 分别设搜索及复核环数。"
+            "全径和环带最小片厚、内部空气间隙、实体轴向包络或总长。dimensions 只计算新增尺寸行的逐结构值及余量。"
+            "plan.search_rings 和 plan.limits.verification_rings 分别设搜索及复核环数。"
         ),
     ),
     "merit": (
         Limits,
         (
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
-            "MINGAP 指定 surface，取到下一面公共口径内的 129 个径向样点最小轴向间隙，单位 mm。"
+            "MINGAP 指定 surface，取到下一面公共口径的最小轴向距离。MINTH 取指定镜片全径最小厚度，"
+            "MINEDGE 取从 inner_radius_mm（默认两面较小的通光半径）起的环带最小厚度，口径外等高。"
+            "AXSPAN 取所有实体层轴向包络，不指定面号。单位均为 mm。"
             "评价行可用 configuration 限定基准或结构名。ADD/SUB/MUL/DIV 引用同结构前行 row_a、row_b 的单个实算值。"
             "MIN/MAX 取 row_a 全部结果的极值。IF 在 condition_row 满足自身目标时取 row_a，否则取 row_b。行号从 1 开始。"
             "YNIP 为指定光学面近轴 YNI，单位 mm，可指定波长，不填视场和瞳坐标。CHRD 为主光线离轴距离 mm，surface 省略时逐面展开（不含像面）。AIMERR 为光阑中心瞄准残差 μm，不指定面号。两者固定 px=py=0。"

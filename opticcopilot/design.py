@@ -8,6 +8,7 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
+from .assembly import axial_envelope, glass_surfaces, minimum_thickness
 from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
@@ -213,14 +214,16 @@ class FieldRmsLimit(Model):
 
 
 MAX_OPERANDS = 80
-FACE_METRICS = {"EDGE", "GAP", "MINGAP", "CURV", "CONIC"}
+THICKNESS_METRICS = {"MINTH", "MINEDGE"}
+FACE_METRICS = {"EDGE", "GAP", "MINGAP", "CURV", "CONIC"} | THICKNESS_METRICS
+SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP"} | THICKNESS_METRICS
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 OPERAND_UNITS = {
-    **dict.fromkeys(("GAP", "EDGE", "MINGAP", "TTL", "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
+    **dict.fromkeys((*SIZE_METRICS, "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
     **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
@@ -235,11 +238,13 @@ class Operand(Model):
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
-        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "CURV", "CONIC", "WFE", "STREHL",
+        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN",
+        "CURV", "CONIC", "WFE", "STREHL",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
     wavelength_nm: Positive | None = None
     surface: int | None = Field(default=None, ge=1)
+    inner_radius_mm: float | None = Field(default=None, ge=0, description="仅 MINEDGE，环带内半径，缺省取两面较小的通光半径")
     frequency_lp_mm: Positive | None = None
     zernike_j: int | None = Field(default=None, ge=0, le=27, description="仅 ZERN 使用，OSA/ANSI 序号 j")
     px: float = 0
@@ -284,9 +289,11 @@ class Operand(Model):
                 raise ValueError("实光线操作数的瞳坐标超出单位圆。")
         elif (self.metric in FACE_METRICS | {"YNIP"}) != (self.surface is not None) or self.px or self.py:
             raise ValueError("请核对操作数的面号和瞳坐标。")
-        if self.metric in FACE_METRICS | {"TTL"} and self.wavelength_nm is not None:
+        if self.inner_radius_mm is not None and self.metric != "MINEDGE":
+            raise ValueError("仅 MINEDGE 可以指定环带内半径。")
+        if self.metric in FACE_METRICS | SIZE_METRICS and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in FACE_METRICS | {"TTL", "EPD", "EFL", "BFL", "FNO", "YNIP"} and self.field_deg is not None:
+        if self.metric in FACE_METRICS | SIZE_METRICS | {"EPD", "EFL", "BFL", "FNO", "YNIP"} and self.field_deg is not None:
             raise ValueError("结构和近轴量不指定视场。")
         if self.hard and not self.weight:
             raise ValueError("零权重仅监视，不能设为硬约束。")
@@ -519,8 +526,22 @@ def _operand_report(lens, rows, operands, rings, grid=128):
         elif operand.metric == "MINGAP":
             gap = minimum_gap(lens, operand.surface)
             extra["height_mm"] = gap["height_mm"]
-            extra["source_scope"] = f"半径 {gap['height_mm']} mm / 129 点"
+            extra["source_scope"] = f"半径 {gap['height_mm']:.10g} mm / 129 点与区间极值"
             values = [(f"面 {operand.surface}", gap["mm"])]
+        elif operand.metric in THICKNESS_METRICS:
+            thickness = minimum_thickness(lens, operand.surface, rim=operand.metric == "MINEDGE",
+                                          inner_radius_mm=operand.inner_radius_mm)
+            extra.update({k: thickness[k] for k in ("height_mm", "start_mm", "end_mm")})
+            extra["source_scope"] = (f"半径 {thickness['height_mm']:.10g} mm · "
+                                     f"范围 {thickness['start_mm']:g}–{thickness['end_mm']:g} mm")
+            values = [(f"S{operand.surface}–S{operand.surface+1}", thickness["mm"])]
+        elif operand.metric == "AXSPAN":
+            envelope = axial_envelope(lens)
+            extra.update(front=envelope["front"], back=envelope["back"])
+            extra["source_scope"] = " → ".join(
+                f"S{p['surface']} Z={p['z_mm']:.10g} mm r={p['height_mm']:.10g} mm"
+                for p in (envelope["front"], envelope["back"]))
+            values = [("实体镜组", envelope["mm"])]
         else:
             values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
         if not values:
@@ -592,18 +613,32 @@ class Limits(Model):
 
     def check_configurations(self, lens):
         self.check_fields(lens)
+        states = [("基准", lens)]
         for cfg in resolved_configurations(self.configurations):
             try:
-                cfg.local_limits(self).check_fields(cfg.build(lens))
+                variant = cfg.build(lens)
+                cfg.local_limits(self).check_fields(variant, cfg.name.strip())
+                states.append((cfg.name.strip(), variant))
             except ValueError as exc:
                 raise ValueError(f"结构 {cfg.name} 无效，{exc}") from exc
+        return states
 
-    def check_fields(self, lens: Lens):
+    def check_fields(self, lens: Lens, configuration="基准"):
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
             raise ValueError("畸变约束至少需要一个离轴视场。")
+        glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN"} for op in self.operands) else []
         for i, op in enumerate(self.operands, 1):
             if op.surface and op.surface > len(lens.surfaces):
                 raise ValueError(f"第 {i} 行面号超出当前设计。")
+            if op.metric == "AXSPAN" and not glass:
+                raise ValueError(f"第 {i} 行轴向包络需要实体镜片。")
+            if op.metric in THICKNESS_METRICS:
+                if op.surface not in glass:
+                    raise ValueError(f"第 {i} 行 S{op.surface} 后需要有实体镜片和后表面。")
+                if op.inner_radius_mm is not None and op.configuration in (None, configuration):
+                    outer = max(s.clear for s in lens.surfaces[op.surface-1:op.surface+1])
+                    if op.inner_radius_mm > outer:
+                        raise ValueError(f"第 {i} 行 S{op.surface} 环带内半径超过 {outer:g} mm。")
             if op.field_deg is not None and op.field_deg not in lens.fields:
                 raise ValueError(f"第 {i} 行视场不在当前设计中。")
             if op.wavelength_nm is not None and op.wavelength_nm not in lens.wavelengths:
@@ -849,7 +884,7 @@ def summary(lens, limits, rings=None, *, observation=None, grid=128, report=Fals
 
 
 def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False, configuration="基准"):
-    limits.check_fields(lens)
+    limits.check_fields(lens, configuration)
     lens = shared_aperture(lens)
     active = {i: op for i, op in enumerate(limits.operands, 1) if op.configuration in (None, configuration)}
     values = _evaluate(lens, limits, active.values(), rings, observation, grid=grid, report=report)

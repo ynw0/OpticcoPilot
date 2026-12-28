@@ -408,6 +408,8 @@ function showRecords() {
       if (item.name==="candidate_study")
         row.append(control("查看多方案比较",()=>candidateStudyPanel(item.result)));
       for(const action of item.result?.actions??[]){
+        if(action.name==="optimization_targets"&&action.result?.dimensions?.length)
+          row.append(savedDimensions(action));
         if(action.name==="merit_wizard"&&action.result?.links)
           row.append(control("优化向导 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
         if(action.name==="diagnose"&&action.result?.worst)

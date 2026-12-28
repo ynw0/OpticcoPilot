@@ -16,7 +16,8 @@ const metrics = {
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
-  CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "边厚 mm", MINGAP: "最小轴向间隙 mm",
+  CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "公共半径处边厚 mm", MINGAP: "最小轴向间隙 mm",
+  MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
   ...rowMetrics,
 };
 
@@ -60,6 +61,11 @@ function operandEditor(current, operands, number, select) {
     const cell = tr.insertCell();
     const frequency = number(cell, "", op.frequency_lp_mm ?? $("frequency").value, true);
     const freqInput = cell.querySelector("input");
+    const innerRadius = number(cell, "", op.inner_radius_mm);
+    const rimInput = cell.lastElementChild.querySelector("input");
+    rimInput.setAttribute("aria-label","环带内半径 mm");
+    rimInput.min="0";
+    rimInput.placeholder="公共半径";
     const term = select(cell, Array.from({length:28}, (_,j) => [j, "j = "+j]),
       op.zernike_j ?? 4, "OSA/ANSI 序号 j");
     term.title = "OSA/ANSI 六阶拟合，保留活塞与倾斜";
@@ -132,7 +138,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","YNIP"].includes(key);
+      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","MINTH","MINEDGE","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -144,12 +150,13 @@ function operandEditor(current, operands, number, select) {
         input.disabled = !ray;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","TTL"].includes(key);
+      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       term.disabled = term.hidden = key !== "ZERN";
-      freqInput.parentElement.hidden = !term.hidden;
+      rimInput.disabled = rimInput.parentElement.hidden = key !== "MINEDGE";
+      freqInput.parentElement.hidden = !term.hidden || !rimInput.disabled;
       hard.disabled = relation.value === "=" || weight() === 0;
     };
     weightInput.oninput = relation.onchange = refresh;
@@ -171,6 +178,7 @@ function operandEditor(current, operands, number, select) {
       px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
       frequency_lp_mm: freqInput.disabled ? null : frequency(),
       zernike_j: term.disabled ? null : +term.value,
+      inner_radius_mm: rimInput.disabled ? null : innerRadius(),
     });
   }
   for (const op of operands) add(op);

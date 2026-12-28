@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import Field
 
-from .design import MAX_OPERANDS, Operand, Optimization, Variable
+from .assembly import glass_surfaces
+from .design import MAX_OPERANDS, SIZE_METRICS, Operand, Optimization, Variable, _operand_report
 from .merit_wizard import hard_conflicts
 from .model import Lens, Model, Positive
 
@@ -20,9 +21,13 @@ class OptimizationTargets(Model):
     )
     max_axis_rms_um: Positive | None = None
     min_center_mm: Positive | None = None
-    min_edge_mm: Positive | None = None
+    min_edge_mm: Positive | None = Field(default=None, description="公共通光半径处边厚下限")
+    min_thickness_mm: Positive | None = Field(default=None, description="各玻璃层全径最小厚度下限")
+    min_rim_mm: Positive | None = Field(default=None, description="各玻璃层边缘环带最小厚度下限")
+    inner_radius_mm: float | None = Field(default=None, ge=0, description="环带内半径，留空按每片两面较小的通光半径")
+    max_axial_span_mm: Positive | None = Field(default=None, description="所有实体镜片的轴向包络上限，不含像距")
     min_air_mm: Positive | None = Field(
-        default=None, description="内部空气间隔的公共口径最小采样值，不含像距"
+        default=None, description="内部空气间隔的公共口径最小轴向距离，不含像距"
     )
     max_ttl_mm: Positive | None = None
 
@@ -79,15 +84,17 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
             Operand(metric="TTL", relation="<=", target=spec.max_ttl_mm, hard=True)
         )
 
-    glass, air = [], []
-    for i, surface in enumerate(lens.surfaces[:-1], 1):
-        if all(surface.index(k) == 1 for k in range(len(lens.wavelengths))):
-            air.append(i)
-        else:
-            glass.append(i)
+    if spec.max_axial_span_mm is not None:
+        rows.append(Operand(metric="AXSPAN", relation="<=", target=spec.max_axial_span_mm, hard=True))
+    if spec.inner_radius_mm is not None and spec.min_rim_mm is None:
+        raise ValueError("指定环带内半径时请填写环带最小厚度。")
+    glass = glass_surfaces(lens)
+    air = [i for i in range(1, len(lens.surfaces)) if i not in glass]
     for metric, target, faces, label in (
         ("GAP", spec.min_center_mm, glass, "镜片中心厚度"),
         ("EDGE", spec.min_edge_mm, glass, "镜片边厚"),
+        ("MINTH", spec.min_thickness_mm, glass, "全径最小厚度"),
+        ("MINEDGE", spec.min_rim_mm, glass, "环带最小厚度"),
         ("MINGAP", spec.min_air_mm, air, "内部空气间隙"),
     ):
         if target is None:
@@ -97,7 +104,8 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
         for face in faces:
             rows.append(
                 Operand(
-                    metric=metric, surface=face, relation=">=", target=target, hard=True
+                    metric=metric, surface=face, relation=">=", target=target, hard=True,
+                    inner_radius_mm=spec.inner_radius_mm if metric == "MINEDGE" else None,
                 )
             )
     if not rows:
@@ -112,7 +120,7 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
     data = plan.model_dump()
     data["limits"]["operands"].extend(rows)
     draft = Optimization.model_validate(data)
-    draft.limits.check_configurations(lens)
+    states = draft.limits.check_configurations(lens)
     draft.check_variables(lens)
     conflicts = list(hard_conflicts(draft.limits.operands, draft.limits, lens))
     if conflicts:
@@ -121,7 +129,16 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
         notices.append("当前方案没有可调变量，可先评价，优化前请设置变量。")
     elif any(not isinstance(v, Variable) for v in draft.variables):
         notices.append("部分变量缺少上下限，优化前请补齐。")
+    # 新增的尺寸行不依赖光线。与完整评价共用计算和判定，预览不启动像质分析。
+    dimensions = {i: op for i, op in enumerate(rows, len(previous)+1) if op.metric in SIZE_METRICS}
+    preview = []
+    if dimensions:
+        for name, variant in states:
+            for row in _operand_report(variant, [], dimensions, draft.limits.verification_rings):
+                margin = row["value"] - row["target"]
+                preview.append(dict(row, configuration=name, margin_mm=margin if row["relation"] == ">=" else -margin))
     return {
+        "dimensions": preview,
         "plan": draft.model_dump(exclude_none=True),
         "surface_count": len(lens.surfaces),
         "existing_count": len(previous),

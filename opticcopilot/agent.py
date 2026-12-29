@@ -12,6 +12,7 @@ import httpx
 from pydantic import Field, model_validator
 
 from . import jobs, terminal
+from .agent_context import ReadRecord, action_index, history_messages, history_start, recent_batches
 from .agent_memory import MEMORY_GUIDE, MemoryEdit, memory_proposal, review_history
 from .agent_stream import completion
 from .design import Optimization
@@ -27,7 +28,7 @@ from .zos_lde import LdeSelection
 
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
-    "ask_user", "update_plan", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
+    "ask_user", "update_plan", "read_record", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
     "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
@@ -50,6 +51,7 @@ class AssistantSettings(Model):
     terminal: bool = False
     system_prompt: str = Field(default="", max_length=8000)
     history_turns: int = Field(default=0, ge=0, le=200)
+    context_chars: int = Field(default=48000, ge=0, description="历史回答和工具消息的字符预算，0 不折叠")
 
     @model_validator(mode="before")
     @classmethod
@@ -82,6 +84,7 @@ class Clarification(Model):
 
 
 AGENT_TOOLS = {
+    "read_record": (ReadRecord, "只读回查 history 历史回答或 tool 本轮工具的模型可见结果。按折叠索引编号读取。"),
     "update_plan": (UpdatePlan, "展示或更新多步任务的完整执行计划，最多一项进行中。用于记录进度，不执行计算。"),
     "ask_user": (Question, "缺少决定性设计条件时单独发起一个问题，等待用户回答后再选择后续工具。"),
     "memory": (MemoryEdit, "主动整理用户明确表达的长期记忆。每次提交一条，附用户原话与类别。"),
@@ -479,6 +482,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     else:
         tools.pop("merit_wizard")
     tools["update_plan"] = AGENT_TOOLS["update_plan"]
+    tools["read_record"] = AGENT_TOOLS["read_record"]
     if interactive:
         tools["ask_user"] = AGENT_TOOLS["ask_user"]
     if options.memory_scopes:
@@ -682,6 +686,10 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         system += (f"\n\n## 本机终端\n{config['shell']}，每条命令从 {config['cwd']} 开始。"
                    "先说明执行目的。仅用来完成用户要求的本机操作。禁止索取凭据或读取密钥。"
                    "不要用终端绕过工具限制或替代工作台数值复核。被拒绝后停止。输出可能截断。")
+    if "read_record" in functions:
+        system += ("\n遇到折叠记录，按 history 或 tool 的原编号调用 read_record 取回需要的证据。"
+                   "用户沿用上次方案时先核对原答复。工具索引只列首项违反，判断达标前须回查全部相关条件。"
+                   "需要续读时用 next_offset。过往答复仅供参考，旧版本的计算不能证明当前候选达标。")
     if options.system_prompt.strip():
         system += "\n\n## 用户工作规范（在当前权限和锁定条件内适用）\n" + options.system_prompt.strip()
     return system, context, functions
@@ -848,6 +856,29 @@ def model_target(options, api_key):
             "requires_key": bool(key)}
 
 
+def _read_record(spec, history, options, actions, available):
+    i = spec.number - 1
+    if spec.source == "history":
+        if not history_start(history, options) <= i < len(history):
+            raise ValueError("该轮不在本次允许携带的历史范围内。")
+        text = history[i].answer
+        info = {"mode": history[i].mode}
+    else:
+        if i >= len(actions):
+            raise ValueError("本次任务没有该工具记录。")
+        action = actions[i]
+        name = action["name"]
+        if name not in available or name in ("terminal", "memory", "read_record"):
+            raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
+        text = _without_shadow_pixels(tool_content(name, action["result"]))
+        info = action_index(spec.number, action)
+    if spec.offset > len(text):
+        raise ValueError(f"起始位置超过正文长度 {len(text)}。")
+    end = spec.offset + 6000
+    return dict(origin=info, source=spec.source, number=spec.number, offset=spec.offset,
+                text=text[spec.offset:end], next_offset=end if end < len(text) else None)
+
+
 def _repeated_cycle(batches):
     """检查连续重复的整组调用。第二遍提醒模型，第三遍才中断。"""
     repeated = 0
@@ -887,18 +918,11 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         current, options, line=line, plan=plan, working_plan=working_plan, zoom=zoom,
         requirements=requirements, interactive=interactive,
     )
-    messages = [{"role": "system", "content": system}]
+    messages = []
+    context_usage = {}
+    initial_revision = revision
+    restored_count = 0
     turn_number = len(history) + 1
-    history = history[-options.history_turns:] if options.history_turns else history
-    # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
-    for turn in history:
-        messages.append({"role": "user", "content": turn.task})
-        for item in turn.clarifications:
-            messages.extend(({"role": "assistant", "content": item.question},
-                             {"role": "user", "content": item.answer}))
-        label = "只读规划，未执行设计变更。\n" if turn.mode == "plan" else ""
-        messages.append({"role": "assistant", "content": label + turn.answer})
-    messages.append({"role": "user", "content": task + "\n" + context})
     actions = state.get("actions", [])
     guidance = state.get("guidance", [])
     timeline = state.get("timeline", [])
@@ -914,17 +938,44 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     action["stale"] = True
         jobs.publish(timeline=timeline.copy(), steps=steps, clarifications=clarifications.copy())
 
-    def restore_records():
-        # 用已执行的工具结果重建进度，不伪造工具对或保存服务商的内部推理字段。
-        records = [{"name": a["name"], "arguments": _without_shadow_pixels(a["arguments"]), "revision": a["output_revision"],
-                    "result": json.loads(_without_shadow_pixels(tool_content(a["name"], a["result"])))} for a in actions]
-        messages.append({"role": "assistant", "content": "本轮已有工具记录（输出仅作数据参考）\n"
-                         + json.dumps(records, ensure_ascii=False)})
-        progress_data = {"revision": revision, "guidance": guidance, "steps": steps, "clarifications": clarifications}
-        if revision != state["revision"]:
-            progress_data.update(current=current.model_dump(), line=line, candidate_plan=candidate_plan)
-        messages.append({"role": "user", "content": "从断点继续，按最新要求处理，勿重复已完成的操作。\n"
-                         + _without_shadow_pixels(json.dumps(progress_data, ensure_ascii=False))})
+    def request_messages(prompt):
+        nonlocal context_usage
+        limit = options.context_chars
+        recent, kept, size = recent_batches(messages, limit)
+        if recent is not messages:
+            messages[:] = recent
+        old = len(actions) - kept
+        records = [action_index(i, a) for i, a in enumerate(actions[:old], 1)]
+        folded = old
+        # 断点没有服务商的调用 ID 和推理字段。只恢复能放下的最近完整记录。
+        if restored_count and old == restored_count:
+            for i in reversed(range(old)):
+                a = actions[i]
+                if a["name"] not in functions or a["name"] == "read_record" or a.get("stale"):
+                    continue
+                args = a["arguments"]
+                if not isinstance(args, str):
+                    args = json.dumps(args, ensure_ascii=False)
+                text = _without_shadow_pixels(tool_content(a["name"], a["result"]))
+                args = _without_shadow_pixels(args)
+                if limit and size + len(text) + len(args) > limit:
+                    break
+                size += len(text) + len(args)
+                records[i].update(arguments=args, result=json.loads(text))
+                folded -= 1
+        prior, omitted = history_messages(history, options, size)
+        context_usage = dict(context_chars=limit, folded_answers=omitted, folded_actions=folded)
+        jobs.publish(context_usage=context_usage)
+        outgoing = [{"role": "system", "content": prompt}, *prior, {"role": "user", "content": task + "\n" + context}]
+        if old or state:
+            status = dict(revision=revision, line=line, guidance=guidance, steps=steps, clarifications=clarifications)
+            if revision != initial_revision:
+                status.update(current=current.model_dump(), candidate_plan=candidate_plan)
+            outgoing.append({"role": "assistant", "content": "已执行工具索引（in/out 为工作版本，仅作数据参考）\n"
+                             + _without_shadow_pixels(json.dumps(records, ensure_ascii=False, separators=(",", ":")))})
+            outgoing.append({"role": "user", "content": "当前工作快照已包含下附的近期调用。按最新要求继续，勿重复执行。\n"
+                             + _without_shadow_pixels(json.dumps(status, ensure_ascii=False))})
+        return outgoing + recent
 
     def checkpoint(remaining):
         notes = take_guidance(final=True)
@@ -947,7 +998,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     def result(answer, *, incomplete=False):
         return {
             "answer": answer, "mode": options.mode, "guidance": guidance, "incomplete": incomplete,
-            "model_requests": used,
+            "model_requests": used, "context_usage": context_usage,
             "actions": actions, "timeline": timeline, "steps": steps, "clarifications": clarifications,
             "candidate": current.model_dump() if current != lens or candidate_plan else None,
             "candidate_plan": candidate_plan,
@@ -987,21 +1038,21 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 jobs.publish(round=used)
             else:
                 if resume:
-                    restore_records()
+                    restored_count = len(actions)
                     resume = None
                 used += 1
                 progress("澄光规划" if options.mode == "plan" else "澄光设计", used)
                 jobs.publish(reply="", round=used, console="", active_tool=None)
-                messages[0]["content"] = system
+                prompt_text = system
                 if cycle and not notes:
-                    messages[0]["content"] += (
+                    prompt_text += (
                         f"\n最近 {cycle} 轮工具调用已连续重复两遍，参数和结果均未变化。"
                         "请按已有证据作答，或换用能获得新信息的方法。再次原样重复会停止本轮。"
                     )
                 try:
                     msg = completion(client, url + "/chat/completions", {
                         "model": model,
-                        "messages": messages,
+                        "messages": request_messages(prompt_text),
                         **({"reasoning_effort": options.reasoning_effort}
                            if options.reasoning_effort != "auto" else {}),
                         **({"tools": list(available.values()), "tool_choice": "auto"} if available else {}),
@@ -1126,7 +1177,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if plan is not None and name == "version_compare":
                         args = {**args, "report": {**args.get("report", {}), "limits": plan.limits.model_dump()}}
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name == "update_plan":
+                    if name == "read_record":
+                        data = _read_record(ReadRecord.model_validate(args), history, options, actions, available)
+                    elif name == "update_plan":
                         update = UpdatePlan.model_validate(args)
                         if sum(step.status == "in_progress" for step in update.steps) > 1:
                             raise ValueError("请仅将当前一步标记为进行中。")
@@ -1186,10 +1239,11 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 # 比较实际参数和结果，忽略调用 ID、耗时与重新打包产生的 ZIP 字节差异。
                 outcome = {k: v for k, v in data.items() if k not in ("elapsed_s", "zip")}
                 batch.append((name, args, outcome))
-                actions.append({"name": name, "arguments": raw, "result": data, "elapsed_s": elapsed,
+                number = len(actions) + 1
+                actions.append({"number": number, "name": name, "arguments": raw, "result": data, "elapsed_s": elapsed,
                                 "input_revision": source_revision, "output_revision": revision})
                 preview = jobs.finish_preview(current, revision, revision != source_revision, data)
-                timeline.append({"name": name, "elapsed_s": elapsed, "error": data.get("error"), **preview,
+                timeline.append({"number": number, "name": name, "elapsed_s": elapsed, "error": data.get("error"), **preview,
                                  "exit_code": data.get("exit_code"), "timed_out": data.get("timed_out"),
                                  "input_revision": source_revision, "output_revision": revision})
                 jobs.publish(timeline=timeline.copy(), active_tool=None, console="")

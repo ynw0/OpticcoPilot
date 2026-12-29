@@ -28,8 +28,8 @@ function finishRunLog(run,detail){
   if(result){
     run.result=result;
   }else if(detail.live){
-    const {round,reply,timeline,steps,clarifications,question}=detail.live;
-    run.partial={round,reply,timeline,steps,clarifications,question:question?.question};
+    const {round,reply,timeline,steps,clarifications,question,context_usage}=detail.live;
+    run.partial={round,reply,timeline,steps,clarifications,question:question?.question,context_usage};
   }
 }
 

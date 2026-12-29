@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 
 from . import checkpoints, jobs, terminal, zmx
 from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, run_agent
+from .agent_context import history_messages
 from .agent_memory import MemorySource
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
@@ -330,7 +331,8 @@ def agent_context(body: Task):
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return {"system": system, "context": context,
+    history, folded = history_messages(body.history, options)
+    return {"system": system, "context": context, "history": history, "folded_answers": folded,
             "tools": [v["function"] for v in available_tools(functions, body.lens).values()]}
 
 

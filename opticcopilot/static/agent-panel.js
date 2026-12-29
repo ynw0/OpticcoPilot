@@ -115,8 +115,14 @@ function toolLabel(step){
   const outcome=step.error?"失败":step.stale?"记忆建议已失效":step.name==="memory"?"已提议":step.timed_out?"超时":step.exit_code!=null?"退出 "+step.exit_code:
     step.output_revision!==step.input_revision?"候选 v"+step.output_revision:"完成";
   const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
-    search:"检索镜头",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
-  return (label?label+" ("+step.name+")":step.name)+" · "+outcome+" · "+step.elapsed_s+" s";
+    search:"检索镜头",read_record:"回查记录",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
+  return (step.number?"#"+step.number+" ":"")+(label?label+" ("+step.name+")":step.name)+" · "+outcome+" · "+step.elapsed_s+" s";
+}
+function foldedLabel(usage){
+  const parts=[];
+  if(usage?.folded_answers)parts.push(usage.folded_answers+" 条历史回答");
+  if(usage?.folded_actions)parts.push(usage.folded_actions+" 条工具记录");
+  return parts.length?" · 已折叠 "+parts.join("、"):"";
 }
 function toolCard(action){
   const data=action.result,failed=data.error||data.timed_out||data.exit_code;
@@ -133,15 +139,17 @@ async function previewAgent(){
   const task=$("args").value.trim(),body=agentRequest($("mode").value,task||"预览");
   const settings=assistantOptions();
   const preview=await request("agent/context",{...body,settings});
-  const turns=settings.history_turns?conversation.slice(-settings.history_turns):conversation;
+  const turns=settings.history_turns?body.history.slice(-settings.history_turns):body.history;
   const panel=info("澄光 · 本轮上下文");
   panel.append(bar($("model").textContent,settings.mode==="plan"?"只读规划":"设计",
-    turns.length+" / "+conversation.length+" 轮",preview.tools.length+" 个工具",
+    turns.length+" / "+body.history.length+" 轮"+foldedLabel(preview),preview.tools.length+" 个工具",
     control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
   panel.append(expandable("系统提示词",()=>preview.system),
     expandable("镜头、需求与启用记忆",()=>preview.context),
-    expandable("携带的历史对话",()=>turns.map(t=>[t.task,...t.clarifications.flatMap(c=>[c.question,c.answer]),t.answer].join("\n")).join("\n\n")),
+    expandable("首轮实际携带的历史对话",()=>preview.history.map(m=>(m.role==="user"?"我":"澄光")+" · "+m.content).join("\n\n")),
     expandable("当前输入",()=>task||"尚未输入"));
+  if(preview.folded_answers)panel.append(expandable("查看已折叠的回答原文",()=>
+    turns.slice(0,preview.folded_answers).map((t,i)=>"#"+(body.history.length-turns.length+i+1)+" "+t.task+"\n"+t.answer).join("\n\n")));
   const query=document.createElement("input"),list=document.createElement("div");
   query.placeholder="筛选本轮可用工具";query.type="search";
   query.oninput=()=>{
@@ -649,7 +657,7 @@ function refreshAgentLive(ownerJobs){
       process.open=state!=="answer";
       process.dataset.phase=state;
     }
-    title.textContent="思考过程 · "+(s.tool?"正在执行 "+s.tool:s.reply?"正在回答":events.length?"整理结果":"等待模型响应");
+    title.textContent="思考过程 · "+(s.tool?"正在执行 "+s.tool:s.reply?"正在回答":events.length?"整理结果":"等待模型响应")+foldedLabel(s.context_usage);
     activity.textContent=s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
       s.tool?jobProgressText(d):!events.length?"已发送本轮问题和上下文，等待公开摘要或工具调用。":"";
     if(row.lastReply!==value){

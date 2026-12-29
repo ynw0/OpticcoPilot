@@ -125,7 +125,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         const failures=calls.filter(a=>a.result.error||a.result.timed_out||a.result.exit_code).length;
         const stats=calls.length?" · "+calls.length+" 次工具调用"+(failures?" · "+failures+" 项异常":"")+
           " · "+calls.reduce((sum,a)=>sum+a.elapsed_s,0).toFixed(1)+" s":"";
-        group.append(reportElement("summary","思考过程"+stats));
+        group.append(reportElement("summary","思考过程"+stats+foldedLabel(response.context_usage)));
         if(steps.length)group.append(planView(steps,true));
         if(timeline.length){
           let index=0;
@@ -140,7 +140,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
           for(const action of calls)group.append(toolCard(action));
         }
         processGroup=group;target.append(group);
-      }
+      }else author.textContent+=foldedLabel(response.context_usage);
       for(const action of calls)if(action.name==="memory"&&!action.stale&&action.result.proposal&&notes)
         target.append(memoryCard(action.result,notes,allowAuto&&!response.incomplete));
     }else {

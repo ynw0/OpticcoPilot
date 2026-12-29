@@ -1,15 +1,16 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from importlib import import_module
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 
-from . import agent_mcp, checkpoints, jobs, terminal, zmx
+from . import agent_mcp, checkpoints, jobs, terminal, terminal_session, zmx
 from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, probe_model, run_agent
 from .agent_context import answer_cut, cached_history, history_messages, history_start, retention_budget, window_usage
 from .agent_files import Attachment, parse_attachment, user_message
@@ -407,6 +408,79 @@ def agent_context(body: Task):
 @app.get("/api/terminal")
 def terminal_info():
     return terminal.configuration()
+
+
+@app.websocket("/api/terminal/session")
+async def terminal_socket(socket: WebSocket):
+    """一个连接持有一个手动终端，凭据只在首帧传递。"""
+    await socket.accept()
+    try:
+        hello = await socket.receive_json()
+        config = terminal.configuration()
+        if not config or not isinstance(hello, dict) or not terminal.authorized(hello.pop("key", "")):
+            await socket.close(4403, "终端未启用或令牌无效")
+            return
+        size = terminal_session.Size.model_validate(hello)
+        shell = await asyncio.to_thread(terminal_session.Shell, config, size)
+    except WebSocketDisconnect:
+        return
+    except (ImportError, OSError, ValueError, RuntimeError):
+        await socket.close(1011, "无法启动交互终端，请检查工作目录、Shell 和项目依赖")
+        return
+
+    rendered = asyncio.Event()
+    inputs = asyncio.Queue()
+
+    async def output():
+        try:
+            while True:
+                text = await asyncio.to_thread(shell.read)
+                if text:
+                    # 等待 xterm 消费本块，避免持续输出在浏览器中无限排队。
+                    rendered.clear()
+                    await socket.send_json({"output": text})
+                    await rendered.wait()
+        except EOFError:
+            await socket.send_json({"exited": True, "exit_code": await asyncio.to_thread(shell.exit_code)})
+
+    async def write_input():
+        # 大段粘贴可能等待读取回显，接收协程仍需处理绘制确认和退出。
+        while True:
+            await asyncio.to_thread(shell.write, await inputs.get())
+
+    async def keyboard():
+        while True:
+            msg = await socket.receive_json()
+            if not isinstance(msg, dict):
+                raise ValueError("终端消息必须为对象。")
+            if msg.get("rendered"):
+                rendered.set()
+            elif isinstance(msg.get("input"), str):
+                inputs.put_nowait(msg["input"])
+            elif "resize" in msg:
+                size = terminal_session.Size.model_validate(msg["resize"])
+                shell.proc.setwinsize(size.rows, size.cols)
+            elif msg.get("close"):
+                return
+
+    tasks = []
+    try:
+        await socket.send_json({"pid": shell.proc.pid})
+        tasks = [asyncio.create_task(fn()) for fn in (output, keyboard, write_input)]
+        finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in finished:
+            task.result()
+    except WebSocketDisconnect:
+        return
+    except (ValueError, EOFError, OSError, RuntimeError, shell.driver_error):
+        await socket.close(1011, "终端通信中断")
+        return
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.to_thread(shell.close)
+        await asyncio.gather(*tasks, return_exceptions=True)
+    await socket.close()
 
 
 @app.post("/api/terminal")

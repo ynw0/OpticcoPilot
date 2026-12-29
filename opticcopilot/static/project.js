@@ -127,7 +127,8 @@ function renderProjectTabs() {
   const strip=$("projectTabStrip");
   strip.replaceChildren();
   for(const tab of projectTabs.values()){
-    const group=document.createElement("span"),button=control((tab.name||"未命名工程")+(tab.dirty?" *":""),()=>guard(()=>switchProjectTab(tab.id))),
+    const group=document.createElement("span"),button=control((tab.name||"未命名工程")+(tab.dirty?" *":"")+
+      (tab.terminal?.active?" · 终端":""),()=>guard(()=>switchProjectTab(tab.id))),
       close=control("×",()=>guard(()=>closeProjectTab(tab.id)));
     group.className="projectTab";
     button.setAttribute("role","tab");button.setAttribute("aria-selected",String(tab.id===currentProjectTabId));
@@ -327,6 +328,8 @@ async function closeProjectTab(id) {
   if(!tab)return;
   const active=id===currentProjectTabId,dirty=active?hasUnsavedProject():tab.dirty;
   if(dirty&&!confirm("关闭「"+(active?$("name").value:tab.name)+"」并放弃未保存的修改？上次有效恢复草稿仍保留。"))return;
+  if(tab.terminal?.active&&!confirm("关闭工程会结束这个标签中的交互终端和前台程序。继续关闭？"))return;
+  tab.terminal?.dispose();
   if(active)suspendProjectTab();
   for(const win of tab.state?.dynamic??[])if(win.independentAnalysis)win.independentAnalysis.closed=true;
   const ids=[...projectTabs.keys()],index=ids.indexOf(id);
@@ -392,7 +395,7 @@ function observeProjectChanges() {
   };
   for (const type of ["input","change","click","submit"]) document.addEventListener(type,schedule,true);
   window.addEventListener("beforeunload",event=>{
-    if (!hasUnsavedProject() && ![...projectTabs.values()].some(tab=>tab.id!==currentProjectTabId&&tab.dirty)) return;
+    if (!hasUnsavedProject() && ![...projectTabs.values()].some(tab=>tab.terminal?.active||(tab.id!==currentProjectTabId&&tab.dirty))) return;
     event.preventDefault();
     event.returnValue="";
   });

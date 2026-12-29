@@ -404,7 +404,7 @@ async function settingsDialog(page,initial="") {
       '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
       '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
       '<label class="inline"><input type="checkbox" name="terminal">允许澄光在设计模式申请终端命令</label>'+
-      '<p>仅服务端已配置且未锁定手工方案时可用。每条命令单独确认。批准后，输出会发给当前模型。终端拥有服务进程的本机权限，工作目录不构成隔离。</p>';
+      '<p>未锁定方案时可申请单次命令或任务内交互终端。启动、输入、读取、中断和退出均单独确认，输出会发给当前模型。手动会话独立。终端使用本机服务权限，工作目录不限制文件访问。</p>';
     const f=form.elements;
     for(const key of ["stream","terminal"]) f[key].checked=p[key];
     for(const key of ["history_turns","system_prompt"]) f[key].value=p[key];

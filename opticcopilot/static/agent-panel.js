@@ -114,7 +114,12 @@ function expandable(title,body){
 }
 function toolLabel(step){
   const outcome=step.error?"失败":step.stale?"记忆建议已失效":step.name==="memory"?"已提议":step.timed_out?"超时":step.exit_code!=null?"退出 "+step.exit_code:
+    step.session_open===true?"会话保持中":step.session_open===false?"会话已结束":
     step.output_revision!==step.input_revision?"候选 v"+step.output_revision:"完成";
+  if(step.name==="terminal"){
+    const op={start:"启动会话",input:"输入",read:"查看屏幕",interrupt:"发送 Ctrl+C",close:"退出会话"}[step.operation]??"单次命令";
+    return "#"+step.number+" 本机终端 · "+op+" · "+outcome+" · "+step.elapsed_s+" s";
+  }
   const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
     search:"检索镜头",read_record:"回查记录",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
   return (step.number?"#"+step.number+" ":"")+(step.label??(label?label+" ("+step.name+")":step.name))+" · "+outcome+" · "+step.elapsed_s+" s";
@@ -148,6 +153,10 @@ function toolCard(action){
   const data=action.result,failed=data.error||data.timed_out||data.exit_code;
   const card=expandable(toolLabel({...action,error:data.error,timed_out:data.timed_out,exit_code:data.exit_code}),()=>{
     const args=typeof action.arguments==="string"?action.arguments:JSON.stringify(action.arguments,null,2);
+    if(action.name==="terminal"&&data.output!==undefined){
+      return "申请参数\n"+args+"\n\n"+("session_open" in data?"终端屏幕":"命令输出")+
+        (data.truncated?" · 仅末 16 KiB":"")+"\n"+data.output+(data.error?"\n"+data.error:"");
+    }
     return "输入 v"+action.input_revision+" → v"+action.output_revision+"\n"+args+"\n\n"+
       JSON.stringify(data,data.mcp?null:(key,v)=>["zip","zmx"].includes(key)?"见下载文件":v,2);
   });
@@ -309,7 +318,9 @@ function terminalPassword(){
   return key;
 }
 function confirmCommand(detail,command){
-  const panel=info("澄光申请执行本机命令"),key=terminalPassword(),error=reportElement("p","");
+  const op=command.operation;
+  const label={start:"启动交互终端",input:"向前台程序输入",read:"查看终端屏幕",interrupt:"发送 Ctrl+C",close:"退出交互终端"}[op];
+  const panel=info("澄光申请"+(label??"执行本机命令")),key=terminalPassword(),error=reportElement("p","");
   error.className="error";
   const approve=control("批准这一条",notice(error,async()=>{
     approve.disabled=true;
@@ -318,8 +329,18 @@ function confirmCommand(detail,command){
       $("workspaceInfo").close();
     }finally{key.value="";approve.disabled=false;}
   }));
-  panel.append(reportElement("p",command.shell+" · "+command.cwd+" · "+command.timeout+" s"),
-    reportElement("pre",command.command),reportElement("p","使用服务进程的本机权限。请确认输出不含敏感信息。"),
+  panel.append(reportElement("p",command.shell+" · 起始目录 "+command.cwd+
+    (op?(op==="close"?"":" · 观察 "+command.wait_ms+" ms"):" · 超时 "+command.timeout+" s")));
+  if(command.screen){
+    const screen=reportElement("pre",command.screen);
+    screen.className="terminalSnapshot";
+    panel.append(reportElement("strong","申请时的屏幕 · 前台程序可能继续运行"),screen);
+    screen.scrollTop=screen.scrollHeight;
+  }
+  if(op==="input")panel.append(reportElement("strong",command.enter?"发送下列内容并回车":"发送下列内容，不回车"),
+    reportElement("pre",JSON.stringify(command.text)));
+  if(command.command)panel.append(reportElement("strong",op?"启动后执行":"执行命令"),reportElement("pre",command.command));
+  panel.append(reportElement("p","使用服务进程的本机权限。请确认输出不含敏感信息。"),
     reportElement("strong","输出将发送给 "+detail.modelTarget),
     bar(key,approve,control("拒绝",notice(error,async()=>{
       await request("jobs/"+detail.id+"/terminal",{ticket:command.ticket,allow:false});
@@ -707,7 +728,7 @@ function refreshAgentLive(ownerJobs){
       if(value)reply.append(s.console?reportElement("pre",value):agentMessage(value));
     }
     review.hidden=!(s.approval||s.mcp_approval)||d.pauseRequested;
-    review.textContent=s.mcp_approval?"审阅 MCP · "+s.mcp_approval.tool:"审阅终端命令";
+    review.textContent=s.mcp_approval?"审阅 MCP · "+s.mcp_approval.tool:"审阅终端操作";
     if(s.question&&!d.pauseRequested){
       if(question.firstChild?.dataset.ticket!==s.question.ticket)question.replaceChildren(questionForm(d,s.question));
     }else if(question.firstChild)question.replaceChildren();
@@ -718,12 +739,22 @@ function refreshAgentLive(ownerJobs){
 
 // Manual commands have no model connection. Sending output to a model is a separate user action.
 async function terminalDialog(){
-  const config=await request("terminal"),panel=info("本机终端");
+  const owner=currentProjectTabId,config=await request("terminal");
+  if(owner!==currentProjectTabId)return;
+  const panel=info("本机终端");
   if(!config){
     panel.append("未启用。启动工作台前请配置 OPTIC_TERMINAL_ROOT 和 OPTIC_TERMINAL_TOKEN，并安装 Bash 或 PowerShell。");
     return;
   }
-  const owner=currentProjectTabId,command=document.createElement("textarea"),key=terminalPassword(),
+  panel.classList.add("terminalPanel");
+  const session=projectTerminal(projectTabs.get(owner)),single=document.createElement("section");
+  const live=control("交互会话",()=>switchView(true)),once=control("单次命令",()=>switchView(false));
+  function switchView(active){
+    session.view.hidden=!active;single.hidden=active;
+    live.classList.toggle("primary",active);once.classList.toggle("primary",!active);
+    if(active)session.focus();else command.focus();
+  }
+  const command=document.createElement("textarea"),key=terminalPassword(),
     timeout=document.createElement("input"),log=document.createElement("div"),error=reportElement("p","");
   timeout.type="number";timeout.min=1;timeout.max=600;timeout.value=60;
   command.rows=3;command.placeholder="每次从配置的工作目录启动新进程";command.className="commandInput";
@@ -765,12 +796,16 @@ async function terminalDialog(){
       actions.lastChild.hidden=!r;
     }
   }
-  panel.append(reportElement("p",config.shell+" · "+config.cwd),
-    reportElement("p","命令以本机服务权限运行，工作目录不限制文件访问。输出保留末 16 KiB，仅在手动加入对话并发送后提供给模型。"),
+  panel.append(bar(live,once,$("name").value+" · "+config.shell),
+    reportElement("p","起始目录 "+config.cwd+"　使用本机服务权限，目录不限制文件访问。"),session.view,single);
+  single.append(reportElement("p","每次启动独立进程，输出保留末 16 KiB。仅在手动加入对话并发送后提供给模型。"),
     command,bar(key,"超时 / 秒",timeout,submit),error,log);
+  switchView(session.active||!jobDetails.some(d=>d.name==="terminal"&&d.owner.project_id===owner&&jobPending(d)));
   log.className="terminalLog";draw();
   const timer=setInterval(draw,400);
-  $("workspaceInfo").addEventListener("close",()=>{key.value="";clearInterval(timer);},{once:true});
+  $("workspaceInfo").addEventListener("close",()=>{
+    key.value="";session.view.querySelector("input").value="";clearInterval(timer);
+  },{once:true});
 }
 function setupAgentPanel(){
   setupAgentFiles();

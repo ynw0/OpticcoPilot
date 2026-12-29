@@ -9,6 +9,8 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.3,<3", "scipy>=1.16,<2", "pydantic>=2.11.5,<3",
     "fastapi>=0.120,<1", "uvicorn>=0.35,<1", "httpx>=0.28,<1",
+    "websockets>=14,<17", "pyte>=0.8.2,<0.9",
+    "ptyprocess==0.7.0; sys_platform != 'win32'", "pywinpty>=3.0.2,<4; sys_platform == 'win32'",
     "os-optics==0.18.0", "os-optics-lens==0.3.0", "os-optics-kit==0.9.0",
     "optiland==0.7.0", "mitsuba==3.9.1",
     "Pillow>=10.4", "pypdfium2>=4.30,<6", "python-docx>=1.1.2,<2",
@@ -28,6 +30,6 @@ opticcopilot-mcp = "opticcopilot.mcp_server:main"
 packages = ["opticcopilot", "opticcopilot.static"]
 [tool.setuptools.package-data]
 opticcopilot = ["*.json", "builtin_glasscat.zip", "builtin_coating.dat"]
-"opticcopilot.static" = ["*.html", "*.css", "*.js"]
+"opticcopilot.static" = ["*.html", "*.css", "*.js", "xterm/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]

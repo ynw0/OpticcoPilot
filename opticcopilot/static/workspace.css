@@ -248,6 +248,14 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .terminalLog pre,.commandInput{font:13px/1.55 ui-monospace,Consolas,monospace;background:#172b3d;color:#deedf8;margin:0;padding:10px;max-height:32vh;overflow:auto}
 .terminalLog pre:first-child{color:#87ddbd;padding-bottom:0}
 .commandInput::placeholder{color:#a6bece}
+#workspaceInfo:not(.resized):has(.terminalPanel){width:min(1060px,96vw)}
+.terminalSession{display:grid;gap:10px}
+.terminalSession [role=status]{margin-right:auto;color:var(--navy);font-variant-numeric:tabular-nums}
+.terminalSession small{color:var(--dim)}
+.terminalScreen,.terminalSnapshot{background:#101f2c;color:#e4eff5;border-radius:5px;padding:10px}
+.terminalScreen{min-width:0;height:clamp(210px,52dvh,660px);overflow:hidden}
+.terminalScreen .xterm{height:100%}
+.terminalSnapshot{font:13px/1.4 Consolas,monospace;white-space:pre;max-height:35vh}
 #chatTitleLine{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9em;color:var(--dim)}
 .agentMarkdown{white-space:normal;overflow-x:auto;line-height:1.7}
 .agentMarkdown p,.agentMarkdown ol,.agentMarkdown ul,.agentMarkdown table{margin:.45em 0}

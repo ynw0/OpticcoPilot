@@ -416,12 +416,13 @@ ruff format --check opticcopilot tests
 - [x] 新模型默认窗口 1000000、最大输出 384000，按 MangaFlow 和 Pi 的预留空间计算自动摘要上限，保留手动设置。（agent_context.py · ModelLimits / window_usage，static/settings.js · modelLimitFields，未运行测试）
 - [x] 在模型设置按服务与模型主动探测思考档位，区分等级参数与显式开关，并用于真实对话请求。（agent_reasoning.py · probe_reasoning / reasoning_fields，api.py · probe_agent_model，static/settings.js · updateReasoningOptions，未运行测试）
 - [x] 澄光连接外部 stdio 与 Streamable HTTP MCP 服务，分页发现工具、按服务和工具授权、逐次审阅参数，回传文字及结构化结果，支持下载二进制文件和手动附到对话。（agent_mcp.py · connections / ExternalTool.call，agent.py · run_agent，api.py · discover_mcp / decide_mcp，static/agent-mcp.js · mcpSettings / confirmMcp，未运行测试）
-- [ ] 在现有逐条命令审批基础上增加交互终端，保留目录与运行进程，支持补充输入、停止和退出，明确隔离范围。
+- [x] 交互终端按工程标签保留手动会话，澄光任务独立启动并逐次审批输入、读屏、中断和退出。支持目录及前台进程延续、调整终端尺寸和选区加入对话。共用系统权限，断开或任务结束后不恢复进程。（terminal_session.py · Shell / AgentTerminal.execute，api.py · terminal_socket，agent.py · run_agent，static/terminal-session.js · projectTerminal，未运行测试）
 
 ### 待验证事项
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 在 Linux Bash 和 Windows PowerShell 分别联调交互终端。核对中文输入、补全、目录保留、Python 交互、连续输出、窗口缩放、跨工程切换、Ctrl+C、退出码和断线清理。核对澄光操作审批、追加要求撤回、手动与任务会话隔离、停止与暂停回收、恢复后不重放输入、令牌和日志范围。
 - [ ] 用本机 opticcopilot-mcp 和独立 Streamable HTTP 服务核对目录分页、同名工具、定义变更、拒绝及超时、暂停与撤权后恢复。核对文字与结构化结果、长结果分页回查、二进制下载和重新附加、日志及模型实际接收范围，确认锁定和只读规划不连接。
 - [ ] 在真实 Chromium 中核对坐标断点/返回与逐面偏倾的界面编辑、二维/三维光路、局部与全局逐面光线表及 CSV 导出，并在授权 OpticStudio 中按相同 Order 0/1 与坐标返回条件对照 Global Vertex 及 Single Ray Trace。
 - [ ] 在真实 Chromium 中核对单反射镜、卡塞格林、曼金折反射镜及 45°/90° 折叠光路的反射面切换、二维/三维光路显示、逐面光线表（面后折射率、传播方向与带符号光程）及 CSV 导出，并在授权 OpticStudio 中对照同条件近轴焦距、Single Ray Trace、点列图与 OPD。

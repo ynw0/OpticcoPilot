@@ -32,7 +32,18 @@ def configuration():
 
 def authorized(token):
     expected = os.getenv("OPTIC_TERMINAL_TOKEN", "")
-    return bool(expected and token and compare_digest(expected.encode(), token.encode()))
+    return bool(expected and isinstance(token, str) and compare_digest(expected.encode(), token.encode()))
+
+
+def environment():
+    # Do not pass the server's model credentials or terminal capability to children.
+    env = {k: v for k, v in os.environ.items() if k.upper() in {
+        "PATH", "HOME", "USER", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "USERPROFILE",
+        "LANG", "LC_ALL", "VIRTUAL_ENV", "APPDATA", "LOCALAPPDATA", "PATHEXT", "COMSPEC",
+        "OPTILAND_AGF_PATH", "OPTICCOPILOT_ZEMAX_DATA",
+    }}
+    env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    return env
 
 
 def run(command: Command, *, approval=False):
@@ -42,13 +53,7 @@ def run(command: Command, *, approval=False):
     if approval:
         jobs.ask_terminal({**config, **command.model_dump()})
     jobs.progress("终端运行中", 0)
-    # Do not pass the server's model credentials or terminal capability to children.
-    env = {k: v for k, v in os.environ.items() if k.upper() in {
-        "PATH", "HOME", "USER", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "USERPROFILE",
-        "LANG", "LC_ALL", "VIRTUAL_ENV", "APPDATA", "LOCALAPPDATA", "PATHEXT", "COMSPEC",
-        "OPTILAND_AGF_PATH", "OPTICCOPILOT_ZEMAX_DATA",
-    }}
-    env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    env = environment()
     flags = ["-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["--noprofile", "--norc", "-c"]
     script = command.command
     if os.name == "nt":

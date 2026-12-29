@@ -505,10 +505,12 @@ def smoke(url, chromium):
                 "document.querySelector('#layout').childElementCount>0 && !document.querySelector('main').inert",
                 timeout=60000,
             )
+            page.locator("#spotScale").evaluate("el => el.value = '1'")
             page.locator("#spotsView").click()
             expect(page.locator("#analysisValidity")).to_contain_text(
                 "已计算", timeout=90000
             )
+            expect(page.get_by_text("当前图格外有").first).to_be_visible(timeout=15000)
             page.get_by_role("button", name="波前图", exact=True).click()
             expect(page.locator("#analysisValidity")).to_contain_text(
                 "已计算", timeout=90000

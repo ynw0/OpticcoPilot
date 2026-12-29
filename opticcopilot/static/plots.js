@@ -275,6 +275,13 @@ function drawStandardSpot(data, panel) {
     (data.epd_mm==null?"":" · 入瞳 "+fmt(data.epd_mm,5)+" mm")+
     " · 每视场发射 "+data.launched_per_field+" 条 · 图格宽 "+fmt(data.plot_scale_um,3)+" μm。";
   panel.append(description);
+  const outside=data.fields.reduce((n,f)=>n+(f.outside_plot??0),0);
+  if(outside){
+    const warning=reportElement("p","当前图格外有 "+outside+" 个已到达的落点，仍计入 RMS 和 GEO。将图格宽设为 0 可自动显示全部落点，本次自动宽度为 "+fmt(data.auto_plot_scale_um,3)+" μm。");
+    warning.setAttribute("role","status");
+    warning.className="error";
+    panel.append(warning);
+  }
   if (data.png) {
     const img=document.createElement("img");
     img.src="data:image/png;base64,"+data.png;
@@ -284,9 +291,9 @@ function drawStandardSpot(data, panel) {
   }
   const series=f=>f.wavelengths??[{wavelength_nm:data.wavelength_nm,spots_mm:f.spots_mm,
     intensity:f.intensity,rms_um:f.rms_um,geo_um:f.geo_um,arrived:f.arrived,launched:f.launched}];
-  analysisTable(["视场 °","综合 RMS μm","GEO μm","到达/发射","参考 X mm","参考 Y mm","说明"],
+  analysisTable(["视场 °","综合 RMS μm","GEO μm","到达/发射","图格外点数","参考 X mm","参考 Y mm","说明"],
     data.fields.map(f=>[f.field_deg,fmt(f.rms_um,6),fmt(f.geo_um,6),
-      f.arrived+"/"+f.launched,fmt(f.center_mm?.[0],6),fmt(f.center_mm?.[1],6),f.error??""]),panel);
+      f.arrived+"/"+f.launched,f.outside_plot??"—",fmt(f.center_mm?.[0],6),fmt(f.center_mm?.[1],6),f.error??""]),panel);
   analysisTable(["视场 °","波长 nm","权重","同参考 RMS μm","GEO μm","到达/发射"],
     data.fields.flatMap(f=>series(f).map(w=>[f.field_deg,w.wavelength_nm,w.weight??1,
       fmt(w.rms_um,6),fmt(w.geo_um,6),w.arrived+"/"+w.launched])),panel);

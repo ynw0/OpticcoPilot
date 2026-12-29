@@ -471,7 +471,15 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                 rms_um=float(np.sqrt(np.average(radii**2, weights=all_weights))),
                 geo_um=float(radii.max()),
             )
-            extent = max(extent, float(np.abs(all_points - center).max()) * 1000)
+            # The plot is square. A corner point can be outside the inscribed
+            # circle and still be fully visible. Count only transmitted points.
+            half_widths = np.max(np.abs(all_points - center), axis=1) * 1000
+            row["outside_plot"] = (
+                int(np.count_nonzero(half_widths > spec.plot_scale_um / 2))
+                if spec.plot_scale_um
+                else 0
+            )
+            extent = max(extent, float(half_widths.max()))
         else:
             row.update(
                 rms_um=None,
@@ -520,6 +528,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                 extent = max(extent, float((np.abs(offset) + radii).max()))
         rows.append(row)
 
+    auto_scale = max(2.1 * extent, 1e-6)
     result = {
         "kind": "standard_spot",
         "engine": "Optiland " + version("optiland") + " SpotDiagram",
@@ -532,7 +541,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         "sampling": spec.sampling,
         "color_by": spec.color_by,
         "symbols": spec.symbols,
-        "plot_scale_um": spec.plot_scale_um or max(2.1 * extent, 1e-6),
+        "plot_scale_um": spec.plot_scale_um or auto_scale,
+        "auto_plot_scale_um": auto_scale,
         "launched_per_field": count * len(lines),
         "launched_per_field_per_wavelength": count,
         "fields": rows,

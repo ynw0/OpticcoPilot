@@ -288,3 +288,31 @@ def test_polychromatic_native_coating_and_wavelength_order():
         np.testing.assert_allclose(
             w["intensity"], separate["intensity"], rtol=1e-8, atol=1e-10
         )
+
+
+def test_fixed_plot_width_counts_visible_points_without_changing_trace():
+    from opticcopilot.agent import _brief
+
+    lens = double_gauss()
+    args = {"sampling": 8, "include_points": True}
+    auto = execute("standard_spot", args, lens)
+    fixed = execute("standard_spot", {**args, "plot_scale_um": 20}, lens)
+    assert auto["plot_scale_um"] == fixed["auto_plot_scale_um"] > 20
+    brief = _brief(fixed)
+    assert brief["plot_scale_um"] == 20
+    assert brief["auto_plot_scale_um"] == auto["plot_scale_um"]
+    counts = []
+    for before, after in zip(auto["fields"], fixed["fields"], strict=True):
+        cx, cy = before["center_mm"]
+        outside = sum(
+            abs(x - cx) > 0.010 or abs(y - cy) > 0.010
+            for wave in before["wavelengths"]
+            for x, y in wave["spots_mm"]
+        )
+        assert before["outside_plot"] == 0
+        assert after["outside_plot"] == outside
+        for key in ("arrived", "launched", "rms_um", "geo_um"):
+            assert before[key] == pytest.approx(after[key])
+        counts.append(outside)
+    assert sum(counts) > 0
+    assert [f["outside_plot"] for f in brief["fields"]] == counts

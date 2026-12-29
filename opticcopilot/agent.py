@@ -262,6 +262,7 @@ def _brief(data):
                 report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
     if data.get("kind") == "standard_spot":
         report.update(engine=data["engine"], reference=data["reference"],
+                      plot_scale_um=data["plot_scale_um"], auto_plot_scale_um=data["auto_plot_scale_um"],
                       reference_nm=data["reference_nm"], wavelengths_nm=data["wavelengths_nm"],
                       distribution=data["distribution"], sampling=data["sampling"],
                       fields=[{k: v for k, v in f.items() if k not in ("spots_mm", "intensity", "wavelengths")}

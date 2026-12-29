@@ -328,6 +328,10 @@ def import_agf(filename: str, raw: bytes):
                     temp.unlink(missing_ok=True)
             saved_name = filename
             status = "imported"
+    if status == "imported":
+        from . import compute_pool
+
+        compute_pool.bump_catalog_revision()
     return {
         "status": status, "catalog": Path(saved_name).stem,
         "id": f"agf:{Path(saved_name).stem}", "filename": saved_name,

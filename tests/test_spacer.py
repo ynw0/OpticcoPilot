@@ -317,7 +317,7 @@ def test_agent_spacer_preview_uses_real_geometry_without_adoption():
         pair(),
         "检查隔圈",
         settings=AssistantSettings(
-            endpoint="http://test/v1", model="protocol-test", mode="plan"
+            endpoint="http://test/v1", model="protocol-test", mode="plan", progressive_tools=False
         ),
         transport=httpx.MockTransport(respond),
     )

@@ -34,6 +34,8 @@
 
 ## 如何验证改动
 
+**默认不运行测试**：除非用户主动要求，否则默认不运行测试（包括 pytest、Chromium/Playwright 实测等），并在清单与交付说明中如实标注未运行测试及具体待验证项。以下验证命令与标准仅在用户明确要求运行测试时执行。
+
 在仓库根目录激活 Python 3.12 虚拟环境。首次开发时安装可编辑包。
 
 ```bash
@@ -356,7 +358,7 @@ ruff format --check opticcopilot tests
 - [x] 工作台 68 多工程独立标签页：启动空白单标签，新建、打开工程/镜头、样例及恢复草稿进入独立新标签；切换时本地挂起编辑器、保留未完成输入和上次有效恢复草稿，恢复真实原有编辑节点、光路与分析数据/像素、窗口及记录、报告、候选、对话、撤销栈、独立采样和项目记忆，不隐式追迹。版本库共享但分支检出属于标签，明确关闭与未保存提示；本项先禁止后台任务期间切换/替换/关闭所属标签，后续 70 扩展并行任务。（static/project.js · projectTabs、suspendProjectTab、restoreProjectTabState、openProjectInTab、closeProjectTab，static/app.js、desktop/UI、ribbon.js、settings.js、workspace.js、manual.js、index.html、workbench.css；人工复核工程标签动态分析参数可见性；未运行测试）
 - [x] 工作台 69 可移植工程包：完整验证工程及候选档案打包 ZIP，逐项登记实际 AGF/膜系原始字节和摘要，内置 AGF / Optiland 按原材料文件摘要与版本验证；导入先预览、校验成员/附件/工程 SHA-256 和身份，拒绝冲突 AGF，内容寻址恢复膜系并明确列出全局膜材同字节别名转换，确认后再次验证原工程。（project_package.py、api.py · project-package，catalogs.py、archive_import.py、zemax_data.py，static/project.js、ribbon.js；人工复核复用代表波长色散及膜常数校验；未运行测试）
 - [x] 工作台 70 后台多任务队列管理与结果归属：提交多个真实后台任务，逐项显示服务端状态、进度、取消和异常后重试、停止跟踪；捕获稳定工程 ID、独立记录集合及分析窗口，工程切换后只归档至所属工程，关闭/替换原工程不污染当前设计，结果仍可在任务详情导出；只在当前所属工程和原上下文仍匹配时更新实时界面，切换标签保存各自主窗关闭序号及实时分析序列。现有服务端单线程串行。（static/workspace.js · queueCalculation、refreshProjectJobs、showJobDetails、projectHasJobs，static/project.js、desktop.js、index.html；未运行测试）
-- [ ] 主引擎后续（工作台 70 的数值依赖）：真实数值任务并行执行；当前 jobs.py 用单工作线程与共用引擎锁串行调度后台数值任务，模型等待与终端单独调度，须先确认 Optiland 等引擎线程安全、全局状态隔离、进程/线程调度及资源预算，再增加并行执行能力，不能将多任务排队视为数值并行。
+- [x] 主引擎后续（工作台 70 的数值依赖）：基于 spawn 常驻多进程池实现可并行光学计算进程隔离并行，子进程强制单线程 BLAS 并预热 Optiland 与内置目录；candidate_study、多起点 optimize（非 hammer）与带优化的 substitute 自动向多槽并发扇出；zos_* 与 illuminate 保留主进程独占串行锁；AGF 导入自动递增 catalog_revision 刷新全部子进程缓存；协作取消优先保活，卡死超时仅强杀重建单槽。（compute_pool.py · ComputePool / run_tool、jobs.py · set_ipc_bridge / publish_raw_preview、catalogs.py · import_agf、candidate_study.py、design.py、api.py · /api/compute-pool；Python 3.12 全量 pytest 280 通过 / 1 跳过，含 tests/test_agent_architecture.py 真实 3 进程并发、AGF 刷新 < 1e-12、协作取消保活与超时单槽自愈、扇出与进程内等价 < 1e-9，test_agent_live.py 跨进程 IPC 实时预览与取消，Chromium 验证计算池状态与 2 路并行子 Agent；Windows 授权 ZOS-API 仍未联调）
 - [x] 工作台 71 完整工程工作会话归档：既有可移植 ZIP 可选当前标签的真实计算记录、离线记录、固定快照、当前/过期分析图及报告附件，清单单独校验 workspace.json SHA-256；导入预览验证原记录、PNG 与数量，新标签离线恢复，原工程及其他工程保持不变，不重放结果；不存后台任务访问标识。（project_package.py · build_package、inspect_package，api.py · WorkspacePackageRequest，static/project.js · captureWorkspaceArchive、prepareWorkspaceArchive、restoreWorkspaceArchive，desktop.js、manual.js、ribbon.js；未运行测试）
 - [x] 工作台 72 独立实时分析窗会话恢复：可移植会话保存各独立实时窗实际工具、编辑参数、显示条件、原结果、可见图文和停靠/几何状态；导入按真实工具入口、参数字段及窗口状态核对，执行仍由原引擎校验，在新标签建立可再次计算的独立窗口，旧记录明示过期，未完成任务不再提交，不互相覆盖（static/diagnostics.js · analysisToolName，desktop.js · createIndependentAnalysis、captureIndependentSession、validateIndependentSessions、restoreIndependentSession，project.js、project_package.py；未运行测试）
 - [x] 工作台 73 后台任务断线接回：浏览器本地可关闭的任务接回登记保留服务端真实任务 ID、提交时间、原工程及脱敏镜头/工具参数，不保存模型对话、设置或密钥；刷新后显式查询同一任务，复用逐任务轮询、取消、导出和原结果离线查看，未结束/已完成/服务端无记录明确区分，不重放或自动采用旧结果；不改变串行调度（static/workspace.js · recordJobReconnect、showReconnectJobs、attachRecoveredJob、startJobPolling；已通过实际标准点列任务完成、刷新页面、接回及结果一致的浏览器回归）
@@ -394,7 +396,10 @@ ruff format --check opticcopilot tests
 
 - [x] 取消澄光规划、设计与断点续算的固定轮数上限。按完整工具批次比较实际参数和结果，连续两遍提醒模型，三遍相同才因重复中断。保留记录与候选，用户追加或回答后重新判断。（agent.py · run_agent / _repeated_cycle、api.py · preview_checkpoint、static/settings.js、static/agent-panel.js，未运行测试）
 
-- [ ] 统一管理多次计算的总预算与停止条件，分开报告耗尽预算、锁定冲突、没有找到合格方案和有依据的不可行。
+- [x] 统一管理多次计算的总预算与停止条件，分开报告耗尽预算、锁定冲突、没有找到合格方案和有依据的不可行，并开放 Pi 风格主循环生命周期钩子。（llm_client.py · ExecutionBudget / BudgetTracker、agent.py · AgentHooks / _classify_outcome / run_agent、static/settings.js / collaboration.js / agent-panel.js；tests/test_agent_architecture.py 验证多维预算硬停机码、断点墙钟延续与 4 个钩子，Chromium 验证工作台预算配置与执行结果预算条）
+- [x] 纯 Python 多协议大模型客户端层：基于已有 httpx + pydantic 零重型依赖原生支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini REST 四类协议，覆盖流式 SSE 与工具参数拼接、思考块过滤、多模态图片附件、Gemini JSON Schema 清洗、强制 tool_choice、可取消指数退避重试与 TokenUsage 归一化，统一接入主循环、需求提取、记忆整理与上下文压缩。（llm_client.py · complete / ModelProfile、agent_stream.py、agent_reasoning.py、agent_memory.py、agent.py、static/settings.js；tests/test_agent_architecture.py 覆盖四类协议模拟流式/多模态/Schema 清洗/重试取消与 Anthropic 需求/记忆整理，Chromium 验证模型协议切换，未请求真实外部云端模型）
+- [x] 光学工具分层与按需加载：覆盖全部 47 个光学数值工具（4 个常驻核心 + 7 个按需领域工具包，零遗漏零重复），按工程上下文自动预挂载，模型经 load_toolset 动态加载完整 Schema 与领域速查，初始 Schema 体积下降 ≥ 50%，严格服从只读规划、锁定方案与 disabled_tools，不屏蔽已授权的外部 mcp_* 工具，并随断点持久化。（toolsets.py · TOOLSETS / filter_active_tools / apply_load_toolset、agent.py、api.py · /api/toolsets / /api/agent/context、static/settings.js / agent-panel.js；`1121a75` 基线全仓 pytest 37 文件 296 通过 / 1 跳过（`test_archive_import.py:171` 缺 `OPTICCOPILOT_TEST_ZAR`），Chromium 验证 54/54 工具权限徽章、`materials` 4 项筛选与上下文预览 11/51；变基至 `e3f657e` 纳入 `full_field` 后已通过无冲突检查、ruff 检查与全量前端 `node --check`，按用户约定未重跑 pytest）
+- [x] 原生并行光学子 Agent：支持 spawn_subagents（1–6 路）与 adopt_subagent_candidate，启动前全量校验 ID 与锁定方案边界，各分支持有深度隔离镜头/方案副本并在进程池上真并行计算，禁止交互提问、终端、写记忆、递归派生与 zos_* 写操作，独立地址密钥经 X-Subagent-Key 严格隔离不透传主密钥；全部结束后按同一 verify_rings、可选 verify_frequency_lp_mm、系统工况一致性检查与硬约束统一复算并输出真实最差 RMS/MTF/通光率排行榜，子日志隔离可经 read_record(source='subagent') 回查，进度实时展示且不污染主 LDE 预览。（subagents.py · run_subagents / _verify_candidate、agent.py、agent_context.py、static/agent-panel.js / collaboration.js / settings.js / app.js；tests/test_agent_architecture.py 3 路真实 Optiland 并行与工况防作弊/密钥隔离/跨线程取消回归通过，Chromium 在双高斯完成 2 路并行探索、排行榜查看、采用候选与撤销验证）
 - [ ] 按任务、工程和镜头版本检索相关设计决策，显示出处和适用范围，标识过期或互相冲突的条件。保留人工审阅和禁用范围。
 - [x] 后台设计对话的优化试算和复核实时映射到镜头数据编辑器，隔离工作副本并保留收敛记录。（design.py · _solve，jobs.py · preview_lens，static/agent-panel.js · refreshLensPreview。tests/test_agent_live.py、tests/agent_smoke.py 真实 DLS 优化与取消。双高斯 S11 间隔目标 29.5 mm、反远距 S4 目标 30.5 mm，采用后绝对误差均小于 0.0001 mm，撤销恢复原稿。ZOS-API 显示原生调用阶段与回读复核，未在授权 Windows 验证原生执行）
 - [x] 统一设计对话入口，支持思考等级、自动折叠的公开过程摘要和 Markdown 回答。（agent.py · run_agent，agent_stream.py · completion，static/agent-panel.js · refreshAgentLive，static/collaboration.js · logTurn。Chromium 联调本地模拟模型流，验证等级传参、分块隐藏字段过滤、工具与回答折叠、表格渲染和跨工程切换）
@@ -427,6 +432,7 @@ ruff format --check opticcopilot tests
 - [ ] 用本机 opticcopilot-mcp 和独立 Streamable HTTP 服务核对目录分页、同名工具、定义变更、拒绝及超时、暂停与撤权后恢复。核对文字与结构化结果、长结果分页回查、二进制下载和重新附加、日志及模型实际接收范围，确认锁定和只读规划不连接。
 - [ ] 在真实 Chromium 中核对坐标断点/返回与逐面偏倾的界面编辑、二维/三维光路、局部与全局逐面光线表及 CSV 导出，并在授权 OpticStudio 中按相同 Order 0/1 与坐标返回条件对照 Global Vertex 及 Single Ray Trace。
 - [ ] 在真实 Chromium 中核对单反射镜、卡塞格林、曼金折反射镜及 45°/90° 折叠光路的反射面切换、二维/三维光路显示、逐面光线表（面后折射率、传播方向与带符号光程）及 CSV 导出，并在授权 OpticStudio 中对照同条件近轴焦距、Single Ray Trace、点列图与 OPD。
+- [ ] 使用真实远端 OpenAI Responses、Anthropic Messages 与 Google Gemini 模型服务联调流式工具调用、多模态附件、按需工具包挂载及多路并行子 Agent 的长任务表现，并在 Windows 授权环境下复核进程池与 ZOS-API 串行通道并存。
 - [ ] 核对多附件粘贴、拖入、删除、文字预览、扫描与图文 PDF、Office 表格和工作簿起始行列。用真实视觉及纯文本模型核对多轮、仅文字、历史压缩回查、编辑分支、断点、工程重开和日志附件范围。
 - [ ] 复核百万窗口下默认 80 万触发线、16 万自动摘要上限、38.4 万输出与剩余空间。核对模型目录声明、无效档位校验、开关对照、限流、端点及规划模型切换，检查对话、需求、记忆和压缩请求的真实出站参数。
 - [ ] 用支持用量回报和无回报的模型分别核对 JSON 与 SSE、两种输出参数、设计与规划模型切换、输出预留、阈值边界、超长分段和压缩失败。检查连续追问、分支及工程重开后的摘要复用，修改原文或缩小历史范围后不带入旧摘要。

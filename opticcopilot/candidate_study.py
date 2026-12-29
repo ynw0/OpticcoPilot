@@ -46,7 +46,22 @@ def _score(trial):
                 epd_range_mm=[min(pupils), max(pupils)], efl_range_mm=[min(focal_lengths), max(focal_lengths)])
 
 
+def _run_trial_worker(start_dict: dict, plan_dict: dict, refine: bool) -> dict:
+    start = Lens.model_validate(start_dict)
+    local = Optimization.model_validate(plan_dict)
+    if refine:
+        outcome = optimize(start, local)
+        if outcome["candidate_plan"] is None:
+            outcome["candidate_plan"] = plan_dict
+        return outcome
+    return dict(after=summary(start, local.limits), candidate=start_dict, candidate_plan=plan_dict)
+
+
 def candidate_study(lens: Lens, spec: CandidateStudy):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import compute_pool, jobs
+
     plan = spec.plan
     refine = bool(plan.variables or plan.local_variables)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
@@ -61,9 +76,8 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
             trials.append(dict(number=len(trials)+1, name=f"分层起点 {i}", origin="latin_hypercube",
                                point=point.tolist()))
 
+    prepared: list[tuple[dict, dict, dict]] = []
     for trial in trials:
-        number = trial["number"]
-        progress(f"多方案比较 · {trial['name']}", number, len(trials))
         start, local = lens, plan
         try:
             if trial["origin"] == "provided":
@@ -74,18 +88,52 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
             elif trial["origin"] == "latin_hypercube":
                 start, limits = plan.at_point(lens, trial["point"])
                 local = plan.model_copy(update={"limits": limits})
-            trial.update(initial=start.model_dump(mode="json"), initial_plan=local.model_dump(mode="json"))
-            if refine:
-                outcome = optimize(start, local)
-                # 无结构独立变量时 optimize 只返回镜头，仍需随候选保留完整方案。
-                if outcome["candidate_plan"] is None:
-                    outcome["candidate_plan"] = trial["initial_plan"]
-            else:
-                outcome = dict(after=summary(start, local.limits), candidate=trial["initial"],
-                               candidate_plan=trial["initial_plan"])
-            trial["result"] = outcome
+            start_dump = start.model_dump(mode="json")
+            local_dump = local.model_dump(mode="json")
+            trial.update(initial=start_dump, initial_plan=local_dump)
+            prepared.append((trial, start_dump, local_dump))
         except (ValueError, ArithmeticError) as exc:
             trial["error"] = str(exc) or type(exc).__name__
+
+    use_pool = (
+        len(prepared) > 1
+        and not compute_pool.is_inprocess_mode()
+        and not jobs.is_worker_process()
+    )
+    if use_pool:
+        pool = compute_pool.get_pool()
+        cancel_check = jobs.bound_cancel_check()
+        bound_prog = jobs.bound_progress()
+        done_count = 0
+
+        def _dispatch(item):
+            nonlocal done_count
+            trial, start_dump, local_dump = item
+            try:
+                res = pool.run_callable(
+                    "opticcopilot.candidate_study:_run_trial_worker",
+                    start_dump,
+                    local_dump,
+                    refine,
+                    cancel_check=cancel_check,
+                )
+                trial["result"] = res
+            except (ValueError, ArithmeticError) as exc:
+                trial["error"] = str(exc) or type(exc).__name__
+            done_count += 1
+            bound_prog(f"多方案并行比较 · 已完成 {done_count}/{len(prepared)}", done_count, len(prepared))
+
+        with ThreadPoolExecutor(max_workers=min(len(prepared), pool.max_workers)) as ex:
+            futs = [ex.submit(_dispatch, item) for item in prepared]
+            for fut in futs:
+                fut.result()
+    else:
+        for trial, start_dump, local_dump in prepared:
+            progress(f"多方案比较 · {trial['name']}", trial["number"], len(trials))
+            try:
+                trial["result"] = _run_trial_worker(start_dump, local_dump, refine)
+            except (ValueError, ArithmeticError) as exc:
+                trial["error"] = str(exc) or type(exc).__name__
 
     scores = [_score(t) for t in trials]
     eligible = sorted((s for s in scores if s["state"] == "pass"), key=lambda s: s["merit"])

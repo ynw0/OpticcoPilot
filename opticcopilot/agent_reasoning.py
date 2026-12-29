@@ -18,8 +18,24 @@ def reasoning_fields(choice):
     return {"reasoning_effort": choice}
 
 
-def probe_reasoning(url, model, key, output_parameter):
+def probe_reasoning(url, model, key, output_parameter, *, provider=None):
     """参考 MangaFlow thinkingProbe。只发固定短题，不传工程、会话、工具或记忆。"""
+    low = (url or "").lower().rstrip("/")
+    resolved = provider or (
+        "anthropic" if "anthropic.com" in low or low.endswith("/messages") else
+        "gemini" if "generativelanguage.googleapis.com" in low else
+        "openai_responses" if low.endswith("/responses") else
+        "openai_compatible"
+    )
+    if resolved == "anthropic":
+        return dict(levels=["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                    source="Anthropic Messages 协议支持思考预算", mode="effort")
+    if resolved == "gemini":
+        return dict(levels=["off", "minimal", "low", "medium", "high", "xhigh"],
+                    source="Gemini REST 协议支持 thinkingBudget", mode="effort")
+    if resolved == "openai_responses":
+        return dict(levels=["minimal", "low", "medium", "high", "xhigh"],
+                    source="OpenAI Responses 协议支持 reasoning.effort", mode="effort")
     headers = {"Authorization": "Bearer " + key} if key else {}
     with httpx.Client(headers=headers, timeout=15, trust_env=False) as client:
         catalog = client.get(url + "/models")

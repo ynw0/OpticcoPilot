@@ -398,7 +398,7 @@ def test_agent_prepare_only_shows_summary():
         return httpx.Response(200, json={"choices": [{"message": msg}]})
 
     current = lens("cooke_triplet_optiland")
-    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test")
+    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test", progressive_tools=False)
     result = run_agent(
         current,
         "生成复核包",
@@ -671,7 +671,7 @@ def test_lde_agent_uses_last_extension_only_and_never_auto_adopts(native):
             msg = {"role": "assistant", "content": "待用户审阅"}
         return httpx.Response(200, json={"choices": [{"message": msg}]})
 
-    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test")
+    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test", progressive_tools=False)
     result = run_agent(
         lens(),
         "对照已打开的交互扩展并复核 S4 像距修改",
@@ -978,7 +978,7 @@ def test_agent_dls_only_current_working_plan(dls):
     from opticcopilot.design import Optimization
 
     plan = Optimization.model_validate(dls_plan())
-    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test")
+    opts = AssistantSettings(endpoint="http://test/v1", model="protocol-test", progressive_tools=False)
     for disabled in (
         "optimize",
         "zos_lde",

@@ -40,15 +40,15 @@ def test_live_dls_editor_snapshot_and_final_state(monkeypatch, cancel):
         model="test", endpoint="https://model.invalid", reasoning_effort="high"
     )
     pause, resume = Event(), Event()
-    preview = design.preview_lens
+    raw_preview = jobs.publish_raw_preview
 
-    def observe(*args, **kwargs):
-        preview(*args, **kwargs)
-        if args[1] == "搜索试算" and kwargs["evaluation"] == 3:
+    def observe(frame, *, job=None):
+        raw_preview(frame, job=job)
+        if frame.get("stage") == "搜索试算" and frame.get("evaluation") == 3:
             pause.set()
             assert resume.wait(15)
 
-    monkeypatch.setattr(design, "preview_lens", observe)
+    monkeypatch.setattr(jobs, "publish_raw_preview", observe)
     requests = []
 
     def respond(request):

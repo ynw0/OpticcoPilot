@@ -450,9 +450,9 @@ HTTP 客户端可向 `POST /api/agent/attachment?filename=table.xlsx` 提交 `ap
 
 ### 上下文与模型
 
-**本轮上下文** 可以在发送前核对合并后的系统提示词、镜头、已审阅需求、记忆和历史范围，查询本轮工具的说明和参数。点击 **引用** 将工具名插入输入框。预览由 `POST /api/agent/context` 在本机生成，不请求模型。设计模式下会连接已启用且已选工具的 MCP 服务，读取目录并计入上下文用量。工具列表按镜头状态、规划模式、手工锁定和禁用项过滤。空白设计创建候选后才可使用依赖镜头的内置工具。
+**本轮上下文** 可以在发送前核对合并后的系统提示词、镜头、已审阅需求、记忆、已预挂载的工具包和历史范围，查询本轮工具的说明和参数。点击 **引用** 将工具名插入输入框。预览由 `POST /api/agent/context` 在本机生成，不请求模型。设计模式下会连接已启用且已选工具的 MCP 服务，读取目录并计入上下文用量。工具列表按镜头状态、规划模式、手工锁定、按需分层和禁用项过滤。空白设计创建候选后才可使用依赖镜头的内置工具。
 
-在 **系统设置 → 智能体** 中补充系统提示词、设置历史轮数（0 为全部）和流式回复。工作台默认请求 OpenAI 兼容的 SSE，服务仅支持普通 JSON 时可关闭流式回复。工具参数分段合并，响应截断时丢弃未完整提交的调用。中途模型请求失败时，已经取得的工具结果和候选可供检查。点击每条工具记录查看输入参数、结果、用时与工作版本。会话正文使用本地 [markdown-it 15.2.2](https://github.com/markdown-it/markdown-it) 渲染表格和代码，禁用原始 HTML 与图片加载。工程会话不嵌入临时工具卡片、未确认建议或草稿，需保留完整调用时请另行导出计算结果。
+在 **系统设置 → 智能体** 中补充系统提示词、设置历史轮数（0 为全部）、开关按需分层工具与流式回复，并可配置总预算上限（最大模型请求数、工具调用数、总 Token、墙钟时长与累计数值计算时长）及查看当前进程池状态。工作台原生支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini REST 四类协议（纯 `httpx` + `pydantic` 实现，无重型第三方 SDK 传递依赖，保持离线 wheelhouse 友好），支持多模态图片附件、流式 SSE、思考块过滤与可取消指数退避重试；服务仅支持普通 JSON 时可关闭流式回复。工具参数分段合并，响应截断时丢弃未完整提交的调用。中途模型请求失败时，已经取得的工具结果和候选可供检查。点击每条工具记录查看输入参数、结果、用时与工作版本。会话正文使用本地 [markdown-it 15.2.2](https://github.com/markdown-it/markdown-it) 渲染表格和代码，禁用原始 HTML 与图片加载。工程会话不嵌入临时工具卡片、未确认建议或草稿，需保留完整调用时请另行导出计算结果。
 
 **导出运行日志**　在 **澄光 → 更多 → 导出运行日志 → 下载运行日志 JSON** 保存当前工程的会话、输入镜头、工具参数和结果、错误、候选与编辑器快照（`opticcopilot.run-log/1`）。下载由浏览器在本地完成，无需模型服务可用。工具里的 `adopted=true` 表示本次运行内部切换了工作处方，编辑器、候选与已保存工程需要分别核对。
 
@@ -460,11 +460,17 @@ HTTP 客户端可向 `POST /api/agent/attachment?filename=table.xlsx` 提交 `ap
 - 模型请求超时、HTTP 401、403、429 和等待用户回答超时分别提示。等待超时的问题会保留在工具记录中。请求中断时已完成的调用可从日志复查。
 - 澄光通过 `analyze` 指定 `frequency` 时默认保留 T/S 采样曲线，可用 `include_mtf_curves=false` 关闭。外部直接调用该工具时默认关闭。模型读取指定频率数值，长像差结果按方向保留带符号峰值、所在坐标和缺测数。逐点分析以实际工具记录为准。
 
-**工具调用不限总轮数。** 澄光在规划和设计模式下都可以继续调用工具，直到模型给出答复。旧客户端传入的 `settings.max_rounds` 会被忽略。历史轮数只影响之前的对话，单次优化的求解预算和模型服务本身的上下文、超时限制仍然有效。
+**工具调用不限总轮数，可选总预算硬停止。** 澄光在规划和设计模式下都可以继续调用工具，直到模型给出答复，或在 **系统设置 → 智能体** 设定的任意非零总预算（请求次数、工具次数、总 Token、墙钟秒数、累计数值计算秒数）触发时明确停止并报告 `stop_reason`（区分预算耗尽、锁定方案冲突 `lock_conflict`、无合格候选 `no_qualified_candidate` 与有依据不可行 `infeasible_with_evidence`）。旧客户端传入的 `settings.max_rounds` 会被忽略。历史轮数只影响之前的对话，单次优化的求解预算和模型服务本身的上下文、超时限制仍然有效。
 
 **重复调用如何处理**　每次模型回复中的全部工具构成一批。连续两遍执行相同的批次序列，工具顺序、实际参数和结果均未改变时，澄光会收到提醒，可以换方法或根据已有结果作答。第三遍仍相同才停止，标记 `incomplete=true`，列出重复的工具并保留计算记录和候选。比如连续三遍按相同条件执行「分析 → 诊断」，且两项结果始终相同，就会停止。换场点、改变量或得到新结果都能继续。调用 ID、耗时和重新打包的 ZIP 字节不参与比较。
 
 单次工具报错会交给模型修正。追加要求、回答澄光的问题或从断点恢复后，重新判断重复。运行中可随时申请暂停或停止。
+
+### 进程隔离并行计算池、工具分层与并行子 Agent
+
+- **进程隔离并行计算池（`compute_pool.py`）**：基于 `spawn` 的常驻多进程计算槽，默认槽数 `min(4, max(2, CPU 核数 // 2))`，可用环境变量 `OPTICCOPILOT_WORKERS` 调整，设 `OPTICCOPILOT_INPROCESS=1` 切回单进程调试模式。每个工作子进程启动时强制设 `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1` 并预热 Optiland 与内置 AGF 目录，消除冷启动竞态与 BLAS 线程超卖。可并行的光学计算（`optimize`、`substitute`、`candidate_study`、`merit`、`diagnose`、点列、波前、公差等）自动进入进程池，同时 `candidate_study`、多起点 `optimize`（`dls`/`orthogonal`/`least_squares`）与带优化的 `substitute` 自动向多槽并发扇出；`zos_*` 与 `illuminate` 保留主进程独占串行锁。导入新 AGF 目录时自动递增 `catalog_revision`，各工作槽自动刷新缓存。取消先发协作退出信号以保活工作进程，卡在底层 C/SciPy 超时未退时仅强杀并重建该故障槽，不影响其余并发任务。
+- **光学工具分层与按需加载（`toolsets.py`）**：默认开启（可在 **系统设置 → 智能体** 关闭），将全部 47 个光学数值工具划分为 4 个常驻核心（`propose`、`analyze`、`merit`、`diagnose`）及 7 个按需领域工具包（`optimization`、`materials`、`aberration_spot`、`wavefront_diffraction`、`tolerance_zoom`、`zemax_interop`、`library_reports`）。系统按当前工程上下文自动预挂载最相关工具包，模型需要细分能力时调用 `load_toolset` 动态挂载完整参数定义与速查说明，初始工具 Schema 体积减少 50% 以上。权限完全正交，仍严格服从只读规划、锁定方案与 `disabled_tools`，并随断点持久化。
+- **原生并行光学子 Agent（`subagents.py`）**：澄光可调用 `spawn_subagents` 一次并行派发 1–6 个独立光学子任务，在进程池上真并行探索不同初始结构、换玻璃方案或优化策略。可在 **系统设置 → 模型** 单独配置子 Agent 的协议、服务地址、模型与独立页面密钥（独立地址通过 `X-Subagent-Key` 传递，绝不把主模型密钥发往不同地址）。每个子任务持有深拷贝的镜头与方案副本，禁止 `ask_user`、`terminal`、`memory`、嵌套派生与 `zos_*` 写操作，中间试算隔离在子日志中（主流程可通过 `read_record(source="subagent", subagent_ref=...)` 回查），实时进度在对话卡片显示且不污染主工作台 LDE 预览。全部子任务结束后由主流程按同一 `verify_rings`、可选 `verify_frequency_lp_mm`、系统工况一致性检查与硬约束统一复算并输出排行榜（逐工况最差 RMS、最低 T/S MTF 与最低通光率），主 Agent 调用 `adopt_subagent_candidate` 升格选中候选后仍须工程师审阅采用。
 
 ### 长任务中的上下文与回查
 
@@ -578,9 +584,9 @@ HTTP 客户端可向 `POST /api/agent/attachment?filename=table.xlsx` 提交 `ap
 
 | 系统设置 | 用法 |
 | --- | --- |
-| 模型配置 | 填服务基础地址（如 `http://127.0.0.1:11434/v1`）和模型名称，按需填写密钥。保存后下一轮生效。服务地址相对运行工作台的主机解析。页面密钥只在当前页面内存中使用，刷新后需重新填写。自定义地址不会继承服务端环境密钥 |
+| 模型配置 | 选择协议类型（自动识别 / OpenAI Chat / OpenAI Responses / Anthropic Messages / Google Gemini REST），填服务基础地址（如 `http://127.0.0.1:11434/v1`）和模型名称，按需填写密钥；另可独立配置并行子 Agent 模型与独立密钥（`X-Subagent-Key`）。保存后下一轮生效。页面密钥只在当前页面内存中使用，刷新后需重新填写。自定义地址不会继承服务端环境密钥 |
 | 个性化 | 调整主题色、表格行距、光球动效，可指定澄光的回答偏好 |
-| 工具权限 | 选择允许澄光调用的内置工具。手动工具和独立 MCP 客户端不受这个浏览器选项影响 |
+| 工具权限 | 选择允许澄光调用的内置工具，可按工具包（常驻核心及 7 个领域工具包）与关键词筛选。服务端按请求过滤工具清单并检查每次调用。手动工具和独立 MCP 客户端不受这个浏览器选项影响 |
 | MCP 服务 | 发现外部服务的工具，按服务启用并逐项授权。内置工具和外部工具都关闭时仅对话 |
 | 记忆库 | 手动添加、编辑或从对话点击 **项目记忆** 或 **全局记忆**。只有开启使用记忆且勾选的条目才附在后续请求中。已有对话不会因关闭记忆而删除。新项目可清空对话并检查启用的记忆 |
 | 插件管理 | 从最近的分析记录勾选步骤，或导入 JSON。运行时按顺序使用当前镜头和保存的分析参数，支持结果下载、插件导出和卸载。内置分析组合可直接运行或导出 |
@@ -611,7 +617,7 @@ HTTP 客户端可向 `POST /api/agent/attachment?filename=table.xlsx` 提交 `ap
 
 ## 接入本地模型
 
-模型服务需提供兼容 OpenAI 的 `/chat/completions` 接口。需要澄光执行计算时，请选用支持工具调用的模型。也可以在启动工作台前通过环境变量设置服务端默认值。以下示例假设本机 vLLM 将模型命名为 `qwen-local`。
+模型服务支持 OpenAI Chat Completions (`/chat/completions`)、OpenAI Responses (`/responses`)、Anthropic Messages (`/v1/messages`) 及 Google Gemini REST (`generateContent` / `streamGenerateContent`) 接口。需要澄光执行计算时，请选用支持工具调用的模型。也可以在启动工作台前通过环境变量设置服务端默认值。以下示例假设本机 vLLM 将模型命名为 `qwen-local`。
 
 ```powershell
 $env:OPTIC_LLM_URL = "http://127.0.0.1:8000/v1"
@@ -732,7 +738,7 @@ FFT MTF 分别在子午 T 和弧矢 S 的频率轴上插值，超出范围时返
 
 各方案共用当前镜头的波长、视场、权重、物距、孔径定义、偏振、环境和瞄准方式。档案保留自身曲面、光阑位置和求解，统一使用本次方案的结构表、变量与面号，按顺序对应。含逐色折射率的镜头不能套用另一张波长表。焦距和实际入瞳可能随结构变化，请核对各方案的范围，需要固定时在评价表中添加相应约束。
 
-有变量时对每个方案独立运行同一优化器，共用方法、种子、起点数和每起点评价设置。沿用公共方案的搜索和复核环数，默认为 6 环和 12 环。实际调用次数允许因提前收敛等原因不同，SciPy 最小二乘的数值求导与末点复核另计。只有通过已设硬约束的结果才按评价值升序排名，同值并列，第一名并列时按输入顺序取首项。求解收敛、约束通过、相对未改动镜头改善分别显示。输入镜头无法复核时不判断改善。各方案串行使用数值引擎，取消可在计算步骤之间生效，澄光暂停需等到整次工具调用结束。
+有变量时对每个方案独立运行同一优化器，共用方法、种子、起点数和每起点评价设置。沿用公共方案的搜索和复核环数，默认为 6 环和 12 环。实际调用次数允许因提前收敛等原因不同，SciPy 最小二乘的数值求导与末点复核另计。只有通过已设硬约束的结果才按评价值升序排名，同值并列，第一名并列时按输入顺序取首项。求解收敛、约束通过、相对未改动镜头改善分别显示。输入镜头无法复核时不判断改善。进程池模式下多方案按输入顺序并发扇出到独立计算子进程求解并保持同种子结果一致，取消可在计算步骤之间生效，澄光暂停需等到整次工具调用结束。
 
 点击方案名查看初始设计、求解过程和逐色逐场指标。可切换结构、波长和指标查看 RMS、通光比例及相对通量。评价方案包含畸变或单色 MTF 计算时可对比畸变和对应频率的 T/S 曲线。缺测点留空。支持导出比较表与曲线 CSV、完整记录 JSON，批量收藏通过方案，或选一项 **与澄光继续设计**。手动采用前工作镜头保持不变。
 
@@ -1169,13 +1175,13 @@ with httpx.Client(base_url="http://127.0.0.1:8765/api/", timeout=120, trust_env=
 
 `GET /api/start` 返回空白镜头、案例目录及默认模型名。通过 `GET /api/examples/double-gauss` 单独读取双高斯。
 
-`GET /api/tools` 给出工具说明、参数结构和 `requires_lens`。`POST /api/tool/{name}` 接收 `args`，依赖当前设计的工具还需要 `lens`。`POST /api/agent` 接收 `task`，省略 `lens` 时从需求新建，传入 `lens` 时从该镜头数据开始。两个 POST 接口都使用 JSON。
+`GET /api/tools` 给出工具说明、参数结构、`requires_lens` 与所属分层 `toolset`；`GET /api/toolsets` 返回 4 个核心光学工具与 7 个按需工具包的元数据；`GET /api/compute-pool` 返回当前进程隔离计算池的模式、槽数、存活与空闲工作进程及玻璃目录修订号。`POST /api/tool/{name}` 接收 `args`，依赖当前设计的工具还需要 `lens`。`POST /api/agent` 接收 `task`，省略 `lens` 时从需求新建，传入 `lens` 时从该镜头数据开始。两个 POST 接口都使用 JSON。
 
-模型请求可选 `settings` 对象，包含 `endpoint`、`model`、`instructions`、`memory`、`project_notes`、`memory_scopes`、`auto_memory` 和 `disabled_tools`。自定义模型密钥用 `X-Model-Key` 请求头传入。
+模型请求可选 `settings` 对象，包含 `provider`、`endpoint`、`model`、`subagent_provider`、`subagent_endpoint`、`subagent_model`、`progressive_tools`、`budget`、`instructions`、`memory`、`project_notes`、`memory_scopes`、`auto_memory` 和 `disabled_tools`。主模型密钥通过 `X-Model-Key` 请求头传入；子 Agent 使用独立服务地址时，独立密钥通过 `X-Subagent-Key` 请求头传入。
 
 工作台用 `POST /api/plan/optimize` 或 `POST /api/plan/tolerance` 校验当前镜头、结构和参数，正文包含 `lens` 与 `args`。该接口不启动求解。
 
-长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`candidate_study`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。用 `GET /api/jobs/{id}` 读取进度和结果，`DELETE /api/jobs/{id}` 请求在计算步骤之间取消。单进程队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
+长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`candidate_study`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。可并行的数值工具通过进程隔离计算池（`compute_pool.py`）在常驻 `spawn` 工作槽中并发执行，`zos_*` 与 `illuminate` 保持主进程串行独占。用 `GET /api/jobs/{id}` 读取进度、实时 `subagents` 状态与结果，`DELETE /api/jobs/{id}` 请求协作取消并在超时卡死时回收对应工作槽。队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
 
 MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilot-mcp`，也可以用该环境的 Python 执行 `-m opticcopilot.mcp_server`，无需启动网页服务。
 

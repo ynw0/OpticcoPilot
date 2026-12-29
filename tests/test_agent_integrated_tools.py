@@ -102,7 +102,7 @@ def test_locked_agent_reports_use_locked_optical_constraints():
         lens,
         "核对锁定要求",
         plan=plan,
-        settings=AssistantSettings(endpoint="http://test/v1", model="protocol-test"),
+        settings=AssistantSettings(endpoint="http://test/v1", model="protocol-test", progressive_tools=False),
         transport=httpx.MockTransport(respond),
     )
     report, compared = [a["result"] for a in result["actions"]]
@@ -128,7 +128,8 @@ def test_plan_filters_tools_and_refuses_unadvertised_call():
 
     result = run_agent(example(), "规划", transport=httpx.MockTransport(respond),
                        settings=AssistantSettings(endpoint="http://test/v1", model="plan",
-                                                  mode="plan", disabled_tools={"analyze"}))
+                                                  mode="plan", disabled_tools={"analyze"},
+                                                  progressive_tools=False))
     assert result["candidate"] is None
     assert "本轮无法使用工具" in result["actions"][0]["result"]["error"]
 

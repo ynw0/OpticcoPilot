@@ -178,14 +178,17 @@ def test_agent_preflight_checks_effective_plan_and_keeps_failure(monkeypatch, to
         return response(tool, {})
 
     monkeypatch.setattr(
-        "opticcopilot.agent.execute", lambda *a, **k: pytest.fail("不应启动求解器")
+        "opticcopilot.compute_pool.run_tool", lambda *a, **k: pytest.fail("不应启动求解器")
+    )
+    monkeypatch.setattr(
+        "opticcopilot.tools.execute", lambda *a, **k: pytest.fail("不应启动求解器")
     )
     out = run_agent(
         double_gauss(),
         "检查并优化",
         working_plan=plan,
         requirements=review,
-        settings=SETTINGS,
+        settings=SETTINGS.model_copy(update={"progressive_tools": False}),
         transport=httpx.MockTransport(model),
     )
     action = out["actions"][0]

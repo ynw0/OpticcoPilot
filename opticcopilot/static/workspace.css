@@ -120,6 +120,16 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .contextMeter summary{cursor:pointer}
 .contextMeter progress{width:54px;height:7px;vertical-align:middle;margin-right:6px;accent-color:var(--blue)}
 .contextMeter>div{padding-left:14px}
+.subagentGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px;margin:8px 0}
+.subagentCard{border:1px solid var(--line);border-radius:7px;padding:8px 10px;background:var(--wash);font-size:.86em;line-height:1.5;font-variant-numeric:tabular-nums}
+.subagentCard header{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px}
+.subagentCard[data-status=done]{border-left:3px solid #13745b}
+.subagentCard[data-status=running],.subagentCard[data-status=verifying]{border-left:3px solid var(--blue)}
+.subagentCard[data-status=failed],.subagentCard[data-status=timeout],.subagentCard[data-status=cancelled]{border-left:3px solid #a54b16}
+.subagentCard small{display:block;color:var(--dim)}
+.budgetBar{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.84em;color:var(--dim);margin:4px 0 8px;font-variant-numeric:tabular-nums}
+.toolsetBadge,.stopBadge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:.82em;background:var(--pale);color:var(--navy);margin-right:4px}
+.stopBadge[data-kind=warning]{background:#fff3dc;color:#8c4b0f}
 .toolList{max-height:46vh;overflow:auto;margin:8px 0}
 .toolList label{display:flex;align-items:flex-start;gap:5px;border-bottom:1px solid #e6eef4;padding:9px}
 .toolList input{flex:none;margin-top:3px}

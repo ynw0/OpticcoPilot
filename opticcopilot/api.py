@@ -6,13 +6,31 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Body, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_mcp, checkpoints, jobs, terminal, terminal_session, zmx
-from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, probe_model, run_agent
-from .agent_context import answer_cut, cached_history, history_messages, history_start, retention_budget, window_usage
+from . import agent_mcp, checkpoints, compute_pool, jobs, terminal, terminal_session, zmx
+from .agent import (
+    AGENT_TOOLS,
+    AssistantSettings,
+    Exchange,
+    available_tools,
+    collect_memories,
+    extract_requirements,
+    model_target,
+    prepare_agent,
+    probe_model,
+    run_agent,
+)
+from .agent_context import (
+    answer_cut,
+    cached_history,
+    history_messages,
+    history_start,
+    retention_budget,
+    window_usage,
+)
 from .agent_files import Attachment, parse_attachment, user_message
 from .agent_memory import MemorySource
 from .archive_import import convert_archive, convert_selection
@@ -23,6 +41,7 @@ from .exchange import NativeSettings, evaluate_upload
 from .model import Lens, Model
 from .requirements import RequirementsRecord
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
+from .toolsets import TOOL_TO_TOOLSET, default_active_toolsets, tools_catalog_metadata
 from .zoom import ZoomSettings, ZoomSweep, prepare_path
 
 root = Path(__file__).parent
@@ -32,7 +51,10 @@ root = Path(__file__).parent
 async def lifespan(app):
     # 首次导入会递归加载材料子模块。在接收并发的工具请求和后台优化前完成初始化。
     import_module("optiland")
-    yield
+    try:
+        yield
+    finally:
+        compute_pool.shutdown()
 
 
 app = FastAPI(title="OpticcoPilot", lifespan=lifespan)
@@ -300,9 +322,20 @@ def schemas(agent: bool = False):
             "description": v[1],
             "parameters": v[0].model_json_schema(),
             "requires_lens": k not in INDEPENDENT_TOOLS and k not in AGENT_TOOLS,
+            "toolset": TOOL_TO_TOOLSET.get(k, "core"),
         }
         for k, v in catalog.items()
     }
+
+
+@app.get("/api/toolsets")
+def toolsets_info():
+    return tools_catalog_metadata()
+
+
+@app.get("/api/compute-pool")
+def compute_pool_info():
+    return compute_pool.get_pool().stats()
 
 
 @app.get("/api/source/{key}")
@@ -388,7 +421,14 @@ def agent_context(body: Task):
     cached = cached_history(body.history, options)
     reused = cached.folded_answers if cached else 0
     history = history_messages(body.history, options, reused, cached.text if cached else "")
-    tools = list(available_tools(functions, body.lens).values())
+    initial_packs = default_active_toolsets(
+        lens=body.lens, plan=body.plan, working_plan=body.working_plan,
+        zoom=body.zoom, requirements=body.requirements,
+    )
+    active = available_tools(
+        functions, body.lens, active_toolsets=initial_packs, progressive=options.progressive_tools,
+    )
+    tools = list(active.values())
     messages = [{"role": "system", "content": system}, *history, user_message(body.task + "\n" + context, body.attachments)]
     usage = window_usage(options, messages, tools)
     usage["reused_answers"] = reused
@@ -401,8 +441,14 @@ def agent_context(body: Task):
     for msg in history:
         if isinstance(msg["content"], list):
             msg["content"] = "\n".join(part.get("text", "[图片]") for part in msg["content"])
-    return {"system": system, "context": context, "context_usage": usage, "history": history,
-            "folded_answers": folded, "tools": [v["function"] for v in tools], "mcp_notices": notices}
+    return {
+        "system": system, "context": context, "context_usage": usage, "history": history,
+        "folded_answers": folded, "active_toolsets": sorted(initial_packs),
+        "progressive_tools": options.progressive_tools,
+        "tools": [v["function"] for v in tools],
+        "total_permitted_tools": len(available_tools(functions, body.lens)),
+        "mcp_notices": notices,
+    }
 
 
 @app.get("/api/terminal")
@@ -518,12 +564,12 @@ def decide_terminal(key: str, ticket: str = Body(), allow: bool = Body(), x_term
 
 
 @app.post("/api/agent")
-def agent(body: Task, x_model_key: str | None = Header(None)):
+def agent(body: Task, x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):
     import httpx
 
     try:
         return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key, requirements=body.requirements, attachments=body.attachments)
+                settings=body.settings, api_key=x_model_key, subagent_api_key=x_subagent_key, requirements=body.requirements, attachments=body.attachments)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
@@ -560,12 +606,12 @@ def requirements_extract(body: Task, x_model_key: str | None = Header(None)):
         raise HTTPException(422, str(exc)) from exc
 
 
-def submit_agent(body, api_key, *, key=None, state=None):
+def submit_agent(body, api_key, *, subagent_api_key=None, key=None, state=None):
     def calculate():
         result = run_agent(
             body.lens, body.task, line=body.line, history=body.history, attachments=body.attachments, plan=body.plan,
             working_plan=body.working_plan, zoom=body.zoom, settings=body.settings,
-            api_key=api_key, requirements=body.requirements, interactive=True, resume=state,
+            api_key=api_key, subagent_api_key=subagent_api_key, requirements=body.requirements, interactive=True, resume=state,
         )
         if isinstance(result, jobs.Checkpoint):
             result.state["source"] = body.model_dump(mode="json", exclude={"settings"})
@@ -605,11 +651,13 @@ def preview_checkpoint(key: str, response: Response):
         "actions": state["actions"], "candidate": state["current"], "candidate_plan": state["candidate_plan"],
         "line": state["line"], "requires_key": state["target"]["requires_key"],
         "remaining": [c["function"]["name"] for c in state["pending"]],
+        "active_toolsets": state.get("active_toolsets", []),
+        "budget_usage": state.get("budget_usage"),
     }
 
 
 @app.post("/api/checkpoints/{key}/resume")
-def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None)):
+def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):
     state = read_checkpoint(key)
     try:
         # 旧断点的会话尚无可复用摘要。
@@ -629,7 +677,7 @@ def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None)):
             state["current"] = Lens.model_validate(state["current"])
         if state["candidate_plan"]:
             state["candidate_plan"] = Optimization.model_validate(state["candidate_plan"])
-        return submit_agent(body, x_model_key, key=key, state=state)
+        return submit_agent(body, x_model_key, subagent_api_key=x_subagent_key, key=key, state=state)
     except KeyError as exc:
         raise HTTPException(404, "断点已恢复或删除。") from exc
     except ValueError as exc:
@@ -648,16 +696,16 @@ def delete_checkpoint(key: str):
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["merit_wizard", "diagnose", "candidate_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
                             "through_focus", "zernike", "full_field", "wave_optics", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
-              x_model_key: str | None = Header(None)):
+              x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):
-            return submit_agent(body, x_model_key)
+            return submit_agent(body, x_model_key, subagent_api_key=x_subagent_key)
         if name == "requirements" and isinstance(body, Task):
             return jobs.submit(lambda: extract_requirements(
                 body.task, history=body.history, attachments=body.attachments, settings=body.settings, api_key=x_model_key
-            ))
+            ), interactive=True)
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
-            return jobs.submit(lambda: execute(name, body.args, body.lens, detail=True))
+            return jobs.submit(lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True), parallel=True)
         raise ValueError("任务类型与请求不符或缺少镜头数据。")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

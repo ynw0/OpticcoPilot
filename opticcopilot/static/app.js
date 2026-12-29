@@ -66,6 +66,7 @@ async function request(path, body, extraHeaders={}) {
           headers: {
             ...extraHeaders,
             ...((["jobs/agent","jobs/requirements","requirements/extract","agent/memory"].includes(path) || /^checkpoints\/[\w-]+\/resume$/.test(path)) && modelKey && preferences.endpoint ? {"X-Model-Key":modelKey} : {}),
+            ...((path==="jobs/agent" || /^checkpoints\/[\w-]+\/resume$/.test(path)) && typeof subagentKey==="string" && subagentKey && preferences.subagent_endpoint ? {"X-Subagent-Key":subagentKey} : {}),
             "Content-Type": upload
               ? "application/octet-stream"
               : "application/json",

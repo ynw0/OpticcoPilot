@@ -146,8 +146,9 @@ def answer_cut(history, options, remaining):
 
 
 class ReadRecord(Model):
-    source: Literal["history", "tool"]
-    number: int = Field(ge=1, description="会话中的原轮号，或本次任务内的工具记录号，从 1 开始")
+    source: Literal["history", "tool", "subagent"]
+    number: int | None = Field(default=None, ge=1, description="会话中的原轮号，或本次任务内的工具记录号，从 1 开始")
+    subagent_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,80}$", description="source=subagent 时填写分支标识（如 sub1:cooke_dls）")
     offset: int = Field(default=0, ge=0, description="首次从 0 读取，续读时填上次返回的 next_offset")
     attachment: int | None = Field(default=None, ge=1, description="填写时回查该历史轮第几个附件的提取文字，从 1 开始")
 

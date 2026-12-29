@@ -221,7 +221,7 @@ def test_agent_proposal_optimization_and_matrix_revisions(monkeypatch):
     with TestClient(app) as client:
         response = client.post("/api/agent", json={
             "task": "从空白设计生成镜头并调焦，用点列矩阵复核。",
-            "settings": {"endpoint": "http://test/v1", "model": "test-model"},
+            "settings": {"endpoint": "http://test/v1", "model": "test-model", "progressive_tools": False},
         })
         assert response.status_code == 200, response.text
         data = response.json()

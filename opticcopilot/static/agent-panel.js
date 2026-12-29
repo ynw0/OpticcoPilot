@@ -121,8 +121,46 @@ function toolLabel(step){
     return "#"+step.number+" 本机终端 · "+op+" · "+outcome+" · "+step.elapsed_s+" s";
   }
   const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
-    search:"检索镜头",read_record:"回查记录",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
+    search:"检索镜头",read_record:"回查记录",load_toolset:"加载工具包",spawn_subagents:"并行子 Agent 探索",
+    adopt_subagent_candidate:"升格分支候选",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
   return (step.number?"#"+step.number+" ":"")+(step.label??(label?label+" ("+step.name+")":step.name))+" · "+outcome+" · "+step.elapsed_s+" s";
+}
+function budgetSummaryElement(b){
+  if(!b)return null;
+  const el=document.createElement("div");el.className="budgetBar";
+  const lim=b.limits||{}, tok=b.usage?.total_tokens??0;
+  const item=(label,val,max)=>reportElement("span",label+" "+val+(max?"/"+max:""));
+  el.append(
+    item("请求",b.model_requests??0,lim.max_model_requests),
+    item("工具",b.tool_calls??0,lim.max_tool_calls),
+    item("Token",tok.toLocaleString(),lim.max_total_tokens?lim.max_total_tokens.toLocaleString():0),
+    item("计算",Number(b.compute_seconds??0).toFixed(1)+"s",lim.max_compute_seconds?lim.max_compute_seconds+"s":0),
+    item("墙钟",Number(b.wall_seconds??0).toFixed(1)+"s",lim.max_wall_seconds?lim.max_wall_seconds+"s":0),
+  );
+  return el;
+}
+const subagentStatusLabels={queued:"排队",running:"探索中",verifying:"统一复算",done:"完成",failed:"失败",timeout:"超时",cancelled:"已取消"};
+const subagentStrategyLabels={initial_structure:"初始结构",glass_substitution:"换玻璃",optimization_strategy:"优化策略",diagnostic_probe:"像质探查",custom:"自定义"};
+function subagentLiveGrid(list){
+  const grid=document.createElement("div");grid.className="subagentGrid";
+  for(const s of list){
+    const card=document.createElement("div");card.className="subagentCard";card.dataset.status=s.status;
+    const head=document.createElement("header");
+    head.append(reportElement("strong",s.id),reportElement("span",subagentStatusLabels[s.status]??s.status));
+    card.append(head);
+    const meta=[subagentStrategyLabels[s.strategy]??s.strategy,s.rounds?"第 "+s.rounds+" 轮":null,
+      s.active_tool?"执行 "+s.active_tool:s.stage,s.elapsed_s?s.elapsed_s+" s":null].filter(Boolean).join(" · ");
+    card.append(reportElement("small",meta||s.goal));
+    if(s.worst_rms_um!=null||s.merit!=null||s.passed!=null){
+      const m=[s.passed===true?"约束通过":s.passed===false?"存在超限":null,
+        s.merit!=null?"评价 "+Number(s.merit).toPrecision(5):null,
+        s.worst_rms_um!=null?"最差 RMS "+Number(s.worst_rms_um).toPrecision(5)+" μm":null,
+        s.worst_mtf!=null?"最低 MTF "+Number(s.worst_mtf).toPrecision(4):null].filter(Boolean).join(" · ");
+      if(m)card.append(reportElement("small",m));
+    }
+    grid.append(card);
+  }
+  return grid;
 }
 function foldedLabel(usage){
   const parts=[];
@@ -175,10 +213,17 @@ async function previewAgent(){
   const preview=await request("agent/context",{...body,settings});
   const turns=settings.history_turns?body.history.slice(-settings.history_turns):body.history;
   const panel=info("澄光 · 本轮上下文");
+  const toolStat=preview.progressive_tools?
+    "首轮挂载 "+preview.tools.length+" / 全部 "+preview.total_permitted_tools+" 个工具":
+    preview.tools.length+" 个工具";
   panel.append(bar($("model").textContent,settings.mode==="plan"?"只读规划":"设计",
-    turns.length+" / "+body.history.length+" 轮",preview.tools.length+" 个工具",
+    turns.length+" / "+body.history.length+" 轮",toolStat,
     control("模型设置",()=>settingsDialog("model")),control("智能体设置",()=>settingsDialog("agent")),
     control("工具权限",()=>settingsDialog("tools")),control("MCP 服务",()=>settingsDialog("mcp"))));
+  if(preview.progressive_tools){
+    const packs=preview.active_toolsets?.length?preview.active_toolsets.join("、"):"仅核心工具（按需调用 load_toolset）";
+    panel.append(reportElement("p","分层按需加载已启用 · 首轮预挂载工具包："+packs));
+  }
   const meter=contextMeter(preview.context_usage);
   meter.open=true;panel.append(meter);
   for(const message of preview.mcp_notices??[])panel.append(reportElement("p",message));
@@ -501,7 +546,10 @@ function showAgentCheckpoints(selectedId){
     details.append(reportElement("strong",source.lens?.name??"新建设计"),
       reportElement("p",source.task),
       reportElement("div",[saved.mode==="plan"?"只读规划":"设计",saved.model,
-        "已请求模型 "+saved.used+" 次","工具记录 "+saved.actions.length,"工作版本 v"+saved.revision].join("　·　")));
+        "已请求模型 "+saved.used+" 次","工具记录 "+saved.actions.length,"工作版本 v"+saved.revision,
+        saved.active_toolsets?.length?"已挂载工具包 "+saved.active_toolsets.join(" / "):null].filter(Boolean).join("　·　")));
+    const savedBudget=budgetSummaryElement(saved.budget_usage);
+    if(savedBudget)details.append(savedBudget);
     for(const text of saved.guidance)details.append(reportElement("p","追加 · "+text));
     if(saved.steps.length)details.append(planView(saved.steps,true));
     if(saved.clarifications.length)details.append(clarificationView(saved.clarifications));
@@ -681,15 +729,38 @@ function refreshAgentLive(ownerJobs){
       process.append(reportElement("summary","思考过程"),document.createElement("div"),
         document.createElement("div"),reportElement("p",""));
       row.append(reportElement("p",d.question),bar(stage,pause,stop),process,
-        document.createElement("div"),document.createElement("div"),review,document.createElement("div"),document.createElement("div"));
+        document.createElement("div"),document.createElement("div"),document.createElement("div"),
+        review,document.createElement("div"),document.createElement("div"),document.createElement("div"));
       for(const file of d.attachments??[])row.firstChild.append(attachmentButton(file));
       live.append(row);
     }
-    const [,head,process,answers,reply,review,question,budget]=row.children,s=d.live??{};
+    const [,head,process,subagentsBox,answers,reply,review,question,budget,runtimeMeta]=row.children,s=d.live??{};
+    const subKey=JSON.stringify(s.subagents??[]);
+    if(subagentsBox.dataset.value!==subKey){
+      subagentsBox.dataset.value=subKey;
+      subagentsBox.replaceChildren();
+      if(s.subagents?.length)subagentsBox.append(subagentLiveGrid(s.subagents));
+    }
     if(s.context_usage?.context_window&&budget.dataset.usage!==JSON.stringify(s.context_usage)){
       const meter=contextMeter(s.context_usage);
       meter.open=budget.firstChild?.open??false;
       budget.replaceChildren(meter);budget.dataset.usage=JSON.stringify(s.context_usage);
+    }
+    const metaKey=JSON.stringify([s.budget_usage??null,s.active_toolsets??[]]);
+    if(runtimeMeta.dataset.value!==metaKey){
+      runtimeMeta.dataset.value=metaKey;
+      runtimeMeta.replaceChildren();
+      const bEl=budgetSummaryElement(s.budget_usage);
+      if(bEl)runtimeMeta.append(bEl);
+      if(s.active_toolsets?.length){
+        const packs=document.createElement("div");packs.className="budgetBar";
+        packs.append(reportElement("span","已挂载工具包："));
+        for(const pk of s.active_toolsets){
+          const badge=reportElement("span",pk);badge.className="toolsetBadge";
+          packs.append(badge);
+        }
+        runtimeMeta.append(packs);
+      }
     }
     const [title,plan,trace,activity]=process.children;
     const pause=head.children[1];

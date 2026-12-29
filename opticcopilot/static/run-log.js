@@ -57,7 +57,8 @@ function logValue(key,value){
   if(key==="arguments"){
     try{return JSON.parse(value);}catch{return "[无法解析的工具参数已省略]";}
   }
-  return jobText(value,modelKey).replace(/https?:\/\/[^\s'"]+\/chat\/completions\b/gi,"[模型服务地址]").replace(/((?:api[_-]?key|access[_-]?token|password|密钥|口令|密码)\s*[:=：]\s*)[^\s,，;；]+/gi,"$1[已隐藏]");
+  const redacted = typeof subagentKey==="string" && subagentKey ? jobText(jobText(value,modelKey),subagentKey) : jobText(value,modelKey);
+  return redacted.replace(/https?:\/\/[^\s'"]+(?:\/chat\/completions|\/responses|\/v1\/messages|:streamGenerateContent|:generateContent)\b/gi,"[模型服务地址]").replace(/((?:api[_-]?key|access[_-]?token|password|密钥|口令|密码)\s*[:=：]\s*)[^\s,，;；]+/gi,"$1[已隐藏]");
 }
 function exportRunLog(){
   const sessions=runLogSessions();

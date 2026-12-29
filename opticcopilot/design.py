@@ -8,9 +8,16 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import differential_evolution, least_squares
 
-from .assembly import BoreFields, axial_envelope, bore_clearance, check_blank, glass_surfaces, minimum_thickness, spacer_capacity
+from .assembly import (
+    BoreFields,
+    axial_envelope,
+    bore_clearance,
+    check_blank,
+    glass_surfaces,
+    minimum_thickness,
+    spacer_capacity,
+)
 from .dls import damped_least_squares
-from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import preview_lens, progress
 from .model import (
@@ -24,6 +31,7 @@ from .model import (
     require_coaxial,
     require_transmissive,
 )
+from .orthogonal import orthogonal_descent
 from .pupil import PupilSampling
 from .zernike import ZernikeSettings
 
@@ -420,7 +428,15 @@ def _combine_rows(number, op, history):
 
 
 def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
-    from .aberrations import Diffraction, Wavefront, ZernikeAnalysis, diffraction, wavefront, yni_contributions, zernike
+    from .aberrations import (
+        Diffraction,
+        Wavefront,
+        ZernikeAnalysis,
+        diffraction,
+        wavefront,
+        yni_contributions,
+        zernike,
+    )
 
     # 极值来源和 CSV 用工况文字匹配，不能把相近的视场或波长舍入到同名。
     def display(value):
@@ -1055,7 +1071,20 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
     }
 
 
+def _solve_start_worker(lens_dict, plan_dict, x_list, start_list, bounds_tuple, before, run_number):
+    lens_obj = Lens.model_validate(lens_dict)
+    plan_obj = Optimization.model_validate(plan_dict)
+    x_arr = np.asarray(x_list, dtype=float)
+    start_arr = np.asarray(start_list, dtype=float)
+    bounds_arr = (np.asarray(bounds_tuple[0], dtype=float), np.asarray(bounds_tuple[1], dtype=float))
+    return _solve(lens_obj, plan_obj, x_arr, start_arr, bounds_arr, before, np.random.default_rng(plan_obj.seed), run_number)
+
+
 def optimize(lens: Lens, plan: Optimization):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import compute_pool, jobs
+
     require_coaxial(lens, "同轴优化")
     require_transmissive(lens, "优化")
     plan.limits.check_fields(lens)
@@ -1069,66 +1098,126 @@ def optimize(lens: Lens, plan: Optimization):
     best_merit = math.inf
     selected = None
     hammer = plan.method == "hammer"
-    if hammer:
-        from scipy.stats import qmc
 
-        lower, upper = np.asarray(bounds)
-        anchor, radius = x, plan.hammer_radius
-        # 每第三个起点从整个盒内分层抽样，其他起点围绕已复核的最优解。
-        if plan.starts >= 3:
-            design = qmc.LatinHypercube(d=len(x), rng=rng)
-            global_points = qmc.scale(design.random(plan.starts // 3), lower, upper)
-    for i in range(plan.starts):
-        if i == 0:
-            start = x
-            origin = dict(kind="original")
-        elif not hammer:
-            start = rng.uniform(*bounds)
-        elif (i+1) % 3 == 0:
-            start = global_points[(i+1)//3-1]
-            origin = dict(kind="latin_hypercube")
-        else:
-            span = radius * (upper-lower)
-            start = rng.uniform(np.maximum(lower, anchor-span), np.minimum(upper, anchor+span))
-            origin = dict(kind="local", radius=radius, parent=selected, center=anchor.tolist())
-        result = _solve(lens, plan, x, start, bounds, before, rng, i + 1)
-        runs.append(
-            {
-                "initial": start.tolist(),
-                "solver_status": result["solver_status"],
-                "evaluations": result["evaluations"],
-                "invalid": result["invalid"],
-                "verification_evaluations": result["verification_evaluations"],
-                "converged": result["converged"],
-                "improved": result["improved"],
-                "candidate_merit": result["after"]["merit"] if result["improved"] else None,
-                "candidate_rms_um": result["after"]["rms_um"]
-                if result["improved"]
-                else None,
-            }
-        )
-        for key in ("dls", "orthogonal", "verification", "alternative"):
-            if key in result:
-                runs[-1][key] = result.pop(key)
-        if i == 0:
-            best = result
-        if result["improved"] and result["after"]["merit"] < best_merit:
-            best = result
-            best_merit = result["after"]["merit"]
-            selected = i + 1
+    # 独立多起点（非 Hammer 且非 DE）可预先按同一种子采样全部起点并在进程池并行求解。
+    parallel_starts = (
+        plan.starts > 1
+        and plan.method in ("dls", "orthogonal", "least_squares")
+        and not compute_pool.is_inprocess_mode()
+        and not jobs.is_worker_process()
+    )
+    if parallel_starts:
+        starts_vec = [x if i == 0 else rng.uniform(*bounds) for i in range(plan.starts)]
+        lens_dump = lens.model_dump(mode="json")
+        plan_dump = plan.model_dump(mode="json")
+        x_list = x.tolist()
+        bounds_lists = (np.asarray(bounds[0]).tolist(), np.asarray(bounds[1]).tolist())
+        pool = compute_pool.get_pool()
+        cancel_check = jobs.bound_cancel_check()
+        bound_prog = jobs.bound_progress()
+
+        def _run_one(idx: int):
+            return pool.run_callable(
+                "opticcopilot.design:_solve_start_worker",
+                lens_dump,
+                plan_dump,
+                x_list,
+                starts_vec[idx].tolist(),
+                bounds_lists,
+                before,
+                idx + 1,
+                cancel_check=cancel_check,
+            )
+
+        bound_prog(f"多起点并行优化（{plan.starts} 起点）", 0, plan.starts)
+        with ThreadPoolExecutor(max_workers=min(plan.starts, pool.max_workers)) as ex:
+            results = list(ex.map(_run_one, range(plan.starts)))
+        for i, (start, result) in enumerate(zip(starts_vec, results, strict=True)):
+            runs.append(
+                {
+                    "initial": start.tolist(),
+                    "solver_status": result["solver_status"],
+                    "evaluations": result["evaluations"],
+                    "invalid": result["invalid"],
+                    "verification_evaluations": result["verification_evaluations"],
+                    "converged": result["converged"],
+                    "improved": result["improved"],
+                    "candidate_merit": result["after"]["merit"] if result["improved"] else None,
+                    "candidate_rms_um": result["after"]["rms_um"]
+                    if result["improved"]
+                    else None,
+                }
+            )
+            for key in ("dls", "orthogonal", "verification", "alternative"):
+                if key in result:
+                    runs[-1][key] = result.pop(key)
+            if i == 0:
+                best = result
+            if result["improved"] and result["after"]["merit"] < best_merit:
+                best = result
+                best_merit = result["after"]["merit"]
+                selected = i + 1
+    else:
         if hammer:
-            run = runs[-1]
-            if selected == i+1:
-                anchor = np.asarray(run["alternative"]["point"])
-                radius = max(plan.hammer_radius / 16, radius * 0.7)
-            elif origin["kind"] == "local":
-                if run["alternative"] is None:
-                    radius = max(plan.hammer_radius / 16, radius / 2)
-                else:
-                    radius = min(1.0, radius * 1.5)
-            run.update(origin=origin, incumbent=selected, incumbent_merit=(
-                best["after"]["merit"] if best["feasible"] else None
-            ))
+            from scipy.stats import qmc
+
+            lower, upper = np.asarray(bounds)
+            anchor, radius = x, plan.hammer_radius
+            # 每第三个起点从整个盒内分层抽样，其他起点围绕已复核的最优解。
+            if plan.starts >= 3:
+                design = qmc.LatinHypercube(d=len(x), rng=rng)
+                global_points = qmc.scale(design.random(plan.starts // 3), lower, upper)
+        for i in range(plan.starts):
+            if i == 0:
+                start = x
+                origin = dict(kind="original")
+            elif not hammer:
+                start = rng.uniform(*bounds)
+            elif (i+1) % 3 == 0:
+                start = global_points[(i+1)//3-1]
+                origin = dict(kind="latin_hypercube")
+            else:
+                span = radius * (upper-lower)
+                start = rng.uniform(np.maximum(lower, anchor-span), np.minimum(upper, anchor+span))
+                origin = dict(kind="local", radius=radius, parent=selected, center=anchor.tolist())
+            result = _solve(lens, plan, x, start, bounds, before, rng, i + 1)
+            runs.append(
+                {
+                    "initial": start.tolist(),
+                    "solver_status": result["solver_status"],
+                    "evaluations": result["evaluations"],
+                    "invalid": result["invalid"],
+                    "verification_evaluations": result["verification_evaluations"],
+                    "converged": result["converged"],
+                    "improved": result["improved"],
+                    "candidate_merit": result["after"]["merit"] if result["improved"] else None,
+                    "candidate_rms_um": result["after"]["rms_um"]
+                    if result["improved"]
+                    else None,
+                }
+            )
+            for key in ("dls", "orthogonal", "verification", "alternative"):
+                if key in result:
+                    runs[-1][key] = result.pop(key)
+            if i == 0:
+                best = result
+            if result["improved"] and result["after"]["merit"] < best_merit:
+                best = result
+                best_merit = result["after"]["merit"]
+                selected = i + 1
+            if hammer:
+                run = runs[-1]
+                if selected == i+1:
+                    anchor = np.asarray(run["alternative"]["point"])
+                    radius = max(plan.hammer_radius / 16, radius * 0.7)
+                elif origin["kind"] == "local":
+                    if run["alternative"] is None:
+                        radius = max(plan.hammer_radius / 16, radius / 2)
+                    else:
+                        radius = min(1.0, radius * 1.5)
+                run.update(origin=origin, incumbent=selected, incumbent_merit=(
+                    best["after"]["merit"] if best["feasible"] else None
+                ))
     for key in ("evaluations", "invalid", "verification_evaluations"):
         best[key] = sum(run[key] for run in runs)
     return {
@@ -1802,7 +1891,15 @@ def _optimization_details(result):
     )}
 
 
+def _substitute_opt_worker(lens_dict, opt_plan_dict):
+    return optimize(Lens.model_validate(lens_dict), Optimization.model_validate(opt_plan_dict))
+
+
 def substitute(lens: Lens, plan: Substitution):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import compute_pool, jobs
+
     require_coaxial(lens, "同轴玻璃替换与重优化")
     require_transmissive(lens, "玻璃替换与重优化")
     if plan.surface >= len(lens.surfaces):
@@ -1812,26 +1909,92 @@ def substitute(lens: Lens, plan: Substitution):
     before = summary(lens, plan.limits)
     reference, reference_search = before, None
     reference_material = plan.material_constraints.inspect(lens.surfaces[plan.surface-1].n, lens)
-    if plan.optimization:
-        progress("原材料 · 同条件重优化", 0, len(plan.materials)+1)
-        original = optimize(lens, plan.optimization)
-        reference = original["after"]
-        reference_search = _optimization_details(original)
-    best, candidate, candidate_plan, best_glass = None, None, None, None
-    rows = []
-    for code in dict.fromkeys(plan.materials):
-        progress("玻璃替换 · " + code, len(rows), len(plan.materials))
+
+    unique_codes = list(dict.fromkeys(plan.materials))
+    # 预先筛选材料约束，将原材料与全部通过材料筛选的候选玻璃并发提交进程池重优化。
+    prechecked: list[tuple[str, dict, dict | None, str | None]] = []
+    for code in unique_codes:
         material = plan.material_constraints.inspect(code, lens)
-        row = {"glass": code, "material": material}
         if material["violations"]:
-            rows.append(dict(row, violations=material["violations"], state="material_fail"))
+            prechecked.append((code, material, None, None))
             continue
         data = lens.model_dump()
         data["surfaces"][plan.surface-1]["n"] = code
         try:
             changed = Lens.model_validate(data)
+            prechecked.append((code, material, changed.model_dump(mode="json"), None))
+        except (ValueError, ArithmeticError) as exc:
+            prechecked.append((code, material, None, str(exc)[:600]))
+
+    use_pool = (
+        plan.optimization is not None
+        and not compute_pool.is_inprocess_mode()
+        and not jobs.is_worker_process()
+    )
+    opt_results: dict[int, tuple[dict | None, str | None]] = {}
+    if use_pool and plan.optimization is not None:
+        pool = compute_pool.get_pool()
+        cancel_check = jobs.bound_cancel_check()
+        bound_prog = jobs.bound_progress()
+        opt_dump = plan.optimization.model_dump(mode="json")
+        # key -1 表示原材料基准重优化，0..n-1 对应 prechecked 索引。
+        tasks: list[tuple[int, dict]] = [(-1, lens.model_dump(mode="json"))]
+        for idx, (_, _, changed_dump, _) in enumerate(prechecked):
+            if changed_dump is not None:
+                tasks.append((idx, changed_dump))
+        done_count = 0
+
+        def _run_sub(item: tuple[int, dict]):
+            nonlocal done_count
+            idx, l_dump = item
+            try:
+                res = pool.run_callable(
+                    "opticcopilot.design:_substitute_opt_worker",
+                    l_dump,
+                    opt_dump,
+                    cancel_check=cancel_check,
+                )
+                opt_results[idx] = (res, None)
+            except (ValueError, ArithmeticError) as exc:
+                opt_results[idx] = (None, str(exc)[:600])
+            done_count += 1
+            bound_prog(f"玻璃替换并行重优化 · {done_count}/{len(tasks)}", done_count, len(tasks))
+
+        with ThreadPoolExecutor(max_workers=min(len(tasks), pool.max_workers)) as ex:
+            futs = [ex.submit(_run_sub, t) for t in tasks]
+            for fut in futs:
+                fut.result()
+
+        ref_res, ref_err = opt_results[-1]
+        if ref_err is not None or ref_res is None:
+            raise ValueError(ref_err or "原材料同条件重优化失败。")
+        reference = ref_res["after"]
+        reference_search = _optimization_details(ref_res)
+    elif plan.optimization:
+        progress("原材料 · 同条件重优化", 0, len(unique_codes)+1)
+        original = optimize(lens, plan.optimization)
+        reference = original["after"]
+        reference_search = _optimization_details(original)
+
+    best, candidate, candidate_plan, best_glass = None, None, None, None
+    rows = []
+    for idx, (code, material, changed_dump, pre_err) in enumerate(prechecked):
+        row = {"glass": code, "material": material}
+        if material["violations"]:
+            rows.append(dict(row, violations=material["violations"], state="material_fail"))
+            continue
+        if pre_err is not None or changed_dump is None:
+            rows.append(dict(row, state="error", error=pre_err or "材料替换建模失败。"))
+            continue
+        try:
             if plan.optimization:
-                optimized = optimize(changed, plan.optimization)
+                if use_pool:
+                    optimized, opt_err = opt_results[idx]
+                    if opt_err is not None or optimized is None:
+                        raise ValueError(opt_err or "替换后重优化失败。")
+                else:
+                    progress("玻璃替换 · " + code, len(rows), len(unique_codes))
+                    optimized = optimize(Lens.model_validate(changed_dump), plan.optimization)
                 fixed = optimized["before"]
                 after = optimized["after"]
                 changed = Lens.model_validate(optimized["candidate"])
@@ -1839,6 +2002,8 @@ def substitute(lens: Lens, plan: Substitution):
                 row.update(fixed_merit=fixed["merit"], fixed_rms_um=fixed["weighted_rms_um"],
                            fixed_violations=fixed["violations"], optimization=_optimization_details(optimized))
             else:
+                progress("玻璃替换 · " + code, len(rows), len(unique_codes))
+                changed = Lens.model_validate(changed_dump)
                 after = summary(changed, plan.limits)
                 local_plan = None
         except (ValueError, ArithmeticError) as exc:

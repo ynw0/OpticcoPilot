@@ -1,9 +1,12 @@
 "use strict";
 
 // 模型口令只跟随当前页面的对话请求。配置、记忆和工程各自独立存放。
-let modelKey = "", serverModel = "";
+let modelKey = "", subagentKey = "", serverModel = "";
+const defaultBudget = {max_model_requests:0, max_tool_calls:0, max_total_tokens:0, max_wall_seconds:0, max_compute_seconds:0};
 const preferences = {
-  endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
+  provider:"", endpoint:"", model:"", planModel:"", subagent_provider:"", subagent_endpoint:"", subagent_model:"",
+  progressive_tools:true, budget:{...defaultBudget},
+  instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], mcpServers:[], shortcuts:{},
   analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},modelThinking:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
@@ -82,7 +85,8 @@ function limitsFor(key){
   return {...limits,...preferences.modelLimits[key]};
 }
 function assistantOptions(memory=preferences.memory,project=projectMemory) {
-  const {endpoint,model,instructions,disabled_tools,useMemory} = preferences;
+  const {provider,endpoint,model,subagent_provider,subagent_endpoint,subagent_model,progressive_tools,budget,
+    instructions,disabled_tools,useMemory} = preferences;
 
   const active=useMemory ? memory.filter(m=>m.on).map(m=>m.text):[];
   const project_notes=[];
@@ -96,7 +100,10 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
   const mode=$("agentMode").value;
   const selected=mode==="plan" && preferences.planModel ? preferences.planModel : model;
-  return {endpoint,mode,model:selected,instructions,disabled_tools,memory:active,mcp_tools:mcpSelection(),
+  return {provider:provider||null,endpoint,mode,model:selected,
+    subagent_provider:subagent_provider||null,subagent_endpoint:subagent_endpoint||"",subagent_model:subagent_model||"",
+    progressive_tools:progressive_tools!==false,budget:{...defaultBudget,...(budget||{})},
+    instructions,disabled_tools,memory:active,mcp_tools:mcpSelection(),
     auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
     reasoning_effort:$("reasoningEffort").value,reasoning_mode:preferences.modelThinking[activeModelKey()]?.mode??"effort",
@@ -329,17 +336,38 @@ async function settingsDialog(page,initial="") {
   let save;
   if(page==="backup") return settingsBackupPanel(form,error);
   if (page==="model") {
-    form.innerHTML='<label>服务地址<input name="endpoint" type="url" placeholder="http://127.0.0.1:11434/v1"></label>'+
+    const providerOptions='<option value="">自动识别</option>'+
+      '<option value="openai_compatible">OpenAI Chat Completions</option>'+
+      '<option value="openai_responses">OpenAI Responses</option>'+
+      '<option value="anthropic">Anthropic Messages</option>'+
+      '<option value="gemini">Google Gemini REST</option>';
+    form.innerHTML='<label>协议类型<select name="provider">'+providerOptions+'</select></label>'+
+      '<label>服务地址<input name="endpoint" type="url" placeholder="http://127.0.0.1:11434/v1"></label>'+
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+
       '<label>规划模型<input name="planModel" placeholder="留空沿用设计模型"></label>'+
       '<label>API 密钥<input name="secret" type="password" autocomplete="off" placeholder="仅在当前页面有效"></label>'+
-      '<p>使用兼容 OpenAI 的基础地址。对话、附件、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>';
+      '<p>支持 OpenAI Chat / Responses、Anthropic Messages 与 Google Gemini REST。对话、附件、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>'+
+      '<fieldset class="modelLimits"><legend>并行子 Agent 模型（可选，留空沿用主模型）</legend>'+
+      '<label>子 Agent 协议<select name="subagent_provider"><option value="">沿用主模型</option>'+
+      '<option value="openai_compatible">OpenAI Chat Completions</option>'+
+      '<option value="openai_responses">OpenAI Responses</option>'+
+      '<option value="anthropic">Anthropic Messages</option>'+
+      '<option value="gemini">Google Gemini REST</option></select></label>'+
+      '<label>子 Agent 服务地址<input name="subagent_endpoint" type="url" placeholder="留空沿用主模型地址"></label>'+
+      '<label>子 Agent 模型名称<input name="subagent_model" placeholder="留空沿用主模型（建议较快/低价模型）"></label>'+
+      '<label>子 Agent API 密钥<input name="subagent_secret" type="password" autocomplete="off" placeholder="独立服务地址时填写，仅当前页面有效"></label>'+
+      '<small>若子 Agent 使用独立服务地址，主模型 API 密钥不会透传到子 Agent 地址。</small></fieldset>';
     const f=form.elements;
+    f.provider.value=p.provider||"";
     f.endpoint.value=p.endpoint;
     f.model.value=p.model;
     f.planModel.value=p.planModel;
     f.model.placeholder=serverModel || "填写服务端模型 ID";
     f.secret.value=modelKey;
+    f.subagent_provider.value=p.subagent_provider||"";
+    f.subagent_endpoint.value=p.subagent_endpoint||"";
+    f.subagent_model.value=p.subagent_model||"";
+    f.subagent_secret.value=subagentKey;
     const editors=document.createElement("div"),drafts={},thinking={...p.modelThinking};
     let keys=[];
     function showLimits(){
@@ -360,7 +388,7 @@ async function settingsDialog(page,initial="") {
           if(endpoint&&!model){note.textContent="请填写模型名称。";return;}
           probe.disabled=true;note.textContent="正在核对服务目录与参数支持…";
           try{
-            const found=await request("agent/probe",{endpoint,model,output_parameter:drafts[key].output_parameter},
+            const found=await request("agent/probe",{provider:f.provider.value||null,endpoint,model,output_parameter:drafts[key].output_parameter},
               endpoint&&f.secret.value.trim()?{"X-Model-Key":f.secret.value.trim()}:{});
             if(!group.isConnected)return;
             const choice=thinking[key]?.choice??p.reasoning_effort;
@@ -377,39 +405,79 @@ async function settingsDialog(page,initial="") {
       }));
     }
     f.endpoint.oninput=()=>{ f.secret.value="";showLimits(); };
+    f.subagent_endpoint.oninput=()=>{ f.subagent_secret.value=""; };
     f.model.oninput=f.planModel.oninput=showLimits;
     form.append(control("使用服务端配置",()=>{
-      f.endpoint.value=f.model.value=f.planModel.value=f.secret.value="";showLimits();
+      f.provider.value=f.endpoint.value=f.model.value=f.planModel.value=f.secret.value="";
+      f.subagent_provider.value=f.subagent_endpoint.value=f.subagent_model.value=f.subagent_secret.value="";
+      showLimits();
     }),reportElement("p","长度单位为 token，按服务商公布的窗口填写。自动压缩阈值填 0 关闭，近期原文填 0 自动保留约 10%。压缩会额外调用当前模型。"),editors);
     showLimits();
+    function checkHttpUrl(raw,label){
+      const url=new URL(raw);
+      if (!["http:","https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+        throw Error(label+"请输入不含账户、密钥或查询参数的 HTTP(S) 地址。");
+    }
     save=()=>{
       const endpoint=f.endpoint.value.trim().replace(/\/+$/,""),model=f.model.value.trim();
+      const subagent_endpoint=f.subagent_endpoint.value.trim().replace(/\/+$/,""),subagent_model=f.subagent_model.value.trim();
       if (endpoint) {
-        const url=new URL(endpoint);
-        if (!["http:","https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
-          throw Error("请输入不含账户、密钥或查询参数的 HTTP(S) 地址。");
+        checkHttpUrl(endpoint,"服务地址");
         if (!model) throw Error("请输入模型名称。");
       } else if (f.secret.value) throw Error("输入页面密钥时请同时指定服务地址。");
+      if (subagent_endpoint) {
+        checkHttpUrl(subagent_endpoint,"子 Agent 服务地址");
+        if (!subagent_model) throw Error("指定子 Agent 服务地址时请填写子 Agent 模型名称。");
+      } else if (f.subagent_secret.value) throw Error("输入子 Agent 密钥时请同时指定子 Agent 服务地址。");
       const modelLimits={...p.modelLimits};
       for(const key of keys)modelLimits[key]=drafts[key];
-      storePreferences({endpoint,model,planModel:f.planModel.value.trim(),modelLimits,modelThinking:thinking,context_chars:undefined});
+      storePreferences({provider:f.provider.value,endpoint,model,planModel:f.planModel.value.trim(),
+        subagent_provider:f.subagent_provider.value,subagent_endpoint,subagent_model,
+        modelLimits,modelThinking:thinking,context_chars:undefined});
       modelKey=endpoint ? f.secret.value.trim() : "";
+      subagentKey=subagent_endpoint ? f.subagent_secret.value.trim() : "";
     };
-    $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});
+    $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";f.subagent_secret.value="";},{once:true});
   } else if (page==="agent") {
-    form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI 兼容 SSE）</label>'+
+    form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI / Anthropic / Gemini SSE）</label>'+
+      '<label class="inline"><input type="checkbox" name="progressive_tools">按需分层加载光学工具（常驻 4 个核心工具 + 7 个按需领域工具包）</label>'+
       '<p>工具调用不限总轮数。同一组调用连续重复三遍，参数和结果都没有变化时自动停止。运行中可追加要求、暂停或停止。</p>'+
+      '<fieldset class="modelLimits"><legend>执行总预算与停止条件（0 为不限）</legend>'+
+      '<label>最大模型请求次数<input type="number" name="max_model_requests" min="0" max="1000" step="1" required></label>'+
+      '<label>最大工具调用次数<input type="number" name="max_tool_calls" min="0" max="2000" step="1" required></label>'+
+      '<label>最大总 Token 数<input type="number" name="max_total_tokens" min="0" max="50000000" step="1000" required></label>'+
+      '<label>墙钟限时（秒）<input type="number" name="max_wall_seconds" min="0" max="86400" step="10" required></label>'+
+      '<label>累计数值计算限时（秒）<input type="number" name="max_compute_seconds" min="0" max="86400" step="10" required></label>'+
+      '<small>达到任意非零上限时清晰报告停机原因，并保留已算出的工作版本与候选结果。</small></fieldset>'+
       '<label>携带最近几轮对话（0 为全部，保留完整会话记录）<input type="number" name="history_turns" min="0" max="200" required></label>'+
       '<p>上下文长度与自动压缩在「模型」页设置。澄光会保留用户原话、澄清问答、镜头和方案。</p>'+
       '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
       '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
       '<label class="inline"><input type="checkbox" name="terminal">允许澄光在设计模式申请终端命令</label>'+
       '<p>未锁定方案时可申请单次命令或任务内交互终端。启动、输入、读取、中断和退出均单独确认，输出会发给当前模型。手动会话独立。终端使用本机服务权限，工作目录不限制文件访问。</p>';
-    const f=form.elements;
+    const poolNote=reportElement("p","并行数值计算池状态查询中…");
+    form.append(poolNote);
+    request("compute-pool").then(info=>{
+      if(!poolNote.isConnected)return;
+      poolNote.textContent="并行数值计算池："+(info.mode==="inprocess"?"进程内模式":"进程隔离 ("+info.max_workers+" 槽)")+
+        " · 存活 "+info.alive_workers+" · 空闲 "+info.idle_workers+" · 玻璃目录版本 v"+info.catalog_revision;
+    }).catch(()=>{if(poolNote.isConnected)poolNote.textContent="";});
+    const f=form.elements, b={...defaultBudget,...(p.budget||{})};
     for(const key of ["stream","terminal"]) f[key].checked=p[key];
+    f.progressive_tools.checked=p.progressive_tools!==false;
     for(const key of ["history_turns","system_prompt"]) f[key].value=p[key];
-    save=()=>storePreferences({stream:f.stream.checked,terminal:f.terminal.checked,system_prompt:f.system_prompt.value.trim(),
-      history_turns:f.history_turns.valueAsNumber});
+    for(const key of Object.keys(defaultBudget)) f[key].value=b[key]??0;
+    save=()=>storePreferences({
+      stream:f.stream.checked,progressive_tools:f.progressive_tools.checked,terminal:f.terminal.checked,
+      system_prompt:f.system_prompt.value.trim(),history_turns:f.history_turns.valueAsNumber,
+      budget:{
+        max_model_requests:Math.max(0,Math.floor(f.max_model_requests.valueAsNumber||0)),
+        max_tool_calls:Math.max(0,Math.floor(f.max_tool_calls.valueAsNumber||0)),
+        max_total_tokens:Math.max(0,Math.floor(f.max_total_tokens.valueAsNumber||0)),
+        max_wall_seconds:Math.max(0,f.max_wall_seconds.valueAsNumber||0),
+        max_compute_seconds:Math.max(0,f.max_compute_seconds.valueAsNumber||0),
+      },
+    });
   } else if (page==="personal") {
     form.innerHTML='<label>主题色<select name="accent"><option value="blue">光谱蓝</option><option value="jade">孔雀青</option><option value="indigo">靛青</option></select></label>'+
       '<label>表格密度<select name="density"><option value="normal">标准</option><option value="compact">紧凑</option><option value="airy">宽松</option></select></label>'+
@@ -500,15 +568,23 @@ async function settingsDialog(page,initial="") {
     save=await mcpSettings(form,error);
     if(!save)return;
   } else if (page==="tools") {
-    form.append("允许澄光调用的内置工具。手动设计仍可使用全部工具。外部工具在「MCP 服务」中单独授权。");
-    const tools=await request("tools?agent=true").catch(e=>{error.textContent=e.message;});
+    form.append("允许澄光调用的内置工具。手动设计仍可使用全部工具。按需分层加载模式仍严格服从此处禁用列表。外部工具在「MCP 服务」中单独授权。");
+    const [tools,meta]=await Promise.all([
+      request("tools?agent=true").catch(e=>{error.textContent=e.message;}),
+      request("toolsets").catch(()=>null),
+    ]);
     if (!tools || !form.isConnected) return;
-    const list=document.createElement("div"), search=document.createElement("input"),count=document.createElement("output");
-    list.className="toolList";search.placeholder="按工具名称或中文说明搜索";
+    const packTitles={core:"常驻核心"};
+    for(const [name,pack] of Object.entries(meta?.toolsets??{}))packTitles[name]=pack.title;
+    const list=document.createElement("div"), search=document.createElement("input"),
+      packFilter=document.createElement("select"), count=document.createElement("output");
+    list.className="toolList";search.placeholder="按工具名称、工具包或中文说明搜索";
+    packFilter.add(new Option("全部工具包",""));
+    for(const [k,title] of Object.entries(packTitles))packFilter.add(new Option(title+" ("+k+")",k));
     const entries=[];
     function matching(){
-      const q=search.value.trim().toLocaleLowerCase();
-      return entries.filter(e=>e.text.toLocaleLowerCase().includes(q));
+      const q=search.value.trim().toLocaleLowerCase(), pk=packFilter.value;
+      return entries.filter(e=>(!pk||e.toolset===pk)&&e.text.toLocaleLowerCase().includes(q));
     }
     function draw(){
       const visible=new Set(matching());
@@ -517,16 +593,18 @@ async function settingsDialog(page,initial="") {
         " · 匹配 "+visible.size+" · 匹配已启用 "+[...visible].filter(e=>e.box.checked).length;
     }
     function toggle(on){for(const e of matching())e.box.checked=on;draw();}
-    form.append(bar(search,control("清除",()=>{search.value="";draw();}),
+    form.append(bar(search,packFilter,control("清除",()=>{search.value="";packFilter.value="";draw();}),
       control("启用匹配项",()=>toggle(true)),control("关闭匹配项",()=>toggle(false)),count),list);
     for (const [name,schema] of Object.entries(tools)) {
       const box=document.createElement("input"), label=document.createElement("label");
+      const toolset=schema.toolset||"core", packTitle=packTitles[toolset]||toolset;
       box.type="checkbox"; box.value=name; box.checked=!p.disabled_tools.includes(name);
-      const text=name+"　"+(schema.description??"");
-      label.append(box,text);list.append(label);
-      entries.push({box,label,text});box.onchange=draw;
+      const badge=reportElement("span",packTitle);badge.className="toolsetBadge";
+      const text=name+" "+toolset+" "+packTitle+"　"+(schema.description??"");
+      label.append(box,badge," "+name+"　"+(schema.description??""));list.append(label);
+      entries.push({box,label,text,toolset});box.onchange=draw;
     }
-    search.oninput=draw;draw();
+    search.oninput=packFilter.onchange=draw;draw();
     save=()=>storePreferences({disabled_tools:entries.filter(e=>!e.box.checked).map(e=>e.box.value)});
   } else return pluginPanel(form,error);
   const submit=document.createElement("button");

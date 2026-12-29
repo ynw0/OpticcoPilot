@@ -150,6 +150,28 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
     }else {
       actions.append(control("从这里分支",()=>forkChat(turn+1)));
       target.append(entry);
+      const stopLabels={
+        budget_exhausted_requests:"预算停机：已达模型请求上限",
+        budget_exhausted_tools:"预算停机：已达工具调用上限",
+        budget_exhausted_tokens:"预算停机：已达 Token 上限",
+        budget_exhausted_time:"预算停机：已达任务时长上限",
+        budget_exhausted_compute:"预算停机：已达数值计算时长上限",
+        lock_conflict:"锁定方案冲突",
+        no_qualified_candidate:"未找到满足硬约束的改进候选",
+        infeasible_with_evidence:"存在不可行或冲突依据",
+        repeated_cycle:"重复调用自动停止",
+        model_error:"模型请求中断",
+        ask_timeout:"等待回答超时",
+      };
+      if(response.stop_reason && response.stop_reason!=="completed"){
+        const badge=reportElement("span",stopLabels[response.stop_reason]??response.stop_reason);
+        badge.className="stopBadge";badge.dataset.kind="warning";
+        target.append(badge);
+      }
+      if(response.budget_usage){
+        const b=budgetSummaryElement(response.budget_usage);
+        if(b)target.append(b);
+      }
       if(response.context_usage?.context_window)target.append(contextMeter(response.context_usage));
     }
   }
@@ -185,6 +207,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="candidate_study"&&action.result.scores)
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
+      if(action.name==="spawn_subagents"&&action.result.ranked)
+        target.append(control("查看子 Agent 并行排行榜（"+action.result.completed+"/"+action.result.total+"）",()=>subagentStudyPanel(action.result)));
       const wizard=action.name==="optimization_targets";
       if(wizard&&action.result.dimensions?.length)target.append(savedDimensions(action));
       if (wizard && !action.result.added_count) continue;
@@ -209,6 +233,43 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
   if(follow)scrollChatEnd();
   refreshConversationExports();
   refreshChatSearch(!!$("chatSearch").value.trim());
+}
+
+function subagentStudyPanel(data){
+  const panel=info("并行子 Agent 探索排行榜");
+  panel.className="panel candidateStudy";
+  const base=data.baseline;
+  const baseText=base?[
+    "复算环数 "+data.verify_rings,
+    data.verify_frequency_lp_mm?"监测频率 "+data.verify_frequency_lp_mm+" lp/mm":null,
+    base.merit!=null?"基准评价 "+Number(base.merit).toPrecision(6):null,
+    base.worst_rms_um!=null?"基准最差 RMS "+Number(base.worst_rms_um).toPrecision(6)+" μm":null,
+    base.worst_mtf!=null?"基准最低 MTF "+Number(base.worst_mtf).toPrecision(4):null,
+  ].filter(Boolean).join(" · "):"复算环数 "+data.verify_rings+" · 无基准镜头";
+  panel.append(reportElement("p",baseText+" · 通过硬约束 "+data.passed_count+"/"+data.total+
+    (data.best_candidate_ref?" · 推荐候选 "+data.best_candidate_ref:"")));
+  const fmt=(v,p=5)=>v==null?"—":Number(v).toPrecision(p);
+  const rows=(data.ranked??[]).map(r=>{
+    const v=r.verification||{};
+    return [
+      r.rank, r.id, subagentStrategyLabels[r.strategy]??r.strategy, subagentStatusLabels[r.status]??r.status,
+      v.passed_hard_constraints===true?"通过":v.passed_hard_constraints===false?"超限("+v.violations_count+")":"—",
+      fmt(v.merit), fmt(r.delta_merit), fmt(v.worst_rms_um), fmt(r.delta_worst_rms_um),
+      fmt(v.worst_mtf,4), v.min_ray_fraction!=null?(v.min_ray_fraction*100).toFixed(1)+"%":"—",
+      r.elapsed_s+" s", r.model_requests, r.error||v.first_violation||(r.summary||"").slice(0,120),
+    ];
+  });
+  const headers=["排名","分支","策略","状态","硬约束","评价值","Δ评价","最差 RMS (μm)","ΔRMS","最低 MTF","最低通光","耗时","请求","说明/首项超限"];
+  analysisTable(headers,rows,panel);
+  for(const r of data.ranked??[]){
+    if(r.summary||r.error)
+      panel.append(expandable("#"+r.rank+" "+r.id+(r.candidate_ref?" ("+r.candidate_ref+")":""),()=>
+        (r.error?"错误："+r.error+"\n\n":"")+(r.summary||"")+"\n\n"+JSON.stringify(r.verification??{},null,2)));
+  }
+  panel.append(bar(
+    control("导出排行榜 CSV",()=>saveTableCsv("子Agent并行排行",headers,rows)),
+    control("导出完整 JSON",()=>download(data,"子Agent并行排行")),
+  ));
 }
 
 let candidatePlan=null;
@@ -238,7 +299,7 @@ function candidateArchiveSource(next,plan,item,time=null) {
         const data=action.result;
         return structuredClone({...studyProvenance(data,data.trials[data.best_number-1]),time,input_revision:action.input_revision});
       }
-      if(["optimize","substitute","propose"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan))
+      if(["optimize","substitute","propose","adopt_subagent_candidate"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan))
         return structuredClone({tool:action.name,time,input_revision:action.input_revision??null,
           input_lens:null,arguments:action.arguments??null,result:action.result});
     }

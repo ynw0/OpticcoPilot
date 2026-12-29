@@ -171,7 +171,14 @@ def test_agent(monkeypatch):
             message = {"role": "assistant", "content": "已计算"}
         return httpx.Response(200, json={"choices": [{"message": message}]})
 
-    result = run_agent(gauss, "复核", transport=httpx.MockTransport(respond))
+    from opticcopilot.agent import AssistantSettings
+
+    result = run_agent(
+        gauss,
+        "复核",
+        settings=AssistantSettings(progressive_tools=False),
+        transport=httpx.MockTransport(respond),
+    )
     assert result["actions"][0]["name"] == "compare"
     assert not result["candidate"]
 

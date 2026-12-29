@@ -1,7 +1,8 @@
-"""单机工作台长计算。每个任务独立持有请求，串行使用数值引擎。"""
+"""单机工作台长计算。支持多进程隔离并发数值计算、IPC 预览桥接与独占引擎串行回退。"""
 
+import os
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from secrets import token_urlsafe
@@ -12,18 +13,78 @@ import httpx
 
 from . import checkpoints
 
-_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="optical")
-_interactive = ThreadPoolExecutor(max_workers=4, thread_name_prefix="interactive")
+
+def _default_pool_threads() -> int:
+    raw = os.getenv("OPTICCOPILOT_WORKERS")
+    if raw:
+        try:
+            return max(4, min(16, int(raw)))
+        except ValueError:
+            pass
+    cpus = os.cpu_count() or 2
+    return max(4, min(8, cpus))
+
+
+_pool = ThreadPoolExecutor(max_workers=_default_pool_threads(), thread_name_prefix="optical")
+_interactive = ThreadPoolExecutor(max_workers=6, thread_name_prefix="interactive")
 engine_lock = Lock()
 _jobs = {}
 _lock = Lock()
 _current = ContextVar("optical_job", default=None)
+_cancel_override = ContextVar("optical_cancel_override", default=None)
+
+# 计算子进程内的 IPC 桥接钩子（主进程中保持 None）。
+_ipc_emit = None
+_ipc_cancel = None
+
+
+def set_ipc_bridge(emit_fn, cancel_event):
+    """在 compute_pool 的 spawn 子进程中绑定进度/预览转发与跨进程取消标志。"""
+    global _ipc_emit, _ipc_cancel
+    _ipc_emit = emit_fn
+    _ipc_cancel = cancel_event
+
+
+def is_worker_process() -> bool:
+    return _ipc_emit is not None
+
+
+@contextmanager
+def using_cancel(cancel_fn):
+    """在脱离主任务 ContextVar 的工作线程内临时绑定取消检查回调。"""
+    token = _cancel_override.set(cancel_fn)
+    try:
+        yield
+    finally:
+        _cancel_override.reset(token)
 
 
 def check_cancelled():
+    if _ipc_cancel is not None and _ipc_cancel.is_set():
+        raise CancelledError
+    override = _cancel_override.get()
+    if override is not None:
+        override()
     job = _current.get()
     if job is not None and job["stop"].is_set():
         raise CancelledError
+
+
+def bound_cancel_check():
+    """捕获当前线程上下文的取消检查器，可安全跨 ThreadPoolExecutor 线程传递。"""
+    job = _current.get()
+    override = _cancel_override.get()
+    ipc_cancel = _ipc_cancel
+
+    def _check():
+        if ipc_cancel is not None and ipc_cancel.is_set():
+            raise CancelledError
+        if override is not None:
+            override()
+        if job is not None and job["stop"].is_set():
+            raise CancelledError
+
+    return _check
 
 
 def publish(**changes):
@@ -34,13 +95,64 @@ def publish(**changes):
             job.update(changes)
 
 
+def bound_publish():
+    """捕获当前任务句柄，供子线程（如并行子 Agent）向父任务安全发布实时状态。"""
+    job = _current.get()
+
+    def _pub(**changes):
+        if job is not None:
+            with _lock:
+                job.update(changes)
+
+    return _pub
+
+
+def publish_raw_preview(frame, *, job=None):
+    """主进程接收来自计算工作进程的 LDE 预览帧并写入当前任务状态。"""
+    target = job if job is not None else _current.get()
+    if target is None or "pending" not in target or not target.get("active_tool"):
+        return
+    if target["stop"].is_set():
+        raise CancelledError
+    with _lock:
+        seq = target.get("preview_seq", 0) + 1
+        enriched = {**frame, "seq": seq, "tool": target["active_tool"]}
+        target.update(lens_preview=enriched, preview_seq=seq)
+        if frame.get("method") is not None:
+            point = {k: v for k, v in enriched.items() if k not in ("lens", "seq")}
+            target["trials"] = [*target.get("trials", [])[-47:], point]
+
+
+def bound_raw_preview():
+    job = _current.get()
+
+    def _preview(frame):
+        publish_raw_preview(frame, job=job)
+
+    return _preview
+
+
 def preview_lens(lens, stage, *, report=None, start=None, plan=None, values=None,
                  evaluation=None, revision=None):
     """Publish a read-only LDE snapshot. Keep only the latest geometry and bounded metrics."""
+    check_cancelled()
+    if _ipc_emit is not None:
+        point = {"stage": stage, "start": start, "evaluation": evaluation, "revision": revision}
+        if plan is not None:
+            labels = [f"S{v.surface}.{v.parameter}" for v in plan.variables]
+            labels.extend(f"{c.name} ΔS{o.surface}.{o.parameter}" for c, o in plan.local_variables)
+            point.update(method=plan.method, starts=plan.starts, variables=len(labels),
+                         parameters={label: float(value) for label, value in zip(labels[:4], values[:4], strict=True)})
+        if report is not None:
+            point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
+                         violations=len(report["violations"]))
+        frame = dict(point, lens=lens.model_dump(mode="json", include={"name", "surfaces", "object_distance_mm"}))
+        _ipc_emit("lens_preview", frame, force=True)
+        return
+
     job = _current.get()
     if job is None or "pending" not in job or not job.get("active_tool"):
         return
-    check_cancelled()
     point = {"stage": stage, "tool": job["active_tool"], "start": start,
              "evaluation": evaluation, "revision": revision}
     if plan is not None:
@@ -157,13 +269,29 @@ def decide_terminal(key, ticket, allow):
 
 
 def progress(stage, count, total=None):
+    check_cancelled()
+    if _ipc_emit is not None:
+        _ipc_emit("progress", {"stage": stage, "count": count, "total": total})
+        return
     job = _current.get()
     if job is None:  # 同步 HTTP 或 MCP
         return
-    if job["stop"].is_set():
-        raise CancelledError
     with _lock:
         job["progress"] = {"stage": stage, "count": count, "total": total}
+
+
+def bound_progress():
+    job = _current.get()
+
+    def _prog(stage, count, total=None):
+        if job is None:
+            return
+        if job["stop"].is_set():
+            raise CancelledError
+        with _lock:
+            job["progress"] = {"stage": stage, "count": count, "total": total}
+
+    return _prog
 
 
 @dataclass
@@ -172,13 +300,15 @@ class Checkpoint:
     partial: dict
 
 
-def _run(key, job, calculate, interactive):
+def _run(key, job, calculate, interactive, parallel):
     token = _current.set(job)
     with _lock:
         job["state"] = "running"
     try:
         progress("准备计算", 0)
-        with nullcontext() if interactive else engine_lock:
+        # 交互任务与走多进程计算池的任务均不抢占主进程全局 engine_lock。
+        lock_ctx = nullcontext() if (interactive or parallel) else engine_lock
+        with lock_ctx:
             check_cancelled()
             result = calculate()
         if isinstance(result, Checkpoint):
@@ -195,7 +325,7 @@ def _run(key, job, calculate, interactive):
             update = {"state": "done", "result": result}
     except CancelledError:
         update = {"state": "cancelled"}
-    except (ValueError, ArithmeticError, RuntimeError, httpx.HTTPError, ImportError) as exc:
+    except (ValueError, ArithmeticError, RuntimeError, TimeoutError, httpx.HTTPError, ImportError) as exc:
         update = {"state": "failed", "error": str(exc)[:1600]}
     finally:
         _current.reset(token)
@@ -206,6 +336,7 @@ def _run(key, job, calculate, interactive):
             update = {"state": "cancelled"}
         job.pop("lens_preview", None)
         job.pop("trials", None)
+        job.pop("subagents", None)
         job.update(update, finished=monotonic())
 
 
@@ -243,7 +374,7 @@ def take_guidance(*, final=False, answering=False):
         return messages
 
 
-def submit(calculate, *, steerable=False, interactive=False, resume_key=None):
+def submit(calculate, *, steerable=False, interactive=False, parallel=False, resume_key=None):
     key = token_urlsafe(24)
     job = {"state": "queued", "stop": Event(), "progress": None}
     if steerable:
@@ -265,7 +396,7 @@ def submit(calculate, *, steerable=False, interactive=False, resume_key=None):
         _jobs[key] = job
     interactive = interactive or steerable
     pool = _interactive if interactive else _pool
-    future = pool.submit(_run, key, job, calculate, interactive)
+    future = pool.submit(_run, key, job, calculate, interactive, parallel)
     future.add_done_callback(lambda f: _finish(job, f))
     return {"id": key}
 

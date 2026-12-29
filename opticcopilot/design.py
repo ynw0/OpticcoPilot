@@ -26,6 +26,7 @@ from .model import (
     Model,
     Positive,
     SurfaceParameter,
+    element_power_terms,
     glass_indices,
     minimum_gap,
     require_coaxial,
@@ -1939,6 +1940,8 @@ class GlassConstraints(Model):
 class Substitution(Model):
     surface: int = Field(ge=1)
     materials: list[Glass] = Field(min_length=1, max_length=50)
+    preserve_power_nm: Positive | None = Field(default=None,
+        description="在指定工作波长保持基准结构该片的近轴光焦度。仅在替换时调曲率，后续重优化可改变光焦度。")
     limits: Limits = Field(default_factory=Limits)
     optimization: Optimization | None = Field(default=None,
         description="为每个替换方案和原材料复用同一变量、预算及评价函数")
@@ -1951,6 +1954,66 @@ class Substitution(Model):
                 raise ValueError("重优化的 limits 与替换 limits 不一致；请使用相同评价要求。")
             self.limits = self.optimization.limits
         return self
+
+
+def _element_reading(lens, surface, line):
+    """Optiland 的 u 是几何斜率，玻璃出射时也要用像方介质折射率换算约化斜率。"""
+    front, back = lens.surfaces[surface-1:surface+1]
+    matrix = optic(lens, line).paraxial.ray_transfer_matrix(surface, surface+1)
+    power = -1000 * back.index(line) * float(matrix[1, 0])
+    if not math.isfinite(power):
+        raise ValueError(f"S{surface}–S{surface+1} 在 {lens.wavelengths[line]} nm 的光焦度无效。")
+    return dict(front_radius_mm=front.radius, back_radius_mm=back.radius, power_dpt=power)
+
+
+def _power_target(lens, surface, wave):
+    if wave not in lens.wavelengths:
+        raise ValueError(f"保光焦度的参考波长 {wave:g} nm 不在当前镜头波长表中。")
+    glass = glass_surfaces(lens)
+    if surface not in glass:
+        raise ValueError(f"S{surface} 后为空气，请选择玻璃的前表面。")
+    free = []
+    if surface-1 not in glass:
+        free.append(surface)
+    if surface+1 not in glass:
+        free.append(surface+1)
+    if not free:
+        raise ValueError(f"S{surface}–S{surface+1} 两侧都是胶合面，没有可独立调整的空气界面。")
+    for i in free:
+        if lens.is_solved(i, "radius"):
+            raise ValueError(f"S{i} 半径已由求解控制，不能同时按光焦度调整。")
+    line = lens.wavelengths.index(wave)
+    return dict(wavelength_nm=wave, line=line, adjustable=free, tolerance_dpt=1e-8,
+                **_element_reading(lens, surface, line))
+
+
+def _match_element_power(lens, data, surface, indices, target):
+    """空气单片保持形状因子，单侧胶合保留胶合面。只修改待验证的处方副本。"""
+    line, free = target["line"], target["adjustable"]
+    front, back = lens.surfaces[surface-1:surface+1]
+    before = lens.surfaces[surface-2].index(line) if surface > 1 else 1.0
+    n = indices[line]
+    c1 = 1/front.radius if front.radius else 0.0
+    c2 = 1/back.radius if back.radius else 0.0
+    x = np.polynomial.Polynomial([0., 1.])
+    if len(free) == 2:
+        if c1 == c2 == 0:
+            return
+        c1, c2 = x*c1, x*c2
+    elif surface in free:
+        c1 = x
+    else:
+        c2 = x
+    base, factor = element_power_terms((n-before)*c1, back.index(line)-n, front.gap, n)
+    equation = (base + factor*c2 - target["power_dpt"]/1000).trim()
+    roots = [float(r.real) for r in equation.roots()
+             if np.isreal(r) and np.isfinite(r) and (len(free) == 1 or r.real > 0)]
+    if not roots:
+        raise ValueError(f"S{surface}–S{surface+1} 无可用的保光焦度曲率解。")
+    value = min(roots, key=lambda r: abs(r-1))
+    for number in free:
+        curvature = (c1 if number == surface else c2)(value)
+        data["surfaces"][number-1]["radius"] = float(1/curvature) if curvature else None
 
 
 def _optimization_details(result):
@@ -2011,6 +2074,8 @@ def substitute(lens: Lens, plan: Substitution):
         raise ValueError("替换面号超出范围或位于像方空气间隔。")
     if lens.is_solved(plan.surface, "n"):
         raise ValueError(f"S{plan.surface} 的材料由拾取控制，请替换源面材料。")
+    target = _power_target(lens, plan.surface, plan.preserve_power_nm) if plan.preserve_power_nm else None
+    adjustments = {}
     before = summary(lens, plan.limits)
     reference, reference_search = before, None
     reference_material = plan.material_constraints.inspect(lens.surfaces[plan.surface-1].n, lens)
@@ -2026,7 +2091,19 @@ def substitute(lens: Lens, plan: Substitution):
         data = lens.model_dump()
         data["surfaces"][plan.surface-1]["n"] = code
         try:
+            if target:
+                _match_element_power(lens, data, plan.surface, material["indices"], target)
             changed = Lens.model_validate(data)
+            if target:
+                for number in (plan.surface, plan.surface+1):
+                    if (number not in target["adjustable"]
+                            and changed.surfaces[number-1].radius != lens.surfaces[number-1].radius):
+                        raise ValueError(f"已有求解改变了胶合面 S{number} 的半径，无法保持原胶合面。")
+                reading = _element_reading(changed, plan.surface, target["line"])
+                residual = reading["power_dpt"] - target["power_dpt"]
+                adjustments[code] = dict(**reading, residual_dpt=residual)
+                if abs(residual) > target["tolerance_dpt"]:
+                    raise ValueError(f"S{plan.surface} 换玻璃后光焦度残差 {residual:g} D 超限，请核对间隔或材料拾取。")
             prechecked.append((code, material, changed.model_dump(mode="json"), None))
         except (ValueError, ArithmeticError) as exc:
             prechecked.append((code, material, None, str(exc)[:600]))
@@ -2085,6 +2162,8 @@ def substitute(lens: Lens, plan: Substitution):
     rows = []
     for idx, (code, material, changed_dump, pre_err) in enumerate(prechecked):
         row = {"glass": code, "material": material}
+        if code in adjustments:
+            row["power_adjustment"] = adjustments[code]
         if material["violations"]:
             rows.append(dict(row, violations=material["violations"], state="material_fail"))
             continue
@@ -2103,6 +2182,8 @@ def substitute(lens: Lens, plan: Substitution):
                 fixed = optimized["before"]
                 after = optimized["after"]
                 changed = Lens.model_validate(optimized["candidate"])
+                if target:
+                    row["optimized_element"] = _element_reading(changed, plan.surface, target["line"])
                 local_plan = optimized["candidate_plan"] or plan.optimization.model_dump()
                 row.update(fixed_merit=fixed["merit"], fixed_rms_um=fixed["weighted_rms_um"],
                            fixed_violations=fixed["violations"], optimization=_optimization_details(optimized))
@@ -2129,6 +2210,8 @@ def substitute(lens: Lens, plan: Substitution):
               "reference": reference, "reference_material": reference_material,
               "reference_optimization": reference_search, "reoptimized": plan.optimization is not None,
               "optical_improved": optical_improved}
+    if target:
+        result["power_target"] = target
     if improved:
         result.update(candidate=candidate.model_dump(), after=best, candidate_plan=candidate_plan,
                       selected_glass=best_glass,

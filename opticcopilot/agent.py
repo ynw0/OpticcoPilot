@@ -436,9 +436,12 @@ def _brief(data):
                       reference={k: data["reference"][k] for k in ("rings", "weighted_rms_um", "merit", "violations")},
                       reference_material=data["reference_material"], selected_glass=selected,
                       improvement_reason=data.get("improvement_reason"), candidates=[])
+        if "power_target" in data:
+            report["power_target"] = data["power_target"]
         for row in sorted(data["samples"], key=lambda r: r["glass"] != selected)[:12]:
             candidate = {k: row[k] for k in
-                         ("glass", "state", "merit", "rms_um", "violations", "material", "error") if k in row}
+                         ("glass", "state", "merit", "rms_um", "violations", "material", "error",
+                          "power_adjustment", "optimized_element") if k in row}
             if "field_comparison" in row:
                 candidate.update({k: v for k, v in row["field_comparison"].items() if k != "configurations"})
             report["candidates"].append(candidate)
@@ -1598,6 +1601,10 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if hooks and hooks.before_tool:
                         hooks.before_tool(name, args, {"revision": revision, "current": current})
                     active_plan = plan or working_plan
+                    if (name == "substitute" and active_plan and args.get("preserve_power_nm") is not None
+                            and "limits" not in args and not args.get("optimization")):
+                        args["limits"] = active_plan.limits.model_dump(mode="json")
+                        raw = json.dumps(args, ensure_ascii=False)
                     if name == "analyze" and args.get("frequency") and "include_mtf_curves" not in args:
                         args["include_mtf_curves"] = True
                         raw = json.dumps(args, ensure_ascii=False)

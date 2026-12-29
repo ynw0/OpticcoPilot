@@ -210,15 +210,25 @@ function replaceGlass({code="",catalog="",find=false}={}) {
   }
   const reopt = document.createElement("input");
   reopt.type = "checkbox";
-  reopt.checked = !!optimization;
-  reopt.disabled = !optimization;
+  reopt.checked = hasDesignVariables(optimization);
+  reopt.disabled = !reopt.checked;
   const reoptLabel = document.createElement("label");
   reoptLabel.append(reopt, " 对原材料及所有替换候选按已保存的优化变量、边界、预算和硬约束重新优化");
   const guidance = document.createElement("div");
   guidance.className = "hint";
-  guidance.textContent = optimization
-    ? "不勾选时仅替换材料并重算已有求解。"
-    : "当前仅替换材料并重算已有求解。保存优化方案后可启用重优化。";
+  const power=document.createElement("select");
+  power.setAttribute("aria-label","替换时的曲率调整");
+  power.add(new Option("沿用原面型和求解",""));
+  for(const wave of current.wavelengths)power.add(new Option("保持单片光焦度 · "+wave+" nm",wave));
+  power.disabled=$("lockPlan").checked;
+  function updateModeHint(){
+    if(power.disabled)guidance.textContent="方案锁定期间不调整换玻璃时的曲率。";
+    else if(power.value)guidance.textContent="按基准结构选定波长调整。空气单片的两面曲率等比例变化，胶合件只调空气侧。整镜焦距仍可能变化。"+
+      (reopt.checked?"后续重优化可改变该片光焦度。":"");
+    else guidance.textContent=reopt.disabled?"保存带变量的优化方案后可启用重优化。":"不勾选重优化时，仅替换材料并重算已有求解。";
+  }
+  power.onchange=reopt.onchange=updateModeHint;
+  updateModeHint();
   const controls = document.createElement("div");
   controls.className = "bar";
   const field = (title, type="number") => {
@@ -258,7 +268,7 @@ function replaceGlass({code="",catalog="",find=false}={}) {
     }
   }
   input.addEventListener("change",syncOffers);
-  $("trialMode").append(reoptLabel,guidance);
+  $("trialMode").append(bar("换玻璃时",power),reoptLabel,guidance);
   $("trialConstraints").append(controls,table);
   syncOffers();
   syncSelection();
@@ -287,7 +297,8 @@ function replaceGlass({code="",catalog="",find=false}={}) {
       temperature_range_c:tempMin.value===""?undefined:[optional(tempMin),optional(tempMax)],
       max_abs_mean_dn_dt_per_k:optional(thermal)
     };
-    return {materials:codes,surface,material_constraints,...(reopt.checked?{optimization}:{limits})};
+    return {materials:codes,surface,material_constraints,preserve_power_nm:power.value?+power.value:undefined,
+      ...(reopt.checked?{optimization}:{limits})};
   }
   execute.onclick=()=>guard(async()=>{
     let args;

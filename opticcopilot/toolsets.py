@@ -101,6 +101,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "2) match_glasses 按当前面后介质、谱线权重和温压在真实目录中查找折射率相近的候选，不改处方，单谱线不能推断色散，整镜性能需用 substitute 复核；"
             "3) glass_catalog 比较色散、热光焦度系数与内透射率，单材料热系数不代表整镜无热化；"
             "4) substitute 对指定面后材料逐一替换，传 optimization 可在相同硬约束下对原材料与候选同条件并行重优化。核对各工况 RMS 增幅与最差视场，区分可审阅的 alternative 和推荐的 candidate。采购/供货约束只采信有来源记录，缺失不得判通过。"
+            "5) 仅在需要保单片光焦度时给 substitute 传当前波长表中的 preserve_power_nm。查看 power_adjustment 的残差和重优化后的 optimized_element，不能据此推断整镜焦距不变。"
         ),
     ),
     "aberration_spot": ToolsetSpec(

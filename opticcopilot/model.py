@@ -325,6 +325,11 @@ Solve = Annotated[
 ]
 
 
+def element_power_terms(front_power, back_index_change, thickness, index):
+    """厚透镜光焦度的常数项和后表面曲率系数。长度使用 mm。"""
+    return front_power, back_index_change * (1 - thickness * front_power / index)
+
+
 def power_terms(surfaces, rule, line):
     """返回常数项和曲率系数，光焦度单位 1/mm。"""
     j = rule.surface - 1
@@ -335,7 +340,7 @@ def power_terms(surfaces, rule, line):
     front = surfaces[j-1]
     before = surfaces[j-2].index(line) if j > 1 else 1.0
     phi = (mid-before)/front.radius if front.radius else 0.0
-    return phi, delta * (1-front.gap*phi/mid)
+    return element_power_terms(phi, delta, front.gap, mid)
 
 
 def _marginal_curvature(lens, surfaces, rule, line):

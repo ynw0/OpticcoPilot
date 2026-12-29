@@ -242,12 +242,28 @@ function operandEditor(current, operands, number, select) {
 }
 
 function glassTrialSource(entry,row,time=entry.time??null) {
-  const {surface,reference,reference_material,reoptimized,selected_glass}=entry.result;
+  const {surface,reference,reference_material,reoptimized,selected_glass,power_target}=entry.result;
   // The archive already stores the actual lens and plan beside its read-only evidence.
   const {alternative,...sample}=row;
   return {tool:"substitute",time,input_revision:entry.input_revision??null,
     input_lens:entry.lens??entry.result.input_lens??null,arguments:entry.args??entry.arguments,
-    result:{surface,reference,reference_material,reoptimized,selected_glass,samples:[sample]}};
+    result:{surface,reference,reference_material,reoptimized,selected_glass,power_target,samples:[sample]}};
+}
+
+function glassPowerTable(panel,data,rows){
+  const target=data.power_target;
+  if(!target)return;
+  const title="S"+data.surface+"–S"+(data.surface+1)+" 单片光焦度 · "+target.wavelength_nm+" nm";
+  panel.append(reportElement("p","基准结构 · 调整 "+target.adjustable.map(n=>"S"+n).join("、")+
+    " · Optiland 复核容差 "+target.tolerance_dpt+" D。"+(data.reoptimized?"重优化可继续改变曲率和厚度。":"")));
+  const values=(stage,glass,r)=>[stage,glass,r.front_radius_mm??"∞",r.back_radius_mm??"∞",
+    r.power_dpt,r===target?null:r.power_dpt-target.power_dpt];
+  const readings=[values("原处方",data.reference_material.glass,target)];
+  for(const row of rows){
+    if(row.power_adjustment)readings.push(values("替换后",row.glass,row.power_adjustment));
+    if(row.optimized_element)readings.push(values("重优化后",row.glass,row.optimized_element));
+  }
+  opticalTable(panel,title,["阶段","材料","前 R mm","后 R mm","光焦度 D","相对原处方 ΔD"],readings);
 }
 
 function exportGlassConditions(data) {
@@ -301,6 +317,7 @@ function glassTrialPanel(entry,code=entry.result.selected_glass) {
     detail.replaceChildren();
     if(row.error) detail.append(reportElement("p",row.error));
     for(const message of row.violations??[]) detail.append(reportElement("p",message));
+    glassPowerTable(detail,data,[row]);
     if(!comparison) return;
     const worst=comparison.worst_rms, increase=comparison.largest_rms_increase;
     const score=reportElement("strong","加权 RMS "+fmt(ref.weighted_rms_um,5)+" → "+fmt(row.rms_um,5)+
@@ -410,6 +427,7 @@ function studyResult(name, data, entry=null) {
       cells[6].append(document.createElement("br"),control("逐场对照",()=>glassTrialPanel(entry,row.glass)));
     });
     panel.append(bar(control("全部牌号逐工况 CSV",()=>exportGlassConditions(data))));
+    glassPowerTable(panel,data,rows);
     const focus=reportElement("details","");
     focus.append(reportElement("summary",(ref.configurations ? "基准结构 · " : "")+
       "逐色焦距 mm"+(data.reoptimized ? "与重优化前后对照" : "")));

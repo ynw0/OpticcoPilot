@@ -345,16 +345,31 @@ function attachmentBase64(file) {
   });
 }
 
+function zmxSelection(files) {
+  const designs=files.filter(f=>/\.zmx$/i.test(f.name));
+  if(designs.length!==1 || files.some(f=>!/\.(zmx|agf|dat)$/i.test(f.name)))
+    throw Error("请选择一份 ZMX 及可选的 AGF、DAT 文件。");
+  const attached=new Map();
+  for(const file of files){
+    const key=file.name.toLowerCase();
+    if(attached.has(key)) throw Error("存在重名附件 "+file.name);
+    attached.set(key,file);
+  }
+  return {design:designs[0],attached};
+}
+
+async function readZmxFiles(design,attached) {
+  if(attached.size===1) return request("zmx?filename="+encodeURIComponent(design.name),design);
+  const files=[...attached.values()];
+  if(files.reduce((sum,f)=>sum+f.size,0)>64*1024*1024) throw Error("附件合计不能超过 64 MiB。");
+  const pairs=await Promise.all(files.map(async f=>[f.name,await attachmentBase64(f)]));
+  return request("zmx/files",Object.fromEntries(pairs));
+}
+
 async function importFiles(design,attached) {
   let report;
   try {
-    if(attached.size===1) report=await request("zmx?filename="+encodeURIComponent(design.name),design);
-    else {
-      const files=[...attached.values()];
-      if(files.reduce((sum,f)=>sum+f.size,0)>64*1024*1024) throw Error("附件合计不能超过 64 MiB。");
-      const pairs=await Promise.all(files.map(async f=>[f.name,await attachmentBase64(f)]));
-      report=await request("zmx/files",Object.fromEntries(pairs));
-    }
+    report=await readZmxFiles(design,attached);
   } catch(error) {
     const panel=info("ZMX 转换未完成 · "+design.name);
     const message=document.createElement("pre"), picker=document.createElement("input");
@@ -395,15 +410,7 @@ function setupZemaxLibrary() {
     if (!file) return;
     const extension=file.name.split(".").at(-1).toLowerCase();
     if(files.length===1 && ["zar","zip"].includes(extension)) return importArchive(file,extension);
-    const designs=files.filter(f=>/\.zmx$/i.test(f.name));
-    if(designs.length!==1 || files.some(f=>!/\.(zmx|agf|dat)$/i.test(f.name)))
-      throw Error("请选择一份 ZMX 及可选的 AGF、DAT 文件，或单独打开一个 ZAR/ZIP。");
-    const design=designs[0], attached=new Map();
-    for (const f of files) {
-      const key=f.name.toLowerCase();
-      if (attached.has(key)) throw Error("存在重名附件 "+f.name);
-      attached.set(key,f);
-    }
+    const {design,attached}=zmxSelection(files);
     await importFiles(design,attached);
   });
 }

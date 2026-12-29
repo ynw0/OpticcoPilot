@@ -1448,6 +1448,14 @@ function parameterContextMenu(input,index) {
   variable.disabled=key==="stop"||key==="n"||input.readOnly||
     !input.value.trim()||!Number.isFinite(Number(input.value));
   panel.append(bar(copyValue,copyName,solve,variable,properties));
+  const edit=action=>()=>{
+    $("workspaceInfo").close();
+    guard(()=>editSurfaceOrder(action));
+  };
+  panel.append(reportElement("p","前插和后插会创建参与追迹的平面，面后为空气，初始间隔 1 mm。"),
+    bar(control("前插一面 · Insert",edit("insertBefore")),
+    control("后插一面 · Ctrl+Insert",edit("add")),
+    control("插入镜头…",()=>guard(insertLensDialog)),control("删除此面",edit("remove"))));
 }
 function locateSurface(number) {
   const rows=$("rows").rows;
@@ -1478,6 +1486,12 @@ function navigateSurfaceTable(event) {
   const all=rows.flatMap(inputs),row=inputs(rows[cell.row]),position=row.indexOf(el),index=all.indexOf(el);
   if(index<0)return;
   const ctrl=event.ctrlKey||event.metaKey, key=event.key;
+  if(key==="Insert"&&!event.shiftKey){
+    event.preventDefault();
+    selected=cell.row;
+    guard(()=>editSurfaceOrder(ctrl?"add":"insertBefore"));
+    return;
+  }
   let next=null;
   if(key==="Tab"&&!ctrl)next=all[index+(event.shiftKey?-1:1)];
   else if(ctrl&&["Home","End"].includes(key))next=key==="Home"?all[0]:all.at(-1);
@@ -1787,12 +1801,170 @@ function pasteSurfaces(event) {
         }
       });
     });
+    if(data.surfaces.length>original.surfaces.length){
+      const order=data.surfaces.map((_,i)=>i<original.surfaces.length?i+1:0);
+      const edit=await prepareSurfaceEdit(original,order,data.surfaces);
+      applySurfaceEdit(original,edit,start,"已粘贴 "+cells.length+" 个面的数据。");
+      return;
+    }
     const parsed=await request("validate",data);
     remember(original);
-    if (parsed.surfaces.length!==original.surfaces.length) clearPlans();
     lens=parsed;
     selected=start;
     resetResults(); editor(); updateMode();
     status("已粘贴 "+cells.length+" 个面的数据");
   });
+}
+
+// 只带入来源镜头的已求解面数据。当前工程继续控制光阑、工况和优化方案。
+async function insertLensDialog() {
+  const original=read(), panel=info("插入镜头");
+  panel.classList.add("candidateStudy");
+  const error=reportElement("p","正在读取当前镜头…");
+  error.setAttribute("role","status");
+  panel.append(error);
+  const checkLens=(model,label)=>{
+    if(!isLensCoaxial(model)||model.surfaces.some(isMirrorSurface))
+      throw Error(label+"含反射、偏心或倾斜面。插入复算目前支持同轴纯透射镜头。");
+  };
+  let host;
+  try{
+    checkLens(original,"当前镜头");
+    host=await request("validate",original);
+  }catch(e){error.textContent=e.message;return;}
+  if(!error.isConnected||!$("workspaceInfo").open)return;
+  const source=document.createElement("select"), files=document.createElement("input");
+  files.type="file";files.multiple=true;files.accept=".json,.zmx,.agf,.dat";
+  files.setAttribute("aria-label","镜头、工程 JSON 或 ZMX 及材料和膜系附件");
+  source.setAttribute("aria-label","镜头来源");
+  source.add(new Option("从文件读取",""));
+  candidateArchive.forEach((c,i)=>source.add(new Option("收藏 · "+c.name,i)));
+  source.hidden=!candidateArchive.length;
+  const position=document.createElement("select"), gap=document.createElement("input");
+  position.setAttribute("aria-label","插入位置");
+  gap.type="number";gap.step="any";gap.setAttribute("aria-label","插入镜头末面后的空气间隔 mm");
+  const count=host.surfaces.length;
+  for(let i=0;i<=count;i++){
+    const air=!i||isAirMedium(host.surfaces[i-1].n);
+    const label=i===count?"像面前":"S"+(i+1)+" 前";
+    const opt=new Option(label+(air?"":"（玻璃内，请另选）"),i);
+    opt.disabled=!air;
+    position.add(opt);
+  }
+  position.selectedIndex=selected;
+  const details=document.createElement("div"), result=document.createElement("div");
+  const load=control("读取镜头",()=>perform(loadSource));
+  const preview=control("复算并对照",()=>perform(compare));
+  preview.className="primary";
+  const settings=bar("插入位置",position,"末面后空气间隔 mm",gap,preview);
+  const spacing=reportElement("p","");
+  const inputs=document.createElement("div");
+  inputs.append(bar(source,files,load),details,settings,spacing);
+  panel.replaceChildren(reportElement("p","选择镜头或工程 JSON，也可同时选择一份 ZMX 和配套 AGF、DAT。仅插入已求解的面，保留当前物距、光阑、孔径、波长、视场和环境。"),
+    reportElement("p","当前镜头 · "+host.name+"　波长 "+host.wavelengths.join(" / ")+" nm　半视场 "+host.fields.join(" / ")+"°"+
+      (host.aperture_type==="objectCone"?"　物方半锥角 "+host.aperture_value+"° · "+coneSamplingLabel(host.cone_sampling):"")),
+    inputs,error,result);
+  let donor,before;
+  function resetSource(){
+    donor=null;settings.hidden=true;files.hidden=source.value!=="";
+    details.replaceChildren();result.replaceChildren();error.textContent=spacing.textContent="";
+  }
+  files.onchange=source.onchange=resetSource;
+  position.onchange=gap.oninput=()=>{
+    result.replaceChildren();error.textContent="";
+    const at=+position.value;
+    preview.disabled=position.selectedOptions[0].disabled;
+    spacing.textContent=preview.disabled?"所选面前方是玻璃，请选择空气间隔。":
+      at?"原 S"+at+" 到插入首面的初始间隔为 "+host.surfaces[at-1].gap+" mm。已有求解会按新面序重新计算。":
+      "物距从插入镜头的首面起算。";
+  };
+  resetSource();
+  function perform(action){
+    guard(async()=>{
+      inputs.inert=true;
+      result.replaceChildren();
+      error.className="";
+      try{await action();error.textContent="";}
+      catch(e){error.className="error";error.textContent=e.message;}
+      finally{inputs.inert=false;}
+    });
+  }
+  async function loadSource(){
+    resetSource();
+    error.textContent="正在校验来源镜头…";
+    let model,conversion;
+    if(source.value!=="") model=candidateArchive[+source.value].lens;
+    else{
+      const selectedFiles=[...files.files];
+      if(!selectedFiles.length)throw Error("请先选择来源镜头。");
+      if(selectedFiles.length===1&&/\.json$/i.test(selectedFiles[0].name)){
+        const data=JSON.parse(await selectedFiles[0].text());
+        model=data.lens??data;
+      }else{
+        const {design,attached}=zmxSelection(selectedFiles);
+        conversion=await readZmxFiles(design,attached);
+        model=conversion.candidate;
+      }
+    }
+    donor=await request("validate",model);
+    checkLens(donor,"来源镜头");
+    if(JSON.stringify(host.wavelengths)!==JSON.stringify(donor.wavelengths)){
+      const at=donor.surfaces.findIndex(s=>Array.isArray(s.n));
+      if(at>=0)throw Error("来源 S"+(at+1)+" 用逐色折射率，请统一两支镜头的波长和顺序，或改用目录玻璃。");
+    }
+    details.append(reportElement("p",donor.name+" · "+donor.surfaces.length+" 面，原光阑 S"+
+      (donor.surfaces.findIndex(s=>s.stop)+1)+" 改为普通面。"+donor.solves.length+" 项求解取当前值，忽略来源物距、变量和评价函数。"));
+    if(conversion){
+      const omitted=conversion.unmapped_lines??conversion.omitted_records??[];
+      details.append(reportElement("p",conversion.notes.join(" ")),
+        expandable("ZMX 转换明细 · "+omitted.length+" 条未映射记录",()=>JSON.stringify({
+          materials:conversion.glass_sources,coatings:conversion.source_coatings,controls:conversion.controls,omitted
+        },null,2)));
+    }
+    gap.value=donor.surfaces.at(-1).gap;
+    settings.hidden=false;
+    position.onchange();
+  }
+  async function compare(){
+    const at=+position.value, added=donor.surfaces.map(s=>({...s,stop:false}));
+    if(!(gap.valueAsNumber>0))throw Error("请输入正的末面后空气间隔，单位 mm。");
+    added.at(-1).gap=gap.valueAsNumber;
+    const rows=structuredClone(host.surfaces),order=rows.map((_,i)=>i+1);
+    rows.splice(at,0,...added);
+    order.splice(at,0,...added.map(()=>0));
+    error.textContent="正在核对面序、求解和已有方案…";
+    const edit=await prepareSurfaceEdit(original,order,rows);
+    const originalLimits=handLimits(), limits=edit.plans.optimize?.limits??{};
+    if(!before){
+      error.textContent="正在复算原镜头…";
+      before=await request("tool/merit",{lens:host,args:originalLimits});
+      archive({name:"merit",lens:host,args:originalLimits,result:before});
+    }
+    if(!inputs.isConnected||!$("workspaceInfo").open)return;
+    error.textContent="正在复算插入后的全部结构和视场…";
+    const after=await request("tool/merit",{lens:edit.design,args:limits});
+    if(!inputs.isConnected||!$("workspaceInfo").open)return;
+    archive({name:"merit",lens:edit.design,args:limits,result:after});
+    const range="S"+(at+1)+"–S"+(at+added.length);
+    const apply=control(after.violations.length?"保留超限结果并插入":"插入 "+range,()=>guard(()=>{
+      $("workspaceInfo").close();
+      applySurfaceEdit(original,edit,at,"已插入 "+donor.name+" · "+range+"。硬约束超限 "+after.violations.length+" 项。");
+    }));
+    apply.className="primary";
+    result.append(bar(apply,"来源 S1–S"+added.length+" → "+range+"　原光阑 → S"+
+      (edit.design.surfaces.findIndex(s=>s.stop)+1)+"　"+after.rings+" 环复核，未优化"),
+      reportTable(["指标","插入前","插入后","差值"],[
+        ["评价值",before.merit,after.merit,after.merit-before.merit],
+        ["加权 RMS μm",before.weighted_rms_um,after.weighted_rms_um,after.weighted_rms_um-before.weighted_rms_um],
+        ["硬约束超限数",before.violations.length,after.violations.length,after.violations.length-before.violations.length]
+      ]));
+    for(const violation of after.violations)result.append(reportElement("p",violation));
+    const mapping=document.createElement("details");
+    mapping.append(reportElement("summary","查看全部面号、材料和求解后的间隔"));
+    opticalTable(mapping,"插入镜头面号对照",["来源","原面","新面","半径 mm","间隔 mm","面后介质","半口径 mm","孔径与遮光区域数","备注"],
+      edit.design.surfaces.map((s,i)=>[order[i]?"原镜头":"插入镜头","S"+(order[i]||i-at+1),
+        "S"+(i+1),s.radius??"∞",s.gap,s.n,s.clear,s.apertures.length,s.stop?"光阑":s.comment]));
+    result.append(mapping);
+    studyCurves(result,[{label:"插入前",report:before},{label:"插入后",report:after}]);
+  }
 }

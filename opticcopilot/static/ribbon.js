@@ -97,7 +97,7 @@ const ribbonTabs = [
         ]}
       ],
       镜头数据: [
-        "打开镜头:open:open", "保存镜头:save:save",
+        "打开镜头:open:open", "保存镜头:save:save", "插入镜头:add:insertLens",
         "导入 ZMX/ZAR:page:readZmx", "导出 ZMX:export:writeZmx", "OS 导入:glass:importOs"
       ],
       导出: [
@@ -701,6 +701,7 @@ function setupRibbon() {
   $("history").onclick = versionDialog;
   $("candidateArchive").onclick=()=>candidateArchiveDialog();
   $("candidateStudy").onclick=()=>guard(candidateStudyDialog);
+  $("insertLens").onclick=()=>guard(insertLensDialog);
   $("asphereStudy").onclick=()=>guard(asphereStudyDialog);
   $("diagnoseDesign").onclick=()=>guard(diagnosisDialog);
   $("meritWizard").onclick=()=>guard(startMeritWizard);

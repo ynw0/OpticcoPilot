@@ -432,13 +432,13 @@ function read() {
   });
   return result;
 }
-function historyEntry(snapshot) {
-  return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked};
+function historyEntry(snapshot,surfaceOrder) {
+  return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked,surfaceOrder};
 }
-function remember(snapshot = lens) {
+function remember(snapshot = lens,surfaceOrder) {
   future = [];
   $("redo").disabled = true;
-  previous.push(historyEntry(snapshot));
+  previous.push(historyEntry(snapshot,surfaceOrder));
   if (previous.length > 50) previous.shift();
   $("undo").disabled = false;
 }
@@ -763,12 +763,17 @@ for (const id of ["undo", "redo"])
     guard(async () => {
       const [from, to] =
         id === "undo" ? [previous, future] : [future, previous];
+      const entry=from.at(-1);
+      const order=entry.surfaceOrder;
+      const requirements=order ? mappedRequirements(order) : requirementsRecord;
       try {
-        to.push(historyEntry(read()));
+        to.push(historyEntry(read(),order && inverseSurfaceOrder(order,entry.design.surfaces.length)));
       } catch {
         status("当前输入未完成，撤销后无法重做该次输入。");
       }
-      const entry=from.pop();
+      from.pop();
+      requirementsRecord=requirements;
+      refreshRequirementsState();
       lens=entry.design;
       clearPlans();
       for(const [key,value] of entry.plans) savedPlans.set(key,value);

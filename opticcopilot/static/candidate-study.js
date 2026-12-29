@@ -152,8 +152,9 @@ function studyCurves(panel,measured,initial=null){
   function draw(){
     const samples=measured.flatMap(fields);
     const values=new Map([
-      ["RMS 半径 μm",f=>f.rms_um],["通光比例",f=>f.arrived/f.launched],["相对通量",f=>f.mean_intensity]
+      ["RMS 半径 μm",f=>f.rms_um],["到达光线条数比",f=>f.arrived/f.launched],["相对通量",f=>f.mean_intensity]
     ]);
+    if(samples.every(f=>f.passed_weight!=null))values.set("通过立体角比例",f=>f.passed_weight);
     if(samples.some(f=>f.distortion_pct!=null))values.set("畸变 %",f=>f.distortion_pct);
     const frequencies=new Set();
     for(const f of samples)if(f.mtf){

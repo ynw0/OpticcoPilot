@@ -1,11 +1,14 @@
 """轴对称顺序系统。长度用 mm，波长用 nm，视场为物方半角。"""
 
 import math
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from scipy.optimize import brentq
+from scipy.spatial.transform import Rotation
 
 
 class Model(BaseModel):
@@ -30,7 +33,6 @@ def glass_indices(code: str, wavelengths: tuple[float, ...], temperature=None, p
 
 @lru_cache(maxsize=1024)
 def _catalog_indices(code, wavelengths, temperature, pressure):
-    import numpy as np
     from optiland.materials import Material, MatchPolicy
 
     catalog, name = code.split(":")
@@ -79,15 +81,29 @@ class Environment(Model):
     pressure_atm: float = Field(default=1, ge=0)
 
 
+TiltOrder = Literal["decenter_then_tilt", "tilt_then_decenter"]
+CoordReturn = Literal["none", "orientation", "orientation_xy", "orientation_xyz"]
+
+
 class Surface(Model):
+    surface_type: Literal["standard", "coordinate_break"] = "standard"
     comment: str = Field(default="", max_length=160)
-    radius: float | None
-    gap: Positive
-    n: Index | list[Index] | Glass
+    radius: float | None = None
+    gap: float
+    n: Index | list[Index] | Glass | None = None
     _indices: tuple[float, ...] = PrivateAttr(default=())
-    clear: Positive
+    clear: Positive | None = None
     stop: bool = False
     conic: float = 0
+
+    decenter_x_mm: float = 0.0
+    decenter_y_mm: float = 0.0
+    tilt_x_deg: float = 0.0
+    tilt_y_deg: float = 0.0
+    tilt_z_deg: float = 0.0
+    tilt_order: TiltOrder = "decenter_then_tilt"
+    coord_return: CoordReturn = "none"
+    return_surface: int | None = Field(default=None, ge=0, description="坐标返回的目标面号，0 表示全局基准坐标系")
 
     coating: Literal["ideal", "fresnel", "film"] = "ideal"
     layers: list[Layer] = Field(default_factory=list, max_length=64)
@@ -101,6 +117,20 @@ class Surface(Model):
     a10: float = 0
 
     @property
+    def is_coordinate_break(self):
+        return self.surface_type == "coordinate_break"
+
+    @property
+    def has_transform(self):
+        return any((
+            self.decenter_x_mm,
+            self.decenter_y_mm,
+            self.tilt_x_deg,
+            self.tilt_y_deg,
+            self.tilt_z_deg,
+        ))
+
+    @property
     def asphere(self):
         return [self.a3, self.a4, self.a5, self.a6, self.a7, self.a8, self.a9, self.a10]
 
@@ -112,7 +142,7 @@ class Surface(Model):
         return {"surface_type": "standard"}
 
     def index(self, line: int):
-        if isinstance(self.n, str):
+        if self.n is None or isinstance(self.n, str):
             return self._indices[line]
         return self.n[line] if isinstance(self.n, list) else self.n
 
@@ -411,6 +441,10 @@ class Lens(Model):
     surfaces: list[Surface] = Field(min_length=2, max_length=100)
     solves: list[Solve] = Field(default_factory=list)
 
+    @property
+    def is_coaxial(self):
+        return not any(s.is_coordinate_break or s.has_transform for s in self.surfaces)
+
     def is_solved(self, surface, parameter):
         return any(r.surface == surface and r.parameter == parameter for r in self.solves)
 
@@ -441,8 +475,48 @@ class Lens(Model):
             raise ValueError("请从轴上视场 0° 开始，按递增顺序输入视场。")
         if len(set(self.wavelengths)) != len(self.wavelengths):
             raise ValueError("波长不能重复。")
+        coaxial = self.is_coaxial
+        if not coaxial and self.aperture_type in ("imageFNO", "workingFNO"):
+            raise ValueError("含偏心、倾斜或坐标断点的系统暂不支持像方 F/# 或近轴工作 F/# 孔径，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
+        for i, s in enumerate(self.surfaces):
+            if s.is_coordinate_break:
+                if s.radius is not None or s.conic != 0 or any(s.asphere):
+                    raise ValueError(f"第 {i+1} 面为坐标断点，曲率半径、圆锥和非球面系数须留空或为零。")
+                if s.stop:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，不能设为光阑面。")
+                if s.clear is not None:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，无物理通光半径，请留空。")
+                if s.coating != "ideal" or s.layers:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，不支持膜层设置。")
+                if s.coord_return == "none":
+                    if s.return_surface is not None:
+                        raise ValueError(f"第 {i+1} 面未启用坐标返回，请留空 return_surface。")
+                else:
+                    if s.return_surface is None:
+                        raise ValueError(f"第 {i+1} 面启用了坐标返回，请指定目标面号 return_surface（0 表示全局基准）。")
+                    if s.return_surface >= i + 1:
+                        raise ValueError(f"第 {i+1} 面的坐标返回目标 S{s.return_surface} 必须位于当前面之前。")
+                    if s.has_transform:
+                        raise ValueError(f"第 {i+1} 面启用了坐标返回，请将手动偏心与倾斜参数保持为零。")
+            else:
+                if s.gap <= 0:
+                    raise ValueError(f"第 {i+1} 面的轴向间隔必须大于 0。")
+                if s.n is None:
+                    raise ValueError(f"第 {i+1} 面缺少介质折射率或玻璃牌号。")
+                if s.clear is None:
+                    raise ValueError(f"第 {i+1} 面缺少通光半径 clear。")
+                if s.coord_return != "none" or s.return_surface is not None:
+                    raise ValueError(f"第 {i+1} 面不是坐标断点，不能设置坐标返回。")
         if sum(s.stop for s in self.surfaces) != 1:
             raise ValueError("请指定一个光阑面。")
+        if not coaxial and self.solves:
+            for rule in self.solves:
+                if not isinstance(rule, (Pickup, MaterialPickup)):
+                    raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解仅支持同轴系统，含偏心、倾斜或坐标断点时请先解除。")
+                if rule.surface <= len(self.surfaces) and self.surfaces[rule.surface - 1].is_coordinate_break:
+                    raise ValueError(f"S{rule.surface} 为坐标断点，不支持参数求解。")
+                if rule.source <= len(self.surfaces) and self.surfaces[rule.source - 1].is_coordinate_break:
+                    raise ValueError(f"S{rule.source} 为坐标断点，不能作为拾取源。")
         focus = None
         angle = None
         for rule in self.solves:
@@ -487,12 +561,24 @@ class Lens(Model):
         if self.solves:
             self.surfaces = resolve_surfaces(self)
         for i, s in enumerate(self.surfaces):
+            if s.is_coordinate_break:
+                prev = (1.0,) * len(self.wavelengths) if i == 0 else tuple(
+                    self.surfaces[i - 1].index(j) for j in range(len(self.wavelengths))
+                )
+                if s.n is None:
+                    s._indices = prev
+                elif any(not math.isclose(s.index(j), prev[j], rel_tol=0.0, abs_tol=1e-12)
+                         for j in range(len(self.wavelengths))):
+                    raise ValueError(f"第 {i + 1} 面为坐标断点，介质折射率必须与前面介质一致。")
+                continue
             if s.radius == 0 or (s.radius is None and s.conic != 0):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
             if s.radius is not None and (1 + s.conic) * (s.clear / s.radius) ** 2 >= 1:
                 raise ValueError(f"第 {i + 1} 面在指定口径内无有效面型。")
         if any(self.surfaces[-1].index(i) != 1 for i in range(len(self.wavelengths))):
             raise ValueError("像方介质的折射率必须为 1。")
+        if not coaxial:
+            return self
         for i, s in enumerate(self.surfaces):
             after = self.surfaces[i + 1] if i + 1 < len(self.surfaces) else None
             if after is None and focus:
@@ -510,6 +596,109 @@ class Lens(Model):
             if not math.isfinite(distance) or distance <= 0:
                 raise ValueError(f"第 {i + 1} 面与下一面相交或间距无效，半径 {h:g} mm。")
         return self
+
+
+def require_coaxial(lens: Lens, operation: str):
+    if not lens.is_coaxial:
+        raise ValueError(f"{operation}仅支持同轴系统，当前镜头包含偏心、倾斜或坐标断点。")
+
+
+def _rotation_x(rad: float):
+    c, s = math.cos(rad), math.sin(rad)
+    return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]], dtype=float)
+
+
+def _rotation_y(rad: float):
+    c, s = math.cos(rad), math.sin(rad)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=float)
+
+
+def _rotation_z(rad: float):
+    c, s = math.cos(rad), math.sin(rad)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+
+
+def _apply_local_transform(origin, rotation, surface: Surface):
+    tx = math.radians(surface.tilt_x_deg)
+    ty = math.radians(surface.tilt_y_deg)
+    tz = math.radians(surface.tilt_z_deg)
+    offset = np.array([surface.decenter_x_mm, surface.decenter_y_mm, 0.0], dtype=float)
+    if surface.tilt_order == "decenter_then_tilt":
+        # OpticStudio Order = 0: 先局部 XY 偏心，再按内旋 X -> Y' -> Z'' 倾斜。
+        new_origin = origin + rotation @ offset
+        new_rotation = rotation @ _rotation_x(tx) @ _rotation_y(ty) @ _rotation_z(tz)
+    else:
+        # OpticStudio Order = 1: 先按内旋 Z -> Y' -> X'' 倾斜，再沿新坐标系 XY 偏心。
+        new_rotation = rotation @ _rotation_z(tz) @ _rotation_y(ty) @ _rotation_x(tx)
+        new_origin = origin + new_rotation @ offset
+    return new_origin, new_rotation
+
+
+@dataclass(frozen=True)
+class SurfaceFrame:
+    surface: int | Literal["image"]
+    surface_type: Literal["standard", "coordinate_break", "image"]
+    origin: np.ndarray
+    rotation: np.ndarray
+    before_rotation: np.ndarray
+
+    @property
+    def euler_xyz(self) -> tuple[float, float, float]:
+        # Optiland CoordinateSystem 组合顺序为 Rz(rz) @ Ry(ry) @ Rx(rx)，对应 SciPy 外旋 'xyz'。
+        angles = Rotation.from_matrix(self.rotation).as_euler("xyz")
+        return float(angles[0]), float(angles[1]), float(angles[2])
+
+    def to_dict(self):
+        return {
+            "surface": self.surface,
+            "surface_type": self.surface_type,
+            "origin_mm": [float(v) for v in self.origin],
+            "rotation": [[float(v) for v in row] for row in self.rotation],
+            "axes": {
+                "x": [float(v) for v in self.rotation[:, 0]],
+                "y": [float(v) for v in self.rotation[:, 1]],
+                "z": [float(v) for v in self.rotation[:, 2]],
+            },
+        }
+
+
+def surface_frames(lens: Lens) -> list[SurfaceFrame]:
+    """按顺序解析每个镜面及像面在全局坐标系中的原点与局部坐标基（R 列为局部 X/Y/Z 轴）。"""
+    global_origin = np.zeros(3, dtype=float)
+    global_rotation = np.eye(3, dtype=float)
+    by_index: dict[int, tuple[np.ndarray, np.ndarray]] = {0: (global_origin, global_rotation)}
+    origin = global_origin.copy()
+    rotation = global_rotation.copy()
+    frames: list[SurfaceFrame] = []
+    for i, s in enumerate(lens.surfaces, 1):
+        before = rotation.copy()
+        if s.is_coordinate_break:
+            if s.coord_return == "none":
+                surf_origin, surf_rotation = _apply_local_transform(origin, rotation, s)
+            else:
+                target_origin, target_rotation = by_index[s.return_surface]
+                if s.coord_return == "orientation":
+                    surf_origin, surf_rotation = origin.copy(), target_rotation.copy()
+                elif s.coord_return == "orientation_xy":
+                    local_pos = target_rotation.T @ (origin - target_origin)
+                    surf_origin = target_origin + target_rotation @ np.array([0.0, 0.0, local_pos[2]])
+                    surf_rotation = target_rotation.copy()
+                else:
+                    surf_origin, surf_rotation = target_origin.copy(), target_rotation.copy()
+            frames.append(SurfaceFrame(i, "coordinate_break", surf_origin, surf_rotation, before))
+            by_index[i] = (surf_origin, surf_rotation)
+            origin = surf_origin + s.gap * surf_rotation[:, 2]
+            rotation = surf_rotation.copy()
+        else:
+            if s.has_transform:
+                surf_origin, surf_rotation = _apply_local_transform(origin, rotation, s)
+            else:
+                surf_origin, surf_rotation = origin.copy(), rotation.copy()
+            frames.append(SurfaceFrame(i, "standard", surf_origin, surf_rotation, before))
+            by_index[i] = (surf_origin, surf_rotation)
+            origin = origin + s.gap * rotation[:, 2]
+    frames.append(SurfaceFrame("image", "image", origin.copy(), rotation.copy(), rotation.copy()))
+    return frames
 
 
 def minimum_sag_difference(first, last, lo, hi, *, samples=0):
@@ -579,6 +768,7 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
 
 def minimum_gap(lens: Lens, surface: int):
     """相邻面公共通光口径内先取 129 点，再搜索点间极小值。末面与平面像面比较。"""
+    require_coaxial(lens, "同轴最小轴向间隙计算")
     current = lens.surfaces[surface - 1]
     following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
     radius = min(current.clear, following.clear) if following else current.clear
@@ -587,6 +777,7 @@ def minimum_gap(lens: Lens, surface: int):
 
 
 def transfer_matrix(lens: Lens, line: int):
+    require_coaxial(lens, "近轴 ABCD 传输矩阵")
     return _matrix(lens.surfaces, line)
 
 

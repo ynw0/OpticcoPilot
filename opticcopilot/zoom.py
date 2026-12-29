@@ -11,7 +11,7 @@ from .assembly import Blank, Bore, assembly_check, assembly_limits
 from .cam import CamPath
 from .design import Configuration, Limits, Parameter, _single_summary, manufacturing_lens, resolved_configurations
 from .jobs import progress
-from .model import Lens, Model, Positive, minimum_gap, transfer_matrix
+from .model import Lens, Model, Positive, minimum_gap, require_coaxial, transfer_matrix
 
 
 class Refinement(Model):
@@ -208,6 +208,7 @@ def prepare_path(lens: Lens, spec: ZoomSweep):
 
 
 def zoom_sweep(lens: Lens, spec: ZoomSweep):
+    require_coaxial(lens, "同轴变焦行程分析")
     base, path, names, assembly = prepare_path(lens, spec)
     cam = CamPath(base, path, spec)
     axis = cam.axis

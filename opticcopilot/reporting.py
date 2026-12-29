@@ -10,7 +10,7 @@ from pydantic import Field
 
 from .design import Limits, _single_summary, resolved_configurations
 from .jobs import progress
-from .model import Lens, Model, Positive
+from .model import Lens, Model, Positive, require_coaxial
 
 
 class VersionInfo(Model):
@@ -128,6 +128,7 @@ def _worst(rows):
 
 def professional_report(lens: Lens, spec: ReportSpec):
     """同一采样条件下逐结构追迹、评价函数、约束核算与最差工况汇总。"""
+    require_coaxial(lens, "同轴专业多图报告")
     limits = spec.limits or Limits()
     configs = resolved_configurations(limits.configurations)
     states, rows, missing = [], [], []
@@ -288,7 +289,9 @@ def on_reference_conditions(lens: Lens, other: Lens):
 
 def version_compare(lens: Lens, spec: VersionCompareSpec):
     """参考版本给出共同对象、波长、视场、孔径、采样与约束。"""
+    require_coaxial(lens, "同轴版本复算比较")
     other = spec.other
+    require_coaxial(other, "同轴版本复算比较")
     compared, common = on_reference_conditions(lens, other)
     before = professional_report(lens, spec.report)
     after = professional_report(

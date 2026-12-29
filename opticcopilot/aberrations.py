@@ -7,9 +7,19 @@ import numpy as np
 from pydantic import Field
 
 from .design import Configuration, resolved_configurations
-from .imaging import chief_intercept, chief_ray, distortion, field_axis, normalized_field, optic, shared_aperture
+from .imaging import (
+    _UNSUPPORTED_PARAXIAL_MSG,
+    chief_intercept,
+    chief_ray,
+    distortion,
+    field_axis,
+    normalized_field,
+    optic,
+    optical_surface_indices,
+    shared_aperture,
+)
 from .jobs import progress
-from .model import Lens, Model
+from .model import Lens, Model, require_coaxial, surface_frames
 from .zernike import ZernikeSettings, fit_coefficients, fit_grid
 
 
@@ -70,6 +80,7 @@ def aberrations(lens: Lens, spec: Aberrations):
     from optiland.analysis.longitudinal_aberration import LongitudinalAberration
     from optiland.analysis.ray_fan import RayFan
 
+    require_coaxial(lens, "同轴光扇、纵向像差、场曲与畸变分析")
     system = _system(lens, spec.line)
     if spec.points % 2 == 0:
         raise ValueError("光扇采样数必须为奇数，确保包含主光线。")
@@ -117,6 +128,7 @@ SEIDEL_TERMS = ("SI", "SII", "SIII", "SIV", "SV")
 
 def seidel_contributions(lens, coefficients):
     """Optiland SI–SV，先按项汇总，保留相消前的逐面有符号量。"""
+    require_coaxial(lens, "赛德尔三级像差分解")
     terms = np.asarray(coefficients, dtype=float)
     if not np.isfinite(terms).all():
         raise ValueError("三级像差系数无效，请检查像方近轴边缘光线斜率和共轭。")
@@ -141,6 +153,7 @@ def seidel_contributions(lens, coefficients):
 
 def yni_contributions(lens, line, system):
     """OpticStudio 19.4 帮助 §YNI 贡献。采用 Optiland 近轴角约定 i = u_in + cy。"""
+    require_coaxial(lens, "逐面近轴 YNI 贡献")
     y, u = system.paraxial.marginal_ray()
     heights, slopes = np.ravel(y), np.ravel(u)
     values = []
@@ -159,6 +172,7 @@ def axial_color(lens, line, rings):
     """各谱线在标称像面坐标中独立追迹。相减只匹配同一归一化瞳带。"""
     from optiland.analysis.longitudinal_aberration import LongitudinalAberration
 
+    require_coaxial(lens, "同轴色焦移分析")
     if len(lens.wavelengths) < 2:
         raise ValueError("轴向色焦移至少需要两条谱线。")
     lens = shared_aperture(lens)
@@ -189,6 +203,7 @@ def axial_color(lens, line, rings):
 def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     from optiland.psf.fft import FFTPSF
 
+    require_coaxial(lens, "同轴 FFT 衍射 PSF/MTF 分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
@@ -284,6 +299,7 @@ def _sections(system, field, spec, px, py, all_values, passed, plane):
 
 
 def wavefront(lens: Lens, spec: Wavefront, detail: bool):
+    require_coaxial(lens, "同轴波前光程差分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
@@ -316,11 +332,16 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     return result
 
 
-def _incidence(surface, x, y, incoming):
-    # 对径向矢高 z(r) 求梯度。像面为平面，在光轴处取连续极限。
+def _local_normal(surface, x, y):
+    # 对局部径向矢高 z(r) 求单位法线，朝向局部 +Z 侧；像面或平面为 (0, 0, 1)。
     r = math.hypot(x, y)
     radial = surface.sag_slope(r) / r if surface is not None and r else 0.0
-    normal = (-x * radial, -y * radial, 1.0)
+    vec = np.array([-x * radial, -y * radial, 1.0], dtype=float)
+    return vec / float(np.linalg.norm(vec))
+
+
+def _incidence(surface, x, y, incoming):
+    normal = _local_normal(surface, x, y)
     # atan2 保留接近法向入射时的角度精度，并消除法线方向的二义性。
     return math.degrees(math.atan2(math.hypot(*np.cross(incoming, normal)),
                                    abs(math.sumprod(incoming, normal))))
@@ -333,52 +354,130 @@ def single_ray(lens: Lens, spec: SingleRay):
 
 
 def trace_path(system, lens, spec):
+    from optiland.paraxial_path import UnsupportedParaxialGeometryError
+
     hx, hy = _field(system, lens, spec.field_deg)
-    system.trace_generic(hx, hy, spec.px, spec.py, system.primary_wavelength)
+    try:
+        system.trace_generic(hx, hy, spec.px, spec.py, system.primary_wavelength)
+    except UnsupportedParaxialGeometryError as exc:
+        raise ValueError(_UNSUPPORTED_PARAXIAL_MSG) from exc
     surfaces = system.surfaces
+    frames = surface_frames(lens)
+    mapping = optical_surface_indices(lens)
     rows = []
     positions = (surfaces.x, surfaces.y, surfaces.z)
     directions = (surfaces.L, surfaces.M, surfaces.N)
     intensities = surfaces.intensity
     distance = lens.object_distance_mm
     opl = 0.0
-    for i in range(1, len(lens.surfaces) + 2):
-        coords = _values([a[i, 0] for a in positions])
-        passed = bool(intensities[i, 0] > 0 and None not in coords)
-        incoming = _values([a[i-1, 0] for a in directions])
+    prev_opt = 0
+    prev_hit = None
+    curr_index = 1.0
+    curr_dir = _values([a[0, 0] for a in directions])
+    curr_intensity = _values([intensities[0, 0]])[0]
+    entries = [
+        (i, s, frames[i - 1]) for i, s in enumerate(lens.surfaces, 1)
+    ] + [("image", None, frames[-1])]
+    for surf_id, surface, frame in entries:
+        if surface is not None and surface.is_coordinate_break:
+            valid_dir = None not in curr_dir
+            dir_arr = np.array(curr_dir, dtype=float) if valid_dir else None
+            local_in = [float(v) for v in frame.before_rotation.T @ dir_arr] if valid_dir else [None, None, None]
+            local_out = [float(v) for v in frame.rotation.T @ dir_arr] if valid_dir else [None, None, None]
+            rows.append(
+                {
+                    "surface": surf_id,
+                    "surface_type": "coordinate_break",
+                    "xyz_mm": None,
+                    "local_xyz_mm": None,
+                    "normal": None,
+                    "local_normal": None,
+                    "lmn": curr_dir,
+                    "local_lmn": local_out,
+                    "incoming_lmn": curr_dir,
+                    "local_incoming_lmn": local_in,
+                    "incidence_deg": None,
+                    "axis_angle_deg": None,
+                    "index_before": curr_index,
+                    "segment_opl_mm": 0.0,
+                    "opl_mm": opl,
+                    "intensity": curr_intensity,
+                    "passed": True,
+                }
+            )
+            continue
+        opt_i = mapping[surf_id]
+        coords = _values([a[opt_i, 0] for a in positions])
+        passed = bool(intensities[opt_i, 0] > 0 and None not in coords)
+        incoming = _values([a[prev_opt, 0] for a in directions])
+        outgoing = _values([a[opt_i, 0] for a in directions])
+        local_coords = (
+            [float(v) for v in frame.rotation.T @ (np.array(coords, dtype=float) - frame.origin)]
+            if None not in coords
+            else [None, None, None]
+        )
+        local_incoming = (
+            [float(v) for v in frame.rotation.T @ np.array(incoming, dtype=float)]
+            if None not in incoming
+            else [None, None, None]
+        )
+        local_outgoing = (
+            [float(v) for v in frame.rotation.T @ np.array(outgoing, dtype=float)]
+            if None not in outgoing
+            else [None, None, None]
+        )
         segment = incidence = None
-        index = lens.surfaces[i-2].index(spec.line) if i > 1 else 1.0
+        local_normal = global_normal = None
+        index = curr_index
         if passed:
             if None in incoming or not math.hypot(*incoming):
-                raise ValueError(f"面 {i} 的入射方向无效。")
-            surface = lens.surfaces[i-1] if i <= len(lens.surfaces) else None
-            x, y, _ = coords
-            incidence = _incidence(surface, x, y, incoming)
-            if i > 1:
-                segment = index * math.dist(rows[-1]["xyz_mm"], coords)
+                raise ValueError(f"面 {surf_id} 的入射方向无效。")
+            local_normal_vec = _local_normal(surface, local_coords[0], local_coords[1])
+            local_normal = [float(v) for v in local_normal_vec]
+            global_normal = [float(v) for v in frame.rotation @ local_normal_vec]
+            incidence = math.degrees(
+                math.atan2(
+                    math.hypot(*np.cross(local_incoming, local_normal_vec)),
+                    abs(math.sumprod(local_incoming, local_normal_vec)),
+                )
+            )
+            if prev_hit is not None:
+                segment = index * math.dist(prev_hit, coords)
             else:
                 # 不使用引擎为无穷远物点构造的有限发射距离。
-                sag = surface.sag(math.hypot(x, y))
                 if distance is None:
-                    segment = math.sumprod(incoming, (x, y, sag)) / math.hypot(*incoming)
+                    segment = math.sumprod(incoming, coords) / math.hypot(*incoming)
                 else:
-                    if incoming[2] <= 0:
-                        raise ValueError("有限物距首面入射光线没有正向轴向分量。")
-                    segment = (distance + sag) * math.hypot(*incoming) / incoming[2]
+                    obj_pt = _values([a[0, 0] for a in positions])
+                    if None in obj_pt or math.sumprod(incoming, [coords[k] - obj_pt[k] for k in range(3)]) <= 0:
+                        raise ValueError("有限物距首面入射光线没有正向传播分量。")
+                    segment = math.dist(obj_pt, coords)
             opl += segment
+            prev_hit = coords
+            prev_opt = opt_i
+            curr_dir = outgoing
+            curr_intensity = _values([intensities[opt_i, 0]])[0]
+            if surface is not None:
+                curr_index = surface.index(spec.line)
         rows.append(
             {
-                "surface": i if i <= len(lens.surfaces) else "image",
+                "surface": surf_id,
+                "surface_type": "image" if surface is None else "standard",
                 "xyz_mm": coords,
-                "lmn": _values([a[i, 0] for a in directions]),
+                "local_xyz_mm": local_coords,
+                "normal": global_normal,
+                "local_normal": local_normal,
+                "lmn": outgoing,
+                "local_lmn": local_outgoing,
                 "incoming_lmn": incoming,
+                "local_incoming_lmn": local_incoming,
                 "incidence_deg": incidence,
                 "axis_angle_deg": math.degrees(math.atan2(math.hypot(*incoming[:2]), abs(incoming[2])))
                 if passed else None,
                 "index_before": index,
                 "segment_opl_mm": segment,
                 "opl_mm": opl if passed else None,
-                "intensity": _values([intensities[i, 0]])[0],
+                "intensity": _values([intensities[opt_i, 0]])[0],
                 "passed": passed,
             }
         )
@@ -387,7 +486,9 @@ def trace_path(system, lens, spec):
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
         "field_deg": spec.field_deg, "px": spec.px, "py": spec.py,
+        "coaxial": lens.is_coaxial,
         "opl_reference": "object_point" if distance is not None else "first_vertex_wavefront",
+        "frames": [f.to_dict() for f in frames],
         "path": rows,
         "arrived": rows[-1]["passed"],
     }
@@ -403,6 +504,7 @@ def field_survey(lens: Lens, spec: FieldSurvey):
     """用同一物方视场序列追迹不同谱线；横向色差以选定谱线为参考。"""
     from optiland.analysis.relative_illumination import RelativeIllumination
 
+    require_coaxial(lens, "同轴一维视场扫描与相对照度")
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出当前设计。")
     lens = shared_aperture(lens)
@@ -441,6 +543,7 @@ class Footprint(Model):
 
 
 def footprint(lens: Lens, spec: Footprint, detail: bool):
+    require_coaxial(lens, "同轴光线足迹分析")
     if spec.surface > len(lens.surfaces):
         raise ValueError("足迹图面号超出当前设计。")
     system = _system(lens, spec.line)
@@ -472,6 +575,7 @@ class FocusSeries(Diffraction):
 def through_focus(lens: Lens, spec: FocusSeries):
     from .imaging import trace
 
+    require_coaxial(lens, "同轴离焦扫描")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
@@ -504,6 +608,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
 
 def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     """同一谱线、拟合基与瞳面坐标。逐场重建实光线主光线参考球。"""
+    require_coaxial(lens, "同轴 Zernike 波前拟合")
     if not isinstance(spec, ZernikeAnalysis):
         spec = ZernikeAnalysis(**spec.model_dump())
     single = spec.scan == "single"
@@ -606,6 +711,7 @@ def _matrix_rays(system, angle, rings, use_chief):
 
 
 def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
+    require_coaxial(lens, "同轴点列图矩阵")
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出范围。")
     if len(set(spec.defocus_mm)) != len(spec.defocus_mm):

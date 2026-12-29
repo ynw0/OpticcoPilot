@@ -4,13 +4,14 @@ function render() {
     L = lines[i];
   if (!L) return;
   const fs = L.fields,
-    total = lens.surfaces.reduce((n, s) => n + s.gap, 0);
+    imageZ = L.frames?.at(-1)?.origin_mm?.[2],
+    total = Number.isFinite(imageZ) ? imageZ : lens.surfaces.reduce((n, s) => n + s.gap, 0);
   $("stats").innerHTML = [
     ["有效焦距", fmt(L.efl_mm)],
     ["后焦距", fmt(L.bfl_mm)],
-    ["名义 F/#", fmt(Math.abs(L.efl_mm) / L.epd_mm, 2)],
+    ["名义 F/#", L.efl_mm == null ? "—" : fmt(Math.abs(L.efl_mm) / L.epd_mm, 2)],
     ["入瞳 mm", fmt(L.epd_mm)],
-    ["总长", fmt(total, 2)],
+    [L.coaxial === false ? "像面 Z" : "总长", fmt(total, 2)],
   ]
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")
     .join("");
@@ -18,36 +19,33 @@ function render() {
   if (!$("space").hidden) drawSpace();
   const all = [
     ...contours.flat(),
+    ...(L.image_profile_mm ?? []),
     ...fs.flatMap((f) => f.paths.flat()),
     [total, 0],
   ];
   const min = Math.min(...all.map((p) => p[0])),
-    h = Math.max(...all.map((p) => Math.abs(p[1]))),
+    h = Math.max(1e-6, ...all.map((p) => Math.abs(p[1]))),
     max = Math.max(...all.map((p) => p[0]));
-  const sc = Math.min(650 / (max - min), 294 / h / 2),
+  const span = Math.max(1e-6, max - min);
+  const sc = Math.min(650 / span, 294 / h / 2),
     X = (v) => 360 + (v - (max + min) / 2) * sc,
     Y = (v) => 170 - v * sc;
   Object.assign(viewport, {sc, originZ:X(0), originY:Y(0)});
   const poly = (ps) => ps.map(([x, y]) => X(x) + "," + Y(y)).join(" ");
   let svg = '<path d="M10 170H710" stroke="#a1b4bf" stroke-dasharray="5 4"/>';
   lens.surfaces.forEach((s, j) => {
-    if (L.indices[j] > 1 && contours[j + 1])
+    if (!contours[j]?.length) return;
+    if (L.indices[j] > 1 && contours[j + 1]?.length)
       svg +=
         '<polygon fill="#267f9c" fill-opacity=".27" stroke="#649cb4" points="' +
         poly([...contours[j], ...contours[j + 1].slice().reverse()]) +
         '"/>';
     svg += '<polyline data-surface="' + j + '" fill="none" points="' + poly(contours[j]) + '"><title>面 ' + (j+1) + '</title></polyline>';
     if (s.stop) {
-      const x = X(contours[j][40][0]);
-      for (const sign of [-1, 1])
-        svg +=
-          '<path stroke="#925d17" stroke-width="4" d="M' +
-          x +
-          " " +
-          Y(sign * s.clear) +
-          " v" +
-          -sign * 15 +
-          '"/>';
+      const p0 = contours[j][0], p1 = contours[j].at(-1);
+      svg +=
+        '<circle cx="' + X(p0[0]) + '" cy="' + Y(p0[1]) + '" r="3.5" fill="#925d17"/>' +
+        '<circle cx="' + X(p1[0]) + '" cy="' + Y(p1[1]) + '" r="3.5" fill="#925d17"/>';
     }
   });
   fs.forEach((f, j) => {
@@ -61,11 +59,10 @@ function render() {
         '" stroke-width="1.2" opacity=".8"/>';
     }
   });
-  $("layout").innerHTML =
-    svg +
-    '<path stroke="#486175" stroke-width="3" d="M' +
-    X(total) +
-    ' 30 V310"/>';
+  const imageLine = L.image_profile_mm?.length
+    ? '<polyline stroke="#486175" stroke-width="3" fill="none" points="' + poly(L.image_profile_mm) + '"/>'
+    : '<path stroke="#486175" stroke-width="3" d="M' + X(total) + ' 30 V310"/>';
+  $("layout").innerHTML = svg + imageLine;
   highlight();
   drawLayoutMeasurements();
   $("legend").replaceChildren(...fs.map((f, j) => {
@@ -85,9 +82,9 @@ function render() {
   drawQualityAnalysis(L);
 }
 function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("spots"),mtf=$("mtf")) {
-  const fs=L.fields;
+  const fs=L.fields, hasMtf=Boolean(fs[0]?.mtf);
   table.replaceChildren();
-  title.textContent = fs[0].mtf.T.at_lp_mm + " lp/mm";
+  title.textContent = hasMtf ? fs[0].mtf.T.at_lp_mm + " lp/mm" : "非同轴 · 未计算同轴 MTF";
   fs.forEach((f, j) => {
     const tr = table.insertRow();
     for (const v of [
@@ -97,14 +94,14 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       fmt(f.rms_um, 2),
       fmt(f.ee80_um, 2),
       fmt(f.distortion_pct, 4),
-      fmt(f.mtf.T.value),
-      fmt(f.mtf.S.value),
+      fmt(f.mtf?.T?.value),
+      fmt(f.mtf?.S?.value),
     ])
       tr.insertCell().textContent = v;
     tr.cells[0].style.color = palette(j);
   });
   // Compare like quantities only. Missing samples have no bar.
-  for(const [column,get] of [[3,f=>f.rms_um],[4,f=>f.ee80_um],[6,f=>f.mtf.T.value],[7,f=>f.mtf.S.value]]){
+  for(const [column,get] of [[3,f=>f.rms_um],[4,f=>f.ee80_um],[6,f=>f.mtf?.T?.value],[7,f=>f.mtf?.S?.value]]){
     const values=fs.map(get);
     const max=column>=6?1:Math.max(0,...values.filter(Number.isFinite));
     values.forEach((value,i)=>{
@@ -120,8 +117,10 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   root.querySelector(".plots .legend").replaceChildren(...fs.map((f,i)=>{
     const tag=reportElement("span","● "+f.field_deg+"°");tag.style.color=palette(i);return tag;
   }));
-  const frequency=fs[0].mtf.T.at_lp_mm;
-  root.querySelector(".plots .legend").append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
+  if (hasMtf) {
+    const frequency=fs[0].mtf.T.at_lp_mm;
+    root.querySelector(".plots .legend").append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
+  }
   plots(fs,spots,mtf);
   registerMtf(mtf,fs);
 }
@@ -150,6 +149,11 @@ function plots(fs,spots=$("spots"),mtf=$("mtf")) {
   });
   a.fillStyle = "#536b81";
   a.fillText("±" + fmt(r, 1) + " μm", 280, 288);
+  if (!fs[0]?.mtf) {
+    b.textAlign = "center";
+    b.fillText("含偏心、倾斜或坐标断点，暂不计算同轴 FFT MTF", 280, 150);
+    return;
+  }
   const {max,frequency}=mtfAxis(fs);
   const X=x=>52+474*x/max, Y=y=>252-232*y;
   b.font="17px sans-serif";

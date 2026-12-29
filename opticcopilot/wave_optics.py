@@ -12,7 +12,7 @@ from .aberrations import SingleRay, _field, trace_path, wavefront_pupil
 from .design import Configuration, WaveSettings, resolved_configurations
 from .imaging import chief_intercept, optic
 from .jobs import progress
-from .model import Lens, Positive
+from .model import Lens, Positive, require_coaxial
 
 
 class WaveOptics(WaveSettings):
@@ -303,6 +303,7 @@ def _complex_pupil(waves, intensity):
 
 
 def wave_optics(lens: Lens, spec: WaveOptics):
+    require_coaxial(lens, "同轴标量波前分析（干涉图、傅科、对比度损失）")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在当前镜头中。")
     common = dict(kind=spec.kind, grid=spec.grid, field_deg=spec.field_deg,

@@ -2,7 +2,26 @@
 
 import numpy as np
 
-from .model import Lens, first_order
+from .model import Lens, first_order, require_coaxial, surface_frames
+
+
+def optical_surface_indices(lens: Lens) -> dict[int | str, int]:
+    """返回处方中每个光学面（跳过坐标断点）与像面在 Optiland 中的面号映射。"""
+    mapping: dict[int | str, int] = {}
+    opt_idx = 1
+    for i, s in enumerate(lens.surfaces, 1):
+        if s.is_coordinate_break:
+            continue
+        mapping[i] = opt_idx
+        opt_idx += 1
+    mapping["image"] = opt_idx
+    return mapping
+
+
+_UNSUPPORTED_PARAXIAL_MSG = (
+    "当前非同轴入口几何暂不支持该有限物距或近轴启动方式（Optiland 要求物面到入口沿 +Z 方向），"
+    "请使用无穷远物距或保持入口首面同轴。"
+)
 
 
 def coating_for(lens, line, i):
@@ -18,6 +37,8 @@ def coating_for(lens, line, i):
 
 
 def _set_aperture(o, lens):
+    from optiland.paraxial_path import UnsupportedParaxialGeometryError
+
     kind, value = lens.aperture_type, lens.aperture_value
     if kind == "EPD":
         value = lens.epd
@@ -33,7 +54,10 @@ def _set_aperture(o, lens):
             raise ValueError("近轴像方边缘光线无有效斜率，无法指定工作 F/#。")
         kind, value = "EPD", 1 / (2 * value * slope)
     o.set_aperture(kind, value)
-    epd = float(np.asarray(o.paraxial.EPD()).item())
+    try:
+        epd = float(np.asarray(o.paraxial.EPD()).item())
+    except UnsupportedParaxialGeometryError as exc:
+        raise ValueError(_UNSUPPORTED_PARAXIAL_MSG) from exc
     if not np.isfinite(epd) or epd <= 0:
         raise ValueError("当前孔径定义无法得到有限正入瞳直径。")
 
@@ -70,10 +94,19 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
     # 单色工具也按镜头定义的工作 F/# 入瞳发射。参考谱线本身直接求解。
     if lens.aperture_type == "workingFNO" and line != lens.working_fno_line:
         lens = shared_aperture(lens)
+    coaxial = lens.is_coaxial
+    frames = None if coaxial else surface_frames(lens)
     o = Optic()
-    o.surfaces.add(index=0, thickness=lens.object_distance_mm or np.inf)
+    if coaxial or lens.object_distance_mm is None:
+        o.surfaces.add(index=0, thickness=lens.object_distance_mm or np.inf)
+    else:
+        o.surfaces.add(index=0, x=0.0, y=0.0, z=-float(lens.object_distance_mm))
     before = IdealMaterial(1)
+    opt_idx = 1
     for i, s in enumerate(lens.surfaces, 1):
+        if s.is_coordinate_break:
+            continue
+
         def extinction_at(j, s=s):
             if lens.agf_absorption and isinstance(s.n, str) and s.n.startswith("agf:"):
                 from .catalogs import extinction
@@ -97,20 +130,47 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
                 coating = ThinFilmCoating(before, material, layers)
             else:
                 coating = coating_for(lens, line, i-1)
+        pose = {"thickness": s.gap}
+        if not coaxial:
+            frame = frames[i - 1]
+            rx, ry, rz = frame.euler_xyz
+            pose = {
+                "x": float(frame.origin[0]),
+                "y": float(frame.origin[1]),
+                "z": float(frame.origin[2]),
+                "rx": rx,
+                "ry": ry,
+                "rz": rz,
+            }
         o.surfaces.add(
-            index=i,
+            index=opt_idx,
             **s.geometry(),
+            **pose,
             bsdf=scatter[1] if scatter and i == scatter[0] else None,
             coating=coating,
             radius=s.radius or np.inf,
-            thickness=s.gap,
             conic=s.conic,
             material=material,
             is_stop=s.stop,
             aperture=RadialAperture(s.clear),
         )
         before = material
-    o.surfaces.add(index=len(lens.surfaces) + 1)
+        opt_idx += 1
+    if coaxial:
+        o.surfaces.add(index=opt_idx)
+    else:
+        img = frames[-1]
+        rx, ry, rz = img.euler_xyz
+        o.surfaces.add(
+            index=opt_idx,
+            x=float(img.origin[0]),
+            y=float(img.origin[1]),
+            z=float(img.origin[2]),
+            rx=rx,
+            ry=ry,
+            rz=rz,
+            radius=np.inf,
+        )
     distance = lens.object_distance_mm
     o.fields.set_type("angle" if distance is None else "object_height")
     for field in lens.fields:
@@ -199,11 +259,19 @@ def chief_intercept(system, field):
     return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
 
 
-def chief_ray(system, angle):
+def chief_ray(system, angle, image_frame=None):
     hy = normalized_field(system, angle)
     ray = system.trace_generic(0.0, hy, 0.0, 0.0, system.primary_wavelength)
-    if ray.i[0] <= 0 or not np.isfinite([ray.i[0], ray.y[0], ray.M[0], ray.N[0]]).all():
+    if ray.i[0] <= 0 or not np.isfinite([ray.i[0], ray.x[0], ray.y[0], ray.z[0], ray.L[0], ray.M[0], ray.N[0]]).all():
         return None
+    if image_frame is not None:
+        pos = image_frame.rotation.T @ (np.array([ray.x[0], ray.y[0], ray.z[0]], dtype=float) - image_frame.origin)
+        direction = image_frame.rotation.T @ np.array([ray.L[0], ray.M[0], ray.N[0]], dtype=float)
+        return {
+            "height_mm": float(pos[1]),
+            "x_mm": float(pos[0]),
+            "angle_deg": float(np.degrees(np.arctan2(direction[1], direction[2]))),
+        }
     return {"height_mm": float(ray.y[0]), "angle_deg": float(np.degrees(np.arctan2(ray.M[0], ray.N[0])))}
 
 
@@ -230,7 +298,14 @@ def trace(
     with_chief=False,
     include_mtf_curves=False,
 ):
+    coaxial = lens.is_coaxial
+    if with_distortion:
+        require_coaxial(lens, "旋转对称畸变计算")
+    if frequency is not None:
+        require_coaxial(lens, "同轴 FFT MTF 计算")
     lens = shared_aperture(lens)
+    frames = surface_frames(lens)
+    image_frame = frames[-1]
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
@@ -239,30 +314,54 @@ def trace(
         profiles = []
         if detail:
             # 截面与三维线框共用镜头数据面型，所有长度保持 mm。
-            vertex = 0.0
-            for surface in lens.surfaces:
-                profiles.append([
-                    [float(vertex + surface.sag(h)), float(h)]
-                    for h in np.linspace(-surface.clear, surface.clear, 81)
-                ])
-                vertex += surface.gap
+            if coaxial:
+                vertex = 0.0
+                for surface in lens.surfaces:
+                    profiles.append([
+                        [float(vertex + surface.sag(h)), float(h)]
+                        for h in np.linspace(-surface.clear, surface.clear, 81)
+                    ])
+                    vertex += surface.gap
+            else:
+                for surface, frame in zip(lens.surfaces, frames[:-1], strict=True):
+                    if surface.is_coordinate_break:
+                        profiles.append([])
+                        continue
+                    pts = []
+                    for h in np.linspace(-surface.clear, surface.clear, 81):
+                        local = np.array([0.0, float(h), float(surface.sag(h))], dtype=float)
+                        glob = frame.origin + frame.rotation @ local
+                        pts.append([float(glob[2]), float(glob[1])])
+                    profiles.append(pts)
+        from optiland.paraxial_path import UnsupportedParaxialGeometryError
+
         for angle in lens.fields:
-            o.trace(
-                0.0, normalized_field(o, angle), wave / 1000, rings, "hexapolar"
-            )
+            try:
+                o.trace(
+                    0.0, normalized_field(o, angle), wave / 1000, rings, "hexapolar"
+                )
+            except UnsupportedParaxialGeometryError as exc:
+                raise ValueError(_UNSUPPORTED_PARAXIAL_MSG) from exc
             group = o.surfaces
-            x, y = np.asarray(group.x[-1]), np.asarray(group.y[-1])
-            ok = (group.intensity[-1] > 0) & np.isfinite(x) & np.isfinite(y)
+            xg, yg, zg = np.asarray(group.x[-1]), np.asarray(group.y[-1]), np.asarray(group.z[-1])
+            ok = (group.intensity[-1] > 0) & np.isfinite(xg) & np.isfinite(yg) & np.isfinite(zg)
             if not ok.any():
                 raise ValueError(f"{angle}°、{wave} nm 没有光线到达像面。")
-            dx, dy = x[ok] - x[ok].mean(), y[ok] - y[ok].mean()
+            if coaxial:
+                lx, ly = xg[ok], yg[ok]
+            else:
+                local_hits = (np.column_stack((xg[ok], yg[ok], zg[ok])) - image_frame.origin) @ image_frame.rotation
+                lx, ly = local_hits[:, 0], local_hits[:, 1]
+            dx, dy = lx - lx.mean(), ly - ly.mean()
             row = {
                 "field_deg": angle,
                 "rms_um": float(np.sqrt(np.mean(dx**2 + dy**2)) * 1000),
-                "image_height_mm": float(y[ok].mean()),
+                "image_height_mm": float(ly.mean()),
                 "arrived": int(ok.sum()),
-                "launched": len(x),
+                "launched": len(xg),
             }
+            if not coaxial:
+                row["image_x_mm"] = float(lx.mean())
             if detail or with_chief:
                 # 只统计抵达像面的光线，按光线剩余强度计算几何包围能量。
                 radii = np.hypot(dx, dy) * 1000
@@ -284,7 +383,8 @@ def trace(
                 indices = valid[np.linspace(0, len(valid) - 1, min(31, len(valid)), dtype=int)]
                 # 取引擎记录的物方光线段。长物距仅裁切显示长度，不改变方向。
                 xyz = np.stack((group.x, group.y, group.z), axis=-1)
-                z_clip = -max(epd, sum(s.gap for s in lens.surfaces) * 0.12)
+                span_z = max([abs(float(f.origin[2])) for f in frames] or [0.0])
+                z_clip = -max(epd, span_z * 0.12)
                 start, hit = xyz[0], xyz[1]
                 if not np.isfinite(xyz[:, indices]).all():
                     raise ValueError(f"{angle:g}°、{wave:g} nm 光路中存在无效坐标。")
@@ -293,16 +393,17 @@ def trace(
                 start[clip] += ratio[:, None] * (hit[clip] - start[clip])
                 row["rays_xyz_mm"] = xyz[:, indices].transpose(1, 0, 2).tolist()
                 near_axis = np.flatnonzero(ok & (np.abs(group.x[1]) < 1e-7))
-                chosen = near_axis[:: max(1, len(near_axis) // 7)]
+                pool = near_axis if near_axis.size else valid
+                chosen = pool[:: max(1, len(pool) // 7)]
                 row["paths"] = [
                     xyz[:, i, :][:, [2, 1]].tolist()
                     for i in chosen
                 ]
-            row["mean_intensity"] = float(np.sum(group.intensity[-1][ok]) / len(x))
+            row["mean_intensity"] = float(np.sum(group.intensity[-1][ok]) / len(xg))
             fields.append(row)
         if detail or with_chief or frequency is not None:
             for field in fields:
-                field["chief"] = chief_ray(o, field["field_deg"])
+                field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame)
         if with_distortion:
             fields[0]["distortion_pct"] = None
             for field, sample in zip(
@@ -338,10 +439,23 @@ def trace(
                     if detail or include_mtf_curves:
                         item.update(frequency=x.tolist(), modulation=y.tolist())
                     row["mtf"][label] = item
-        output = dict(wavelength_nm=wave, epd_mm=epd, **first_order(lens, line), fields=fields)
+        paraxial = first_order(lens, line) if coaxial else {"efl_mm": None, "bfl_mm": None, "abcd": None}
+        output = dict(wavelength_nm=wave, epd_mm=epd, coaxial=coaxial, **paraxial, fields=fields)
+        if not coaxial:
+            output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
+            output["frames"] = [f.to_dict() for f in frames]
         if detail:
             output["profiles_mm"] = profiles
             output["indices"] = [s.index(line) for s in lens.surfaces]
+            if not coaxial:
+                span = max(
+                    [s.clear for s in lens.surfaces if not s.is_coordinate_break]
+                    + [abs(f["image_height_mm"]) for f in fields]
+                    + [1.0]
+                )
+                p0 = image_frame.origin + image_frame.rotation @ np.array([0.0, -span, 0.0])
+                p1 = image_frame.origin + image_frame.rotation @ np.array([0.0, span, 0.0])
+                output["image_profile_mm"] = [[float(p0[2]), float(p0[1])], [float(p1[2]), float(p1[1])]]
         result.append(output)
     return result
 
@@ -351,6 +465,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
     from .aberrations import Diffraction, diffraction
     from .jobs import progress
 
+    require_coaxial(lens, "同轴多色衍射 MTF")
     lens = shared_aperture(lens)
     f = np.asarray(frequencies, dtype=float)
     otf = np.zeros((2, len(f)), dtype=complex)

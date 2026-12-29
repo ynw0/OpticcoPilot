@@ -6,13 +6,14 @@ from importlib.resources import files
 import numpy as np
 
 from .imaging import optic
-from .model import Lens, first_order
+from .model import Lens, first_order, require_coaxial
 
 
 def os_project(lens: Lens, line: int = 0):
     """每条谱线生成独立的单色镜头数据。折射率用该波长下的绝对值。"""
     from os_optics.prescription import import_prescription, merge_into_project
 
+    require_coaxial(lens, "OS Optics 同轴转换与复算")
     if lens.agf_absorption:
         raise ValueError("当前 OS Optics 转换不支持 AGF 体吸收。")
     if lens.polarization != "ignore":

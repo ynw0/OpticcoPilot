@@ -25,8 +25,12 @@ function resultHighlights(view,data,field){
       f.source?.configuration,f.source?.dz_mm!=null?"Δz "+f.source.dz_mm+" mm":""].filter(Boolean).join(" · ");
     statistic(view==="spot_matrix"?"最大质心 RMS":"最大 RMS 半径","μm",rows,f=>f.rms_um,condition);
     if(view==="quality"){
-      const mtfs=rows.flatMap(f=>["T","S"].map(key=>({f,key,...f.mtf[key]})));
-      statistic("最低 FFT MTF","",mtfs,m=>m.value,m=>fieldName(m.f)+" · "+m.key+" · "+m.at_lp_mm+" lp/mm",true);
+      if(rows.every(f=>f.mtf)){
+        const mtfs=rows.flatMap(f=>["T","S"].map(key=>({f,key,...f.mtf[key]})));
+        statistic("最低 FFT MTF","",mtfs,m=>m.value,m=>fieldName(m.f)+" · "+m.key+" · "+m.at_lp_mm+" lp/mm",true);
+      }else{
+        item("同轴 FFT MTF","—","含偏心、倾斜或坐标断点");
+      }
     }else if(view==="standard_spot")statistic("最大 GEO 半径","μm",rows,f=>f.geo_um,condition);
     else statistic("最大参考 RMS","μm",rows,f=>f.reference_rms_um,condition);
     statistic("最低通光比例","%",rows,f=>f.launched&&Number.isFinite(f.arrived)?100*f.arrived/f.launched:null,
@@ -106,6 +110,7 @@ function mtfAxis(fs){
   return {frequency,max:Math.max(100,frequency*1.25)};
 }
 function registerMtf(canvas,fs){
+  if(!fs[0]?.mtf){curveData.delete(canvas);return;}
   const {max}=mtfAxis(fs);
   registerCurve(canvas,[],fs.flatMap(f=>["T","S"].map(k=>({
     name:f.field_deg+"° "+k,x:f.mtf[k].frequency,y:f.mtf[k].modulation

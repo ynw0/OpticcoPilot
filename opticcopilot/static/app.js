@@ -139,6 +139,37 @@ $("advanced").onchange = () => {
   $("editor").classList.toggle("aspheric", $("advanced").checked);
   clearSurfaceRange();
 };
+function surfaceCoordFields(s = {}) {
+  return {
+    surface_type: s.surface_type ?? "standard",
+    decenter_x_mm: s.decenter_x_mm ?? 0,
+    decenter_y_mm: s.decenter_y_mm ?? 0,
+    tilt_x_deg: s.tilt_x_deg ?? 0,
+    tilt_y_deg: s.tilt_y_deg ?? 0,
+    tilt_z_deg: s.tilt_z_deg ?? 0,
+    tilt_order: s.tilt_order ?? "decenter_then_tilt",
+    coord_return: s.coord_return ?? "none",
+    return_surface: s.return_surface ?? null,
+  };
+}
+function isLensCoaxial(design) {
+  return !(design?.surfaces ?? []).some(
+    (s) =>
+      s.surface_type === "coordinate_break" ||
+      s.decenter_x_mm ||
+      s.decenter_y_mm ||
+      s.tilt_x_deg ||
+      s.tilt_y_deg ||
+      s.tilt_z_deg,
+  );
+}
+function surfaceKindLabel(s) {
+  if (s.surface_type === "coordinate_break")
+    return s.coord_return && s.coord_return !== "none" ? "坐标返回" : "坐标断点";
+  const base = asphericKeys.some((k) => s[k]) ? "非球面" : "标准";
+  const tilted = s.decenter_x_mm || s.decenter_y_mm || s.tilt_x_deg || s.tilt_y_deg || s.tilt_z_deg;
+  return tilted ? base + "·偏倾" : base;
+}
 function editor() {
   $("name").value = lens.name;
   $("apertureType").value = lens.aperture_type ?? "EPD";
@@ -167,10 +198,11 @@ function editor() {
   $("rows").replaceChildren();
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
+    const isCB = s.surface_type === "coordinate_break";
     tr.insertCell().textContent = i + 1;
     const kind = document.createElement("button");
     kind.className = "kind";
-    kind.textContent = asphericKeys.some(k=>s[k]) ? "非球面" : "标准";
+    kind.textContent = surfaceKindLabel(s);
     kind.onclick = () => {selected=i; $("properties").click();};
     tr.insertCell().append(kind);
     const note = document.createElement("input");
@@ -180,7 +212,7 @@ function editor() {
     note.value = s.comment || "";
     note.className = "comment";
     tr.insertCell().append(note);
-    tr.film = {coating:s.coating ?? "ideal", layers:s.layers ?? []};
+    tr.film = {coating:s.coating ?? "ideal", layers:s.layers ?? [], ...surfaceCoordFields(s)};
     for (const key of [...keys, "stop", ...asphericKeys]) {
       const el = document.createElement("input");
       el.dataset.param = key;
@@ -189,7 +221,8 @@ function editor() {
         guard(()=>parameterContextMenu(el,i));
       };
       el.size = 1;
-      if (key === "radius") el.placeholder = "∞";
+      if (key === "radius") el.placeholder = isCB ? "—" : "∞";
+      if (key === "n" && isCB) el.placeholder = "继承";
       el.setAttribute(
         "aria-label",
         "第" +
@@ -207,16 +240,21 @@ function editor() {
       if (key === "stop") {
         el.type = "radio";
         el.name = "stop";
-        el.checked = s.stop;
-      } else el.value = s[key] ?? "";
+        el.checked = !isCB && s.stop;
+        el.disabled = isCB;
+      } else {
+        el.value = s[key] ?? "";
+        if (isCB && key !== "gap" && key !== "n") el.disabled = true;
+      }
       tr.insertCell().append(el);
       if (key === "stop") {
         const coat = document.createElement("button");
-        coat.textContent = {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
+        coat.textContent = isCB ? "—" : {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
         coat.onclick = kind.onclick;
         tr.insertCell().append(coat);
         const variable = document.createElement("button");
         variable.className = "variable";
+        variable.disabled = isCB;
         variable.onclick = () => variableDialog(i);
         tr.insertCell().append(variable);
       }
@@ -238,8 +276,10 @@ function highlight() {
   const row = $("rows").rows[selected];
   if (row) {
     const [r, gap, medium] = row.querySelectorAll("[data-param]");
-    $("selection").textContent = "S" + (selected+1) + "　R " + (r.value || "∞") +
-      "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
+    $("selection").textContent = row.film.surface_type === "coordinate_break"
+      ? "S" + (selected+1) + "　" + surfaceKindLabel(row.film) + "　厚度 " + gap.value + " mm"
+      : "S" + (selected+1) + "　R " + (r.value || "∞") +
+        "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
   }
   $("layout").querySelectorAll("[data-surface]").forEach(el =>
     el.classList.toggle("picked", +el.dataset.surface === selected));
@@ -252,14 +292,33 @@ function read() {
     throw Error("镜头或采样数值尚未填写完整。");
   const surfaces = Array.from($("rows").rows, (tr) => {
     let vals = Array.from(tr.querySelectorAll("[data-param]"));
+    const isCB = tr.film.surface_type === "coordinate_break";
     const material = vals[2].value.trim();
-    const n = list(material);
+    const n = material === "" && isCB ? null : material.includes(":") ? material : (() => {
+      const parsed = list(material);
+      return parsed.length === 1 ? parsed[0] : parsed;
+    })();
+    if (isCB) {
+      return {
+        ...tr.film,
+        coating: "ideal",
+        layers: [],
+        comment: tr.querySelector(".comment").value,
+        radius: null,
+        gap: Number(vals[1].value),
+        n,
+        ...Object.fromEntries(asphericKeys.map((key) => [key, 0])),
+        clear: null,
+        conic: 0,
+        stop: false,
+      };
+    }
     return {
       ...tr.film,
       comment:tr.querySelector(".comment").value,
       radius: vals[0].value.trim() === "" ? null : Number(vals[0].value),
       gap: Number(vals[1].value),
-      n: material.includes(":") ? material : n.length === 1 ? n[0] : n,
+      n,
       ...Object.fromEntries(asphericKeys.map((key, i) => [key, Number(vals[6+i].value)])),
       clear: Number(vals[3].value),
       conic: Number(vals[4].value),
@@ -480,6 +539,7 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
     }
     args = currentAnalysis();
     if(useWindowSampling)args=applyWindowSampling("quality",args);
+    if(!isLensCoaxial(lens)) args={...args, frequency:null, with_distortion:false};
   }
   const body = { lens, args },sequence=liveAnalysisSequence;
   if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))

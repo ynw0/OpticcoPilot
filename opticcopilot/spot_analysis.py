@@ -8,7 +8,7 @@ from pydantic import Field
 from .engines import os_project
 from .imaging import chief_ray, normalized_field, optic
 from .jobs import progress
-from .model import Lens, Model
+from .model import Lens, Model, require_coaxial
 
 
 class StandardSpot(Model):
@@ -381,6 +381,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
 
     from optiland.analysis.spot_diagram import SpotDiagram
 
+    require_coaxial(lens, "同轴标准点列图与 OS 同瞳复算")
     lines = list(range(len(lens.wavelengths))) if spec.line is None else [spec.line]
     reference_line = spec.reference_line if spec.line is None else spec.line
     if max(*lines, reference_line) >= len(lens.wavelengths):

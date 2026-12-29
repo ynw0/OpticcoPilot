@@ -230,7 +230,7 @@ TOOLS = {
     ),
     "single_ray": (
         SingleRay,
-        "从归一化瞳坐标 px、py 发射真实光线，逐面返回交点、入射与出射方向余弦、局部入射角和光轴夹角（度）、分段与累计光程（mm）和通光状态。有限物距以物点为零，无穷远以过首面顶点的入射波前为零。",
+        "从归一化瞳坐标 px、py 发射真实光线，支持偏心、倾斜与坐标断点（含坐标返回）。逐面返回局部和全局交点（mm）、局部和全局单位法线、局部和全局入射与出射方向余弦、局部入射角和光轴夹角（度）、分段与累计光程（mm）、通光状态及各面全局坐标基。有限物距以物点为零，无穷远以过全局原点的入射波前为零。",
     ),
     "ghosts": (
         GhostSpec,
@@ -238,7 +238,7 @@ TOOLS = {
     ),
     "analyze": (
         Analysis,
-        "追迹当前镜头，按视场和波长返回几何 RMS 半径。指定频率时计算 T/S 两方向的单色 FFT MTF，频率单位 lp/mm。",
+        "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统指定频率时计算 T/S 两方向的单色 FFT MTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点时仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
     ),
     "compare": (
         Empty,
@@ -273,7 +273,7 @@ TOOLS = {
     ),
     "propose": (
         Lens,
-        "提交轴对称透射系统的完整镜头数据并追迹。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
+        "提交顺序透射系统的完整镜头数据并追迹，支持逐面偏心/倾斜与坐标断点（含坐标返回）。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离。",
     ),
 }
 
@@ -283,10 +283,16 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         raise ValueError(f"{name} 需要镜头数据，请先用 propose 提交候选。")
     params = TOOLS[name][0].model_validate(args)
     if name == "merit_wizard":
+        from .model import require_coaxial
+
+        require_coaxial(lens, "同轴评价函数向导")
         return merit_wizard(lens, params)
     if name == "requirements_validate":
         return validate_requirements(params)
     if name == "optimization_targets":
+        from .model import require_coaxial
+
+        require_coaxial(lens, "同轴优化目标模板")
         return optimization_targets(lens, params)
     if name == "solve_report":
         return solve_report(lens)
@@ -295,8 +301,14 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if name == "zos_connection":
         return probe(params)
     if name == "zos_lde":
+        from .model import require_coaxial
+
+        require_coaxial(lens, "ZOS-API 同轴 LDE 回读")
         return review_lde(lens, params)
     if name in ("zos_compare", "zos_optimize"):
+        from .model import require_coaxial
+
+        require_coaxial(lens, "ZOS-API 同轴对照与优化")
         return compare_zos(lens, params)
     if name == "zmx_export":
         from .zmx_export import export_zmx
@@ -355,6 +367,9 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if name == "compare":
         return {"checks": compare(lens)}
     if name == "candidate_study":
+        from .model import require_coaxial
+
+        require_coaxial(lens, "同轴多方案比较")
         return candidate_study(lens, params)
     if name == "optimize":
         return optimize(lens, params)

@@ -14,7 +14,7 @@ from .advanced_analysis import (
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, shared_aperture, trace
 from .jobs import progress
-from .model import Lens, Positive
+from .model import Lens, Positive, require_coaxial
 from .pupil import PupilSampling
 
 
@@ -413,6 +413,7 @@ def field_map(lens, spec):
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
+    require_coaxial(lens, "同轴工程分析")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):

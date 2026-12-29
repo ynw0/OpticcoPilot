@@ -13,7 +13,7 @@ from .dls import damped_least_squares
 from .orthogonal import orthogonal_descent
 from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import preview_lens, progress
-from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap
+from .model import Glass, Lens, Model, Positive, SurfaceParameter, glass_indices, minimum_gap, require_coaxial
 from .pupil import PupilSampling
 from .zernike import ZernikeSettings
 
@@ -988,6 +988,7 @@ class InvalidConfiguration(ValueError):
 
 
 def summary(lens, limits, rings=None, *, observation=None, grid=128, report=False):
+    require_coaxial(lens, "同轴评价函数与指标核查")
     if rings is None:
         rings = limits.verification_rings
     base = _single_summary(lens, limits, rings, observation, grid=grid, report=report)
@@ -1044,6 +1045,7 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
 
 
 def optimize(lens: Lens, plan: Optimization):
+    require_coaxial(lens, "同轴优化")
     plan.limits.check_fields(lens)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
         raise ValueError("评价表只有零权重监视行，优化前请设置正权重目标。")
@@ -1509,6 +1511,7 @@ def tolerance_inputs(lens, plan):
 
 
 def replay_trial(lens: Lens, spec: TrialReplay):
+    require_coaxial(lens, "同轴公差单件复算")
     lens = manufacturing_lens(lens)
     plan = spec.plan
     if spec.sample > plan.trials:
@@ -1524,6 +1527,7 @@ def replay_trial(lens: Lens, spec: TrialReplay):
 
 
 def tolerance(lens: Lens, plan: Tolerance):
+    require_coaxial(lens, "同轴公差分析")
     nominal = lens
     lens = manufacturing_lens(lens)
     rng = np.random.default_rng(plan.seed)
@@ -1608,6 +1612,7 @@ def _sample(lens, parameter, value, limits, compensator=None):
 
 
 def scan(lens: Lens, spec: Scan):
+    require_coaxial(lens, "同轴参数扫描")
     v = spec.variable
     v.read(lens)
     spec.limits.check_fields(lens)
@@ -1623,6 +1628,7 @@ def scan(lens: Lens, spec: Scan):
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
+    require_coaxial(lens, "同轴灵敏度分析")
     lens = manufacturing_lens(lens)
     center = tolerance_inputs(lens, spec)
     adjusted = _adjust(lens, spec.limits, spec.compensator, spec.limits.verification_rings)
@@ -1781,6 +1787,7 @@ def _optimization_details(result):
 
 
 def substitute(lens: Lens, plan: Substitution):
+    require_coaxial(lens, "同轴玻璃替换与重优化")
     if plan.surface >= len(lens.surfaces):
         raise ValueError("替换面号超出范围或位于像方空气间隔。")
     if lens.is_solved(plan.surface, "n"):

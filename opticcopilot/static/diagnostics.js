@@ -266,35 +266,68 @@ function renderDiagnostic(view,data,args,display,panel){
       );
     } else panel.append("畸变百分比需要离轴视场。");
   } else if (view === "ray") {
-    const origin = data.opl_reference === "object_point" ? "物点" : "过首面顶点且垂直入射光的波前";
+    const origin = data.opl_reference === "object_point" ? "物点" : "过全局原点且垂直入射光的波前";
+    const triple = (arr, digits) => (Array.isArray(arr) ? arr.map((n) => fmt(n, digits)) : ["—", "—", "—"]);
+    const surfLabel = (v) =>
+      v.surface === "image"
+        ? "像面"
+        : v.surface_type === "coordinate_break"
+          ? v.surface + " (坐标断点)"
+          : v.surface;
     panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
-    panel.append("入射角相对局部法线，轴夹角相对光轴。方向余弦取出射方向。光程不含膜层相移。");
+    panel.append("同时列出全局与局部交点、单位法线和出射方向余弦；入射角相对局部法线，轴夹角相对全局 +Z 轴。坐标断点不折射光线，仅转换局部坐标系。");
     panel.append(bar(control("导出逐面光线 CSV",()=>{
       const stopped=data.path.find(v=>v.passed===false)?.surface;
       saveTableCsv("逐面光线",[
-        "波长 nm","视场 °","Px","Py","光程参考","中止面","面",
-        "X mm","Y mm","Z mm","入射 L","入射 M","入射 N",
-        "出射 L","出射 M","出射 N","入射角 °","入射轴夹角 °","面前 n",
+        "波长 nm","视场 °","Px","Py","光程参考","中止面","面","面型",
+        "全局 X mm","全局 Y mm","全局 Z mm","局部 X mm","局部 Y mm","局部 Z mm",
+        "全局法线 Nx","全局法线 Ny","全局法线 Nz","局部法线 Nx","局部法线 Ny","局部法线 Nz",
+        "全局入射 L","全局入射 M","全局入射 N","局部入射 L","局部入射 M","局部入射 N",
+        "全局出射 L","全局出射 M","全局出射 N","局部出射 L","局部出射 M","局部出射 N",
+        "入射角 °","入射轴夹角 °","面前 n",
         "分段光程 mm","累计光程 mm","相对强度","状态","错误原因",
       ],data.path.map(v=>[
-        data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,
-        ...[0,1,2].map(k=>v.xyz_mm?.[k]),...[0,1,2].map(k=>v.incoming_lmn?.[k]),
-        ...[0,1,2].map(k=>v.lmn?.[k]),v.incidence_deg,v.axis_angle_deg,v.index_before,
+        data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,v.surface_type??"standard",
+        ...[0,1,2].map(k=>v.xyz_mm?.[k]),...[0,1,2].map(k=>v.local_xyz_mm?.[k]),
+        ...[0,1,2].map(k=>v.normal?.[k]),...[0,1,2].map(k=>v.local_normal?.[k]),
+        ...[0,1,2].map(k=>v.incoming_lmn?.[k]),...[0,1,2].map(k=>v.local_incoming_lmn?.[k]),
+        ...[0,1,2].map(k=>v.lmn?.[k]),...[0,1,2].map(k=>v.local_lmn?.[k]),
+        v.incidence_deg,v.axis_angle_deg,v.index_before,
         v.segment_opl_mm,v.opl_mm,v.intensity,v.passed===true?"通过":v.passed===false?"中止":"",
         v.error??(v.passed===false?"未提供中止原因":""),
       ]));
     })));
     drawTable(
-      ["面", "X mm", "Y mm", "Z mm", "L", "M", "N", "入射角 °", "入射轴夹角 °", "面前 n",
-       "分段光程 mm", "累计光程 mm", "相对强度", "状态"],
+      ["面", "全局 X/Y/Z mm", "局部 X/Y/Z mm", "全局法线", "局部法线", "全局 L/M/N", "局部 L/M/N",
+       "入射角 °", "面前 n", "分段光程 mm", "累计光程 mm", "状态"],
       data.path.map((v) => [
-        v.surface === "image" ? "像面" : v.surface,
-        ...v.xyz_mm.map((n) => fmt(n, 5)),
-        ...v.lmn.map((n) => fmt(n, 6)),
-        fmt(v.incidence_deg,6), fmt(v.axis_angle_deg,6), fmt(v.index_before,7),
-        fmt(v.segment_opl_mm,7), fmt(v.opl_mm,7), fmt(v.intensity,7), v.passed ? "通过" : "中止",
+        surfLabel(v),
+        triple(v.xyz_mm, 5).join(", "),
+        triple(v.local_xyz_mm, 5).join(", "),
+        triple(v.normal, 6).join(", "),
+        triple(v.local_normal, 6).join(", "),
+        triple(v.lmn, 6).join(", "),
+        triple(v.local_lmn, 6).join(", "),
+        fmt(v.incidence_deg, 6),
+        fmt(v.index_before, 7),
+        fmt(v.segment_opl_mm, 7),
+        fmt(v.opl_mm, 7),
+        v.passed ? "通过" : "中止",
       ]),
     );
+    if (Array.isArray(data.frames) && data.coaxial === false) {
+      drawTable(
+        ["面", "类型", "全局原点 X/Y/Z mm", "局部 X 轴", "局部 Y 轴", "局部 Z 轴"],
+        data.frames.map((fr) => [
+          fr.surface === "image" ? "像面" : fr.surface,
+          fr.surface_type === "coordinate_break" ? "坐标断点" : fr.surface_type === "image" ? "像面" : "标准",
+          triple(fr.origin_mm, 5).join(", "),
+          triple(fr.axes?.x, 6).join(", "),
+          triple(fr.axes?.y, 6).join(", "),
+          triple(fr.axes?.z, 6).join(", "),
+        ]),
+      );
+    }
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
     canvas.width = 520;canvas.height = 570;

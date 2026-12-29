@@ -80,16 +80,21 @@ function drawSpace() {
   syncSpaceRayInspection(line);
   spaceInspection.displayed=[];
   if (!line) return;
-  const length = lens.surfaces.reduce((sum, s) => sum + s.gap, 0);
-  const radius = Math.max(...lens.surfaces.map(s => s.clear),
-    ...line.fields.map(f => Math.abs(f.image_height_mm)));
+  const imageZ = line.frames?.at(-1)?.origin_mm?.[2];
+  const length = Number.isFinite(imageZ) ? imageZ : lens.surfaces.reduce((sum, s) => sum + s.gap, 0);
+  const radius = Math.max(
+    1,
+    ...lens.surfaces.filter(s => s.clear != null).map(s => s.clear),
+    ...line.fields.map(f => Math.abs(f.image_height_mm)),
+    ...(line.frames ?? []).map(fr => Math.hypot(fr.origin_mm[0], fr.origin_mm[1])),
+  );
   const launches = line.fields.flatMap(f => f.rays_xyz_mm.map(r => r[0]));
   const first = Math.min(0, ...launches.map(p => p[2]));
   const height = Math.max(radius, ...launches.map(p => Math.hypot(p[0],p[1])));
   const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
   const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
   // 按当前观察方向拟合原有轴向和径向显示范围；沿轴视图不受镜头长度压缩。
-  const depth=(length-first)/2;
+  const depth=Math.max(1e-3, (length-first)/2);
   const uBound=Math.abs(cy)*depth+Math.abs(sy)*height;
   const vBound=Math.abs(sp*sy)*depth+Math.hypot(cp,sp*cy)*height;
   const scale = Math.min(585/uBound,280/vBound)*camera.scale;
@@ -115,9 +120,43 @@ function drawSpace() {
     const a=range[0]+(range[1]-range[0])*i/96;
     return [Math.cos(a) * r, Math.sin(a) * r, z];
   });
+  const localSag = (s, h) => {
+    const r2 = h * h;
+    let d = r2 * r2 * ((s.a4 ?? 0) + r2 * ((s.a6 ?? 0) + r2 * ((s.a8 ?? 0) + r2 * (s.a10 ?? 0))));
+    d += Math.abs(h) ** 3 * ((s.a3 ?? 0) + r2 * ((s.a5 ?? 0) + r2 * ((s.a7 ?? 0) + r2 * (s.a9 ?? 0))));
+    if (s.radius == null) return d;
+    return d + (r2 / s.radius) / (1 + Math.sqrt(Math.max(0, 1 - (1 + (s.conic ?? 0)) * (h / s.radius) ** 2)));
+  };
+  const toGlobal = (frame, [x, y, z]) => {
+    const o = frame.origin_mm, R = frame.rotation;
+    return [
+      o[0] + R[0][0]*x + R[0][1]*y + R[0][2]*z,
+      o[1] + R[1][0]*x + R[1][1]*y + R[1][2]*z,
+      o[2] + R[2][0]*x + R[2][1]*y + R[2][2]*z,
+    ];
+  };
   path([[0,0,0],[0,0,length]], "#728899", 1.8);
   line.profiles_mm.forEach((profile, index) => {
-    const stop = lens.surfaces[index].stop;
+    const s = lens.surfaces[index];
+    if (!profile?.length || s.surface_type === "coordinate_break") return;
+    const stop = s.stop;
+    const frame = line.frames?.[index];
+    if (frame && line.coaxial === false) {
+      const hs = Array.from({length: 41}, (_, k) => s.clear * (cut === "full" ? (-1 + 2*k/40) : (k/40)));
+      const count = cut === "full" ? 8 : cut === "half" ? 8 : 12;
+      for (let j = 0; j <= (cut === "full" ? count - 1 : count); j++) {
+        const a = cut === "full" ? Math.PI * j / count : range[0] + (range[1] - range[0]) * j / count;
+        const boundary = cut !== "full" && (j === 0 || j === count);
+        path(hs.map(h => toGlobal(frame, [h * Math.cos(a), h * Math.sin(a), localSag(s, h)])),
+          boundary ? "#42677e" : "#3b87b68f", boundary ? 2.8 : 1);
+      }
+      const edgeZ = localSag(s, s.clear);
+      path(Array.from({length: 97}, (_, k) => {
+        const a = range[0] + (range[1] - range[0]) * k / 96;
+        return toGlobal(frame, [Math.cos(a) * s.clear, Math.sin(a) * s.clear, edgeZ]);
+      }), stop ? "#efb166" : "#267c9f", stop ? 5 : 2);
+      return;
+    }
     if(cut==="full"){
       for (let j = 0; j < 8; j++) {
         const a = Math.PI * j / 8;

@@ -175,6 +175,39 @@ def hard_conflicts(operands, limits, lens):
             yield f"评价行 #{j} 与 #{i} 的 {label} 硬约束在重叠工况下无交集。"
 
 
+def check_agent_plan(lens: Lens, plan: Optimization, record: RequirementsRecord | None):
+    """Check the actual plan after resolving locked, resumed and generated calls."""
+    limits = plan.limits
+    operands = limits.operands
+    conflict = next(hard_conflicts(operands, limits, lens), None)
+    if conflict:
+        raise ValueError(f"优化前检查未通过。{conflict}")
+    if not record or not record.confirmed:
+        return
+
+    rows = validate_requirements(record)["normalized_requirements"]
+    for number, row in enumerate(rows, 1):
+        # Only reject a misquoted row when the plan actually uses that target.
+        if row.get("review_issue") and any(
+            op.weight and op.metric == row["metric"] and op.target == row["value"]
+            and op.surface == row["surface"] for op in operands
+        ):
+            raise ValueError(f"优化前检查未通过。需求 #{number}「{row['source']}」{row['review_issue']}")
+        if not row["normalized"] or row["priority"] != "hard":
+            continue
+        try:
+            required = _criteria(lens, row)
+        except ValueError:
+            # Unmapped requirements stay in review. They cannot be converted
+            # into a different hard constraint merely to run an optimization.
+            continue
+        for bound in required:
+            problem = next(hard_conflicts([*operands, bound], limits, lens), None)
+            if problem:
+                source = row["source"] or row["name"]
+                raise ValueError(f"优化前检查未通过。需求 #{number}「{source}」与方案冲突。{problem}")
+
+
 def _reason(exc):
     if isinstance(exc, ValidationError):
         return "、".join(error["msg"].removeprefix("Value error, ") for error in exc.errors())
@@ -195,6 +228,8 @@ def merit_wizard(lens: Lens, spec: MeritWizard):
             item = dict(kind=key, number=i, input=row)
             links.append(item)
             try:
+                if row.get("review_issue"):
+                    raise ValueError(row["review_issue"])
                 if key == "variables":
                     item["variable"], item["action"] = _merge_variable(lens, variables, row)
                 elif row["metric"] in ("field_angle", "wavelength") and row["relation"] == "include":

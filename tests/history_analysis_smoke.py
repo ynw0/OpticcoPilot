@@ -19,10 +19,38 @@ class Model(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         msg = request["messages"][-1]
         reply = {"role": "assistant", "content": "已核对工程约束。"}
-        if msg["role"] == "user" and msg["content"].startswith("模拟失败"):
+        if isinstance(msg["content"], list):
+            assert request["tool_choice"]["function"]["name"] == "review_requirements"
+            assert any(p["type"] == "image_url" for p in msg["content"])
+            draft = {
+                "purpose": "成像",
+                "requirements": [
+                    {
+                        "metric": "BFL",
+                        "name": "错行测试",
+                        "source_image": 1,
+                        "source": "口径 加结构 Φ11",
+                        "priority": "hard",
+                        "relation": "<=",
+                        "value": 11,
+                        "unit": "mm",
+                    }
+                ],
+            }
+            reply["tool_calls"] = [
+                {
+                    "id": "table",
+                    "type": "function",
+                    "function": {
+                        "name": "review_requirements",
+                        "arguments": json.dumps(draft),
+                    },
+                }
+            ]
+        elif msg["role"] == "user" and msg["content"].startswith("模拟失败"):
             self.send_error(401)
             return
-        if msg["role"] == "user" and msg["content"].startswith("核对并导出日志"):
+        elif msg["role"] == "user" and msg["content"].startswith("核对并导出日志"):
             reply["tool_calls"] = [
                 {
                     "id": "trace",
@@ -257,6 +285,41 @@ def exercise(page, url, server, snap):
     assert FACT not in context()
     card.get_by_role("button", name="保存", exact=True).click()
     assert FACT in context()
+
+    # Upload a test image through the real parser. The mock above supplies a
+    # deliberately shifted row so review can catch a false back-focus target.
+    snapshot = page.locator("#name").screenshot()
+    with page.expect_response("**/api/agent/attachment?*"):
+        page.locator("#agentFiles").set_input_files(
+            {"name": "table.png", "mimeType": "image/png", "buffer": snapshot}
+        )
+    expect(page.locator(".attachmentName").last).to_contain_text("table.png")
+    page.locator("#agentMore").click()
+    page.locator("#agentRequirements").click()
+    page.get_by_role("button", name="整理设计需求", exact=True).click()
+    expect(info).to_contain_text("引用的是带结构口径", timeout=15000)
+    info.locator("summary").filter(has_text="图 1 · table.png").click()
+    expect(info.locator("img").first).to_be_visible()
+    expect(info.get_by_label("来源图号")).to_have_value("1")
+    info.get_by_label("量", exact=True).select_option("assembly_diameter")
+    info.get_by_role("button", name="确认采用需求表", exact=True).click()
+    expect(info).to_contain_text("需求表已审阅")
+    expect(info).not_to_contain_text("引用的是带结构口径")
+    with page.expect_download() as download:
+        info.get_by_role("button", name="导出当前需求 JSON").click()
+    saved = json.loads(Path(download.value.path()).read_text(encoding="utf-8-sig"))
+    assert saved["record"]["draft"]["requirements"][0]["metric"] == "assembly_diameter"
+    assert saved["record"]["source_images"][0].startswith("table.png")
+    assert "base64" not in json.dumps(saved)
+    page.locator("#closeInfo").click()
+    log = export_log()
+    audit = log["sessions"][0]["runs"][-1]
+    assert audit["name"] == "requirements"
+    assert audit["result"]["record"]["draft"]["requirements"][0]["metric"] == "BFL"
+    assert (
+        log["requirements"]["draft"]["requirements"][0]["metric"] == "assembly_diameter"
+    )
+    assert "base64" not in json.dumps(audit)
 
 
 def smoke(url, chromium, snapshots):

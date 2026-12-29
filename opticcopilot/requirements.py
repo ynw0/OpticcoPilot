@@ -1,5 +1,6 @@
 """Design-intent review: no optical parameters are inferred from absent input."""
 
+import re
 from collections import defaultdict
 from typing import Literal
 
@@ -51,6 +52,9 @@ Metric = Literal[
     "bore_gap",
     "axial_span",
     "clear_aperture",
+    "assembly_diameter",
+    "mass",
+    "yield_rate",
     "temperature",
     "pressure",
     "element_count",
@@ -86,6 +90,7 @@ _UNITS = {
             "bore_gap",
             "axial_span",
             "clear_aperture",
+            "assembly_diameter",
         ),
         ("mm", _LENGTH),
     ),
@@ -110,6 +115,9 @@ _UNITS = {
         ),
         ("1", _RATIO),
     ),
+    "object_distance": ("mm", {**_LENGTH, "km": 1e6}),
+    "mass": ("g", {"g": 1, "kg": 1000, "mg": 1e-3}),
+    "yield_rate": ("1", _RATIO),
     "wavelength": ("nm", _WAVE),
     "WFE": ("waves", {"waves": 1}),
     "DIST": ("%", {"%": 1, "1": 100}),
@@ -124,6 +132,11 @@ _ALIASES = {
     "毫米": "mm",
     "厘米": "cm",
     "米": "m",
+    "千米": "km",
+    "公里": "km",
+    "克": "g",
+    "千克": "kg",
+    "毫克": "mg",
     "纳米": "nm",
     "°": "deg",
     "度": "deg",
@@ -164,7 +177,9 @@ class Criterion(BoreFields):
     value: float | list[float] | str | None = None
     upper: float | None = None
     unit: str = ""
+    upper_unit: str | None = Field(default=None, description="范围上限或 ± 公差有不同单位时填写")
     source: str = ""
+    source_image: int | None = Field(default=None, ge=1, description="引用的原图序号，从 1 开始")
 
 
 class Adjustable(Model):
@@ -176,6 +191,7 @@ class Adjustable(Model):
     choices: list[str] = Field(default_factory=list)
     scope: str = ""
     source: str = ""
+    source_image: int | None = Field(default=None, ge=1, description="引用的原图序号，从 1 开始")
 
 
 class RequirementsDraft(Model):
@@ -188,6 +204,7 @@ class RequirementsDraft(Model):
 
 class RequirementsRecord(Model):
     source_text: str
+    source_images: list[str] = Field(default_factory=list)
     draft: RequirementsDraft
     confirmed: bool = False
 
@@ -226,6 +243,32 @@ def _bounds(row):
     return None
 
 
+def _source_issue(row):
+    """Reject cross-column transfers, including when confirming an older draft."""
+    if row.relation == "text":
+        return
+    quote = row.source.upper()
+    axial = row.metric in ("IMGDIST", "BFL", "FOCUS_OFFSET")
+    if axial or row.metric in ("EPD", "clear_aperture"):
+        diameter = re.search(r"[ΦØ⌀]|口径|直径|外径", quote)
+        housing = re.search(r"加结构|含结构|带结构|外径|镜筒直径", quote)
+        if diameter and housing and not re.search(r"BFL|EPD|后焦|入瞳|像面", quote):
+            return "引用的是带结构口径，请改用 assembly_diameter 或更正引用。"
+        if axial and diameter and not re.search(r"后焦|像距|像面|BFL", quote):
+            return "口径或直径不能作为后焦或焦面距离，请重新引用对应行。"
+        if row.metric == "BFL" and re.search(r"机械后焦|原结构|法兰距", quote) and not re.search(r"近轴|BFL", quote):
+            return "后焦基准未明确，请核对原结构参考值。机械距离用 IMGDIST 并指定起始面顶点。"
+        if row.metric == "IMGDIST" and row.surface is None:
+            return "请确认量至像面的机械距离从哪一面顶点起算。"
+    if re.search(r"[%％]", quote) and re.search(r"公差|[%％]\s*[<>＞＜]", quote):
+        if row.metric == "yield_rate" and not re.search(r"良率|通过率|合格率|成品率|YIELD", quote):
+            return "公差百分比的含义待核对，请明确良率及对应的合格条件。"
+        if row.metric in ("frequency", "PASS", "MTFT", "MTFS", "POLYT", "POLYS", "MECA", "MECS", "MECT") and not re.search(
+            r"MTF|LP/MM|线对|光线通过", quote
+        ):
+            return "公差栏百分比不能直接作为 MTF、空间频率或光线通过率，请分别确认。"
+
+
 def validate_requirements(record: RequirementsRecord):
     """Normalize explicit units and detect contradictory hard constraints in identical scopes.
 
@@ -242,8 +285,15 @@ def validate_requirements(record: RequirementsRecord):
     if not draft.requirements:
         missing.append("尚未提供具体设计指标")
 
-    def evidence(label, source):
-        if not source.strip() or source not in record.source_text:
+    def evidence(label, item):
+        source = item.source
+        if item.source_image is not None:
+            if item.source_image > len(record.source_images) or not source.strip():
+                return "图片编号无效或缺少该行转录，请对照原图补充。"
+            caption = record.source_images[item.source_image - 1]
+            notices.append(f"{label} · 图 {item.source_image} {caption} · 转录「{source}」"
+                           + ("（需求表已审阅）" if record.confirmed else "，请核对行名、原值和单位。"))
+        elif not source.strip() or source not in record.source_text:
             notices.append(
                 f"{label}：未找到原始用户逐字依据"
                 + ("（已由工程师审阅）" if record.confirmed else "，请核对或补充。")
@@ -251,11 +301,13 @@ def validate_requirements(record: RequirementsRecord):
 
     for i, criterion in enumerate(draft.requirements, 1):
         label = f"指标 {i} {criterion.name}"
-        evidence(label, criterion.source)
+        issue = evidence(label, criterion) or _source_issue(criterion)
         row = criterion.model_dump()
         if criterion.priority == "unspecified":
             missing.append(f"{label}：尚未确认是硬约束还是优化目标")
         try:
+            if criterion.upper_unit and criterion.relation not in ("range", "±"):
+                raise ValueError("仅范围或公差可指定上限单位")
             criterion.check_bore(criterion.metric == "bore_gap")
             if criterion.metric == "bore_gap" and (criterion.surface is None or criterion.relation != ">="):
                 raise ValueError("镜筒间隙需要镜片前面号和 ≥ 下限")
@@ -293,15 +345,21 @@ def validate_requirements(record: RequirementsRecord):
                 if criterion.relation in ("range", "±"):
                     if criterion.upper is None:
                         raise ValueError("缺少范围上限或 ± 公差")
-                    row["upper"] = _normal(
-                        criterion.upper, criterion.unit, _UNITS.get(criterion.metric)
-                    )[0]
+                    row["upper"], upper_unit = _normal(
+                        criterion.upper, criterion.upper_unit or criterion.unit, _UNITS.get(criterion.metric)
+                    )
+                    if upper_unit != row["unit"]:
+                        raise ValueError("上下限单位无法统一")
+                    row["upper_unit"] = upper_unit
                     if criterion.relation == "range" and row["value"] > row["upper"]:
                         conflicts.append(f"{label}：范围下限大于上限")
                     elif criterion.relation == "±" and row["upper"] < 0:
                         conflicts.append(f"{label}：± 公差不得为负")
                 elif criterion.upper is not None:
                     raise ValueError("仅范围和 ± 公差指标允许上限字段")
+            if issue:
+                row["review_issue"] = issue
+                raise ValueError(issue)
         except ValueError as exc:
             missing.append(f"{label}：{exc}")
             row["normalized"] = False
@@ -340,10 +398,13 @@ def validate_requirements(record: RequirementsRecord):
     variables = []
     for i, variable in enumerate(draft.variables, 1):
         label = f"可调变量 {i} {variable.parameter}"
-        evidence(label, variable.source)
+        issue = evidence(label, variable)
         row = variable.model_dump()
         row["normalized"] = False
-        if variable.choices:
+        if issue:
+            row["review_issue"] = issue
+            missing.append(f"{label}：{issue}")
+        elif variable.choices:
             if variable.lower is not None or variable.upper is not None:
                 conflicts.append(f"{label}：离散候选与连续边界同时指定")
         else:

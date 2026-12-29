@@ -705,6 +705,9 @@ function selectMode(mode) {
 
 // 需求整理是独立于镜头和求解器的工程师审阅数据，不自动改写镜头或评价函数。
 let requirementsRecord = null;
+// Keep the exact input available during review without copying pixels into the
+// requirements JSON or matching unrelated files with the same name on reload.
+const requirementPictures = new WeakMap();
 
 function refreshRequirementsState() {
   const el = $("requirementsState");
@@ -839,6 +842,31 @@ function openRequirementsReview(initial) {
   const original = document.createElement("pre");
   original.textContent = initial.source_text;
   source.append(sourceTitle, original);
+  const pictures = requirementPictures.get(initial) ?? [];
+  if (initial.source_images?.length) {
+    sourceTitle.textContent = "对照原文和图片 · "+initial.source_images.length+" 张";
+    source.open = true;
+    initial.source_images.forEach((caption,i)=>{
+      const label = "图 "+(i+1)+" · "+caption;
+      const entry = document.createElement("details");
+      entry.append(reportElement("summary", label));
+      if (pictures[i]) {
+        const img = document.createElement("img");
+        img.alt=label; img.src=pictures[i].url; img.loading="lazy";
+        img.style.maxWidth="100%";
+        img.style.cursor="zoom-in";
+        img.onclick=()=>{
+          const full=img.style.maxWidth==="none";
+          img.style.maxWidth=full?"100%":"none";
+          img.style.cursor=full?"zoom-in":"zoom-out";
+        };
+        entry.style.overflow="auto";
+        entry.style.maxHeight="50vh";
+        entry.append(img);
+      } else entry.append("需求记录只保存图号和转录。请对照原会话附件核实。");
+      source.append(entry);
+    });
+  }
   panel.append("只记录用户明确条件；工程师可补充和修正。确认需求不会自动修改镜头、变量或评价函数。", source);
   const purpose = document.createElement("input");
   purpose.value = initial.draft.purpose;
@@ -847,17 +875,19 @@ function openRequirementsReview(initial) {
   const purposeLabel = document.createElement("label");
   purposeLabel.textContent = "系统用途";
   purposeLabel.append(purpose);
-  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。机械后焦选 IMGDIST，填起始面号。BFL 从最后一面到平行光近轴焦点。FOCUS_OFFSET 是近轴像面相对传感器的偏差。全径最小片厚选 min_thickness，环带最小边厚选 min_rim，可指定内半径。镜组轴向包络选 axial_span。平隔圈选 spacer_capacity，填空气面号和隔圈内外半径。镜筒单边间隙选 bore_gap，填前面号、镜片外径和筒段起止 Z、内径。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
+  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。带结构外径用 assembly_diameter，入瞳直径用 EPD。装配质量用 mass。良率用 yield_rate，须明确合格条件。机械后焦选 IMGDIST，填起始面号。BFL 从最后一面到平行光近轴焦点。FOCUS_OFFSET 是近轴像面相对传感器的偏差。全径最小片厚选 min_thickness，环带最小边厚选 min_rim，可指定内半径。镜组轴向包络选 axial_span。平隔圈选 spacer_capacity，填空气面号和隔圈内外半径。镜筒单边间隙选 bore_gap，填前面号、镜片外径和筒段起止 Z、内径。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
   const metricCodes = ["EFL","BFL","IMGDIST","FOCUS_OFFSET","TTL","EPD","FNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","MECS","MECT","MECA","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
-    "chief_height","edge_thickness","gap","min_gap","min_thickness","min_rim","spacer_capacity","bore_gap","axial_span","clear_aperture","temperature","pressure","element_count","other"];
+    "chief_height","edge_thickness","gap","min_gap","min_thickness","min_rim","spacer_capacity","bore_gap","axial_span","clear_aperture","assembly_diameter","mass","yield_rate","temperature","pressure","element_count","other"];
+  const imageColumn=initial.source_images?.length?[{key:"source_image",label:"来源图号",type:"number"}]:[];
   const criteria = requirementTable("指标",[
     {key:"metric",label:"量",options:metricCodes},{key:"name",label:"名称",wide:true},
     {key:"scope",label:"文字工况"},{key:"priority",label:"性质",options:["hard","target","unspecified"]},
     {key:"relation",label:"关系",options:["=","<=",">=","<",">","range","±","include","text"]},
     {key:"value",label:"数值、数组或文字",wide:true},{key:"upper",label:"范围上限/±公差",type:"number"},
-    {key:"unit",label:"原始单位"},{key:"source",label:"用户原话/补充",wide:true},
+    {key:"unit",label:"原始单位"},...imageColumn,{key:"source",label:"用户原话/补充",wide:true},
+    {key:"upper_unit",label:"上限单位",condition:true},
     {key:"configuration",label:"结构名",condition:true},
     ...[["surface","面号"],["field_deg","半场角 °"],["wavelength_nm","波长 nm"],
         ["frequency_lp_mm","频率 lp/mm"],["inner_radius_mm","环带内半径 mm"],["outer_radius_mm","隔圈外半径 mm"],
@@ -869,7 +899,7 @@ function openRequirementsReview(initial) {
     {key:"parameter",label:"参数"},{key:"surface",label:"面号",type:"number"},
     {key:"scope",label:"工况/结构",wide:true},{key:"lower",label:"下界",type:"number"},
     {key:"upper",label:"上界",type:"number"},{key:"unit",label:"单位"},
-    {key:"choices",label:"离散候选（逗号分隔）",wide:true},{key:"source",label:"用户原话/补充",wide:true}
+    {key:"choices",label:"离散候选（逗号分隔）",wide:true},...imageColumn,{key:"source",label:"用户原话/补充",wide:true}
   ],initial.draft.variables,{parameter:"",source:""});
   panel.append(criteria.section,variables.section);
   function multiline(label, value) {
@@ -888,7 +918,7 @@ function openRequirementsReview(initial) {
   error.className = "error";
   function collect(confirmed) {
     return {
-      source_text:initial.source_text,
+      source_text:initial.source_text,source_images:initial.source_images??[],
       confirmed,
       draft:{purpose:purpose.value.trim(),requirements:criteria.collect(),
         variables:variables.collect(),missing:missing(),conflicts:conflicts()}
@@ -899,6 +929,7 @@ function openRequirementsReview(initial) {
     showRequirementReport(reportPanel,report);
     if (exportResult) { download(report,"设计需求"); return; }
     requirementsRecord = report.record;
+    if (pictures.length) requirementPictures.set(requirementsRecord,pictures);
     refreshRequirementsState();
     status(confirmed ? (report.ready?"已确认需求表":"已确认需求表，仍有待澄清项") : "已保留需求草稿");
   }
@@ -936,14 +967,15 @@ function setupRequirementsReview() {
       const last=conversation.at(-1);
       const draft=readyAttachments(),current=input||draft.length;
       const attachments=current?draft:last?.attachments??[];
-      if(attachments.some(file=>file.images.length&&!file.text))
-        throw Error("需求表需要可引用的原文。请先让澄光转录图片，核对后粘贴文字。");
       const task=input||(draft.length?"请整理附件中的光学设计要求。":last&&[last.task,...last.clarifications.map(c=>c.answer)].join("\n"));
       if (!task) throw Error("请先输入光学设计需求。");
       const body = {task,attachments,history:current?conversation.slice():conversation.slice(0,-1)};
+      const pictures=[...body.history.flatMap(turn=>turn.attachments??[]),...attachments].flatMap(file=>file.images);
       status("澄光正在整理需求…");
       return queueCalculation("requirements",body,response=>{
         requirementsRecord = response.record;
+        const count=requirementsRecord.source_images?.length;
+        if(count)requirementPictures.set(requirementsRecord,pictures.slice(-count));
         refreshRequirementsState();
         record = {name:"requirements",...body,result:response};
         $("download").disabled=false;

@@ -9,7 +9,7 @@ function beginRunLog(detail,submitted,resumed){
   conversationRuns.set(session,runs);
   const {task,lens,line,plan,working_plan,zoom,requirements}=submitted;
   const run={
-    started_at:new Date(detail.startedEpoch).toISOString(),status:"pending",resumed,
+    name:detail.name,started_at:new Date(detail.startedEpoch).toISOString(),status:"pending",resumed,
     previous_turns:submitted.history?.length??0,model:$("model").textContent,
     mode:$("agentMode").value,reasoning_effort:$("reasoningEffort").value,
     input:{task,lens,line,plan,working_plan,zoom,requirements,attachments:submitted.attachments?.map(fileSummary)}
@@ -81,8 +81,8 @@ function showRunLog(){
     reportElement("p","含对话、可见过程、工具参数、原始数值、错误、输入镜头、候选和编辑器快照。文件包含设计数据，分享前请检查。"),
     reportElement("p","本地生成，不调用模型。仅保留当前页面实际记录的运行，刷新前请导出。旧工程和重新打开的草稿无法补回历史工具明细。省略服务配置、终端输入输出和独立 ZMX / ZIP 附件。"));
   if(runs.some(r=>r.status==="pending"))panel.append(reportElement("p","当前有运行中的任务，结束后重新导出可取得最终结果。"));
-  analysisTable(["发起时间","状态","工具数","请求或错误"],runs.slice().reverse().map(r=>[
-    new Date(r.started_at).toLocaleString(),({done:"完成",incomplete:"中断",pending:"进行中",failed:"失败",paused:"暂停",cancelled:"取消",submission_failed:"提交失败",unknown:"状态未知"})[r.status]??r.status,
+  analysisTable(["发起时间","任务","状态","工具数","请求或错误"],runs.slice().reverse().map(r=>[
+    new Date(r.started_at).toLocaleString(),r.name==="requirements"?"整理需求":"对话",({done:"完成",incomplete:"中断",pending:"进行中",failed:"失败",paused:"暂停",cancelled:"取消",submission_failed:"提交失败",unknown:"状态未知"})[r.status]??r.status,
     r.result?.actions?.length??"—",jobText(r.error||r.input.task,modelKey).slice(0,110)
   ]),panel);
   const error=reportElement("p","");error.className="error";

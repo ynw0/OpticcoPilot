@@ -1381,9 +1381,9 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   const input=JSON.stringify(JSON.parse(historyToolArgs(visibleInput)),(key,value)=>typeof value==="string"?jobText(value,secret):value,2);
   const detail={key:++jobSequence,name,owner,modelTask,input,redact:value=>jobText(value,secret),startedAt:performance.now(),startedEpoch:Date.now(),
     submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null,terminal:false};
-  if(name==="agent")Object.assign(detail,{question:detail.redact(submitted.task),session,attachments:submitted.attachments,
+  if(modelTask)Object.assign(detail,{question:detail.redact(submitted.task),session,attachments:submitted.attachments,
     modelTarget:$("model").textContent+" · "+(preferences.endpoint?new URL(preferences.endpoint).origin:"服务端配置")});
-  const run=name==="agent"?beginRunLog(detail,submitted,!!resumeKey):null;
+  const run=modelTask?beginRunLog(detail,submitted,!!resumeKey):null;
   jobDetails.unshift(detail);selectedJobKey=String(detail.key);latestJobDetail=detail;
   refreshProjectJobs();
   let job;

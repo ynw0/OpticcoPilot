@@ -4,25 +4,24 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>OpticcoPilot · 光学设计</title>
+    <link rel="icon" type="image/png" href="/assets/brand-icon.png">
     <link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/xterm/xterm.css">
   </head>
   <body>
     <header>
-      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#fff" stroke-width="1.6">
-        <rect width="36" height="36" rx="7" fill="#1179b6" stroke="none"/>
-        <path d="M15 4Q7 18 15 32M20 4Q28 18 20 32M4 10H13L31 24M4 26H13L31 12M4 18H32" stroke-linecap="round"/>
-      </svg>
+      <img class="brandIcon" src="/assets/brand-icon.png" alt="OpticcoPilot" width="32" height="32">
       <b>OpticcoPilot</b><span class="brandText">光学设计</span>
       <div class="quick"><button id="new" title="新建设计">新建</button><button id="loadProject">打开</button>
         <button id="quickSave" title="保存工程 Ctrl+S">保存</button><button id="undo" disabled>撤销</button>
-        <button id="redo" disabled>重做</button><button id="undoHistory" title="只读查看撤销历史">撤销历史</button></div>
+        <button id="redo" disabled>重做</button><button id="undoHistory" title="撤销历史">历史</button></div>
       <input id="name" maxlength="120" aria-label="工程名称">
-      <span class="grow"></span><span id="projectState" aria-live="polite"></span><button id="history">版本</button><button id="preferences">设置</button>
+      <span class="grow"></span><span id="projectState" aria-live="polite"></span><button id="history">版本</button><button id="preferences" class="btnSettings" title="系统、模型、工具与偏好设置">⚙ 设置</button>
       <button id="fullScreen" aria-label="切换全屏" title="切换全屏">⛶</button>
     </header>
+    <div id="spectrumBar" aria-hidden="true"></div>
     <nav id="commands" aria-label="功能区">
-      <div id="tabs"><span class="grow"></span><span id="engineTag">Optiland　 /　顺序模式</span></div>
+      <div id="tabs"><span class="grow"></span><span id="engineTag">Optiland · 顺序模式</span></div>
       <div id="strip">
         <div id="ribbon"></div>
         <button id="toggleAgent" aria-expanded="false"><span class="orb" aria-hidden="true"><i></i></span>
@@ -31,8 +30,8 @@
     </nav>
     <div id="projectTabsBar" aria-label="工程标签页">
       <div id="projectTabStrip" role="tablist" aria-label="已打开工程"></div>
-      <button id="newProjectTab" type="button" title="新建独立空白工程">＋ 新建标签</button>
-      <button id="openProjectTab" type="button" title="打开完整工程到新标签">打开到新标签</button>
+      <button id="newProjectTab" type="button" title="新建空白工程">＋ 新建</button>
+      <button id="openProjectTab" type="button" title="打开工程到新标签">打开到新标签</button>
     </div>
     <input hidden type="file" id="file" accept=".json">
     <input hidden id="projectFile" type="file" accept=".json">
@@ -41,8 +40,8 @@
     <div id="jobBar" hidden>
       <strong id="jobName"></strong><select id="jobPick" aria-label="后台任务队列"></select><progress id="jobProgress"></progress>
       <span id="jobStatus" role="status"></span>
-      <button id="jobDetails">任务详情</button>
-      <button id="cancelJob">取消计算</button>
+      <button id="jobDetails">详情</button>
+      <button id="cancelJob">取消</button>
     </div>
     <main>
       <section id="editor">
@@ -77,7 +76,7 @@
             <label>偏振 <select id="polarization"><option value="ignore">忽略</option>
             <option value="unpolarized">无偏振</option><option>H</option><option>V</option>
             <option>L+45</option><option>L-45</option><option>RCP</option><option>LCP</option></select></label>
-            <label class="check"><input id="agfAbsorption" type="checkbox">按 AGF 计算体吸收</label>
+            <label class="check"><input id="agfAbsorption" type="checkbox">AGF 体吸收</label>
           </details>
           <details open><summary>计算采样</summary>
             <label>频率 lp/mm<input id="frequency" type="number" min="0" value="50"></label>
@@ -115,7 +114,7 @@
               </tr></thead><tbody id="previewRows" hidden></tbody><tbody id="objectRow"></tbody><tbody id="rows"></tbody><tbody id="imageRow"></tbody>
             </table>
             <div class="bar rowTools"><span id="selection"></span><output id="surfaceRangeStatus" aria-live="polite"></output>
-              <button id="copySurfaceRange" disabled>复制选区</button><button id="copySurfaceHeaders" disabled>带表头复制</button><button id="fillSurfaceRange" disabled>向下填充</button><button id="batchSurfaceVariables" disabled>批量固定 / 变量</button>
+              <button id="copySurfaceRange" disabled>复制选区</button><button id="copySurfaceHeaders" disabled>带表头复制</button><button id="fillSurfaceRange" disabled>向下填充</button><button id="batchSurfaceVariables" disabled>批量变量</button>
               <label>面号 <input id="goSurface" type="number" min="1" step="1" aria-label="定位面号"></label>
               <button id="goSurfaceBtn">定位</button><button id="goStop">光阑</button><button id="goLast">末面</button>
               <button id="setVariable">设为变量</button>
@@ -137,10 +136,10 @@
             <button id="refreshLayout">更新</button>
             <output id="position">Z / Y · mm</output>
             <button id="fit">复位</button>
-            <button id="exportLayoutSvg">导出 SVG</button>
-            <button id="exportLayoutPng">导出 PNG</button>
-            <button id="measureLayout" aria-pressed="false">尺寸测量</button>
-            <button id="pickSpaceRay" aria-pressed="false" hidden>选取光线</button>
+            <button id="exportLayoutSvg">SVG</button>
+            <button id="exportLayoutPng">PNG</button>
+            <button id="measureLayout" aria-pressed="false">测量</button>
+            <button id="pickSpaceRay" aria-pressed="false" hidden>选光线</button>
             <label id="spaceViewLabel" hidden>视角 <select id="spaceView">
               <option value="default">默认斜视</option>
               <option value="meridional">子午方向</option>
@@ -149,10 +148,10 @@
               <option value="isometric">等轴斜视</option>
               <option value="free" disabled>自由旋转</option>
             </select></label>
-            <label id="spaceCutLabel" hidden>线框 <select id="spaceCut" title="仅显示方位剖切，不改变真实光线路径">
+            <label id="spaceCutLabel" hidden>线框 <select id="spaceCut" title="仅显示方位剖切">
               <option value="full">全周</option>
-              <option value="half">半剖（保留 90°–270°）</option>
-              <option value="quarter">去四分之一（保留 45°–315°）</option>
+              <option value="half">半剖 (90°–270°)</option>
+              <option value="quarter">四分剖 (45°–315°)</option>
             </select></label>
           </h2>
           <div id="stats" class="metrics"></div>
@@ -164,8 +163,8 @@
           <output id="measurePrompt" aria-live="polite"></output>
           <details id="layoutMeasurementDetails">
             <summary id="layoutMeasurementSummary">尺寸记录（0 项）</summary>
-            <p>吸附引擎返回的曲面样点和可见光线记录点；距离为 Z/Y 平面几何距离，不是光程。</p>
-            <button id="clearLayoutMeasurements">清除全部尺寸</button>
+            <p class="hint">吸附曲面样点与光线点，显示 Z/Y 几何距离。</p>
+            <button id="clearLayoutMeasurements">清除全部</button>
             <div id="layoutMeasurementRows"></div>
           </details>
           <output id="spaceRayPrompt" aria-live="polite" hidden></output>
@@ -176,108 +175,97 @@
           </details>
         </section>
         <section class="card" id="analysis">
-          <div class="bar analysis-options">
-            <button id="pinReport">加入报告</button>
-            <button id="freeze">保留副窗</button>
-            <button id="newIndependentAnalysis" title="基于当前分析类型新建独立实时计算窗口">新建实时分析窗</button>
-            <button id="saveAnalysisPng">保存图 PNG</button>
-            <button id="inspectAnalysisData">原始数据</button>
-            <button id="windowSampling">本分析采样</button><small id="windowSamplingState" aria-live="polite"></small>
-            <select id="view" aria-label="分析类型">
-              <option value="study" hidden>评价与公差结果</option>
-              <option value="quality">追迹概览与 FFT MTF</option>
-              <option value="standard_spot">标准点列图 · 多波长叠加</option>
-              <option value="spot_matrix">全视场、多波长点列图矩阵</option>
-              <option value="energy">几何包围能量</option>
-              <option value="through_focus">离焦 MTF 与 RMS</option>
-              <option value="field_survey">相对照度、主光线角与横向色差</option>
-              <option value="footprint">镜面足迹</option>
-              <option value="zernike">Zernike 系数与视场曲线</option>
-              <option value="full_field">全视场像差 · 二维波前</option>
-              <option value="fans">光线像差扇形图</option>
-              <option value="field">场曲与畸变</option>
-              <option value="longitudinal">纵向像差</option>
-              <option value="psf">FFT PSF</option>
-              <option value="interferogram">干涉图</option>
-              <option value="foucault">傅科刀口阴影图</option>
-              <option value="contrast_loss">对比度损失图</option>
-              <option value="opd">波前光程差与 OPD 截面</option>
-              <option value="ray">逐面光线数据</option>
-            </select>
-            <select id="angle" aria-label="分析视场" hidden></select>
-            <label hidden id="spotWaveLabel">波长 <select id="spotWave"><option value="">所有</option></select></label>
-            <label hidden id="spotFieldLabel">视场 <select id="spotField"><option value="">所有</option></select></label>
-            <label hidden id="spotColorLabel">颜色 <select id="spotColor"><option value="wavelength">波长</option><option value="field">视场</option></select></label>
-            <label hidden id="spotSymbolsLabel"><input type="checkbox" id="spotSymbols" checked>区分符号</label>
-            <label hidden id="spotReferenceLabel">参考 <select id="spotReference"><option value="chief_ray">主光线</option><option value="centroid">质心</option></select></label>
-            <label hidden id="spotDistributionLabel">瞳采样 <select id="spotDistribution"><option value="hexapolar">六角环</option><option value="uniform">均匀方格</option><option value="random">随机</option></select></label>
-            <label hidden id="spotSamplingLabel">环数 <input type="number" id="spotSampling" min="2" max="64" value="12" step="1"></label>
-            <label hidden id="spotRefWaveLabel">参考谱线 <select id="spotRefWave"></select></label>
-            <label hidden id="spotScaleLabel">图格宽 μm <input id="spotScale" type="number" min="0" step="any" value="0" title="0 自动缩放"></label>
-            <label hidden id="spotAiryLabel"><input type="checkbox" id="spotAiry">Airy 圆</label>
-            <label hidden id="spotCompareLabel"><input type="checkbox" id="spotCompare">OS Optics 同瞳复算</label>
-            <label hidden id="matrixLabel">参考
-              <select id="matrixReference">
-                <option value="centroid">各色质心</option><option value="chief">各色主光线</option>
-                <option value="common_centroid">工作谱线质心</option><option value="common_chief">工作谱线主光线</option>
+          <div class="bar analysis-options zemaxSettingsPopover" id="analysisSettingsPanel">
+            <div class="zemaxPopoverHead">
+              <strong>分析设置</strong>
+              <select id="view" aria-label="分析类型">
+                <option value="study" hidden>评价与公差结果</option>
+                <option value="quality">追迹概览与 FFT MTF</option>
+                <option value="standard_spot">标准点列图 · 多波长叠加</option>
+                <option value="spot_matrix">全视场、多波长点列图矩阵</option>
+                <option value="energy">几何包围能量</option>
+                <option value="through_focus">离焦 MTF 与 RMS</option>
+                <option value="field_survey">相对照度、主光线角与横向色差</option>
+                <option value="footprint">镜面足迹</option>
+                <option value="zernike">Zernike 系数与视场曲线</option>
+                <option value="full_field">全视场像差 · 二维波前</option>
+                <option value="fans">光线像差扇形图</option>
+                <option value="field">场曲与畸变</option>
+                <option value="longitudinal">纵向像差</option>
+                <option value="psf">FFT PSF</option>
+                <option value="interferogram">干涉图</option>
+                <option value="foucault">傅科刀口阴影图</option>
+                <option value="contrast_loss">对比度损失图</option>
+                <option value="opd">波前光程差与 OPD 截面</option>
+                <option value="ray">逐面光线数据</option>
               </select>
-            </label>
-            <label hidden id="configLabel">结构 <select id="matrixConfig"></select></label>
-            <label hidden id="defocusLabel">离焦 mm <input id="matrixDz" value="0" size="13" title="逗号分隔，正值远离末面"></label>
-            <label hidden>制式 <select id="zernBasis">
-              <option value="osa">OSA/ANSI</option><option value="fringe">Fringe</option>
-              <option value="standard">Standard (Noll)</option><option value="annular">Annular</option>
-            </select></label>
-            <label hidden>拟合项数 <input id="zernTerms" type="number" min="1" max="231" value="28" required></label>
-            <label hidden>遮拦比 ε <input id="zernMask" type="number" min="0" step="any" value="0" required></label>
-            <label hidden>视场 <select id="zernScan">
-              <option value="single">单场</option><option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
-            </select></label>
-            <label hidden>场点数（0 原场点） <input id="zernPoints" type="number" min="0" max="101" value="0" required></label>
-            <label hidden>采样区域 <select id="field_shape"><option value="ellipse">椭圆</option><option value="rectangle">矩形</option></select></label>
-            <label hidden>X 点数 <input id="x_points" type="number" min="3" max="65" value="9" required></label>
-            <label hidden>Y 点数 <input id="y_points" type="number" min="3" max="65" value="9" required></label>
-            <label hidden>X 半宽 <input id="half_x" type="number" min="0" step="any" value="0" required></label>
-            <label hidden>Y 半宽 <input id="half_y" type="number" min="0" step="any" value="0" required></label>
-            <label hidden>拟合项数 <input id="fit_terms" type="number" min="8" max="231" value="28" required></label>
-            <label hidden>指定 Z <input id="term" type="number" min="1" max="231" value="11" required></label>
-            <small id="fullFieldHint" hidden>视场为网格中心。半宽用度，有限物距用物高 mm，0 取最大场。</small>
-            <label hidden id="cutLabel">每轴点数 <input id="cutPoints" type="number" min="3" step="2" max="513" value="65"></label>
-            <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
-            <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
-            <label hidden id="stepLabel">单侧步数 <input id="steps" type="number" min="1" max="50" value="10"></label>
-            <label id="tiltLabel" hidden
-              ><input id="removeTilt" type="checkbox" /> 去除倾斜与活塞</label
-            >
-            <select id="projection" aria-label="畸变参考" hidden>
-              <option>f-tan</option>
-              <option>f-theta</option>
-            </select>
-            <label id="rayX" hidden
-              >Px
-              <input
-                id="px"
-                type="number"
-                value="0"
-                min="-1"
-                max="1"
-                step="0.1"
-            /></label>
-            <label id="rayY" hidden
-              >Py
-              <input
-                id="py"
-                type="number"
-                value="0"
-                min="-1"
-                max="1"
-                step="0.1"
-            /></label>
-            <button id="favoriteAnalysis" title="保存当前分析入口和参数">收藏 / 更新参数</button>
-            <label>结果失效 <select id="analysisRetention"><option value="retain">保留过期结果</option><option value="clear">清除旧结果</option></select></label>
-            <label>条件更新 <select id="analysisUpdatePolicy"><option value="existing">沿用自动更新</option><option value="manual">手动更新</option></select></label>
-            <output id="analysisValidity" aria-live="polite">尚未计算</output>
-            <button id="recalculate">更新</button>
+            </div>
+            <div class="zemaxPopoverGrid">
+              <select id="angle" aria-label="分析视场" hidden></select>
+              <label hidden id="spotWaveLabel">波长 <select id="spotWave"><option value="">所有</option></select></label>
+              <label hidden id="spotFieldLabel">视场 <select id="spotField"><option value="">所有</option></select></label>
+              <label hidden id="spotColorLabel">颜色 <select id="spotColor"><option value="wavelength">波长</option><option value="field">视场</option></select></label>
+              <label hidden id="spotSymbolsLabel"><input type="checkbox" id="spotSymbols" checked>区分符号</label>
+              <label hidden id="spotReferenceLabel">参考 <select id="spotReference"><option value="chief_ray">主光线</option><option value="centroid">质心</option></select></label>
+              <label hidden id="spotDistributionLabel">瞳采样 <select id="spotDistribution"><option value="hexapolar">六角环</option><option value="uniform">均匀方格</option><option value="random">随机</option></select></label>
+              <label hidden id="spotSamplingLabel">环数 <input type="number" id="spotSampling" min="2" max="64" value="12" step="1"></label>
+              <label hidden id="spotRefWaveLabel">参考谱线 <select id="spotRefWave"></select></label>
+              <label hidden id="spotScaleLabel">图格宽 μm <input id="spotScale" type="number" min="0" step="any" value="0" title="0 自动缩放"></label>
+              <label hidden id="spotAiryLabel"><input type="checkbox" id="spotAiry">Airy 圆</label>
+              <label hidden id="spotCompareLabel"><input type="checkbox" id="spotCompare">OS Optics 同瞳复算</label>
+              <label hidden id="matrixLabel">参考
+                <select id="matrixReference">
+                  <option value="centroid">各色质心</option><option value="chief">各色主光线</option>
+                  <option value="common_centroid">工作谱线质心</option><option value="common_chief">工作谱线主光线</option>
+                </select>
+              </label>
+              <label hidden id="configLabel">结构 <select id="matrixConfig"></select></label>
+              <label hidden id="defocusLabel">离焦 mm <input id="matrixDz" value="0" size="13" title="逗号分隔，正值远离末面"></label>
+              <label hidden>制式 <select id="zernBasis">
+                <option value="osa">OSA/ANSI</option><option value="fringe">Fringe</option>
+                <option value="standard">Standard (Noll)</option><option value="annular">Annular</option>
+              </select></label>
+              <label hidden>拟合项数 <input id="zernTerms" type="number" min="1" max="231" value="28" required></label>
+              <label hidden>遮拦比 ε <input id="zernMask" type="number" min="0" step="any" value="0" required></label>
+              <label hidden>视场 <select id="zernScan">
+                <option value="single">单场</option><option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
+              </select></label>
+              <label hidden>场点数 <input id="zernPoints" type="number" min="0" max="101" value="0" required title="0 表示原场点"></label>
+              <label hidden>采样区域 <select id="field_shape"><option value="ellipse">椭圆</option><option value="rectangle">矩形</option></select></label>
+              <label hidden>X 点数 <input id="x_points" type="number" min="3" max="65" value="9" required></label>
+              <label hidden>Y 点数 <input id="y_points" type="number" min="3" max="65" value="9" required></label>
+              <label hidden>X 半宽 <input id="half_x" type="number" min="0" step="any" value="0" required title="0 取最大场"></label>
+              <label hidden>Y 半宽 <input id="half_y" type="number" min="0" step="any" value="0" required title="0 取最大场"></label>
+              <label hidden>拟合项数 <input id="fit_terms" type="number" min="8" max="231" value="28" required></label>
+              <label hidden>指定 Z <input id="term" type="number" min="1" max="231" value="11" required></label>
+              <small id="fullFieldHint" hidden>半宽单位 °（有限物距 mm），0 取最大场。</small>
+              <label hidden id="cutLabel">每轴点数 <input id="cutPoints" type="number" min="3" step="2" max="513" value="65"></label>
+              <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
+              <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
+              <label hidden id="stepLabel">单侧步数 <input id="steps" type="number" min="1" max="50" value="10"></label>
+              <label id="tiltLabel" hidden><input id="removeTilt" type="checkbox" /> 去除倾斜与活塞</label>
+              <select id="projection" aria-label="畸变参考" hidden>
+                <option>f-tan</option>
+                <option>f-theta</option>
+              </select>
+              <label id="rayX" hidden>Px <input id="px" type="number" value="0" min="-1" max="1" step="0.1" /></label>
+              <label id="rayY" hidden>Py <input id="py" type="number" value="0" min="-1" max="1" step="0.1" /></label>
+              <label>结果失效 <select id="analysisRetention"><option value="retain">保留过期结果</option><option value="clear">清除旧结果</option></select></label>
+              <label>条件更新 <select id="analysisUpdatePolicy"><option value="existing">自动更新</option><option value="manual">手动更新</option></select></label>
+            </div>
+            <div class="zemaxPopoverFoot">
+              <button id="windowSampling" type="button">采样设置</button><small id="windowSamplingState" aria-live="polite"></small>
+              <button id="favoriteAnalysis" type="button" title="保存当前参数到常用分析">收藏</button>
+              <button id="pinReport" type="button" hidden>加入报告</button>
+              <button id="freeze" type="button" hidden>保留副窗</button>
+              <button id="newIndependentAnalysis" type="button" hidden>新建实时窗</button>
+              <button id="saveAnalysisPng" type="button" hidden>保存 PNG</button>
+              <button id="inspectAnalysisData" type="button" hidden>原始数据</button>
+              <output id="analysisValidity" aria-live="polite" hidden>尚未计算</output>
+              <span class="grow"></span>
+              <button id="closeAnalysisSettings" type="button">关闭</button>
+              <button id="recalculate" class="primary" type="button">应用并更新</button>
+            </div>
           </div>
           <section id="staleAnalysis" class="staleAnalysis" hidden></section>
           <div id="diagnostic" hidden></div>
@@ -286,7 +274,7 @@
             <h2>像质分析 <small id="mtftitle"></small></h2>
             <div class="plots">
               <div>
-                <h3>快速追迹预览 · 正式点列分析请使用分析 → 点列图</h3>
+                <h3 title="正式多波长点列请使用「分析 → 标准点列图」">快速点列预览</h3>
                 <canvas width="1120" height="600" id="spots"></canvas>
               </div>
               <div>
@@ -316,7 +304,7 @@
           <span class="orb"><i></i></span>
           <div class="agentTitle"><b>澄光</b><small id="chatTitleLine"></small></div>
           <button id="chatSessions">会话</button>
-          <button id="newChat" title="保留当前会话，开启新对话">＋ 新对话</button>
+          <button id="newChat" title="开启新对话">＋ 新对话</button>
           <button id="agentConfig">设置</button>
           <button id="agentMore" popovertarget="agentMenu">更多 ▾</button>
         </div>
@@ -341,7 +329,7 @@
                 <output id="chatSearchCount" aria-live="polite"></output>
               </div>
               <div class="bar">
-                <button id="clearChat">清空本次对话</button>
+                <button id="clearChat">清空对话</button>
                 <button id="exportChatMarkdown" disabled>导出 Markdown</button>
                 <button id="exportChatJson" disabled>导出 JSON</button>
               </div>
@@ -349,13 +337,9 @@
             <div id="agentRequirementsPanel" hidden></div>
             <div id="chatFeed">
               <div id="agentWelcome">
-                <div class="welcomeLens" aria-hidden="true">
-                  <svg viewBox="0 0 160 72" fill="none" stroke="currentColor" stroke-width="1.35">
-                    <path d="M9 36H151" stroke-dasharray="3 4" opacity=".45"/>
-                    <path d="M54 5Q32 36 54 67Q74 36 54 5ZM90 11Q76 36 90 61H96V11Z" fill="currentColor" fill-opacity=".08"/>
-                    <path d="M9 16H46L59 17L85 22L96 26L149 41M9 56H46L59 55L85 50L96 46L149 31"/>
-                    <path d="M9 26H44L62 27L83 30L96 31L149 38M9 46H44L62 45L83 42L96 41L149 34" opacity=".55"/>
-                  </svg>
+                <div class="welcomeHeroCard">
+                  <img class="welcomeHero" src="/assets/brand-hero.jpg" alt="光学镜头多谱线追迹" loading="lazy">
+                  <div class="welcomeHeroBadge"><span>OpticcoPilot · 澄光</span></div>
                 </div>
                 <h3>从哪里开始？</h3>
                 <div id="agentStarters"></div>
@@ -390,24 +374,24 @@
             <input type="file" id="agentFiles" multiple hidden>
             <textarea rows="1" id="args" spellcheck="false" aria-label="任务或计算参数"></textarea>
             <div class="agentSend">
-              <button id="attachFile" aria-label="添加附件" title="添加附件 · 可粘贴或拖入文字、图片、PDF、文档和表格">
+              <button id="attachFile" aria-label="添加附件" title="添加附件（支持图片、PDF、表格等）">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m20 11-8.6 8.6a5.65 5.65 0 0 1-8-8l9.2-9.2a4 4 0 0 1 5.6 5.6L9 17.2a2.1 2.1 0 0 1-3-3l8.5-8.5"/></svg>
               </button>
-              <button id="mentionSurface" title="引用镜头表当前选中面" aria-label="引用选中面">＠</button>
-              <select id="reasoningEffort" aria-label="思考等级" title="思考等级 · 自选等级需模型支持 reasoning_effort">
+              <button id="mentionSurface" title="引用镜头表选中面" aria-label="引用选中面">＠</button>
+              <select id="reasoningEffort" aria-label="思考等级" title="思考等级">
                 <option value="auto">思考 · 自动</option><option value="low">思考 · 低</option>
                 <option value="medium">思考 · 中</option><option value="high">思考 · 高</option>
               </select>
-              <select id="agentMode" aria-label="澄光权限" title="只读时禁止生成或优化候选">
+              <select id="agentMode" aria-label="澄光权限" title="只读时禁止修改设计">
                 <option value="design">可执行</option>
                 <option value="plan">只读</option>
               </select>
               <button id="agentSettings" title="模型设置"><span id="model"></span> ⌄</button>
               <form id="guideForm" hidden>
                 <select id="guideJob" aria-label="追加要求的任务"></select>
-                <button type="submit" title="把输入框内容追加到已有任务">追加</button>
+                <button type="submit" title="追加要求到任务">追加</button>
               </form>
-              <button class="primary" id="launch">执行任务</button>
+              <button class="primary" id="launch">执行</button>
             </div>
           </div>
         </div>
@@ -425,9 +409,9 @@
           <div id="candidateDetails" hidden>
             <div id="changes"></div>
             <button id="inspectCandidate">在镜头表预览</button>
-            <button id="reviewCandidate">同条件复算与对比</button>
+            <button id="reviewCandidate">同条件复算</button>
             <button id="archiveCandidate">收藏候选</button>
-            <button id="discuss">继续讨论候选</button>
+            <button id="discuss">继续讨论</button>
             <div id="comparison"></div>
           </div>
         </div>
@@ -435,7 +419,7 @@
       </div>
     </main>
     <footer><span class="indicator"></span><span id="activity" role="status"></span>
-      <span class="grow"></span><span id="autosaveState" aria-live="polite"></span><span id="modeTag">顺序模式</span><span>mm　 nm　 lp/mm</span></footer>
+      <span class="grow"></span><span id="autosaveState" aria-live="polite"></span><span id="modeTag">顺序模式</span><span>mm · nm · lp/mm</span></footer>
     <output id="graphHint" hidden></output>
     <dialog id="graphViewer" aria-labelledby="graphTitle">
       <div class="graphHeader">
@@ -443,7 +427,7 @@
         <button id="graphPrev" title="上一张（←）">上一张</button>
         <button id="graphNext" title="下一张（→）">下一张</button>
         <button id="graphLess" aria-label="缩小">−</button><output id="graphScale"></output>
-        <button id="graphMore" aria-label="放大">＋</button><button id="graphFit">适应窗口</button>
+        <button id="graphMore" aria-label="放大">＋</button><button id="graphFit">适应</button>
         <button id="graphClose">关闭</button>
       </div>
       <div id="graphStage"><img id="graphImage" draggable="false" alt=""></div>
@@ -480,11 +464,11 @@
         </div>
         <section id="matchResults"></section>
         <label for="trialCodes">待复核牌号</label>
-        <textarea id="trialCodes" rows="3" placeholder="可从上方勾选，也可粘贴完整材料代码，每行一个"></textarea>
+        <textarea id="trialCodes" rows="3" placeholder="勾选或粘贴材料代码，每行一个"></textarea>
         <div id="trialMode"></div>
         <details id="trialConstraints">
           <summary>材料限制与采购记录</summary>
-          <p>供货和报价请按实际采购记录填写。缺少记录时无法确认相应的硬约束。</p>
+          <p class="hint">按实际采购记录填写供货与报价。</p>
         </details>
       </div>
       <div class="glassActions">
@@ -540,7 +524,7 @@
             <label>采样边长<select name="grid"><option>32</option><option>64</option><option selected>128</option><option>256</option><option>512</option></select></label>
             <label>频率（工程单位）<input name="frequency" type="number" required min="0.000001" step="any" value="50"></label>
           </div>
-          <p>需要 Windows 本机授权。仅传入所选 .zos / .zmx 文件，编号从 1 开始。优化使用文件中的变量和评价函数，改善后可下载副本，编辑器镜头数据保持不变。</p>
+          <p class="hint">需本机 Windows OpticStudio 授权；编号从 1 开始，不改当前编辑器镜头。</p>
           <div class="bar"><button type="button" id="nativeCancel">取消</button>
           <button class="primary" id="verifyZemax">选择文件并执行</button></div>
         </div>
@@ -552,8 +536,8 @@
         <div class="plan-content">
           <div class="controls" id="solver"></div>
           <div class="bar">
-            <strong id="variableTitle"></strong
-            ><button type="button" id="addVariable">添加参数</button>
+            <strong id="variableTitle"></strong>
+            <button type="button" id="addVariable">添加参数</button>
             <button type="button" id="allRadii">全部半径</button>
             <button type="button" id="allGaps">全部厚度</button>
             <button type="button" id="clearVariables">清空变量</button>
@@ -565,7 +549,7 @@
           <div id="compensation" hidden></div>
           <details id="configSection">
             <summary>多重结构与热工况</summary>
-            <p>基准权重 1。上表变量由全部结构共享。各结构可独立优化增量，或拾取另一结构相同参数的增量 × 倍率 + 偏移。镜组正向移向像方，两端须为空气。物距 0 表示无穷远。限值留空继承基准，焦距与容差、MTF 与频率成对填写。</p>
+            <p class="hint">基准权重 1，变量由全部结构共享；物距 0 表示无穷远，限值留空继承基准。</p>
             <div id="configs"></div>
             <button type="button" id="addConfig">＋ 添加结构</button>
           </details>
@@ -577,10 +561,9 @@
             <strong>评价函数操作数</strong><button type="button" id="openWizard">像质与制造</button>
             <button type="button" id="addOperand">添加操作数</button>
           </div>
-          <p class="hint">未添加时优化综合 RMS。添加后按加权归一残差平方和优化，空白视场或谱线逐项展开。仅硬约束和上方设计约束参与合格判定。</p>
-          <p class="hint">组合运算引用同一结构中前行的实算值。多项结果先取行最大值或最小值。条件行满足自身目标时取 A，否则取 B。仅用作来源的行可设权重 0。</p>
+          <p class="hint">留空时优化综合 RMS；组合行引用前行实算值，仅作来源的行权重设 0。</p>
           <table id="operandTable"><thead><tr>
-            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm、j 或内外半径 mm</th>
+            <th>指标 · 单位</th><th>视场 °</th><th>波长 nm</th><th>面号</th><th>Px</th><th>Py</th><th>lp/mm、j 或半径 mm</th>
             <th>关系</th><th>目标</th><th>尺度</th><th>权重</th><th>硬约束</th><th></th>
           </tr></thead><tbody id="operands"></tbody></table>
           <div id="scanSettings" class="controls" hidden></div>
@@ -589,10 +572,10 @@
         <div class="bar">
           <button id="cancelPlan" type="button">取消</button>
           <button type="button" id="transferLimits" hidden>复制约束</button>
-          <button value="merit">评价当前设计</button>
+          <button value="merit">评价设计</button>
           <button id="study" value="study">扫描</button>
-          <button value="save">保留参数</button
-          ><button class="primary" value="run">执行计算</button>
+          <button value="save">保留参数</button>
+          <button class="primary" value="run">执行计算</button>
         </div>
       </form>
     </dialog>
@@ -613,7 +596,7 @@
             <label>搜索环数<input name="search" type="number" min="2" max="64" required></label>
             <label>复核环数<input name="verify" type="number" min="2" max="64" required></label>
           </div>
-          <h3>硬约束 · 留空表示不追加</h3>
+          <h3>硬约束 · 留空不追加</h3>
           <div class="controls">
             <label>轴上 RMS 上限 μm<input name="max_axis_rms_um" type="number" step="any"></label>
             <label>总长上限 mm<input name="max_ttl_mm" type="number" step="any"></label>
@@ -622,17 +605,17 @@
             <label>最小空气间隙 mm<input name="min_air_mm" type="number" step="any"></label>
             <label>全径最小片厚 mm<input name="min_thickness_mm" type="number" step="any"></label>
             <label>环带最小边厚 mm<input name="min_rim_mm" type="number" step="any"></label>
-            <label>环带内半径 mm<input name="inner_radius_mm" type="number" min="0" step="any" placeholder="逐片取较小通光半径"></label>
+            <label>环带内半径 mm<input name="inner_radius_mm" type="number" min="0" step="any" placeholder="逐片较小通光半径"></label>
             <label>镜组轴向包络上限 mm<input name="max_axial_span_mm" type="number" step="any"></label>
           </div>
-          <p class="hint">全径从轴心算起，环带从内半径算起，均算到两面较大的通光半径。口径外按等高边台处理。空气间隙与实体镜组包络均不含像距。</p>
+          <p class="hint">全径/环带均算至较大通光半径；空气间隙与镜组包络不含像距。</p>
           <div class="bar"><strong>平隔圈</strong><button type="button" id="addSpacer">添加隔圈</button></div>
           <div id="spacerRows"></div>
-          <p class="hint">面号取前片的后表面，下一面须为后片的前表面。按等高边台延伸到隔圈外半径，仅检查轴向空间。请另核对毛坯外径、遮光及镜筒配合。</p>
+          <p class="hint">面号取前片后表面，仅检查轴向空间。</p>
           <details id="boreSetup">
             <summary>镜片外径与固定镜筒</summary>
             <div class="bar"><button type="button" id="loadZoomBores">从变焦行程读取</button><small id="boreNote"></small></div>
-            <p class="hint">首面顶点 Z = 0。每片镜片与每个筒段配对，预留量为单边间隙下限。下限为零时允许接触。尺寸均为 mm。</p>
+            <p class="hint">首面顶点 Z = 0，单位 mm；预留量为单边间隙下限。</p>
             <div data-blanks></div><div data-bores></div>
           </details>
           <p id="wizardError" role="alert"></p>
@@ -641,7 +624,7 @@
         <div class="bar">
           <button type="button" id="wizardCancel">取消</button>
           <button type="submit" id="wizardGenerate">预览新增行</button>
-          <button type="submit" id="wizardInspect" formnovalidate>复核已有尺寸</button>
+          <button type="submit" id="wizardInspect" formnovalidate>复核尺寸</button>
           <button type="button" id="wizardAppend" class="primary" disabled>追加到评价表</button>
         </div>
       </form>

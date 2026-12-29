@@ -12,7 +12,7 @@ function resultHighlights(view,data,field){
   }
   function statistic(label,unit,rows,value,condition,min=false){
     const valid=rows.filter(r=>!r.error&&Number.isFinite(value(r)));
-    if(!valid.length){item(label,"—","没有有效采样");return;}
+    if(!valid.length){item(label,"—","无有效采样");return;}
     const best=valid.reduce((a,b)=>(min?value(b)<value(a):value(b)>value(a))?b:a);
     const missing=rows.length-valid.length;
     item(label,show(value(best))+" "+unit,condition(best)+(missing?" · 缺 "+missing+" 项":""));
@@ -29,7 +29,7 @@ function resultHighlights(view,data,field){
         const mtfs=rows.flatMap(f=>["T","S"].map(key=>({f,key,...f.mtf[key]})));
         statistic("最低 FFT MTF","",mtfs,m=>m.value,m=>fieldName(m.f)+" · "+m.key+" · "+m.at_lp_mm+" lp/mm",true);
       }else{
-        item("同轴 FFT MTF","—","含偏心、倾斜或坐标断点");
+        item("同轴 FFT MTF","—","含偏心/倾斜/坐标断点");
       }
     }else if(view==="standard_spot")statistic("最大 GEO 半径","μm",rows,f=>f.geo_um,condition);
     else statistic("最大参考 RMS","μm",rows,f=>f.reference_rms_um,condition);
@@ -37,38 +37,38 @@ function resultHighlights(view,data,field){
       f=>condition(f)+" · "+f.arrived+"/"+f.launched,true);
   }else if(view==="through_focus"){
     const focus=f=>"Δz "+show(f.dz_mm)+" mm · "+fieldName(data);
-    statistic("采样最小 RMS","μm",data.samples,f=>f.rms_um,focus,true);
-    for(const key of ["T","S"])statistic("采样最高 MTF · "+key,"",data.samples,f=>f[key],focus);
+    statistic("最小 RMS","μm",data.samples,f=>f.rms_um,focus,true);
+    for(const key of ["T","S"])statistic("最高 MTF · "+key,"",data.samples,f=>f[key],focus);
   }else if(view==="full_field"){
-    item("有效场点",data.valid+" / "+data.requested,data.complete?"域内全部完成":"仅统计成功格点");
+    item("有效场点",data.valid+" / "+data.requested,data.complete?"全部完成":"仅成功格点");
     if(data.valid){
       for(const [key,label] of [["astigmatism","最大初级像散"],["coma","最大初级彗差"]]){
         const p=data.peaks.absolute[key];
-        item(label,show(p.waves)+" λ","X "+show(p.x)+"　Y "+show(p.y)+" "+data.unit);
+        item(label,show(p.waves)+" λ","X "+show(p.x)+" Y "+show(p.y)+" "+data.unit);
       }
       const r=data.max_residual;
-      item("最大拟合残差 RMS",show(r.residual_waves)+" λ","X "+show(r.x)+"　Y "+show(r.y)+" "+data.unit);
+      item("最大拟合残差",show(r.residual_waves)+" λ","X "+show(r.x)+" Y "+show(r.y)+" "+data.unit);
     }
   }else if(view==="opd"||view==="zernike"){
     const rows=data.fields??[data];
-    statistic("波前 RMS"+(rows.length>1?" 最大值":""),"λ",rows,r=>r.rms_waves,fieldName);
-    if(view==="opd")statistic("峰谷值","λ",rows,r=>r.pv_waves,()=>current);
-    else statistic("拟合残差 RMS"+(rows.length>1?" 最大值":""),"λ",rows,r=>r.residual_waves,fieldName);
+    statistic("波前 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.rms_waves,fieldName);
+    if(view==="opd")statistic("峰谷值 PV","λ",rows,r=>r.pv_waves,()=>current);
+    else statistic("拟合残差 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.residual_waves,fieldName);
   }else if(view==="psf"){
     item("Strehl 比",Number.isFinite(data.strehl)?show(data.strehl):"—",current);
-    item("像素尺寸",data.pixel_um.map(show).join(" × ")+" μm",data.shape.join(" × ")+" 像素");
+    item("像素尺寸",data.pixel_um.map(show).join(" × ")+" μm",data.shape.join(" × ")+" px");
   }else if(view==="energy"){
     const rows=data.fields.filter(f=>f.field_deg===field);
     statistic("80% 能量半径","μm",rows,f=>f.ee80_um,fieldName);
     statistic("最大几何半径","μm",rows,f=>f.geo_um,fieldName);
   }else if(view==="footprint"){
-    const surface="第 "+data.surface+" 面 · ";
+    const surface="S"+data.surface+" · ";
     statistic("最小径向余量","mm",data.fields,f=>f.margin_mm,f=>surface+fieldName(f),true);
     statistic("最大足迹半径","mm",data.fields,f=>f.radius_mm,f=>surface+fieldName(f));
     statistic("最低通过比例","%",data.fields,f=>f.launched?100*f.passed/f.launched:null,
       f=>fieldName(f)+" · "+f.passed+"/"+f.launched,true);
   }else if(view==="ray"){
-    const last=data.path.at(-1),surface=r=>r.surface==="image"?"像面":"第 "+r.surface+" 面";
+    const last=data.path.at(-1),surface=r=>r.surface==="image"?"像面":"S"+r.surface;
     item("光线状态",data.arrived?"到达像面":surface(last)+"中止",current);
     item("累计光程",Number.isFinite(last.opl_mm)?show(last.opl_mm)+" mm":"—",surface(last));
     statistic("最大入射角","°",data.path,r=>r.incidence_deg,surface);
@@ -77,19 +77,19 @@ function resultHighlights(view,data,field){
     const rows=c.field_deg.map((field_deg,i)=>({field_deg,i}));
     const magnitude=n=>Number.isFinite(n)?Math.abs(n):null;
     for(const [key,label] of [["tangential_mm","子午"],["sagittal_mm","弧矢"]])
-      statistic(label+"最大焦移绝对值","mm",rows,r=>magnitude(c[key][r.i]),fieldName);
-    statistic("最大畸变绝对值","%",data.distortion,r=>magnitude(r.percent),r=>fieldName(r)+" · "+data.projection);
+      statistic(label+"最大焦移","mm",rows,r=>magnitude(c[key][r.i]),fieldName);
+    statistic("最大畸变","%",data.distortion,r=>magnitude(r.percent),r=>fieldName(r)+" · "+data.projection);
   }else if(view==="fans"||view==="longitudinal"){
     const series=view==="fans"?[["tangential_um","子午 ΔY","μm"],["sagittal_um","弧矢 ΔX","μm"]]:[["longitudinal_mm","轴向偏移","mm"]];
     const axis=view==="fans"?data.pupil:data.zones;
     for(const [key,label,unit] of series){
       const rows=(view==="fans"?data.fans:[data]).flatMap(f=>f[key].map((v,i)=>({f,v,i})));
-      statistic(label+" 最大绝对值",unit,rows,r=>Number.isFinite(r.v)?Math.abs(r.v):null,
-        r=>(view==="fans"?fieldName(r.f):current)+" · 归一化瞳坐标 "+show(axis[r.i]));
+      statistic(label+" 最大",unit,rows,r=>Number.isFinite(r.v)?Math.abs(r.v):null,
+        r=>(view==="fans"?fieldName(r.f):current)+" · 瞳高 "+show(axis[r.i]));
     }
   }else if(view==="field_survey"){
     const rows=data.lines.flatMap(l=>data.field_deg.map((deg,i)=>({l,deg,i})));
-    for(const [key,label,unit] of [["illumination_pct","最低相对照度","%"],["cra_deg","最大主光线角绝对值","°"],["lateral_um","最大横向色差绝对值","μm"]])
+    for(const [key,label,unit] of [["illumination_pct","最低相对照度","%"],["cra_deg","最大主光线角","°"],["lateral_um","最大横向色差","μm"]])
       statistic(label,unit,rows,r=>{const v=r.l[key][r.i];return key==="illumination_pct"?v:Number.isFinite(v)?Math.abs(v):null;},
         r=>r.deg+"° · "+r.l.wavelength_nm+" nm",key==="illumination_pct");
   }
@@ -126,15 +126,238 @@ function registerMtf(canvas,fs){
     name:f.field_deg+"° "+k,x:f.mtf[k].frequency,y:f.mtf[k].modulation
   }))),52/560,526/560,0,max,"频率 lp/mm → MTF");
 }
+
+// Zemax-style analysis window toolbar + per-window independent zoom/fit/pan controller.
+const ZEMAX_ZOOM_STEPS = [0.25, 0.35, 0.5, 0.65, 0.75, 0.85, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+
+function zBtn(label, title, cls, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "zToolBtn" + (cls ? " " + cls : "");
+  b.innerHTML = label;
+  if (title) { b.title = title; b.setAttribute("aria-label", title); }
+  if (onClick) b.onclick = onClick;
+  return b;
+}
+
+function setupAnalysisViewport(win) {
+  const body = win.querySelector(".windowBody");
+  if (!body || win.querySelector(".zemaxToolbar")) return;
+  const isMain = win.id === "analysis";
+  const isIndep = win.classList.contains("independentAnalysis");
+  const isSnap = win.classList.contains("snapshot");
+  if (!isMain && !isIndep && !isSnap) return;
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "zemaxToolbar";
+
+  // 1) Settings popover toggle & refresh (Zemax style: ▾ 设置 | ↻)
+  let settingsToggle = null;
+  const setSettingsOpen = (open) => {
+    win.classList.toggle("zemaxSettingsOpen", open);
+    if (settingsToggle) {
+      settingsToggle.setAttribute("aria-expanded", String(open));
+      settingsToggle.innerHTML = (open ? "▴ " : "▾ ") + "设置";
+    }
+  };
+  win.setZemaxSettingsOpen = setSettingsOpen;
+
+  if (isMain || isIndep) {
+    settingsToggle = zBtn("▾ 设置", "打开或收起当前分析参数设置", "zSettingsBtn", (e) => {
+      e.stopPropagation();
+      setSettingsOpen(!win.classList.contains("zemaxSettingsOpen"));
+    });
+    settingsToggle.setAttribute("aria-expanded", "false");
+    toolbar.append(settingsToggle);
+
+    const refresh = zBtn("↻", "更新计算", "zRefreshBtn", () => {
+      if (isMain) $("recalculate").click();
+      else if (win.independentAnalysis?.update) win.independentAnalysis.update.click();
+    });
+    toolbar.append(refresh);
+
+    const sep1 = document.createElement("span");
+    sep1.className = "zSep";
+    toolbar.append(sep1);
+  }
+
+  // 2) Independent Per-Window Zoom controls (− | 适应/100% | ＋ | 适应 | 1:1)
+  const zoomState = { mode: "fit", scale: 1 };
+  win.analysisZoom = zoomState;
+
+  const readout = document.createElement("button");
+  readout.type = "button";
+  readout.className = "zToolBtn zZoomReadout";
+  readout.title = "点击在「适应窗口」与「100%」间切换";
+
+  const applyZoom = () => {
+    const availW = Math.max(200, body.clientWidth - 28);
+    const availH = Math.max(220, body.clientHeight - 130);
+    const plots = body.querySelectorAll(
+      "#diagnostic img, #diagnostic canvas, #standard .plots canvas, .independentResult img, .independentResult canvas, .snapshot img, .snapshot canvas"
+    );
+    for (const el of plots) {
+      if (el.closest(".spot-matrix")) continue;
+      if (zoomState.mode === "fit") {
+        el.dataset.zoomMode = "fit";
+        el.style.width = "auto";
+        el.style.height = "auto";
+        el.style.maxWidth = "100%";
+        el.style.maxHeight = availH + "px";
+        el.style.marginInline = "auto";
+      } else {
+        el.dataset.zoomMode = "manual";
+        const natW = el instanceof HTMLImageElement ? (el.naturalWidth || 720) : (el.width || 720);
+        const baseW = Math.min(Math.max(natW, 420), Math.max(availW, 560));
+        el.style.width = Math.max(120, Math.round(baseW * zoomState.scale)) + "px";
+        el.style.height = "auto";
+        el.style.maxWidth = "none";
+        el.style.maxHeight = "none";
+        el.style.marginInline = "auto";
+      }
+    }
+    const matrices = body.querySelectorAll(".spot-matrix");
+    for (const m of matrices) {
+      m.style.setProperty("--matrix-zoom", zoomState.mode === "fit" ? "1" : String(zoomState.scale));
+    }
+    body.classList.toggle("zoomManual", zoomState.mode === "manual");
+    readout.textContent = zoomState.mode === "fit" ? "适应" : Math.round(zoomState.scale * 100) + "%";
+    fitBtn.classList.toggle("active", zoomState.mode === "fit");
+    oneBtn.classList.toggle("active", zoomState.mode === "manual" && Math.abs(zoomState.scale - 1) < 0.01);
+    lessBtn.disabled = zoomState.mode === "manual" && zoomState.scale <= ZEMAX_ZOOM_STEPS[0];
+    moreBtn.disabled = zoomState.mode === "manual" && zoomState.scale >= ZEMAX_ZOOM_STEPS.at(-1);
+  };
+  win.applyAnalysisZoom = applyZoom;
+
+  const stepZoom = (dir) => {
+    const cur = zoomState.mode === "fit" ? 1 : zoomState.scale;
+    if (dir < 0) {
+      const prev = [...ZEMAX_ZOOM_STEPS].reverse().find(s => s < cur - 0.01) ?? ZEMAX_ZOOM_STEPS[0];
+      zoomState.mode = "manual";
+      zoomState.scale = prev;
+    } else {
+      const next = ZEMAX_ZOOM_STEPS.find(s => s > cur + 0.01) ?? ZEMAX_ZOOM_STEPS.at(-1);
+      zoomState.mode = "manual";
+      zoomState.scale = next;
+    }
+    applyZoom();
+  };
+
+  const lessBtn = zBtn("−", "缩小视图（Ctrl+滚轮）", "zZoomBtn", () => stepZoom(-1));
+  const moreBtn = zBtn("＋", "放大视图（Ctrl+滚轮）", "zZoomBtn", () => stepZoom(1));
+  const fitBtn = zBtn("⊡ 适应", "自适应窗口大小，完整显示全图", "zFitBtn", () => {
+    zoomState.mode = "fit"; zoomState.scale = 1; applyZoom();
+  });
+  const oneBtn = zBtn("1:1", "原始 100% 比例", "zFitBtn", () => {
+    zoomState.mode = "manual"; zoomState.scale = 1; applyZoom();
+  });
+  readout.onclick = () => {
+    if (zoomState.mode === "fit") { zoomState.mode = "manual"; zoomState.scale = 1; }
+    else { zoomState.mode = "fit"; zoomState.scale = 1; }
+    applyZoom();
+  };
+  toolbar.append(lessBtn, readout, moreBtn, fitBtn, oneBtn);
+
+  // 3) Quick action buttons (PNG, Data, Freeze, Independent, Report, Lightbox)
+  const sep2 = document.createElement("span");
+  sep2.className = "zSep";
+  toolbar.append(sep2);
+
+  if (isMain) {
+    toolbar.append(
+      zBtn("PNG", "保存分析图 PNG", "", () => $("saveAnalysisPng").click()),
+      zBtn("数据", "查看原始数值表", "", () => $("inspectAnalysisData").click()),
+      zBtn("副窗", "保留当前结果快照副窗", "", () => $("freeze").click()),
+      zBtn("＋实时窗", "新建独立实时分析窗口", "", () => $("newIndependentAnalysis").click()),
+      zBtn("报告", "加入多图报告", "", () => $("pinReport").click())
+    );
+  } else if (isIndep) {
+    toolbar.append(
+      zBtn("PNG", "保存分析图 PNG", "", () => win.independentAnalysis?.png?.click()),
+      zBtn("数据", "查看原始数值表", "", () => win.independentAnalysis?.inspect?.click()),
+      zBtn("JSON", "导出显示结果 JSON", "", () => win.independentAnalysis?.export?.click()),
+      zBtn("报告", "加入多图报告", "", () => win.independentAnalysis?.report?.click())
+    );
+  }
+  const openLightbox = zBtn("⤢ 看图", "全屏逐图查看与读数", "graphOpen");
+  toolbar.append(openLightbox);
+
+  // 4) Compact status pill on right
+  const spacer = document.createElement("span");
+  spacer.className = "grow";
+  toolbar.append(spacer);
+  if (isMain) {
+    const badge = document.createElement("span");
+    badge.className = "zValidityBadge";
+    badge.textContent = $("analysisValidity")?.textContent || "尚未计算";
+    toolbar.append(badge);
+    const validityNode = $("analysisValidity");
+    if (validityNode) {
+      new MutationObserver(() => {
+        badge.textContent = validityNode.textContent;
+        badge.dataset.state = validityNode.textContent.includes("过期") || validityNode.textContent.includes("待") ? "stale" : "ok";
+      }).observe(validityNode, { childList: true, characterData: true, subtree: true });
+    }
+    const closeBtn = $("closeAnalysisSettings");
+    if (closeBtn) closeBtn.onclick = () => setSettingsOpen(false);
+    const recalcBtn = $("recalculate");
+    if (recalcBtn) recalcBtn.addEventListener("click", () => setSettingsOpen(false));
+  }
+
+  // Insert toolbar right before .windowBody
+  win.insertBefore(toolbar, body);
+
+  // Close settings popover on Escape or outside click
+  win.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && win.classList.contains("zemaxSettingsOpen")) {
+      e.stopPropagation();
+      setSettingsOpen(false);
+    }
+  });
+  body.addEventListener("pointerdown", (e) => {
+    if (win.classList.contains("zemaxSettingsOpen") && !e.target.closest(".zemaxSettingsPopover")) {
+      setSettingsOpen(false);
+    }
+  });
+
+  // Ctrl/Meta + Wheel zoom directly inside the window
+  body.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.target.closest("#diagnostic, #standard, .independentResult, .snapshot")) return;
+    e.preventDefault();
+    stepZoom(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+
+  // Re-apply zoom when window resizes or new charts/images render
+  let raf = 0;
+  const schedule = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; applyZoom(); });
+  };
+  new ResizeObserver(schedule).observe(body);
+  new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === "IMG") n.addEventListener("load", schedule, { once: true });
+        n.querySelectorAll?.("img").forEach(img => img.addEventListener("load", schedule, { once: true }));
+      }
+    }
+    schedule();
+  }).observe(body, { childList: true, subtree: true });
+
+  applyZoom();
+}
+
 function setupGraphViewer(){
   const dialog=$("graphViewer"),stage=$("graphStage"),image=$("graphImage"),hint=$("graphHint");
   let plots=[],index=0,scale=1,ratio=1;
   function zoom(next){
-    scale=Math.max(1,Math.min(next,8));
+    scale=Math.max(0.25,Math.min(next,8));
     const width=Math.min(stage.clientWidth-16,(stage.clientHeight-16)*ratio);
-    image.style.width=width*scale+"px";image.style.height=width*scale/ratio+"px";
+    image.style.width=Math.max(80,width*scale)+"px";image.style.height=Math.max(60,width*scale/ratio)+"px";
     $("graphScale").textContent=Math.round(scale*100)+"%";
-    $("graphLess").disabled=scale<=1;$("graphMore").disabled=scale>=8;
+    $("graphLess").disabled=scale<=0.25;$("graphMore").disabled=scale>=8;
   }
   function select(i){
     index=(i+plots.length)%plots.length;
@@ -164,7 +387,12 @@ function setupGraphViewer(){
   }
   $("graphClose").onclick=()=>dialog.close();
   $("graphPrev").onclick=()=>select(index-1);$("graphNext").onclick=()=>select(index+1);
-  $("graphFit").onclick=()=>zoom(1);$("graphLess").onclick=()=>zoom(scale/1.4);$("graphMore").onclick=()=>zoom(scale*1.4);
+  $("graphFit").onclick=()=>zoom(1);$("graphLess").onclick=()=>zoom(scale/1.35);$("graphMore").onclick=()=>zoom(scale*1.35);
+  stage.addEventListener("wheel",e=>{
+    if(!dialog.open)return;
+    e.preventDefault();
+    zoom(e.deltaY<0?scale*1.2:scale/1.2);
+  },{passive:false});
   dialog.onkeydown=e=>{
     if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();select(index+(e.key==="ArrowRight"?1:-1));}
   };
@@ -194,8 +422,16 @@ function setupGraphViewer(){
     if(e.target===image||curveData.has(e.target))read(e);else hint.hidden=true;
   });
   document.addEventListener("click",e=>{
-    if(e.target.matches(selector)&&!e.target.closest("button,a"))open(e.target.closest(".floating"),e.target);
-    else if(e.target.closest(".graphOpen"))open(e.target.closest(".floating"));
-    hint.hidden=true;
+    if(e.target.closest(".graphOpen")){
+      open(e.target.closest(".floating"));
+      hint.hidden=true;
+      return;
+    }
+    if(e.target.matches(selector)&&!e.target.closest("button,a")){
+      const win=e.target.closest(".floating");
+      if(win?.classList.contains("zemaxSettingsOpen"))return;
+      open(win,e.target);
+      hint.hidden=true;
+    }
   });
 }

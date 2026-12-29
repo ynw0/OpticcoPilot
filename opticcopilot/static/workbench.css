@@ -103,7 +103,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #diagnostic table{margin:10px 0}
 #diagnostic figure,.snapshot figure{margin:12px 0}
 #staleAnalysis{border:1px solid #be833a;padding:9px;background:#fffdf6}#staleAnalysis img{max-width:100%;height:auto}#analysisValidity{font-weight:600;color:#765015}
-#diagnostic canvas,.snapshot img,.plots canvas,#diagnostic img{display:block;width:100%;height:auto}
+#diagnostic canvas,.snapshot img,.plots canvas,#diagnostic img{display:block;max-width:100%;height:auto;margin-inline:auto}
 #diagnostic .psf,.snapshot .psf,#log canvas{max-width:460px;width:100%;margin:12px auto}
 #diagnostic output{display:block;text-align:center}
 .plots{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
@@ -118,7 +118,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .spot-matrix{width:max-content;table-layout:auto;text-align:center}
 .spot-matrix th,.spot-matrix td{white-space:nowrap;text-align:center;vertical-align:middle}
 #diagnostic .spot-matrix canvas,.snapshot .spot-matrix img,.independentResult .spot-matrix canvas{
-  width:clamp(160px,calc((100cqw - 180px) / var(--fields) - 24px),min(380px,45dvh));height:auto;aspect-ratio:1;margin:auto
+  width:calc(clamp(160px,calc((100cqw - 180px) / var(--fields) - 24px),min(380px,45dvh)) * var(--matrix-zoom,1));height:auto;aspect-ratio:1;margin:auto
 }
 .spot-matrix td{min-width:172px}
 .spot-matrix td.matrixMissing{white-space:normal;max-width:220px;background:var(--wash);color:#93401e}
@@ -131,7 +131,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .independentParameters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:7px;padding:7px 0}
 .independentParameters label{display:flex;flex-direction:column;gap:3px;min-width:0}
 .independentParameters input,.independentParameters select,.independentParameters textarea{max-width:100%;box-sizing:border-box}
-.independentResult canvas,.independentResult img{display:block;width:100%;height:auto}
+.independentResult canvas,.independentResult img{display:block;max-width:100%;height:auto;margin-inline:auto}
 .independentResult .psf{max-width:460px;margin:12px auto}
 .independentResult figure{margin:12px 0}
 .independentResult table{font-size:.9em;margin:10px 0}
@@ -232,3 +232,61 @@ dialog.resized .plan-content{flex:1;min-height:0}
   border-radius:6px;padding:10px 14px;max-width:min(480px,86vw);max-height:70vh;overflow:auto;
   font:15px/1.65 ui-monospace,monospace;white-space:pre-line;box-shadow:0 6px 16px #20384c30}
 .agentMemory small{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+
+
+/* Zemax 风格窗口标题图标与语义色区分 */
+.windowTitle{gap:6px;padding-left:10px;border-bottom:1px solid #c9d9e6}
+.windowTitle .winIcon{display:inline-flex;align-items:center;flex:none}
+.windowTitle .winIcon svg{width:19px;height:19px}
+#analysis .windowTitle,.independentAnalysis .windowTitle{border-top:2px solid var(--c-analysis)}
+#optics .windowTitle{border-top:2px solid var(--c-illum)}
+#assistant .windowTitle{border-top:2px solid #4f46e5}
+.front#analysis .windowTitle,.front.independentAnalysis .windowTitle{background:linear-gradient(90deg,#e3f4f1 0%,#e7f1fa 100%)}
+.front#optics .windowTitle{background:linear-gradient(90deg,#e0f2fe 0%,#eaf4fc 100%)}
+.front#assistant .windowTitle{background:linear-gradient(90deg,#e8ecff 0%,#ebf4ff 100%)}
+
+/* Zemax 风格分析窗口工具栏（设置、刷新、独立缩放、快捷动作） */
+.zemaxToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:3px;padding:4px 8px;
+  background:linear-gradient(180deg,#f7fafd 0%,#ecf2f8 100%);border-bottom:1px solid var(--line);flex:none;font-size:.87em}
+.zToolBtn{border:1px solid transparent;background:transparent;color:#23435d;padding:2px 7px;border-radius:4px;font-size:.94em;line-height:1.4}
+.zToolBtn:hover:not(:disabled){background:#dcecf9;border-color:#9fc4e2;color:#0a4d82}
+.zToolBtn.active{background:#d7eef0;border-color:#0c8577;color:#085d53;font-weight:600}
+.zSettingsBtn{background:white;border-color:#b7cbe0;color:#123c5e;font-weight:600;padding:2px 9px}
+.zemaxSettingsOpen .zSettingsBtn{background:#0b66b2;color:white;border-color:#0b66b2}
+.zRefreshBtn{color:#0f766e;font-weight:700;font-size:1.05em;padding:1px 7px}
+.zZoomBtn{font-weight:700;min-width:25px;padding:2px 5px}
+.zZoomReadout{min-width:48px;text-align:center;font-weight:600;color:#0c6e63;background:#eef8f6;border-color:#b7dfd8}
+.zFitBtn{padding:2px 6px}
+.zSep{width:1px;height:18px;background:#c6d5e3;margin:0 3px;flex:none}
+.zValidityBadge{font-size:.84em;padding:1px 8px;border-radius:10px;background:#e6f6f0;color:#0f6d54;font-weight:600}
+.zValidityBadge[data-state=stale]{background:#fef3c7;color:#92400e}
+
+/* Zemax 风格「设置」下拉浮层（默认折叠，点击「▾ 设置」展开） */
+#analysis .windowBody,.independentAnalysis .windowBody{position:relative}
+.zemaxSettingsPopover{display:none!important}
+.zemaxSettingsOpen .zemaxSettingsPopover{
+  display:flex!important;flex-direction:column;gap:10px;
+  position:sticky;top:0;left:0;z-index:20;
+  margin:0 0 12px;padding:12px 14px;
+  background:#ffffff;border:1px solid #8fb3d1;border-radius:6px;
+  box-shadow:0 12px 32px #132c4530;max-height:min(72%,520px);overflow:auto
+}
+.zemaxPopoverHead{display:flex;align-items:center;gap:10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.zemaxPopoverHead strong{color:var(--navy);font-size:.98em;white-space:nowrap}
+.zemaxPopoverGrid,.indepSettingsPopover .independentParameters{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:8px 14px;align-items:center
+}
+.zemaxPopoverGrid label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.92em;margin:0}
+.zemaxPopoverGrid label:has(input[type=checkbox]){justify-content:flex-start}
+.zemaxPopoverGrid select,.zemaxPopoverGrid input:not([type=checkbox]){flex:1;max-width:140px;padding:3px 6px}
+.zemaxPopoverFoot{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--line)}
+
+/* 紧凑元数据条与多彩 KPI 卡片 */
+.analysisMetaBar{font-size:.86em;color:#3d5a72;background:#f3f8fc;border:1px solid #d5e4f0;border-left:3px solid var(--c-analysis);
+  border-radius:5px;padding:5px 10px;margin:4px 0 10px;line-height:1.45}
+.resultHighlights>div:nth-child(3){background:linear-gradient(110deg,#fef7ec,#fffdf9);border-color:#ebd6b4}
+.resultHighlights>div:nth-child(3) strong{color:#a85d0a}
+.resultHighlights>div:nth-child(4){background:linear-gradient(110deg,#f3effe,#fbfaff);border-color:#d6caf5}
+.resultHighlights>div:nth-child(4) strong{color:#5b35b5}
+.spotPlotImg{display:block;border-radius:6px;border:1px solid #d3e2ee;background:white;padding:4px}
+.windowBody.zoomManual{overflow:auto}

@@ -184,7 +184,7 @@ function showResultDataInspector(entry=activeAnalysis) {
     if(!matches.length)content.append("当前路径没有匹配数据。");
   }
   query.oninput=()=>{page=0;draw();};
-  panel.append("只读查看返回值，原字段名、单位、顺序及缺失值保留。可展开嵌套数组或对象；检索与排序针对当前层级，长字段仅显示前 180 字，复制完整数据。",
+  panel.append(reportElement("small","只读原始数据 · 支持层级展开、筛选与完整复制"),
     bar(up,breadcrumb),bar(query,all,clear,copyTsv,copyJson),
     bar(prev,next,counts),content);
   enter([]);

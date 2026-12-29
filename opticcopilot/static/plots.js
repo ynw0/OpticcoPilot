@@ -273,12 +273,17 @@ function drawSpotMatrix(data, panel) {
 
 // The backend combines Optiland's per-line native samples using one image-plane reference.
 function drawStandardSpot(data, panel) {
-  const description=document.createElement("p"), waves=data.wavelengths_nm??[data.wavelength_nm];
-  description.textContent=data.engine+" · "+waves.join(" / ")+" nm · "+
-    (data.reference==="chief_ray"?"主光线参考 "+(data.reference_nm??data.wavelength_nm)+" nm":"全部选中色加权质心")+
-    " · "+({hexapolar:data.sampling+" 环六角采样",uniform:data.sampling+" 点/轴均匀方格",random:data.sampling+" 等效环随机采样"}[data.distribution])+
-    (data.epd_mm==null?"":" · 入瞳 "+fmt(data.epd_mm,5)+" mm")+
-    " · 每视场发射 "+data.launched_per_field+" 条 · 图格宽 "+fmt(data.plot_scale_um,3)+" μm。";
+  const description=document.createElement("div"), waves=data.wavelengths_nm??[data.wavelength_nm];
+  description.className="analysisMetaBar";
+  description.textContent=[
+    data.engine,
+    waves.join("/")+" nm",
+    data.reference==="chief_ray"?"主光线 "+(data.reference_nm??data.wavelength_nm)+" nm":"加权质心",
+    ({hexapolar:data.sampling+" 环六角",uniform:data.sampling+"² 均匀",random:data.sampling+" 随机"}[data.distribution]),
+    data.epd_mm==null?null:"EPD "+fmt(data.epd_mm,4)+" mm",
+    data.launched_per_field+" 光线/场",
+    "图格 "+fmt(data.plot_scale_um,3)+" μm"
+  ].filter(Boolean).join(" · ");
   panel.append(description);
   const outside=data.fields.reduce((n,f)=>n+(f.outside_plot??0),0);
   if(outside){
@@ -291,7 +296,7 @@ function drawStandardSpot(data, panel) {
     const img=document.createElement("img");
     img.src="data:image/png;base64,"+data.png;
     img.alt="Optiland 多波长标准点列图";
-    img.style.display="block";img.style.width="100%";
+    img.className="spotPlotImg";
     panel.append(img);
   }
   const series=f=>f.wavelengths??[{wavelength_nm:data.wavelength_nm,spots_mm:f.spots_mm,

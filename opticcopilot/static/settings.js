@@ -321,17 +321,37 @@ function modelLimitFields(label,values){
   return group;
 }
 async function settingsDialog(page,initial="") {
-  const panel=info("系统设置");
-  panel.className="panel settings";
-  const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",agent:"智能体",personal:"个性化",tools:"工具权限",mcp:"MCP 服务",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
-    const item=control(title,()=>settingsDialog(key));
-    if (page===key) item.className="primary";
-    tabs.append(item);
+  const panel=info("设置");
+  panel.className="panel settings settingsLayout";
+  const nav=document.createElement("nav");
+  nav.className="settingsNav";
+  nav.setAttribute("aria-label","设置分类");
+  const navItems=[
+    ["model","model","模型与协议"],
+    ["agent","tune","智能体"],
+    ["personal","person","外观与偏好"],
+    ["tools","grid","工具权限"],
+    ["mcp","plugin","MCP 服务"],
+    ["plugins","run","插件管理"],
+    ["memory","clock","全局记忆"],
+    ["projectMemory","page","项目记忆"],
+    ["shortcuts","focus","快捷键"],
+    ["backup","save","备份与迁移"],
+  ];
+  for (const [key,glyph,title] of navItems) {
+    const item=document.createElement("button");
+    item.type="button";
+    item.innerHTML=(typeof icon==="function"?icon(glyph):"")+"<span>"+title+"</span>";
+    if (page===key) item.className="active";
+    item.onclick=()=>settingsDialog(key);
+    nav.append(item);
   }
+  const main=document.createElement("div");
+  main.className="settingsMain";
   const form=document.createElement("form"), error=document.createElement("p");
   error.className="error";
-  panel.append(tabs,form,error);
+  main.append(form,error);
+  panel.append(nav,main);
   const p=preferences;
   let save;
   if(page==="backup") return settingsBackupPanel(form,error);
@@ -346,7 +366,7 @@ async function settingsDialog(page,initial="") {
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+
       '<label>规划模型<input name="planModel" placeholder="留空沿用设计模型"></label>'+
       '<label>API 密钥<input name="secret" type="password" autocomplete="off" placeholder="仅在当前页面有效"></label>'+
-      '<p>支持 OpenAI Chat / Responses、Anthropic Messages 与 Google Gemini REST。对话、附件、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>'+
+      '<small class="hint">支持 OpenAI / Responses / Anthropic / Gemini；更换地址时需重填密钥。</small>'+
       '<fieldset class="modelLimits"><legend>并行子 Agent 模型（可选，留空沿用主模型）</legend>'+
       '<label>子 Agent 协议<select name="subagent_provider"><option value="">沿用主模型</option>'+
       '<option value="openai_compatible">OpenAI Chat Completions</option>'+
@@ -356,7 +376,7 @@ async function settingsDialog(page,initial="") {
       '<label>子 Agent 服务地址<input name="subagent_endpoint" type="url" placeholder="留空沿用主模型地址"></label>'+
       '<label>子 Agent 模型名称<input name="subagent_model" placeholder="留空沿用主模型（建议较快/低价模型）"></label>'+
       '<label>子 Agent API 密钥<input name="subagent_secret" type="password" autocomplete="off" placeholder="独立服务地址时填写，仅当前页面有效"></label>'+
-      '<small>若子 Agent 使用独立服务地址，主模型 API 密钥不会透传到子 Agent 地址。</small></fieldset>';
+      '<small>独立地址时主模型密钥不会透传。</small></fieldset>';
     const f=form.elements;
     f.provider.value=p.provider||"";
     f.endpoint.value=p.endpoint;

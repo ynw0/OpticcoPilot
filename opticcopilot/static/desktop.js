@@ -230,12 +230,19 @@ function setupResize(win){
     for(const key of ["left","top","width","height"])win.style.removeProperty(key);
   });
 }
+function windowIconKind(win) {
+  if (win.id === "optics") return "lens";
+  if (win.id === "assistant") return "model";
+  if (win.classList.contains("snapshot")) return "page";
+  return "spot";
+}
 function initWindow(win) {
   win.hidden = true;
   win.classList.add("floating");
   const head = document.createElement("div");
   head.className = "windowTitle";
-  head.innerHTML = '<strong></strong><button title="最小化">−</button><button title="最大化或还原">□</button><button title="关闭">×</button>';
+  const badge = typeof icon === "function" ? '<span class="winIcon" aria-hidden="true">' + icon(windowIconKind(win)) + '</span>' : "";
+  head.innerHTML = badge + '<strong></strong><button title="最小化">−</button><button title="最大化或还原">□</button><button title="关闭">×</button>';
   const [min,full,close] = head.querySelectorAll("button");
   min.onclick = () => closeWindow(win,true);
   close.onclick = () => closeWindow(win);
@@ -243,15 +250,6 @@ function initWindow(win) {
   if(win.id==="analysis"||win.classList.contains("independentAnalysis")||win.classList.contains("snapshot")){
     full.className="analysisFull";full.textContent="";
     full.setAttribute("aria-label","全屏或还原");
-    const reader=document.createElement("button");reader.textContent="看图";
-    reader.className="graphOpen";reader.title="逐图查看、缩放与读数";
-    head.insertBefore(reader,min);
-    if(win.id==="analysis"){
-      const compact=control("收起参数",()=>win.classList.toggle("compactAnalysis"));
-      compact.className="analysisCompact";compact.textContent="";compact.title="收起或展开分析参数";
-      compact.setAttribute("aria-label",compact.title);
-      head.insertBefore(compact,reader);
-    }
   }
   if (win.classList.contains("snapshot")) {
     const rename = document.createElement("button");
@@ -267,6 +265,7 @@ function initWindow(win) {
   body.className = "windowBody";
   body.append(...win.childNodes);
   win.append(head,body);
+  if (typeof setupAnalysisViewport === "function") setupAnalysisViewport(win);
   setupResize(win);
   win.tab = document.createElement("button");
   win.tab.onclick = () => openWindow(win.id,win.tab.textContent);
@@ -1011,9 +1010,12 @@ function createIndependentAnalysis(spec,current=read()) {
   state.status.className="hint";state.status.setAttribute("aria-live","polite");
   state.message.className="error";state.message.setAttribute("role","alert");
   state.body.className="independentResult";state.form.className="independentParameters";
-  const details=document.createElement("details"),summary=document.createElement("summary");
-  summary.textContent="本窗口独立计算参数";details.open=true;
-  details.append(summary,"参数来自创建时当前分析入口；仅本窗口使用。修改主镜头后保留旧结果并提示更新。",state.form);
+  const details=document.createElement("div");
+  details.className="zemaxSettingsPopover indepSettingsPopover";
+  const popHead=document.createElement("div");
+  popHead.className="zemaxPopoverHead";
+  popHead.innerHTML="<strong>独立分析参数</strong>";
+  details.append(popHead,state.form);
   if(view==="interferogram")state.configurations=args.configurations??[];
   if(view==="zernike"){
     const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
@@ -1045,7 +1047,18 @@ function createIndependentAnalysis(spec,current=read()) {
     pinAnalysisReport(state.body,entry,entry.lens.name+" · "+state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);
   }));
   state.form.oninput=state.form.onchange=refreshIndependentAnalyses;
-  win.append(bar(state.update,state.export,state.inspect,state.png,state.report),state.status,state.message,details,state.conditions,state.body);
+  const popFoot=document.createElement("div");
+  popFoot.className="zemaxPopoverFoot";
+  const closeIndep=control("关闭",()=>win.setZemaxSettingsOpen?.(false));
+  state.update.className="primary";
+  const applyIndep=control("应用并更新",()=>{win.setZemaxSettingsOpen?.(false);state.update.click();});
+  applyIndep.className="primary";
+  popFoot.append(document.createElement("span"),closeIndep,applyIndep);
+  popFoot.firstChild.className="grow";
+  details.append(popFoot);
+  const hiddenActions=bar(state.update,state.export,state.inspect,state.png,state.report);
+  hiddenActions.hidden=true;
+  win.append(hiddenActions,details,state.status,state.message,state.conditions,state.body);
   $("desktop").append(win);initWindow(win);openWindow(win.id,fullTitle);
   refreshIndependentChoices(state,current);refreshIndependentAnalyses();
   return win;

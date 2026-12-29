@@ -83,7 +83,9 @@ function sessionManager(){
   const title=document.createElement("input"),query=document.createElement("input"),list=document.createElement("div");
   title.value=currentChatName();title.maxLength=120;query.type="search";query.placeholder="搜索会话标题与正文";
   const update=()=>{chatTitle=title.value.trim();refreshConversationExports();refreshProjectState();};
-  panel.append(bar("当前",title,control("重命名",update)),bar(query),list);
+  const collect=control("整理当前记忆",()=>reviewChatMemory({title:currentChatName(),history:conversation}));
+  collect.disabled=!conversation.length;
+  panel.append(bar("当前",title,control("重命名",update),collect),bar(query),list);
   function render(){
     list.replaceChildren();
     savedChats.forEach((chat,index)=>{
@@ -94,7 +96,7 @@ function sessionManager(){
       const state=running?(running.live?.approval?"等待确认":running.live?.question?"等待回答":"运行中"):chat.history.length+" 轮";
       list.append(bar(name,state,control("打开",()=>{
         $("workspaceInfo").close();switchChat(index);
-      }),control("删除",()=>{
+      }),control("整理记忆",()=>reviewChatMemory(chat)),control("删除",()=>{
         if(confirm("删除「"+chat.title+"」？")){savedChats.splice(index,1);render();refreshProjectState();}
       })));
     });
@@ -160,47 +162,104 @@ async function previewAgent(){
 }
 function agentMemorySnapshot(){
   return {global:preferences.useMemory?preferences.memory.filter(x=>x.on):[],
-    project:projectMemory.enabled?projectMemory.entries.filter(x=>x.on):[]};
+    project:projectMemory.enabled?projectMemory.entries.filter(x=>x.on):[],
+    owner:currentProjectTabId,projectRef:projectMemory,globalRef:preferences.memory};
 }
-function memoryCard(change,notes){
+function memoryEvidence(source){
+  const type={preference:"长期偏好",correction:"明确纠正",constraint:"工程约束",decision:"设计决定"};
+  return reportElement("small",type[source.category]+" · 来源第 "+source.turn+" 轮「"+source.quote+"」");
+}
+function memoryCard(result,notes,allowAuto=false){
+  const {proposal:change,source}=result;
   const global=change.target==="global",remove=change.action==="delete";
   const original=change.action==="add"?null:notes[change.target][change.entry-1];
   const card=document.createElement("section"),error=reportElement("div","");
   card.className="agentMemory";error.className="error";
   const label=(global?"全局":"项目")+"记忆 · "+({add:"新增",update:"修改",delete:"删除"})[change.action];
-  card.append(reportElement("strong",label+"待审阅"));
-  if(original)card.append(reportElement("p",[original.scope,original.text].filter(Boolean).join("\n")));
   const scope=document.createElement("input"),text=document.createElement("textarea");
   scope.value=change.scope;scope.placeholder="适用范围";scope.maxLength=2000;
-  text.value=change.text;text.rows=3;text.maxLength=12000;
-  if(!remove){if(!global)card.append(scope);card.append(text);}
-  function apply(){
+  text.value=change.text;text.rows=2;text.maxLength=12000;
+  function current(){
+    if(notes.owner!==currentProjectTabId)throw Error("工程已切换。");
     if(!(global?preferences.useMemory:projectMemory.enabled))throw Error("该记忆库已关闭。");
-    const items=[...(global?preferences.memory:projectMemory.entries)];
-    if(global){
-      const stored=JSON.parse(localStorage.getItem("optic.preferences")||"{}");
-      if(JSON.stringify(stored.memory??[])!==JSON.stringify(items)||!stored.useMemory)
-        throw Error("其他页面修改了全局记忆，请先刷新。");
-    }
-    const index=original?items.indexOf(original):items.length;
-    if(index<0||(!original&&change.action!=="add"))throw Error("原条目已变更，请在记忆设置中核对。");
-    if(remove)items.splice(index,1);
-    else{
-      const row={on:true,text:text.value.trim()};
-      if(!global)Object.assign(row,{scope:scope.value.trim(),version:original?.version??null});
-      if(!row.text||!global&&!row.scope)throw Error("请补充适用范围与正文。");
-      if(items.some((i,j)=>j!==index&&i.text===row.text&&i.scope===row.scope))throw Error("相同条目已存在。");
-      items[index]=row;
-    }
+    const items=global?preferences.memory:projectMemory.entries;
+    if(global&&!sameGlobalMemory(storedPreferences()))throw Error("其他页面修改了全局记忆，请先刷新。");
+    return [...items];
+  }
+  function save(items){
     if(items.length>40||items.reduce((n,i)=>n+i.text.length+(i.scope?.length??0),0)>12000)
       throw Error("该记忆库最多 40 条、12000 字。");
     assistantOptions(global?items:preferences.memory,global?projectMemory:{...projectMemory,entries:items});
-    if(global)storePreferences({memory:items});else projectMemory={...projectMemory,entries:items};
-    card.replaceChildren(label+"已应用");refreshProjectState();
+    if(global){
+      storePreferences({memory:items});notes.globalRef=preferences.memory;
+    }else{
+      projectMemory={...projectMemory,entries:items};notes.projectRef=projectMemory;
+    }
+    refreshProjectState();
   }
-  card.append(error,bar(control(remove?"确认删除":"保存",notice(error,apply)),
+  function apply(auto=false){
+    const items=current();
+    if(auto&&(preferences.disabled_tools.includes("memory")||$("agentMode").value==="plan"||
+       (global?notes.globalRef!==preferences.memory||!preferences.autoGlobal:
+               notes.projectRef!==projectMemory||!projectMemory.auto)))
+      throw Error("保存条件已改变，请重新核对。");
+    const index=original?items.indexOf(original):items.length;
+    if(index<0||(!original&&change.action!=="add"))throw Error("原条目已变更，请在记忆设置中核对。");
+    if(remove){
+      items.splice(index,1);save(items);
+      card.replaceChildren(label+"已应用");return;
+    }
+    const row={on:true,text:text.value.trim()};
+    if(!global)Object.assign(row,{scope:scope.value.trim(),version:original?.version??null});
+    if(!row.text||!global&&!row.scope)throw Error("请补充适用范围与正文。");
+    if(source&&row.text===change.text.trim()&&(global||row.scope===change.scope.trim()))row.source=source;
+    const same=i=>i.text===row.text&&i.scope===row.scope;
+    if(items.some(same)){
+      card.replaceChildren(label+" · 已有相同内容，未重复写入");return;
+    }
+    items[index]=row;save(items);
+    const undo=control("撤销",notice(error,()=>{
+      const latest=current(),i=latest.indexOf(row);
+      if(i<0)throw Error("条目已有后续改动，无法撤销。");
+      if(original)latest[i]=original;else latest.splice(i,1);
+      save(latest);card.replaceChildren(label+"已撤销");
+    }));
+    card.replaceChildren(bar(reportElement("strong",label+(auto?" · 已自动保存":" · 已保存")),undo),
+      reportElement("p",[row.scope,row.text].filter(Boolean).join(" · ")),error);
+    if(row.source)card.append(memoryEvidence(row.source));
+  }
+  if(allowAuto&&result.auto&&source&&!remove&&!original?.version){
+    try{apply(true);return card;}catch(e){error.textContent=e.message;}
+  }
+  card.append(reportElement("strong",label+"待审阅"));
+  if(source)card.append(memoryEvidence(source));
+  if(original)card.append(reportElement("p",[original.scope,original.text].filter(Boolean).join("\n")));
+  if(!remove){if(!global)card.append(scope);card.append(text);}
+  card.append(error,bar(control(remove?"确认删除":"保存",notice(error,()=>apply())),
     control("忽略",()=>card.replaceChildren(label+"已忽略"))));
   return card;
+}
+
+function reviewChatMemory(chat){
+  const panel=info("整理历史记忆 · "+chat.title);
+  const turns=chat.history.map(t=>[t.task,...(t.clarifications??[]).map(c=>c.answer)]);
+  const message=reportElement("p",""),error=reportElement("p",""),results=document.createElement("div");
+  error.className="error";
+  const run=control("开始整理",notice(error,async()=>{
+    const notes=agentMemorySnapshot(),settings=assistantOptions();
+    if(!settings.memory_scopes.length||settings.disabled_tools.includes("memory")||settings.mode==="plan")
+      throw Error("请先在设置中启用记忆库和记忆工具，并使用可执行权限。");
+    run.disabled=true;message.textContent="正在核对历史决定与已有条目…";
+    try{
+      const response=await request("agent/memory",{turns,settings});
+      if(!run.isConnected||!$("workspaceInfo").open||notes.owner!==currentProjectTabId)return;
+      if(chat.history.length!==turns.length)throw Error("会话已更新，请重新打开整理。");
+      for(const item of response.items)results.append(memoryCard(item,notes,true));
+      message.textContent=response.items.length?"整理出 "+response.items.length+" 条，处理结果如下。":"没有需要新增或更新的长期记忆。";
+    }catch(e){run.disabled=false;message.textContent="";throw e;}
+  }));
+  panel.append(reportElement("p","将这段会话 "+turns.length+" 轮中的用户消息、补充回答与启用的记忆交给当前模型。不发送助手回答、工具输出或额外镜头数据。新增按各库的自动保存设置处理，修改已有记忆需确认。关闭此窗口可放弃未返回的结果。"),
+    bar(run,control("返回会话",sessionManager)),message,error,results);
 }
 
 function terminalPassword(){

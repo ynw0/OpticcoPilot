@@ -3,7 +3,7 @@
 // 模型口令只跟随当前页面的对话请求。配置、记忆和工程各自独立存放。
 let modelKey = "", serverModel = "";
 const preferences = {
-  endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false,
+  endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
   analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", max_rounds:16, history_turns:0,
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
@@ -71,6 +71,7 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
   const mode=$("agentMode").value;
   return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active,
+    auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
     reasoning_effort:$("reasoningEffort").value,stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
     max_rounds:preferences.max_rounds,history_turns:preferences.history_turns};
@@ -88,8 +89,24 @@ function applyPreferences(defaultModel=serverModel) {
   $("model").textContent=($("agentMode").value==="plan" && preferences.planModel) || preferences.model || serverModel || "未配置模型";
   applyShortcutHints();
 }
+function storedPreferences(){
+  return JSON.parse(localStorage.getItem("optic.preferences")||"{}");
+}
+function sameGlobalMemory(stored){
+  return JSON.stringify(stored.memory??[])===JSON.stringify(preferences.memory)
+    && !!stored.useMemory===!!preferences.useMemory && !!stored.autoGlobal===!!preferences.autoGlobal;
+}
+window.addEventListener("storage",event=>{
+  if(event.key!==null&&event.key!=="optic.preferences")return;
+  const stored=storedPreferences();
+  if(!sameGlobalMemory(stored)){
+    preferences.memory=stored.memory??[];
+    preferences.useMemory=!!stored.useMemory;
+    preferences.autoGlobal=!!stored.autoGlobal;
+  }
+});
 function storePreferences(changes) {
-  localStorage.setItem("optic.preferences",JSON.stringify({...preferences,...changes}));
+  localStorage.setItem("optic.preferences",JSON.stringify({...storedPreferences(),...changes}));
   Object.assign(preferences,changes);
   applyPreferences();
 }
@@ -329,7 +346,11 @@ async function settingsDialog(page,initial="") {
     };
   } else if (page==="memory") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="enabled">在新请求中使用勾选的记忆</label><p>仅保存在此浏览器。关闭后不再附加这些记忆，已有对话内容仍可作为上下文。</p>';
-    const items=structuredClone(p.memory);
+    const original=p.memory,items=structuredClone(p.memory);
+    const auto=document.createElement("input"),autoLabel=document.createElement("label");
+    auto.type="checkbox";auto.checked=!!p.autoGlobal;autoLabel.className="inline";
+    autoLabel.append(auto,"自动保存有原话依据的跨工程长期偏好");
+    form.append(autoLabel);
     form.elements.enabled.checked=p.useMemory;
     const list=document.createElement("div"),query=document.createElement("input"),enabledOnly=document.createElement("input"),
       usage=document.createElement("output");
@@ -351,7 +372,8 @@ async function settingsDialog(page,initial="") {
         on.type="checkbox"; on.checked=item.on; on.title="启用这条记忆";
         on.onchange=()=>{item.on=on.checked;if(enabledOnly.checked)draw();else updateUsage();};
         note.rows=2; note.value=item.text; note.placeholder="输入偏好、材料限制或常用指标";
-        note.oninput=()=>{item.text=note.value;updateUsage();};
+        note.oninput=()=>{delete item.source;item.text=note.value;updateUsage();};
+        if(item.source)list.append(memoryEvidence(item.source));
         list.append(bar(on,note,control("删除",()=>{items.splice(items.indexOf(item),1);draw();})));
       }
       if(!list.childElementCount)list.append("没有匹配的记忆。");
@@ -367,7 +389,9 @@ async function settingsDialog(page,initial="") {
     save=()=>{
       const memory=items.filter(i=>i.text.trim());
       if (memory.length>40 || memory.reduce((n,m)=>n+m.text.length,0)>12000) throw Error("最多 40 条记忆，共 12000 字。");
-      storePreferences({memory,useMemory:form.elements.enabled.checked});
+      if(original!==p.memory||!sameGlobalMemory(storedPreferences()))
+        throw Error("全局记忆已更新，请重新打开设置。");
+      storePreferences({memory,useMemory:form.elements.enabled.checked,autoGlobal:auto.checked});
     };
   } else if (page==="projectMemory") {
     save=projectMemoryEditor(form,error,initial);
@@ -412,12 +436,15 @@ async function settingsDialog(page,initial="") {
 }
 
 function projectMemoryEditor(form,error,initial="") {
-  const draft=structuredClone(projectMemory), list=document.createElement("div"),
+  const original=projectMemory,draft=structuredClone(projectMemory), list=document.createElement("div"),
     enabled=document.createElement("input"), usage=document.createElement("output");
   enabled.type="checkbox";enabled.checked=draft.enabled;
   const enabledLabel=document.createElement("label");
   enabledLabel.className="inline";enabledLabel.append(enabled,"在后续澄光请求中启用本工程的勾选项");
-  form.append(enabledLabel,reportElement("p","这些决定随当前工程 JSON 和版本快照保存，不写入浏览器全局记忆。新建或打开其他镜头时清空；关闭后不向模型附加。启用项会发送至配置的模型服务，请勿记录密钥。"),usage,list);
+  const auto=document.createElement("input"),autoLabel=document.createElement("label");
+  auto.type="checkbox";auto.checked=!!draft.auto;autoLabel.className="inline";
+  autoLabel.append(auto,"澄光主动保存有原话依据的工程决定和纠正，允许撤销");
+  form.append(enabledLabel,autoLabel,reportElement("p","这些决定随当前工程 JSON 和版本快照保存，不写入浏览器全局记忆。新建或打开其他镜头时清空；关闭后不向模型附加。启用项会发送至配置的模型服务，请勿记录密钥。"),usage,list);
   const add=(text="")=>draft.entries.push({on:true,scope:"",text,version:null});
   if(initial || !draft.entries.length) add(initial);
   const populated=()=>draft.entries.filter(item=>item.scope.trim()||item.text.trim()||item.version);
@@ -438,8 +465,8 @@ function projectMemoryEditor(form,error,initial="") {
       scopeLabel.append("适用范围（必填）",scope);
       text.value=item.text;text.rows=4;text.maxLength=12000;textLabel.append("设计决定与依据（必填）",text);
       on.onchange=()=>{item.on=on.checked;};
-      scope.oninput=()=>{item.scope=scope.value;updateUsage();};
-      text.oninput=()=>{item.text=text.value;updateUsage();};
+      scope.oninput=()=>{delete item.source;item.scope=scope.value;updateUsage();};
+      text.oninput=()=>{delete item.source;item.text=text.value;updateUsage();};
       const reference=reportElement("p","");
       const link=control("关联当前已保存版本",notice(error,async()=>{
         const project=await captureProject();
@@ -459,7 +486,9 @@ function projectMemoryEditor(form,error,initial="") {
         updateUsage();
       }
       renderReference();
-      block.append(title,onLabel,scopeLabel,textLabel,reference,bar(link,unlink,
+      block.append(title,onLabel,scopeLabel,textLabel);
+      if(item.source)block.append(memoryEvidence(item.source));
+      block.append(reference,bar(link,unlink,
         control("删除本条",()=>{draft.entries.splice(i,1);draw();})));
       list.append(block);
     }
@@ -473,7 +502,8 @@ function projectMemoryEditor(form,error,initial="") {
     if(invalid>=0) throw Error("第 "+(invalid+1)+" 条项目决定需填写适用范围及决定与依据。");
     if(entries.length>40 || entries.reduce((n,item)=>n+item.scope.length+item.text.length,0)>12000)
       throw Error("项目记忆最多 40 条，适用范围与决定共 12000 字。");
-    projectMemory={enabled:enabled.checked,entries};
+    if(projectMemory!==original)throw Error("项目记忆已更新，请重新打开设置。");
+    projectMemory={enabled:enabled.checked,auto:auto.checked,entries};
   };
 }
 

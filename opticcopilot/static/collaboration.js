@@ -89,7 +89,7 @@ function clearChat(clearProject=false) {
   refreshProjectJobs();
 }
 
-function logTurn(task, response, notes, history=conversation, target=$("chat")) {
+function logTurn(task, response, notes, history=conversation, target=$("chat"), allowAuto=false) {
   if (response.guidance?.length) task += "\n"+response.guidance.map(t=>"追加 · "+t).join("\n");
   const steps=response.steps??[],clarifications=response.clarifications??[],turn=history.length;
   const follow=history===conversation&&atChatEnd();
@@ -142,7 +142,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat")) 
         processGroup=group;target.append(group);
       }
       for(const action of calls)if(action.name==="memory"&&!action.stale&&action.result.proposal&&notes)
-        target.append(memoryCard(action.result.proposal,notes));
+        target.append(memoryCard(action.result,notes,allowAuto&&!response.incomplete));
     }else {
       actions.append(control("从这里分支",()=>forkChat(turn+1)));
       target.append(entry);
@@ -660,7 +660,7 @@ function finishChat(mode, body, response, notes) {
   const task = body.task;
   record = { name: mode, ...body, result: response };
   $("download").disabled = false;
-  logTurn(task, response, notes);
+  logTurn(task, response, notes,conversation,$("chat"),true);
   const editingChat=chatModes.includes($("mode").value);
 
   if (response.candidate) {

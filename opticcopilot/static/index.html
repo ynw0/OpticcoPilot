@@ -271,16 +271,18 @@
           </div>
           <section id="staleAnalysis" class="staleAnalysis" hidden></section>
           <div id="diagnostic" hidden></div>
-          <div id="standard">
+          <div id="standard" class="qualityBody">
+            <div id="qualityHighlights" class="resultHighlights"></div>
             <h2>像质分析 <small id="mtftitle"></small></h2>
             <div class="plots">
               <div>
                 <h3>快速追迹预览 · 正式点列分析请使用分析 → 点列图</h3>
-                <canvas width="560" height="300" id="spots"></canvas>
+                <canvas width="1120" height="600" id="spots"></canvas>
               </div>
               <div>
                 <h3>FFT MTF · 实线 T / 虚线 S</h3>
-                <canvas width="560" height="300" id="mtf"></canvas>
+                <canvas width="1120" height="600" id="mtf" aria-label="FFT MTF · 空间频率 lp/mm"></canvas>
+                <div id="mtfLegend" class="legend"></div>
               </div>
             </div>
             <table>
@@ -417,6 +419,19 @@
     </main>
     <footer><span class="indicator"></span><span id="activity" role="status"></span>
       <span class="grow"></span><span id="autosaveState" aria-live="polite"></span><span id="modeTag">顺序模式</span><span>mm　 nm　 lp/mm</span></footer>
+    <output id="graphHint" hidden></output>
+    <dialog id="graphViewer" aria-labelledby="graphTitle">
+      <div class="graphHeader">
+        <strong id="graphTitle"></strong>
+        <button id="graphPrev" title="上一张（←）">上一张</button>
+        <button id="graphNext" title="下一张（→）">下一张</button>
+        <button id="graphLess" aria-label="缩小">−</button><output id="graphScale"></output>
+        <button id="graphMore" aria-label="放大">＋</button><button id="graphFit">适应窗口</button>
+        <button id="graphClose">关闭</button>
+      </div>
+      <div id="graphStage"><img id="graphImage" draggable="false" alt=""></div>
+      <div class="legend" id="graphLegend"></div>
+    </dialog>
     <dialog id="workspaceInfo">
       <h2><span id="infoTitle"></span><button id="closeInfo">关闭</button></h2>
       <div id="infoContent" class="panel"></div>
@@ -570,6 +585,7 @@
       </form>
     </dialog>
     <script src="/space.js"></script>
+    <script src="/analysis-view.js"></script>
     <script src="/plots.js"></script>
     <script src="/reports.js"></script>
     <script src="/zernike.js"></script>

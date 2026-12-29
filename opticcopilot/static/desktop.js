@@ -10,9 +10,9 @@ function front(win) {
 }
 function fitWindow(win) {
   if (win.classList.contains("full") || win.classList.contains("compareHalf") || win.classList.contains("docked")) return;
-  const box = $("desktop");
-  win.style.left = Math.max(0,Math.min(win.offsetLeft,box.clientWidth-win.offsetWidth))+"px";
-  win.style.top = Math.max(0,Math.min(win.offsetTop,box.clientHeight-win.offsetHeight))+"px";
+  const box=$("desktop").getBoundingClientRect();
+  win.style.left=Math.max(-box.left,Math.min(win.offsetLeft,innerWidth-box.left-win.offsetWidth))+"px";
+  win.style.top=Math.max(-box.top,Math.min(win.offsetTop,innerHeight-box.top-win.offsetHeight))+"px";
 }
 function closeWindow(win, keep = false) {
   win.querySelector(".windowMenu:popover-open")?.hidePopover();
@@ -204,15 +204,16 @@ function setupResize(win){
       const rect=win.getBoundingClientRect(),origin=parent.getBoundingClientRect();
       const left=rect.left-(modal?0:origin.left),top=rect.top-(modal?0:origin.top);
       const right=left+rect.width,bottom=top+rect.height;
+      const minX=modal?0:-origin.left,minY=modal?0:-origin.top;
       const minWidth=Math.min(rect.width,modal?300:350),minHeight=Math.min(rect.height,modal?160:225);
       handle.setPointerCapture(event.pointerId);
       handle.onpointermove=e=>{
         if(e.pointerId!==event.pointerId||!handle.hasPointerCapture(e.pointerId))return;
         const dx=e.clientX-event.clientX,dy=e.clientY-event.clientY;
-        const x=edge.includes("w")?Math.max(0,Math.min(left+dx,right-minWidth)):left;
-        const y=edge.includes("n")?Math.max(0,Math.min(top+dy,bottom-minHeight)):top;
-        const r=edge.includes("e")?Math.min(parent.clientWidth,Math.max(left+minWidth,right+dx)):right;
-        const b=edge.includes("s")?Math.min(parent.clientHeight,Math.max(top+minHeight,bottom+dy)):bottom;
+        const x=edge.includes("w")?Math.max(minX,Math.min(left+dx,right-minWidth)):left;
+        const y=edge.includes("n")?Math.max(minY,Math.min(top+dy,bottom-minHeight)):top;
+        const r=edge.includes("e")?Math.min(innerWidth+minX,Math.max(left+minWidth,right+dx)):right;
+        const b=edge.includes("s")?Math.min(innerHeight+minY,Math.max(top+minHeight,bottom+dy)):bottom;
         if(modal)win.classList.add("resized");
         else{
           if(win.classList.contains("docked"))clearWindowDock(win);
@@ -238,7 +239,20 @@ function initWindow(win) {
   const [min,full,close] = head.querySelectorAll("button");
   min.onclick = () => closeWindow(win,true);
   close.onclick = () => closeWindow(win);
-  full.onclick = () => {win.classList.toggle("full"); fitWindow(win);};
+  full.onclick = () => {win.classList.toggle("full");fitWindow(win);};
+  if(win.id==="analysis"||win.classList.contains("independentAnalysis")||win.classList.contains("snapshot")){
+    full.className="analysisFull";full.textContent="";
+    full.setAttribute("aria-label","全屏或还原");
+    const reader=document.createElement("button");reader.textContent="看图";
+    reader.className="graphOpen";reader.title="逐图查看、缩放与读数";
+    head.insertBefore(reader,min);
+    if(win.id==="analysis"){
+      const compact=control("收起参数",()=>win.classList.toggle("compactAnalysis"));
+      compact.className="analysisCompact";compact.textContent="";compact.title="收起或展开分析参数";
+      compact.setAttribute("aria-label",compact.title);
+      head.insertBefore(compact,reader);
+    }
+  }
   if (win.classList.contains("snapshot")) {
     const rename = document.createElement("button");
     rename.type = "button";
@@ -420,7 +434,7 @@ function analysisGraphImages(source,view=$("view").value,title=$("view").selecte
       for(const tr of source.querySelectorAll("tbody tr"))
         if(tr.style.color&&tr.cells[0])legend.push({text:tr.cells[0].innerText,color:getComputedStyle(tr).color});
     }
-    // OPD/PSF/footprint display their colour scale or physical dimensions as
+    // PSF/footprint display their physical dimensions as
     // a text sibling, rather than drawing it into the canvas.
     const notes=[...source.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE)
       .map(child=>child.textContent.trim()).filter(Boolean);
@@ -641,6 +655,8 @@ function keepAnalysis() {
   copy.querySelectorAll("canvas").forEach((c,i) => {
     const image = document.createElement("img");
     image.src = original[i].toDataURL();
+    image.style.aspectRatio=c.style.aspectRatio;
+    if(curveData.has(original[i]))curveData.set(image,curveData.get(original[i]));
     c.replaceWith(image);
   });
   copy.querySelectorAll("button,input").forEach(el=>el.remove());
@@ -864,7 +880,7 @@ function renderIndependentResult(state,entry,display) {
   const conditions=snapshotConditions(displayed,state.title);
   conditions.querySelector("summary").textContent="显示结果的实际计算条件";
   conditions.querySelector("thead th:last-child").textContent="本次独立计算记录";
-  conditions.open=true;
+  conditions.open=false;
   const details=document.createElement("details"),summary=document.createElement("summary"),pre=document.createElement("pre");
   summary.textContent="完整原始镜头与工具参数";
   pre.textContent=JSON.stringify({lens:entry.lens,args:entry.args,display:display},null,2);
@@ -1410,6 +1426,10 @@ function surfaceColumnDialog() {
 function setupDesktop() {
   for(const dialog of document.querySelectorAll("dialog"))setupResize(dialog);
   for (const w of $("desktop").children) initWindow(w);
+  setupGraphViewer();
+  new ResizeObserver(()=>{
+    for(const w of $("desktop").children)if(!w.hidden)fitWindow(w);
+  }).observe($("desktop"));
   try {
     const stored=JSON.parse(localStorage.getItem(surfaceColumnKey)??"[]");
     hiddenSurfaceColumns=Array.isArray(stored)?stored.filter(col=>Number.isInteger(col)&&col>=3&&col<=$("lde").tHead.rows[0].cells.length):[];
@@ -1442,7 +1462,8 @@ function setupDesktop() {
     }
     if (e.key === "Escape") {
       const win = [...$("desktop").children].filter(w => !w.hidden).sort((a,b) => b.style.zIndex-a.style.zIndex)[0];
-      if (win) closeWindow(win,true);
+      if(win?.classList.contains("full")){win.classList.remove("full");fitWindow(win);}
+      else if(win)closeWindow(win,true);
     }
     handleWorkbenchShortcut(e);
   });

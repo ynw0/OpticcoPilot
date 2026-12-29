@@ -10,7 +10,8 @@ from fastapi.responses import Response
 from pydantic import Field, model_validator
 
 from . import checkpoints, jobs, terminal, zmx
-from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, extract_requirements, model_target, prepare_agent, run_agent
+from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, run_agent
+from .agent_memory import MemorySource
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
@@ -58,6 +59,7 @@ class ProjectMemoryVersion(Model):
 
 
 class ProjectDecision(Model):
+    source: MemorySource | None = None
     on: bool = True
     scope: str = Field(pattern=r"\S", max_length=2000)
     text: str = Field(pattern=r"\S", max_length=12000)
@@ -65,6 +67,7 @@ class ProjectDecision(Model):
 
 
 class ProjectMemory(Model):
+    auto: bool = False
     enabled: bool = False
     entries: list[ProjectDecision] = Field(default_factory=list, max_length=40)
 
@@ -369,6 +372,23 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class MemoryRequest(Model):
+    turns: list[list[str]]
+    settings: AssistantSettings
+
+
+@app.post("/api/agent/memory")
+def memory_from_history(body: MemoryRequest, x_model_key: str | None = Header(None)):
+    import httpx
+
+    try:
+        return collect_memories(body.turns, body.settings, x_model_key)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

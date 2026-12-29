@@ -103,12 +103,33 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       tr.insertCell().textContent = v;
     tr.cells[0].style.color = palette(j);
   });
+  // Compare like quantities only. Missing samples have no bar.
+  for(const [column,get] of [[3,f=>f.rms_um],[4,f=>f.ee80_um],[6,f=>f.mtf.T.value],[7,f=>f.mtf.S.value]]){
+    const values=fs.map(get);
+    const max=column>=6?1:Math.max(0,...values.filter(Number.isFinite));
+    values.forEach((value,i)=>{
+      if(!Number.isFinite(value)||!max)return;
+      const cell=table.rows[i].cells[column];
+      cell.className="analysisBar";
+      cell.style.setProperty("--fraction",Math.min(100,100*value/max)+"%");
+      cell.title=column>=6?"MTF · 0 至 1":"本列最大值 "+fmt(max,2)+" μm";
+    });
+  }
+  const root=table.closest(".qualityBody");
+  root.querySelector(".resultHighlights").replaceChildren(...resultHighlights("quality",L).childNodes);
+  root.querySelector(".plots .legend").replaceChildren(...fs.map((f,i)=>{
+    const tag=reportElement("span","● "+f.field_deg+"°");tag.style.color=palette(i);return tag;
+  }));
+  const frequency=fs[0].mtf.T.at_lp_mm;
+  root.querySelector(".plots .legend").append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
   plots(fs,spots,mtf);
+  registerMtf(mtf,fs);
 }
 function plots(fs,spots=$("spots"),mtf=$("mtf")) {
   const a = spots.getContext("2d"),
     b = mtf.getContext("2d");
   for (const c of [a, b]) {
+    c.setTransform(2,0,0,2,0,0);
     c.clearRect(0, 0, 560, 300);
     c.font = "21px sans-serif";
     c.fillStyle = "#4c687d";
@@ -129,19 +150,27 @@ function plots(fs,spots=$("spots"),mtf=$("mtf")) {
   });
   a.fillStyle = "#536b81";
   a.fillText("±" + fmt(r, 1) + " μm", 280, 288);
-  const max = Math.max(100, fs[0].mtf.T.at_lp_mm * 1.25);
+  const {max,frequency}=mtfAxis(fs);
+  const X=x=>52+474*x/max, Y=y=>252-232*y;
+  b.font="17px sans-serif";
   for (let i = 0; i <= 4; i++) {
-    b.fillText(fmt(i / 4, 2), 0, 260 - i * 58);
+    b.textAlign="right";
+    b.fillText(fmt(i / 4, 2), 45, Y(i/4)+6);
     b.beginPath();
     b.moveTo(52, 252 - i * 58);
     b.lineTo(526, 252 - i * 58);
     b.stroke();
-    b.fillText(fmt((max * i) / 4, 0), 50 + 114 * i, 285);
+    b.textAlign="center";
+    const tick=max*i/4;
+    b.fillText(Number(tick.toPrecision(5)),X(tick),281,66);
   }
   b.save();
   b.beginPath();
   b.rect(52, 10, 474, 245);
   b.clip();
+  b.strokeStyle="#5e758b";
+  b.setLineDash([3,3]);
+  b.beginPath();b.moveTo(X(frequency),20);b.lineTo(X(frequency),252);b.stroke();
   fs.forEach((f, j) => {
     for (const key of ["T", "S"]) {
       const curve = f.mtf[key];
@@ -150,9 +179,15 @@ function plots(fs,spots=$("spots"),mtf=$("mtf")) {
       b.setLineDash(key === "T" ? [] : [9, 7]);
       b.beginPath();
       curve.frequency.forEach((x, i) =>
-        b.lineTo(52 + (474 * x) / max, 252 - 232 * curve.modulation[i]),
+        b.lineTo(X(x),Y(curve.modulation[i])),
       );
       b.stroke();
+      if(Number.isFinite(curve.value)){
+        b.beginPath();
+        b.arc(X(frequency),Y(curve.value),3.7,0,Math.PI*2);
+        b.fillStyle=palette(j);b.fill();
+        b.setLineDash([]);b.strokeStyle="white";b.lineWidth=1;b.stroke();
+      }
     }
   });
   b.restore();
@@ -174,6 +209,7 @@ function drawSpotMatrix(data, panel) {
       f.arrived,f.launched,f.error]))));
   const table = document.createElement("table");
   table.className = "spot-matrix";
+  table.style.setProperty("--fields",spectralLines[0].fields.length);
   const header = table.createTHead().insertRow();
   for (const title of ["波长 / 视场", ...spectralLines[0].fields.map(f => f.field_deg + "°")]) {
     const th = document.createElement("th");
@@ -203,9 +239,11 @@ function drawSpotMatrix(data, panel) {
         return;
       }
       const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = plotSize;
+      const resolution=spectralLines.length*line.fields.length<=36?3:1;
+      canvas.width = canvas.height = plotSize*resolution;
       canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + field.field_deg + "° 点列图 · "+reference);
       const ctx = canvas.getContext("2d");
+      ctx.scale(resolution,resolution);
       ctx.strokeStyle = "#a1b4bf";
       ctx.strokeRect(center - half, center - half, 2 * half, 2 * half);
       ctx.beginPath();

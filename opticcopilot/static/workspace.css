@@ -187,7 +187,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #chat .toolGroup,.agentTrace{color:var(--dim);font-size:.89em}
 #chat .agentTool{padding:5px 8px;margin:3px 0;background:var(--wash);border-radius:4px}
 #chat .agentTool pre{max-height:32vh;overflow:auto;font-size:.95em}
-.agentPlan,.agentQuestion,#chat .agentMemory{padding:10px 12px;margin:7px 0;border:1px solid var(--line);border-radius:9px;background:var(--wash)}
+.agentPlan,.agentQuestion,.agentMemory{padding:10px 12px;margin:7px 0;border:1px solid var(--line);border-radius:9px;background:var(--wash)}
 .agentPlan summary{color:var(--navy);font-size:.95em;overflow-wrap:anywhere}
 .agentPlan ol{list-style:none;padding:0;margin:6px 0 0}
 .agentPlan li{display:flex;gap:8px;padding:3px 0;align-items:baseline}
@@ -201,9 +201,9 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #agentLive .reviewCommand{border-color:#ba7512;color:#7d4e07}
 .agentQuestion button{white-space:normal;text-align:left}
 .agentQuestion .bar:last-child{margin-bottom:0;justify-content:space-between;color:var(--dim);font-size:.9em}
-.agentQuestion textarea,#chat .agentMemory input,#chat .agentMemory textarea,.commandInput{width:100%;margin:4px 0}
+.agentQuestion textarea,.agentMemory input,.agentMemory textarea,.commandInput{width:100%;margin:4px 0}
 .agentClarifications{border-left:2px solid var(--border);padding-inline:10px;margin:10px 0}
-.agentClarifications p,#chat .agentMemory p{margin:6px 0;white-space:pre-wrap}
+.agentClarifications p,.agentMemory p{margin:6px 0;white-space:pre-wrap}
 .agentClarifications b{display:inline-block;font-size:.88em;color:var(--dim);min-width:3em}
 #assistant .assistantMain:has(#chatBlock:not([hidden])){min-height:310px}
 #chatBlock:not([hidden])+.agentComposer{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:5px;align-items:center;border:1px solid var(--border);border-radius:12px;padding:7px 9px;box-shadow:0 2px 7px #2444620a}

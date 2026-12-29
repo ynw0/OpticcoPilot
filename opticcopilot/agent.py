@@ -12,6 +12,7 @@ import httpx
 from pydantic import Field
 
 from . import jobs, terminal
+from .agent_memory import MEMORY_GUIDE, MemoryEdit, memory_proposal, review_history
 from .agent_stream import completion
 from .design import Optimization
 from .diagnosis import DiagnosticSettings
@@ -42,6 +43,7 @@ class AssistantSettings(Model):
     memory: list[str] = Field(default_factory=list, max_length=40)
     disabled_tools: set[str] = Field(default_factory=set)
     project_notes: list[str] = Field(default_factory=list, max_length=40)
+    auto_memory: set[Literal["project", "global"]] = Field(default_factory=set)
     memory_scopes: set[Literal["project", "global"]] = Field(default_factory=set)
     stream: bool = False
     reasoning_effort: Literal["auto", "low", "medium", "high"] = "auto"
@@ -49,14 +51,6 @@ class AssistantSettings(Model):
     system_prompt: str = Field(default="", max_length=8000)
     history_turns: int = Field(default=0, ge=0, le=200)
     max_rounds: int = Field(default=16, ge=2, le=64)
-
-
-class MemoryEdit(Model):
-    action: Literal["add", "update", "delete"]
-    target: Literal["project", "global"]
-    entry: int | None = Field(default=None, ge=1, description="修改或删除时使用对应记忆库中本轮提供的条目编号")
-    scope: str = Field(default="", max_length=2000, description="项目决定的适用范围")
-    text: str = Field(default="", max_length=12000, description="完整的新记忆正文")
 
 
 class Step(Model):
@@ -83,21 +77,9 @@ class Clarification(Model):
 AGENT_TOOLS = {
     "update_plan": (UpdatePlan, "展示或更新多步任务的完整执行计划，最多一项进行中。用于记录进度，不执行计算。"),
     "ask_user": (Question, "缺少决定性设计条件时单独发起一个问题，等待用户回答后再选择后续工具。"),
-    "memory": (MemoryEdit, "提议新增、修改、删除长期记忆。每次只处理一条，须用户确认保存。"),
+    "memory": (MemoryEdit, "主动整理用户明确表达的长期记忆。每次提交一条，附用户原话与类别。"),
     "terminal": (terminal.Command, "在工作台本机运行一条 Shell 命令，必须等待用户逐条批准。返回退出码和输出。"),
 }
-
-
-def memory_proposal(args, options):
-    edit = MemoryEdit.model_validate(args)
-    if edit.target not in options.memory_scopes:
-        raise ValueError("该记忆库未启用。")
-    entries = options.project_notes if edit.target == "project" else options.memory
-    if edit.action != "add" and (not edit.entry or edit.entry > len(entries)):
-        raise ValueError("请选择本轮上下文中有效的记忆编号。")
-    if edit.action != "delete" and (not edit.text.strip() or edit.target == "project" and not edit.scope.strip()):
-        raise ValueError("请填写完整内容，项目记忆还须填写适用范围。")
-    return {"proposal": edit.model_dump(), "status": "等待用户在工作台审阅，尚未写入。"}
 
 
 class Exchange(Model):
@@ -353,6 +335,13 @@ def _model_connection(options, api_key):
     if len(notes) > 40 or sum(map(len, notes)) > 12000:
         raise ValueError("启用记忆合计最多 40 条、12000 字，请减少条目。")
     return url, model, api_key
+
+
+def collect_memories(turns, options, api_key=None, transport=None):
+    url, model, api_key = _model_connection(options, api_key)
+    headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+    with httpx.Client(headers=headers, timeout=120, transport=transport, trust_env=False) as client:
+        return review_history(client, url, model, options, turns)
 
 
 def extract_requirements(task: str, *, history=(), settings=None, api_key=None, transport=None):
@@ -621,10 +610,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
                    "问题说明为什么需要决定，选项写清单位和取舍。不为例行步骤征求许可，不提前派发依赖答案的工具。"
                    "答复仅用于当前设计，不能替代终端授权。")
     if "memory" in functions:
-        system += ("\n\n## 记忆\n已启用 " + "、".join(sorted(options.memory_scopes)) +
-                   "。用户要求记住、纠正或忘记时调用 memory。通用偏好存 global，工程约束或决定存 project。"
-                   "先核对已有条目，优先更新同类项。不要保存密钥、猜测、临时任务或未确认的候选。"
-                   "提交后说明待审阅，不能声称已保存或已删除。")
+        system += "\n\n## 记忆\n已启用 " + "、".join(sorted(options.memory_scopes)) + "。" + MEMORY_GUIDE
     if "terminal" in functions:
         system += (f"\n\n## 本机终端\n{config['shell']}，每条命令从 {config['cwd']} 开始。"
                    "先说明执行目的。仅用来完成用户要求的本机操作。禁止索取凭据或读取密钥。"
@@ -801,6 +787,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         requirements=requirements, interactive=interactive,
     )
     messages = [{"role": "system", "content": system}]
+    turn_number = len(history) + 1
     history = history[-options.history_turns:] if options.history_turns else history
     # 历史对话保留设计意图，计算始终以本轮明确传入的镜头数据为准。
     for turn in history:
@@ -817,7 +804,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     steps = state.get("steps", [])
     clarifications = state.get("clarifications", [])
     pending = state.get("pending", [])
-    memory_id = sha256(json.dumps([options.memory, options.project_notes]).encode()).hexdigest()
+    memory_id = sha256(json.dumps([options.memory, options.project_notes, sorted(options.auto_memory)]).encode()).hexdigest()
     memory_changed = state.get("memory_id", memory_id) != memory_id
     if resume:
         if memory_changed or "memory" not in functions:
@@ -1045,7 +1032,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     elif name == "memory":
                         if continuing and memory_changed:
                             raise ValueError("记忆已变化，请按当前记忆重新核对条目编号。")
-                        data = memory_proposal(args, options)
+                        user_text = [task, *guidance, *(item["answer"] for item in clarifications)]
+                        data = memory_proposal(args, options, [(turn_number, user_text)])
                     elif name == "terminal":
                         data = terminal.run(terminal.Command.model_validate(args), approval=True)
                     else:

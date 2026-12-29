@@ -63,6 +63,7 @@ function chart(title, x, series, target = $("diagnostic")) {
     ctx.stroke();
   });
   box.append(legend);
+  registerCurve(canvas,x,series,132/900,857/900,left,right);
 }
 
 function analysisTable(columns, rows, target=$("diagnostic")) {
@@ -191,6 +192,20 @@ function showResultDataInspector(entry=activeAnalysis) {
 
 function drawDiagnostic(view, data, args={}, display=null) {
   const panel = display?.target ?? $("diagnostic");
+  renderDiagnostic(view,data,args,display,panel);
+  if(["through_focus","fans","field","field_survey","opd"].includes(view)){
+    const figures=panel.querySelectorAll(":scope > figure");
+    if(figures.length>1){
+      const grid=document.createElement("div");
+      grid.className="analysisCharts";
+      figures[0].before(grid);
+      grid.append(...figures);
+    }
+  }
+  const highlights=resultHighlights(view,data,display?.field??+$("angle").value);
+  if(highlights.childElementCount)panel.prepend(highlights);
+}
+function renderDiagnostic(view,data,args,display,panel){
   const currentLens=display?.lens ?? lens;
   const fieldAngle=display?.field ?? +$("angle").value;
   const drawChart=(title,x,series,target=panel)=>chart(title,x,series,target);
@@ -282,20 +297,28 @@ function drawDiagnostic(view, data, args={}, display=null) {
     );
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 520;
+    canvas.width = 520;canvas.height = 570;
     canvas.className = "psf";
     const ctx = canvas.getContext("2d");
     const amplitude = Math.max(...data.samples.map((pt) => Math.abs(pt[2])));
     const radius = 115 / data.rings;
+    const color=ratio=>`hsl(${125 - 115 * ratio} 78% 41%)`;
     for (const [px, py, waves] of data.samples) {
       const ratio = amplitude === 0 ? 0 : waves / amplitude;
-      ctx.fillStyle = `hsl(${125 - 115 * ratio} 78% 41%)`;
+      ctx.fillStyle = color(ratio);
       ctx.beginPath();
       ctx.arc(260 + 200 * px, 260 - 200 * py, radius, 0, Math.PI * 2);
       ctx.fill();
     }
+    const scale=ctx.createLinearGradient(60,0,460,0);
+    for(let i=0;i<=40;i++)scale.addColorStop(i/40,color(amplitude?i/20-1:0));
+    ctx.fillStyle=scale;ctx.fillRect(60,526,400,10);
+    ctx.font="17px sans-serif";ctx.fillStyle="#254762";ctx.textAlign="center";
+    for(const sign of [-1,0,1])ctx.fillText(Number((sign*amplitude).toPrecision(4))+" λ",260+sign*200,559,114);
+    const pupil=document.createElement("figure");
+    pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+data.field_deg+"°"),canvas);
     panel.append(
-      canvas,
+      pupil,
       "主光线参考球 · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
         " · 光程差蓝至红 ±" +
         fmt(amplitude, 5) +
@@ -357,6 +380,7 @@ function drawDiagnostic(view, data, args={}, display=null) {
     canvas.className = "psf";
     canvas.style.aspectRatio =
       (canvas.width * data.pixel_um[0]) / (canvas.height * data.pixel_um[1]);
+    canvas.setAttribute("aria-label","PSF · 对数显示 0–1 · 像素间距 "+data.pixel_um.map(n=>fmt(n,4)).join(" × ")+" μm");
     panel.append(
       canvas,
       "Strehl 比 " +
@@ -446,6 +470,7 @@ function invalidateLiveAnalysis(reason,retain=true) {
 }
 function markLiveAnalysisCurrent(entry,historical=false) {
   staleLiveAnalysis=null;activeAnalysis=entry;
+  $("analysis").querySelector(".windowBody").scrollTop=0;
   $("staleAnalysis").replaceChildren();$("staleAnalysis").hidden=true;
   $("standard").hidden=$("view").value!=="quality";
   $("diagnostic").hidden=$("view").value==="quality";

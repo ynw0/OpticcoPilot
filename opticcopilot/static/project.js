@@ -4,7 +4,7 @@
 const savedPlans = new Map();
 
 function emptyProjectMemory() {
-  return {enabled:false,entries:[]};
+  return {enabled:true,auto:true,entries:[]};
 }
 let projectMemory = emptyProjectMemory();
 
@@ -57,7 +57,7 @@ const fixedProjectWindows=["optics","analysis","assistant"];
 // These are actual result and editor nodes, not HTML strings or regenerated plots.
 const projectTabContents=[
   "rows","sheetBody","chat","changes","comparison","diagnostic","staleAnalysis","stats","layout",
-  "legend","quality","mtftitle","log","status","desc","position","windowSamplingState","analysisValidity",
+  "legend","quality","qualityHighlights","mtfLegend","mtftitle","log","status","desc","position","windowSamplingState","analysisValidity",
   "layoutMeasurementRows","measurePrompt","layoutMeasurementSummary","spaceRayRows","spaceRayPrompt","spaceRaySummary","chatSearchCount",
 ];
 const projectTabCanvases=["spots","mtf","space"];
@@ -264,6 +264,8 @@ function restoreProjectTabState(tab) {
   $("rows").solves=state.solves;surfaceRange=state.surfaceRange;lastSurfaceParameter=state.lastSurfaceParameter;
   $("spotSamplingLabel").firstChild.textContent=state.samplingLabel;
   if(state.chatDraft!==undefined)$("chat").dataset.draft=state.chatDraft;else delete $("chat").dataset.draft;
+  if(lines[+$("line").value])registerMtf($("mtf"),lines[+$("line").value].fields);
+  else curveData.delete($("mtf"));
   for(const [id,image] of Object.entries(state.canvases))$(id).getContext("2d").putImageData(image,0,0);
   for(const button of $("sheetTabs").querySelectorAll("button[data-sheet]"))button.classList.toggle("active",button.dataset.sheet===state.sheet);
   $("surfaceGrid").hidden=state.sheet!=="surfaces";$("sheetBody").hidden=state.sheet==="surfaces";

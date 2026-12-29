@@ -396,6 +396,9 @@ ruff format --check opticcopilot tests
 - [x] 统一设计对话入口，支持思考等级、自动折叠的公开过程摘要和 Markdown 回答。（agent.py · run_agent，agent_stream.py · completion，static/agent-panel.js · refreshAgentLive，static/collaboration.js · logTurn。Chromium 联调本地模拟模型流，验证等级传参、分块隐藏字段过滤、工具与回答折叠、表格渲染和跨工程切换）
 - [x] 提高工作台文字对比度与对话可读性，浮窗和对话框支持四边四角缩放。（static/desktop.js · setupResize，static/style.css、workspace.css。tests/agent_smoke.py 在 Chromium 逐边逐角拖动助手窗和设置框，核对尺寸与对边位置，另验证 1280 × 720 矮屏对话）
 - [x] 修复服务冷启动时澄光优化与 ZOS-API 导出并发加载 Optiland 导致的首次请求失败。（api.py · lifespan。复现首次并发请求导入 IdealMaterial 失败，冷启动后并发运行 tests/agent_smoke.py --double-gauss 和 tests/workbench_smoke.py 均通过）
+- [x] 澄光主动识别可复用的偏好、纠正与工程决定，按库设置及用户原文保存，检查版本冲突并支持撤销。（agent_memory.py · memory_proposal，agent-panel.js · memoryCard，模拟模型及 Chromium 验证原话、权限、跨会话带入、撤销与工程隔离）
+- [x] 在工程会话中按需整理历史对话记忆，限定用户原话、来源轮次与目标记忆库。（api.py · /api/agent/memory，agent_memory.py · review_history，模拟模型验证消息范围、工具隔离和旧会话修改须确认，双高斯浏览器回归通过）
+- [x] 分析结果展示实际极值与工况、曲线读数和逐图查看，支持跨工作区拖动及整屏查看。（analysis-view.js · resultHighlights / setupGraphViewer，desktop.js · fitWindow，Chromium 实算双高斯 MTF 和离焦，核对放大 140% 前后的相同 MTF 采样、最小 RMS 与离焦位置、整屏还原、宽窄布局、点列矩阵和 OPD 双图）
 - [ ] 长对话按上下文预算压缩，保留硬约束、已确认决定、失败原因、候选版本及原文入口。
 - [ ] 在现有 MCP 服务端和 JSON 分析插件之外，支持澄光连接外部 MCP 服务，发现工具、按服务授权和回传结果。
 - [ ] 在现有逐条命令审批基础上增加交互终端，保留目录与运行进程，支持补充输入、停止和退出，明确隔离范围。

@@ -40,6 +40,7 @@
     <div id="jobBar" hidden>
       <strong id="jobName"></strong><select id="jobPick" aria-label="后台任务队列"></select><progress id="jobProgress"></progress>
       <span id="jobStatus" role="status"></span>
+      <button id="jobTrajectory" hidden>优化轨迹</button>
       <button id="jobDetails">详情</button>
       <button id="cancelJob">取消</button>
     </div>
@@ -103,7 +104,8 @@
             <span class="grow"></span><button id="surfaceColumns">显示列</button><label><input type="checkbox" id="advanced">非球面系数</label>
           </div>
           <div id="previewBar" hidden>
-            <button id="togglePreview"></button><strong id="previewStage"></strong>
+            <button id="togglePreview"></button><button id="previewTrajectory" hidden>优化轨迹</button>
+            <strong id="previewStage"></strong>
             <span id="previewMetrics"></span>
           </div>
           <div id="surfaceGrid" class="scroll">
@@ -638,6 +640,7 @@
     <script src="/wave-optics.js"></script>
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>
+    <script src="/optimization-trajectory.js"></script>
     <script src="/configurations.js"></script>
     <script src="/zoom.js"></script>
     <script src="/solves.js"></script>

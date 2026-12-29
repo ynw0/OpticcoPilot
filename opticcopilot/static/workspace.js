@@ -285,7 +285,13 @@ function drawArchivedCalculation(item,target) {
   const graph=document.createElement("div");target.append(graph);
   try{
     // 这些既有绘图入口只读取传入的结果，不读取当前镜头或调用计算工具。
-    if(item.name==="wave_optics"&&data.maps)drawWaveOptics(graph,data);
+    if(item.name==="optimize"&&data.trajectory)
+      graph.append(control("回放优化轨迹",()=>optimizationTrajectory(data)));
+    else if(data.actions?.some(a=>a.name==="optimize"&&a.result?.trajectory)){
+      for(const action of data.actions)if(action.name==="optimize"&&action.result?.trajectory)
+        graph.append(trajectoryButton(action));
+    }
+    else if(item.name==="wave_optics"&&data.maps)drawWaveOptics(graph,data);
     else if(item.name==="zernike"&&data.convention)drawZernike(graph,data);
     else if(item.name==="full_field"&&data.points)drawFullField(graph,data);
     else if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
@@ -437,6 +443,8 @@ function showRecords() {
           row.append(control("优化向导 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
         if(action.name==="diagnose"&&action.result?.worst)
           row.append(control("像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+        if(action.name==="optimize"&&action.result?.trajectory)
+          row.append(trajectoryButton(action));
         if(action.name==="substitute"&&action.result?.samples)
           row.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel({...action,time})));
         if(action.name==="candidate_study"&&action.result?.scores)
@@ -531,6 +539,7 @@ function setupWorkspace() {
   $("jobDetails").onclick=showJobDetails;
   $("jobPick").onchange=()=>{selectedJobKey=$("jobPick").value;refreshProjectJobs();};
   $("cancelJob").onclick=()=>cancelJobDetail(selectVisibleJob());
+  $("jobTrajectory").onclick=()=>liveTrajectory(selectVisibleJob());
   $("closeInfo").onclick = () => $("workspaceInfo").close();
   const splitter = $("split");
   const setWidth = width => {
@@ -1079,7 +1088,7 @@ const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_st
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",full_field:"全视场像差",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
 const jobStateLabels={pausing:"正在暂停",paused:"已暂停",queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
-// 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。
+// 本页可同时跟踪多个工程的服务端任务。
 const jobDetails=[];
 
 let jobSequence=0,latestJobDetail=null,jobDetailView=null,selectedJobKey="";
@@ -1262,10 +1271,11 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       const state=await readJobStatus(detail.id);
       detail.accepting=state.accepting;
       detail.pauseRequested=!!state.pause_requested&&!["done","failed","cancelled"].includes(state.state);
-      if(detail.name==="agent"||detail.name==="terminal"){
+      if(["agent","terminal","optimize"].includes(detail.name)){
         const {round,reply,console,truncated,timeline,approval,question,steps,clarifications,subagents,budget_usage,active_toolsets}=state;
         detail.live={round,reply,console,truncated,timeline,approval,mcp_approval:state.mcp_approval,question,steps,clarifications,subagents,budget_usage,active_toolsets,
-          context_usage:state.context_usage,frame:state.lens_preview,tool:state.active_tool};
+          context_usage:state.context_usage,frame:state.lens_preview,tool:state.active_tool,
+          call:state.active_call,trials:state.trials};
       }
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();
       const p=state.progress;
@@ -1295,10 +1305,11 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       }
     }finally{
       detail.polling=false;updateJobReconnect(detail);refreshProjectJobs();
+      detail.refreshTrajectory?.();
     }
   }
   detail.poll=poll;
-  detail.timer=setTimeout(poll,detail.name==="agent"?100:350);
+  detail.timer=setTimeout(poll,["agent","optimize"].includes(detail.name)?100:350);
   refreshProjectJobs();
 }
 
@@ -1372,6 +1383,7 @@ function refreshProjectJobs(){
     progress.removeAttribute("value");
   }
   $("cancelJob").disabled=!jobCanCancel(detail);
+  $("jobTrajectory").hidden=!hasLiveTrajectory(detail);
   refreshJobDetails();
 }
 async function cancelJobDetail(detail){
@@ -1418,7 +1430,7 @@ function showJobDetails(selection=null){
   panel.append(bar(control("接回上一会话任务",showReconnectJobs),control("澄光断点",()=>showAgentCheckpoints())));
   if(!jobDetails.length){panel.append("本次页面会话尚未提交后台任务。");return;}
   const heading=document.createElement("p");
-  heading.textContent="服务端最多接收 8 个未完成任务，现有计算线程串行执行。这里展示本页真实已提交任务、工程与窗口归属，不代表多线程数值并行。";
+  heading.textContent="服务端最多接收 8 个未完成任务。多起点并行求解时，各起点的评价次数分别计数。";
   const table=document.createElement("table"), head=table.createTHead().insertRow(),body=table.createTBody();
   for(const title of ["任务 / 工程及目标","状态","阶段 / 计数","用时","操作"]){
     const cell=document.createElement("th");cell.textContent=title;head.append(cell);
@@ -1551,10 +1563,10 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   if(!replay&&!destination)latest.set(target,detail.key);
   const ownerStillPresent=()=>ownerRecords!=null&&projectRecordsFor(projectId)===ownerRecords;
   const ownerActive=()=>ownerStillPresent()&&currentProjectTabId===projectId;
-  if(name==="agent"&&!replay&&!destination)detail.canPreview=()=>
-    ownerActive()&&!detail.noApply&&latest.get(target)===detail.key&&session===conversation&&
+  if(["agent","optimize"].includes(name)&&!replay&&!destination)detail.canPreview=()=>
+    ownerActive()&&!detail.noApply&&latest.get(target)===detail.key&&
     (!targetWindow||targetWindow.tab?.isConnected&&(targetWindow.jobGeneration??0)===windowGeneration)&&
-    submitted.history.length===conversation.length&&context===jobContext(target);
+    (name==="optimize"||session===conversation&&submitted.history.length===conversation.length)&&context===jobContext(target);
   detail.settle=()=>{
     if(detail.destinationSettled)return;
     detail.destinationSettled=true;

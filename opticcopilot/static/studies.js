@@ -454,6 +454,8 @@ function studyResult(name, data, entry=null) {
   const a = data.before ?? data, b = data.after ?? data;
   panel.append(b.rings+" 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
+  if (data.trajectory) panel.append(bar(control("回放优化轨迹",()=>optimizationTrajectory(data)),
+    data.evaluations+" 次搜索 · "+data.invalid+" 次无效搜索 · "+data.verification_evaluations+" 次加密复核"));
   if (["orthogonal", "dls", "hammer"].includes(data.method)) solverReport(data, panel, entry, historical);
   if (data.hammer) panel.append(bar(data.selected_start
     ? "以下为搜索入选方案的复核数据 · 起点 "+data.selected_start

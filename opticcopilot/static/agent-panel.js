@@ -610,6 +610,7 @@ function metricText(point){
     point.start && "起点 "+point.start+"/"+point.starts+" · 第 "+point.evaluation+" 次",
     point.merit!=null && "评价值 "+compact(point.merit),
     point.rms_um!=null && "加权 RMS "+compact(point.rms_um)+" μm",
+    point.worst_rms && worstRmsText(point.worst_rms),
     point.violations!=null && "超限 "+point.violations+" 项"
   ].filter(Boolean).join("　");
 }
@@ -647,7 +648,8 @@ function fitLensPreview(){
   sheet.style.setProperty("--preview-space",room+"px");
 }
 function refreshLensPreview(active){
-  const job=active.find(d=>d.live?.frame&&d.state==="running"&&!d.clientError&&!d.cancelPending&&d.canPreview?.());
+  const ready=d=>d.live?.frame&&d.state==="running"&&!d.clientError&&!d.cancelPending&&d.canPreview?.();
+  const job=active.find(d=>String(d.key)===selectedJobKey&&ready(d))??active.find(ready);
   const saved=candidate&&candidateViews.get(candidate);
   const review=!active.length&&saved?.session===conversation;
   const owner=job||(review?candidate:null);
@@ -658,6 +660,7 @@ function refreshLensPreview(active){
   }
   const show=!!baseline;
   $("previewBar").hidden=!owner;
+  $("previewTrajectory").hidden=!hasLiveTrajectory(job);
   if(show!==$("sheet").classList.contains("previewing")){
     $("sheet").classList.toggle("previewing",show);
     fitLensPreview();
@@ -672,7 +675,6 @@ function refreshLensPreview(active){
     if(owner!==previewOwner||frame.seq!==previewSequence){
       $("previewStage").textContent=(show?frame.stage+" · 只读":"原稿")+" · "+frame.lens.name+
         " · "+frame.lens.surfaces.length+" 面"+(frame.revision!=null?" · v"+frame.revision:"");
-      $("previewMetrics").textContent=show?metricText(frame):"";
       if(show){
         fillPreviewRows(frame.lens,baseline);
         if(owner!==previewOwner||!previewSequence||!revealedChange.has(owner)){
@@ -685,6 +687,10 @@ function refreshLensPreview(active){
       }
       if(show)previewSequence=frame.seq;
     }
+    const last=job?.live.trials?.at(-1);
+    const warning=hasLiveTrajectory(job)&&last.error?
+      "起点 "+last.start+" · "+last.stage+" #"+last.evaluation+" 无效，表中保留最近有效处方。":"";
+    $("previewMetrics").textContent=show?warning+metricText(frame):"";
   }
   previewOwner=owner;
 }
@@ -709,7 +715,7 @@ function trialTable(trials){
 
 function refreshAgentLive(ownerJobs){
   const live=$("agentLive"),active=ownerJobs.filter(d=>d.name==="agent"&&d.session===conversation&&!d.reconnected);
-  refreshLensPreview(active);
+  refreshLensPreview(ownerJobs.filter(d=>d.name==="optimize"||active.includes(d)));
   const ids=active.map(d=>String(d.key)),follow=atChatEnd();
   live.hidden=!active.length;
   $("agentWelcome").hidden=!!$("chat").childElementCount||!!active.length;
@@ -900,6 +906,7 @@ function setupAgentPanel(){
   $("agentMenu").addEventListener("click",event=>{
     if(event.target.closest("button"))$("agentMenu").hidePopover();
   },true);
+  $("previewTrajectory").onclick=()=>liveTrajectory(previewOwner);
   $("togglePreview").onclick=()=>{
     if(!previewOwner)return;
     if(originalView.has(previewOwner))originalView.delete(previewOwner);

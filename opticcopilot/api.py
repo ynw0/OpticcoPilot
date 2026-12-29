@@ -705,7 +705,8 @@ def start_job(name: Literal["merit_wizard", "diagnose", "candidate_study", "opti
                 body.task, history=body.history, attachments=body.attachments, settings=body.settings, api_key=x_model_key
             ), interactive=True)
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
-            return jobs.submit(lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True), parallel=True)
+            return jobs.submit(lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True),
+                               parallel=True, preview_tool="optimize" if name == "optimize" else None)
         raise ValueError("任务类型与请求不符或缺少镜头数据。")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

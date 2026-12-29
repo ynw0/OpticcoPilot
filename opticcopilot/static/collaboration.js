@@ -205,6 +205,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看需求与评价行 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
       if(action.name==="diagnose"&&action.result.worst)
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+      if(action.name==="optimize"&&action.result.trajectory)
+        target.append(trajectoryButton(action));
       if(action.name==="substitute"&&action.result.samples)
         target.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel(action)));
       if(action.name==="candidate_study"&&action.result.scores)
@@ -370,6 +372,8 @@ function candidateArchiveDialog(addCurrent=false) {
         })),source);
       if(entry.source?.tool==="substitute" && entry.source.result?.samples?.some(r=>r.field_comparison))
         box.append(control("查看保存的玻璃复核",()=>glassTrialPanel(entry.source)));
+      if(entry.source?.tool==="optimize" && entry.source.result?.trajectory)
+        box.append(control("回放优化轨迹",()=>optimizationTrajectory(entry.source.result)));
       list.append(box);
     }
   };

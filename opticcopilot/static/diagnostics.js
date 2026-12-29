@@ -1,7 +1,7 @@
 "use strict";
 
 // 横坐标取自引擎的采样点。缺光线的位置断开曲线。
-function chart(title, x, series, target = $("diagnostic")) {
+function chart(title, x, series, target = $("diagnostic"), cursor = null) {
   const box = document.createElement("figure");
   const heading = document.createElement("figcaption");
   heading.textContent = title;
@@ -16,8 +16,15 @@ function chart(title, x, series, target = $("diagnostic")) {
     box.replaceChildren(heading, "没有有效采样点");
     return;
   }
-  const lo = values.reduce((a,b)=>Math.min(a,b),0),
-    hi = values.reduce((a,b)=>Math.max(a,b),0);
+  // Step-by-step inspection needs the actual range even for tiny parameter changes.
+  const anchor = cursor == null ? 0 : values[0];
+  let lo = values.reduce((a,b)=>Math.min(a,b),anchor),
+    hi = values.reduce((a,b)=>Math.max(a,b),anchor);
+  if (cursor != null && lo === hi) {
+    const margin = Math.abs(lo) * .05 || 1;
+    lo -= margin;
+    hi += margin;
+  }
   const left = x.reduce((a,b)=>Math.min(a,b)),
     right = x.reduce((a,b)=>Math.max(a,b));
   const X = (n) => 132 + (725 * (n - left)) / (right - left || 1);
@@ -35,7 +42,7 @@ function chart(title, x, series, target = $("diagnostic")) {
     ctx.stroke();
     ctx.fillStyle = "#466275";
     ctx.textAlign = "right";
-    ctx.fillText(Number(value.toPrecision(4)), 120, Y(value) + 7);
+    ctx.fillText(Number(value.toPrecision(cursor == null ? 4 : 8)), 120, Y(value) + 7, 117);
     ctx.textAlign = "center";
     ctx.fillText(Number(sample.toPrecision(4)), X(sample), 341);
   }
@@ -62,6 +69,21 @@ function chart(title, x, series, target = $("diagnostic")) {
     });
     ctx.stroke();
   });
+  if (cursor != null) {
+    const px = X(x[cursor]), v = series[0].y[cursor];
+    ctx.strokeStyle = "#b45309";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 24);
+    ctx.lineTo(px, 311);
+    ctx.stroke();
+    if (Number.isFinite(v)) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath();
+      ctx.arc(px, Y(v), 6, 0, 2*Math.PI);
+      ctx.fill();
+    }
+  }
   box.append(legend);
   registerCurve(canvas,x,series,132/900,857/900,left,right);
 }

@@ -11,7 +11,7 @@ function result(name, r) {
   }
   if (name === "optimize") setCandidate(r.improved ? r.candidate : null,r.candidate_plan,record);
   let s = "";
-  if (["merit", "sensitivity", "scan", "tolerance"].includes(name) || (name === "optimize" && (["orthogonal","dls","hammer"].includes(r.method) || r.after.operands.length || r.after.configurations)))
+  if (["merit", "sensitivity", "scan", "tolerance", "optimize"].includes(name))
     studyResult(name, r);
   if (name === "merit")
     s = "评价函数 " + fmt(r.merit, 6) + " · " + (r.violations.join("；") || "满足已设硬约束");

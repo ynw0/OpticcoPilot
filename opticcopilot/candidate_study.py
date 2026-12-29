@@ -50,7 +50,7 @@ def _run_trial_worker(start_dict: dict, plan_dict: dict, refine: bool) -> dict:
     start = Lens.model_validate(start_dict)
     local = Optimization.model_validate(plan_dict)
     if refine:
-        outcome = optimize(start, local)
+        outcome = optimize(start, local, record_trace=False)
         if outcome["candidate_plan"] is None:
             outcome["candidate_plan"] = plan_dict
         return outcome

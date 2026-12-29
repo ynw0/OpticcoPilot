@@ -110,16 +110,18 @@ def bound_publish():
 def publish_raw_preview(frame, *, job=None):
     """主进程接收来自计算工作进程的 LDE 预览帧并写入当前任务状态。"""
     target = job if job is not None else _current.get()
-    if target is None or "pending" not in target or not target.get("active_tool"):
+    if target is None or not target.get("active_tool"):
         return
     if target["stop"].is_set():
         raise CancelledError
     with _lock:
         seq = target.get("preview_seq", 0) + 1
         enriched = {**frame, "seq": seq, "tool": target["active_tool"]}
-        target.update(lens_preview=enriched, preview_seq=seq)
+        # A failed evaluation has parameters and a reason, but no displayable prescription.
+        if "lens" in frame:
+            target.update(lens_preview=enriched, preview_seq=seq)
         if frame.get("method") is not None:
-            point = {k: v for k, v in enriched.items() if k not in ("lens", "seq")}
+            point = {k: v for k, v in enriched.items() if k not in ("lens", "seq", "labels")}
             target["trials"] = [*target.get("trials", [])[-47:], point]
 
 
@@ -132,43 +134,26 @@ def bound_raw_preview():
     return _preview
 
 
-def preview_lens(lens, stage, *, report=None, start=None, plan=None, values=None,
-                 evaluation=None, revision=None):
-    """Publish a read-only LDE snapshot. Keep only the latest geometry and bounded metrics."""
+def preview_lens(lens, stage, *, report=None, revision=None, plan=None, trial=None):
+    """Use the same read-only preview for in-process calculations and worker events."""
     check_cancelled()
-    if _ipc_emit is not None:
-        point = {"stage": stage, "start": start, "evaluation": evaluation, "revision": revision}
-        if plan is not None:
-            labels = [f"S{v.surface}.{v.parameter}" for v in plan.variables]
-            labels.extend(f"{c.name} ΔS{o.surface}.{o.parameter}" for c, o in plan.local_variables)
-            point.update(method=plan.method, starts=plan.starts, variables=len(labels),
-                         parameters={label: float(value) for label, value in zip(labels[:4], values[:4], strict=True)})
-        if report is not None:
-            point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
-                         violations=len(report["violations"]))
-        frame = dict(point, lens=lens.model_dump(mode="json", include={"name", "surfaces", "object_distance_mm"}))
-        _ipc_emit("lens_preview", frame, force=True)
-        return
-
     job = _current.get()
-    if job is None or "pending" not in job or not job.get("active_tool"):
+    if _ipc_emit is None and (job is None or not job.get("active_tool")):
         return
-    point = {"stage": stage, "tool": job["active_tool"], "start": start,
-             "evaluation": evaluation, "revision": revision}
+    frame = {"stage": stage, "revision": revision}
+    if lens is not None:
+        frame["lens"] = lens.model_dump(mode="json", include={"name", "surfaces", "object_distance_mm"})
     if plan is not None:
-        labels = [f"S{v.surface}.{v.parameter}" for v in plan.variables]
-        labels.extend(f"{c.name} ΔS{o.surface}.{o.parameter}" for c, o in plan.local_variables)
-        point.update(method=plan.method, starts=plan.starts, variables=len(labels),
-                     parameters={label: float(value) for label, value in zip(labels[:4], values[:4], strict=True)})
+        labels = plan.variable_labels
+        frame.update(trial, method=plan.method, starts=plan.starts, variables=len(labels), labels=labels,
+                     parameters=dict(zip(labels[:4], trial["values"][:4], strict=True)))
     if report is not None:
-        point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
+        frame.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
                      violations=len(report["violations"]))
-    frame = dict(point, seq=job.get("preview_seq", 0) + 1,
-                 lens=lens.model_dump(mode="json", include={"name", "surfaces", "object_distance_mm"}))
-    with _lock:
-        job.update(lens_preview=frame, preview_seq=frame["seq"])
-        if plan is not None:
-            job["trials"] = [*job.get("trials", [])[-47:], point]
+    if _ipc_emit is not None:
+        _ipc_emit("lens_preview", frame, force=True)
+    else:
+        publish_raw_preview(frame, job=job)
 
 
 def finish_preview(current, revision, adopted, data):
@@ -187,7 +172,10 @@ def finish_preview(current, revision, adopted, data):
             publish(lens_preview=None)
     elif trials:
         publish(lens_preview=None)
-    return {"trials": trials} if trials else {}
+    # Only the compact summary travels with the conversation timeline.
+    summary = [{k: v for k, v in row.items() if k not in ("values", "first_violation", "worst_rms")}
+               for row in trials if "error" not in row]
+    return {"trials": summary} if summary else {}
 
 
 class PauseRequested(Exception):
@@ -374,9 +362,11 @@ def take_guidance(*, final=False, answering=False):
         return messages
 
 
-def submit(calculate, *, steerable=False, interactive=False, parallel=False, resume_key=None):
+def submit(calculate, *, steerable=False, interactive=False, parallel=False, resume_key=None, preview_tool=None):
     key = token_urlsafe(24)
     job = {"state": "queued", "stop": Event(), "progress": None}
+    if preview_tool:
+        job["active_tool"] = preview_tool
     if steerable:
         job.update(accepting=True, pending=[])
     with _lock:

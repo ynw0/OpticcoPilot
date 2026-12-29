@@ -843,6 +843,12 @@ class Optimization(Model):
     def local_variables(self):
         return [(c, o) for c in self.limits.configurations for o in c.offsets if o.lower is not None]
 
+    @property
+    def variable_labels(self):
+        return [f"S{v.surface}.{v.parameter}" for v in self.variables] + [
+            f"{c.name} ΔS{o.surface}.{o.parameter}" for c, o in self.local_variables
+        ]
+
     def check_variables(self, lens, *, require_bounds=False):
         shared = initial(lens, self.variables)
         for p, x0 in zip(self.variables, shared, strict=True):
@@ -1071,17 +1077,44 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
     }
 
 
-def _solve_start_worker(lens_dict, plan_dict, x_list, start_list, bounds_tuple, before, run_number):
+def _optimization_point(plan, stage, values, *, start=None, evaluation=None, lens=None, report=None, error=None,
+                        source=None):
+    """Record the actual objective call, including invalid geometry before the solver applies a penalty."""
+    point = dict(stage=stage, start=start, evaluation=evaluation,
+                 values=[float(v) if math.isfinite(v) else None for v in values],
+                 rings=plan.search_rings if stage == "搜索试算" else plan.limits.verification_rings)
+    if source is not None:
+        point["source"] = source
+    if error is not None:
+        point["error"] = str(error) or type(error).__name__
+    else:
+        state, line, field = max(
+            ((s, line, f) for s in report.get("configurations", [report])
+             for line in s["lines"] for f in line["fields"]),
+            key=lambda item: item[2]["rms_um"],
+        )
+        point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
+                     violations=len(report["violations"]),
+                     worst_rms=dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
+                                    field_deg=field["field_deg"], rms_um=field["rms_um"]))
+        if report["violations"]:
+            point["first_violation"] = report["violations"][0]
+    preview_lens(lens, stage, plan=plan, trial=point)
+    return point
+
+
+def _solve_start_worker(lens_dict, plan_dict, x_list, start_list, bounds_tuple, before, run_number, record_trace):
     lens_obj = Lens.model_validate(lens_dict)
     plan_obj = Optimization.model_validate(plan_dict)
     x_arr = np.asarray(x_list, dtype=float)
     start_arr = np.asarray(start_list, dtype=float)
     bounds_arr = (np.asarray(bounds_tuple[0], dtype=float), np.asarray(bounds_tuple[1], dtype=float))
-    return _solve(lens_obj, plan_obj, x_arr, start_arr, bounds_arr, before, np.random.default_rng(plan_obj.seed), run_number)
+    return _solve(lens_obj, plan_obj, x_arr, start_arr, bounds_arr, before, np.random.default_rng(plan_obj.seed),
+                  run_number, record_trace)
 
 
-def optimize(lens: Lens, plan: Optimization):
-    from concurrent.futures import ThreadPoolExecutor
+def optimize(lens: Lens, plan: Optimization, *, record_trace=True):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from . import compute_pool, jobs
 
@@ -1092,7 +1125,8 @@ def optimize(lens: Lens, plan: Optimization):
         raise ValueError("评价表只有零权重监视行，优化前请设置正权重目标。")
     x, bounds = plan.bounds(lens)
     before = summary(lens, plan.limits)
-    preview_lens(lens, "优化基准", report=before, plan=plan, values=x)
+    baseline = _optimization_point(plan, "优化基准", x, lens=lens, report=before)
+    points = [baseline]
     rng = np.random.default_rng(plan.seed)
     runs = []
     best_merit = math.inf
@@ -1114,7 +1148,11 @@ def optimize(lens: Lens, plan: Optimization):
         bounds_lists = (np.asarray(bounds[0]).tolist(), np.asarray(bounds[1]).tolist())
         pool = compute_pool.get_pool()
         cancel_check = jobs.bound_cancel_check()
-        bound_prog = jobs.bound_progress()
+        preview = jobs.bound_raw_preview()
+
+        def forward(kind, payload):
+            if kind == "lens_preview":
+                preview(payload)
 
         def _run_one(idx: int):
             return pool.run_callable(
@@ -1126,13 +1164,21 @@ def optimize(lens: Lens, plan: Optimization):
                 bounds_lists,
                 before,
                 idx + 1,
+                record_trace,
+                on_event=forward,
                 cancel_check=cancel_check,
             )
 
-        bound_prog(f"多起点并行优化（{plan.starts} 起点）", 0, plan.starts)
+        progress("并行优化 · 已完成起点", 0, plan.starts)
+        results = [None] * plan.starts
         with ThreadPoolExecutor(max_workers=min(plan.starts, pool.max_workers)) as ex:
-            results = list(ex.map(_run_one, range(plan.starts)))
+            pending = {ex.submit(_run_one, i): i for i in range(plan.starts)}
+            # Update progress in finish order, but keep selection and replay in start order.
+            for count, future in enumerate(as_completed(pending), 1):
+                results[pending[future]] = future.result()
+                progress("并行优化 · 已完成起点", count, plan.starts)
         for i, (start, result) in enumerate(zip(starts_vec, results, strict=True)):
+            points.extend(result.pop("points"))
             runs.append(
                 {
                     "initial": start.tolist(),
@@ -1180,7 +1226,8 @@ def optimize(lens: Lens, plan: Optimization):
                 span = radius * (upper-lower)
                 start = rng.uniform(np.maximum(lower, anchor-span), np.minimum(upper, anchor+span))
                 origin = dict(kind="local", radius=radius, parent=selected, center=anchor.tolist())
-            result = _solve(lens, plan, x, start, bounds, before, rng, i + 1)
+            result = _solve(lens, plan, x, start, bounds, before, rng, i + 1, record_trace)
+            points.extend(result.pop("points"))
             runs.append(
                 {
                     "initial": start.tolist(),
@@ -1220,10 +1267,14 @@ def optimize(lens: Lens, plan: Optimization):
                 ))
     for key in ("evaluations", "invalid", "verification_evaluations"):
         best[key] = sum(run[key] for run in runs)
+    chosen_point = best.pop("chosen_point")
+    if chosen_point is not None:
+        chosen_point["selected"] = True
     return {
         **best,
         "method": plan.method,
         "search_rings": plan.search_rings,
+        **({"trajectory": dict(labels=plan.variable_labels, points=points)} if record_trace else {}),
         **({"hammer": dict(search_budget=plan.starts * plan.max_evaluations,
                            per_start=plan.max_evaluations, initial_radius=plan.hammer_radius,
                            baseline_evaluations=1, search_rings=plan.search_rings,
@@ -1239,9 +1290,17 @@ def optimize(lens: Lens, plan: Optimization):
     }
 
 
-def _solve(lens, plan, x, start, bounds, before, rng, run_number):
+def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
     limits = plan.limits
     counts = {"evaluations": 0, "invalid": 0}
+    points = []
+
+    def record(stage, point, number, **result):
+        sample = _optimization_point(plan, stage, point, start=run_number, evaluation=number, **result)
+        if record_trace:
+            points.append(sample)
+            return sample
+
     requirements = [limits, *(c.local_limits(limits) for c in limits.configurations)]
 
     def residual(report):
@@ -1298,12 +1357,12 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             values = residual(report)
             if not np.isfinite(values).all():
                 raise ValueError("优化残差非有限值。")
-            preview_lens(candidate, "搜索试算", report=report, start=run_number,
-                         plan=plan, values=y, evaluation=counts["evaluations"])
-            return values, None if report["violations"] else report["merit"]
-        except (ValueError, ArithmeticError):
+        except (ValueError, ArithmeticError) as exc:
             counts["invalid"] += 1
+            record("搜索试算", y, counts["evaluations"], error=exc)
             raise
+        record("搜索试算", y, counts["evaluations"], lens=candidate, report=report)
+        return values, None if report["violations"] else report["merit"]
 
     def objective(y):
         try:
@@ -1346,12 +1405,13 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
         solution.x = lower + width * solution.x
     # 参数在边界内也可能违反光学要求。复核末点和粗采样下表现最好的可行点。
     candidate, after, chosen = lens, before, limits
+    chosen_point = None
     checked = {}
     hammer = plan.method == "hammer"
     verification, alternative = [], None
 
     def consider(point, source):
-        nonlocal candidate, after, chosen, alternative
+        nonlocal candidate, after, chosen, alternative, chosen_point
         key = tuple(point)
         if key in checked:
             return checked[key]
@@ -1363,12 +1423,12 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             design, settings = plan.at_point(lens, point)
             report = summary(design, settings)
         except (ValueError, ArithmeticError) as exc:
+            record("加密复核", point, len(checked) + 1, error=exc, source=source)
             checked[key] = None
             if hammer:
                 check.update(state="invalid", error=str(exc))
             return None
-        preview_lens(design, "加密复核", report=report, start=run_number,
-                     plan=plan, values=point, evaluation=len(checked) + 1)
+        sample = record("加密复核", point, len(checked) + 1, lens=design, report=report, source=source)
         # 回退二分可能命中已复核的点，仅缓存判定所需的状态。
         checked[key] = {"violations": report["violations"]}
         if hammer:
@@ -1385,6 +1445,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
             after["violations"] or report["merit"] < after["merit"]
         ):
             candidate, after, chosen = design, report, settings
+            chosen_point = sample
         return report
 
     final = consider(solution.x, "terminal")
@@ -1403,6 +1464,8 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number):
     return {
         "candidate": candidate.model_dump(),
         "candidate_plan": plan.model_copy(update={"limits": chosen}).model_dump() if plan.local_variables else None,
+        "points": points,
+        "chosen_point": chosen_point,
         "before": before,
         "after": after,
         **counts,
@@ -1892,7 +1955,7 @@ def _optimization_details(result):
 
 
 def _substitute_opt_worker(lens_dict, opt_plan_dict):
-    return optimize(Lens.model_validate(lens_dict), Optimization.model_validate(opt_plan_dict))
+    return optimize(Lens.model_validate(lens_dict), Optimization.model_validate(opt_plan_dict), record_trace=False)
 
 
 def _substitution_fields(reference, after):
@@ -2008,7 +2071,7 @@ def substitute(lens: Lens, plan: Substitution):
         reference_search = _optimization_details(ref_res)
     elif plan.optimization:
         progress("原材料 · 同条件重优化", 0, len(unique_codes)+1)
-        original = optimize(lens, plan.optimization)
+        original = optimize(lens, plan.optimization, record_trace=False)
         reference = original["after"]
         reference_search = _optimization_details(original)
 
@@ -2030,7 +2093,7 @@ def substitute(lens: Lens, plan: Substitution):
                         raise ValueError(opt_err or "替换后重优化失败。")
                 else:
                     progress("玻璃替换 · " + code, len(rows), len(unique_codes))
-                    optimized = optimize(Lens.model_validate(changed_dump), plan.optimization)
+                    optimized = optimize(Lens.model_validate(changed_dump), plan.optimization, record_trace=False)
                 fixed = optimized["before"]
                 after = optimized["after"]
                 changed = Lens.model_validate(optimized["candidate"])

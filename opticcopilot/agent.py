@@ -910,6 +910,19 @@ def tool_content(name, data):
         if len(data.get("native_issues", [])) > 20:
             data.update(native_issue_count=len(data["native_issues"]), native_issues=data["native_issues"][:20])
     visible = data
+    if name == "optimize" and "trajectory" in data:
+        # Keep step-by-step data available to read_record without resending every finite-difference probe.
+        points = data["trajectory"]["points"]
+        selected = next((p for p in points if p.get("selected")), None)
+        visible = {k: v for k, v in data.items() if k != "trajectory"}
+        if len(json.dumps(visible, ensure_ascii=False)) > 25000:
+            visible = _brief(data)
+        visible["trajectory_summary"] = dict(
+            baseline_worst_rms=points[0]["worst_rms"],
+            selected_verification=selected, labels=data["trajectory"]["labels"],
+            first_error=next((p["error"] for p in points if "error" in p), None),
+        )
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "analyze" and "lines" in data:
         # Keep the engine curves in the local action. The model only needs
         # the requested frequency and the measured range, even in a small case.
@@ -1103,7 +1116,8 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        text = json.dumps(result, ensure_ascii=False) if "mcp" in result or name == "full_field" else tool_content(name, result)
+        full = "mcp" in result or name in ("full_field", "optimize")
+        text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
     if spec.offset > len(text):
@@ -1539,7 +1553,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                 report_progress("澄光工具 · " + label, len(actions) + 1)
                 source_revision = revision
                 started = monotonic()
-                publish_state(active_tool=label, console="", trials=[])
+                publish_state(active_tool=label, active_call=len(actions) + 1, console="", trials=[])
                 try:
                     cancel_check()
                     if asked or deferred:

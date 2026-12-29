@@ -32,6 +32,27 @@ dialog pre{max-height:52vh;overflow:auto}
 .candidateStudy section{border-top:1px solid var(--line);padding-top:12px}
 .candidateStudy figure{margin:10px auto;max-width:720px}
 .candidateStudy canvas{width:100%;height:auto}
+#workspaceInfo:not(.resized):has(.optimizationTrajectory){width:min(1140px,96vw)}
+#workspaceInfo:has(.optimizationTrajectory){container-type:inline-size}
+#infoContent.optimizationTrajectory{
+  display:grid;grid-template-columns:minmax(0,1.45fr) minmax(340px,1fr);column-gap:20px;
+  align-content:start;align-items:start;font-variant-numeric:tabular-nums;white-space:normal
+}
+.optimizationTrajectory>.bar:not(.trajectoryScrub){grid-column:1/-1}
+.optimizationTrajectory>.bar:first-child strong{margin-right:auto}
+.optimizationTrajectory select{max-width:100%}
+.optimizationTrajectory canvas{cursor:crosshair;display:block}
+.optimizationTrajectory .trajectoryScrub{grid-column:1}
+.optimizationTrajectory .trajectoryScrub input{min-width:90px;accent-color:var(--blue)}
+.optimizationTrajectory section{grid-area:3/2/5/3;border-left:1px solid var(--line);padding-left:16px;overflow:auto;max-height:55vh}
+.optimizationTrajectory section p{margin:6px 0;color:#254560}
+.optimizationTrajectory section .trajectoryWarning{color:#9a3412;font-weight:600}
+.optimizationTrajectory table button{white-space:normal;text-align:left;width:100%;padding:4px 6px}
+.optimizationTrajectory button[aria-pressed=true],#previewTrajectory{background:#115f89;color:white}
+@container(max-width:940px){
+  #infoContent.optimizationTrajectory{grid-template-columns:minmax(0,1fr)}
+  .optimizationTrajectory section{grid-area:auto;border:0;padding:0;max-height:none}
+}
 .glassTrials>.bar>select{flex:1;min-width:12em}
 .glassTrials section>p{margin:6px 0}
 .glassTrials section>.bar select{max-width:100%}

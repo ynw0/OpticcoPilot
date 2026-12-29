@@ -219,7 +219,7 @@ ruff format --check opticcopilot tests
 - [ ] 逐面比较非球面化收益，支持面型转换并报告拟合误差和像质变化。
 - [ ] 按设计指标生成初始结构，支持镜片拆分、合并、增删后的约束重建和复算。
 - [ ] 多目标优化输出 Pareto 候选，展示像质、尺寸、成本和良率的取舍。
-- [ ] 可视化优化过程，实时查看评价函数、最差工况、参数轨迹，支持停止和回放。
+- [x] 可视化本地 optimize 过程。手动优化和澄光主任务按起点、试算与复核显示评价值、最差 RMS 工况和全部变量，保留失败原因，支持停止、逐步回放和 CSV。（design.py · _optimization_point、_solve、optimize，jobs.py · publish_raw_preview，static/optimization-trajectory.js、agent-panel.js、workspace.js，agent.py · tool_content、_read_record。按用户要求未运行测试。待验证串行与并行多起点、无效点、结构增量、取消与切换任务、入选点对应关系、历史回放和 CSV。）
 
 ### 公差、装调与加工制造
 

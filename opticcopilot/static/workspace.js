@@ -1237,7 +1237,7 @@ function startJobPolling(detail,finishResult,onTerminal=()=>{},onEnd=()=>{}) {
       detail.pauseRequested=!!state.pause_requested&&!["done","failed","cancelled"].includes(state.state);
       if(detail.name==="agent"||detail.name==="terminal"){
         const {round,reply,console,truncated,timeline,approval,question,steps,clarifications}=state;
-        detail.live={round,reply,console,truncated,timeline,approval,question,steps,clarifications,context_usage:state.context_usage,
+        detail.live={round,reply,console,truncated,timeline,approval,mcp_approval:state.mcp_approval,question,steps,clarifications,context_usage:state.context_usage,
           frame:state.lens_preview,tool:state.active_tool};
       }
       detail.state=state.state;detail.observedAt=new Date().toLocaleString();

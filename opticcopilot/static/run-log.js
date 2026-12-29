@@ -48,7 +48,7 @@ function logValue(key,value){
   const normalized=key.toLowerCase().replace(/[-_]/g,"");
   if(hiddenInputKeys.has(normalized)||["taskid","jobid","checkpointid","resumekey","ticket","settings",
      "reasoningcontent","reasoning","systemprompt","console","authorization"].includes(normalized))return undefined;
-  if(["zip","zmx"].includes(key))return "[独立文件已省略]";
+  if(["zip","zmx","mcp_files"].includes(key))return "[独立文件已省略]";
   if(value?.name==="terminal"&&(value.arguments!==undefined||value.result!==undefined)){
     return {tool:"terminal",omitted:true,elapsed_s:value.elapsed_s,exit_code:value.result?.exit_code,
       timed_out:value.result?.timed_out,error:value.result?.error?"终端执行失败":undefined};

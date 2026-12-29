@@ -103,7 +103,8 @@ def _wait_for_reply(kind, payload, seconds):
     if not job or "pending" not in job:
         raise ValueError("此操作需要工作台后台对话。")
     ready = Event()
-    progress("等待确认终端命令" if kind == "approval" else "等待回答", 0)
+    stage = {"approval": "等待确认终端命令", "mcp_approval": "等待确认 MCP 调用", "question": "等待回答"}
+    progress(stage[kind], 0)
     with _lock:
         check_cancelled()
         if pause_requested():
@@ -128,6 +129,13 @@ def _wait_for_reply(kind, payload, seconds):
 def ask_terminal(command):
     if not _wait_for_reply("approval", command, 120):
         raise ValueError("命令未执行。用户拒绝、追加了要求或确认已超时。请勿自动重试。")
+
+
+def ask_mcp(call):
+    if not _wait_for_reply("mcp_approval", call, 120):
+        raise ValueError("未调用外部 MCP。用户拒绝、追加了要求或确认已超时。请勿自动重试。")
+    if pause_requested():
+        raise PauseRequested
 
 
 def ask_user(question):
@@ -217,7 +225,7 @@ def guide(key, message):
         if job["state"] not in ("queued", "running") or not job.get("accepting"):
             raise ValueError("该任务已结束或不接受追加要求，请另发一轮。")
         job["pending"].append(message)
-        if "decision" in job and ("approval" in job or not job["decision"].is_set()):
+        if "decision" in job and ("approval" in job or "mcp_approval" in job or not job["decision"].is_set()):
             job.pop("decision_value", None)
             job["decision"].set()
         return {"queued": len(job["pending"])}

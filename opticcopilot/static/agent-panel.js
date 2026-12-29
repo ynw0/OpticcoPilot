@@ -94,7 +94,7 @@ function sessionManager(){
       if(q&&![chat.title,...chat.history.flatMap(t=>[t.task,t.answer,...(t.steps??[]).map(s=>s.text),...(t.clarifications??[]).flatMap(c=>[c.question,c.answer])])].some(t=>t.toLowerCase().includes(q)))return;
       const name=reportElement("span",chat.title);name.className="grow";
       const running=jobDetails.find(d=>d.session===chat.history&&jobPending(d));
-      const state=running?(running.live?.approval?"等待确认":running.live?.question?"等待回答":"运行中"):chat.history.length+" 轮";
+      const state=running?(running.live?.approval||running.live?.mcp_approval?"等待确认":running.live?.question?"等待回答":"运行中"):chat.history.length+" 轮";
       list.append(bar(name,state,control("打开",()=>{
         $("workspaceInfo").close();switchChat(index);
       }),control("整理记忆",()=>reviewChatMemory(chat)),control("删除",()=>{
@@ -117,7 +117,7 @@ function toolLabel(step){
     step.output_revision!==step.input_revision?"候选 v"+step.output_revision:"完成";
   const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
     search:"检索镜头",read_record:"回查记录",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
-  return (step.number?"#"+step.number+" ":"")+(label?label+" ("+step.name+")":step.name)+" · "+outcome+" · "+step.elapsed_s+" s";
+  return (step.number?"#"+step.number+" ":"")+(step.label??(label?label+" ("+step.name+")":step.name))+" · "+outcome+" · "+step.elapsed_s+" s";
 }
 function foldedLabel(usage){
   const parts=[];
@@ -149,10 +149,15 @@ function toolCard(action){
   const card=expandable(toolLabel({...action,error:data.error,timed_out:data.timed_out,exit_code:data.exit_code}),()=>{
     const args=typeof action.arguments==="string"?action.arguments:JSON.stringify(action.arguments,null,2);
     return "输入 v"+action.input_revision+" → v"+action.output_revision+"\n"+args+"\n\n"+
-      JSON.stringify(data,(key,v)=>["zip","zmx"].includes(key)?"见下载文件":v,2);
+      JSON.stringify(data,data.mcp?null:(key,v)=>["zip","zmx"].includes(key)?"见下载文件":v,2);
   });
   card.className="agentTool"+(failed?" error":"");
   if(data.error)card.firstChild.title=data.error;
+  if(action.mcp_files?.length){
+    const group=document.createElement("div");
+    group.append(card,...action.mcp_files.map(file=>mcpFileView(action.number,file)));
+    return group;
+  }
   return card;
 }
 async function previewAgent(){
@@ -163,9 +168,11 @@ async function previewAgent(){
   const panel=info("澄光 · 本轮上下文");
   panel.append(bar($("model").textContent,settings.mode==="plan"?"只读规划":"设计",
     turns.length+" / "+body.history.length+" 轮",preview.tools.length+" 个工具",
-    control("模型设置",()=>settingsDialog("model")),control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
+    control("模型设置",()=>settingsDialog("model")),control("智能体设置",()=>settingsDialog("agent")),
+    control("工具权限",()=>settingsDialog("tools")),control("MCP 服务",()=>settingsDialog("mcp"))));
   const meter=contextMeter(preview.context_usage);
   meter.open=true;panel.append(meter);
+  for(const message of preview.mcp_notices??[])panel.append(reportElement("p",message));
   for(const file of body.attachments)panel.append(expandable(fileSummary(file),()=>file.text||"图片随任务发送"));
   const pending=preview.folded_answers-preview.context_usage.reused_answers;
   if(pending)panel.append(reportElement("p","发送时预计再压缩 "+pending+" 条历史回答。预览仅估算压缩前用量。"));
@@ -645,7 +652,8 @@ function refreshAgentLive(ownerJobs){
       const stage=reportElement("strong","");stage.className="grow";
       const pause=control("暂停",()=>pauseAgent(d));
       const stop=control("停止",()=>cancelJobDetail(d));
-      const review=control("审阅终端命令",()=>confirmCommand(d,d.live.approval));
+      const review=control("审阅终端命令",()=>d.live.mcp_approval?
+        confirmMcp(d,d.live.mcp_approval):confirmCommand(d,d.live.approval));
       review.className="reviewCommand";
       const process=document.createElement("details");
       process.className="toolGroup";process.open=true;
@@ -698,7 +706,8 @@ function refreshAgentLive(ownerJobs){
       reply.replaceChildren();
       if(value)reply.append(s.console?reportElement("pre",value):agentMessage(value));
     }
-    review.hidden=!s.approval||d.pauseRequested;
+    review.hidden=!(s.approval||s.mcp_approval)||d.pauseRequested;
+    review.textContent=s.mcp_approval?"审阅 MCP · "+s.mcp_approval.tool:"审阅终端命令";
     if(s.question&&!d.pauseRequested){
       if(question.firstChild?.dataset.ticket!==s.question.ticket)question.replaceChildren(questionForm(d,s.question));
     }else if(question.firstChild)question.replaceChildren();
@@ -830,6 +839,7 @@ function setupAgentPanel(){
   }));
   $("agentConfig").onclick=()=>settingsDialog("agent");
   $("agentTools").onclick=()=>settingsDialog("tools");
+  $("agentMcp").onclick=()=>settingsDialog("mcp");
   $("agentNotes").onclick=()=>settingsDialog("projectMemory");
   $("agentShell").onclick=()=>guard(terminalDialog);
   $("chatSessions").onclick=sessionManager;

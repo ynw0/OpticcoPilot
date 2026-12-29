@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 
-from . import checkpoints, jobs, terminal, zmx
+from . import agent_mcp, checkpoints, jobs, terminal, zmx
 from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, probe_model, run_agent
 from .agent_context import answer_cut, cached_history, history_messages, history_start, retention_budget, window_usage
 from .agent_files import Attachment, parse_attachment, user_message
@@ -348,6 +348,29 @@ def probe_agent_model(body: AssistantSettings, x_model_key: str | None = Header(
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get("/api/agent/mcp")
+def mcp_servers():
+    from importlib.util import find_spec
+
+    try:
+        return {"installed": find_spec("mcp") is not None,
+                "servers": [{"name": name, "transport": item.transport} for name, item in agent_mcp.servers().items()]}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/agent/mcp/discover")
+def discover_mcp(server: str = Body(embed=True, min_length=1)):
+    try:
+        with agent_mcp.connections({server: None}) as (tools, notices):
+            if notices:
+                raise ValueError(" ".join(notices))
+            return [{"id": key, "name": tool.name, "description": tool.definition["description"],
+                     "parameters": tool.definition["parameters"]} for key, tool in tools.items()]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/agent/context")
 def agent_context(body: Task):
     """Preview the same prompt and initial permissions as the background agent."""
@@ -357,6 +380,8 @@ def agent_context(body: Task):
             body.lens, options, line=body.line, plan=body.plan, working_plan=body.working_plan,
             zoom=body.zoom, requirements=body.requirements, interactive=True,
         )
+        with agent_mcp.connections(agent_mcp.selection(options, body.plan)) as (external, notices):
+            agent_mcp.register(functions, external)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     cached = cached_history(body.history, options)
@@ -376,7 +401,7 @@ def agent_context(body: Task):
         if isinstance(msg["content"], list):
             msg["content"] = "\n".join(part.get("text", "[图片]") for part in msg["content"])
     return {"system": system, "context": context, "context_usage": usage, "history": history,
-            "folded_answers": folded, "tools": [v["function"] for v in tools]}
+            "folded_answers": folded, "tools": [v["function"] for v in tools], "mcp_notices": notices}
 
 
 @app.get("/api/terminal")
@@ -392,6 +417,17 @@ def start_terminal(body: terminal.Command, x_terminal_key: str = Header("")):
         return jobs.submit(lambda: terminal.run(body), interactive=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/jobs/{key}/mcp")
+def decide_mcp(key: str, ticket: str = Body(min_length=1), allow: bool = Body()):
+    try:
+        jobs.respond(key, "mcp_approval", ticket, allow)
+        return {"approved": allow}
+    except KeyError as exc:
+        raise HTTPException(404, "任务已过期。") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/jobs/{key}/terminal")

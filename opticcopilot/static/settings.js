@@ -4,7 +4,7 @@
 let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
-  accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
+  accent:"blue", density:"normal", motion:true, plugins:[], mcpServers:[], shortcuts:{},
   analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},modelThinking:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
@@ -96,7 +96,7 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
   const mode=$("agentMode").value;
   const selected=mode==="plan" && preferences.planModel ? preferences.planModel : model;
-  return {endpoint,mode,model:selected,instructions,disabled_tools,memory:active,
+  return {endpoint,mode,model:selected,instructions,disabled_tools,memory:active,mcp_tools:mcpSelection(),
     auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
     reasoning_effort:$("reasoningEffort").value,reasoning_mode:preferences.modelThinking[activeModelKey()]?.mode??"effort",
@@ -162,7 +162,7 @@ function notice(target,action) {
 const workbenchBackupGroups={
   appearance:"主题、表格密度与动效",
   shortcuts:"工作台快捷键",
-  permissions:"澄光工具权限",
+  permissions:"澄光内置工具权限",
   columns:"镜头表显示列",
 };
 function workbenchSettingsBackup() {
@@ -317,7 +317,7 @@ async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
   const tabs=bar();
-  for (const [key,title] of Object.entries({model:"模型",agent:"智能体",personal:"个性化",tools:"工具权限",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
+  for (const [key,title] of Object.entries({model:"模型",agent:"智能体",personal:"个性化",tools:"工具权限",mcp:"MCP 服务",plugins:"插件",memory:"全局记忆",projectMemory:"项目记忆",shortcuts:"快捷键",backup:"备份 / 迁移"})) {
     const item=control(title,()=>settingsDialog(key));
     if (page===key) item.className="primary";
     tabs.append(item);
@@ -496,8 +496,11 @@ async function settingsDialog(page,initial="") {
     };
   } else if (page==="projectMemory") {
     save=projectMemoryEditor(form,error,initial);
+  } else if (page==="mcp") {
+    save=await mcpSettings(form,error);
+    if(!save)return;
   } else if (page==="tools") {
-    form.append("允许澄光调用的工具。手动设计仍可使用全部工具。");
+    form.append("允许澄光调用的内置工具。手动设计仍可使用全部工具。外部工具在「MCP 服务」中单独授权。");
     const tools=await request("tools?agent=true").catch(e=>{error.textContent=e.message;});
     if (!tools || !form.isConnected) return;
     const list=document.createElement("div"), search=document.createElement("input"),count=document.createElement("output");

@@ -142,23 +142,34 @@ function budgetSummaryElement(b){
 }
 const subagentStatusLabels={queued:"排队",running:"探索中",verifying:"统一复算",done:"完成",failed:"失败",timeout:"超时",cancelled:"已取消"};
 const subagentStrategyLabels={initial_structure:"初始结构",glass_substitution:"换玻璃",optimization_strategy:"优化策略",diagnostic_probe:"像质探查",custom:"自定义"};
-function subagentLiveGrid(list){
+function subagentLiveGrid(list,runData=null){
   const grid=document.createElement("div");grid.className="subagentGrid";
   for(const s of list){
-    const card=document.createElement("div");card.className="subagentCard";card.dataset.status=s.status;
+    const card=document.createElement("button");
+    card.type="button";
+    card.className="subagentCard";
+    card.dataset.status=s.status||"queued";
+    card.title="点击在画布查看子 Agent 会话详情";
     const head=document.createElement("header");
-    head.append(reportElement("strong",s.id),reportElement("span",subagentStatusLabels[s.status]??s.status));
+    const idWrap=document.createElement("span");idWrap.className="subagentIdWrap";
+    const dot=document.createElement("i");dot.className="subagentDot";
+    idWrap.append(dot,reportElement("strong",s.rank?"#"+s.rank+" "+s.id:s.id));
+    const pill=reportElement("span",subagentStatusLabels[s.status]??s.status);
+    pill.className="subagentStatusPill";
+    head.append(idWrap,pill);
     card.append(head);
-    const meta=[subagentStrategyLabels[s.strategy]??s.strategy,s.rounds?"第 "+s.rounds+" 轮":null,
-      s.active_tool?"执行 "+s.active_tool:s.stage,s.elapsed_s?s.elapsed_s+" s":null].filter(Boolean).join(" · ");
-    card.append(reportElement("small",meta||s.goal));
+    const strat=subagentStrategyLabels[s.strategy]??s.strategy;
+    const meta=[strat,s.rounds?"第 "+s.rounds+" 轮":null,
+      s.active_tool?"调用 "+s.active_tool:s.stage,s.elapsed_s?Number(s.elapsed_s).toFixed(1)+" s":null].filter(Boolean).join(" · ");
+    card.append(reportElement("small",meta||s.goal||"等待分配任务"));
     if(s.worst_rms_um!=null||s.merit!=null||s.passed!=null){
-      const m=[s.passed===true?"约束通过":s.passed===false?"存在超限":null,
+      const m=[s.passed===true?"✓ 约束通过":s.passed===false?"⚠ 存在超限":null,
         s.merit!=null?"评价 "+Number(s.merit).toPrecision(5):null,
-        s.worst_rms_um!=null?"最差 RMS "+Number(s.worst_rms_um).toPrecision(5)+" μm":null,
-        s.worst_mtf!=null?"最低 MTF "+Number(s.worst_mtf).toPrecision(4):null].filter(Boolean).join(" · ");
-      if(m)card.append(reportElement("small",m));
+        s.worst_rms_um!=null?"RMS "+Number(s.worst_rms_um).toPrecision(5)+" μm":null,
+        s.worst_mtf!=null?"MTF "+Number(s.worst_mtf).toPrecision(4):null].filter(Boolean).join(" · ");
+      if(m){const ml=reportElement("small",m);ml.className="subagentMetrics";card.append(ml);}
     }
+    card.onclick=()=>openSubagentInCanvas(s,list,runData);
     grid.append(card);
   }
   return grid;
@@ -199,7 +210,12 @@ function toolCard(action){
     return "输入 v"+action.input_revision+" → v"+action.output_revision+"\n"+args+"\n\n"+
       JSON.stringify(data,data.mcp?null:(key,v)=>["zip","zmx"].includes(key)?"见下载文件":v,2);
   });
+  const toolCat=failed?"error":action.name==="spawn_subagents"||action.name==="adopt_subagent_candidate"?"subagent":
+    ["optimize","propose","substitute","candidate_study","asphere_study","zos_optimize"].includes(action.name)?"optimize":
+    ["analyze","merit","diagnose","zos_compare","zos_lde"].includes(action.name)?"analyze":
+    action.name==="terminal"?"terminal":action.result?.mcp?"mcp":"other";
   card.className="agentTool"+(failed?" error":"");
+  card.dataset.category=toolCat;
   if(data.error)card.firstChild.title=data.error;
   if(action.mcp_files?.length){
     const group=document.createElement("div");
@@ -354,7 +370,7 @@ function reviewChatMemory(chat){
       message.textContent=response.items.length?"整理出 "+response.items.length+" 条，处理结果如下。":"没有需要新增或更新的长期记忆。";
     }catch(e){run.disabled=false;message.textContent="";throw e;}
   }));
-  panel.append(reportElement("p","将这段会话 "+turns.length+" 轮中的用户消息、补充回答与启用的记忆交给当前模型。不发送助手回答、工具输出或额外镜头数据。新增按各库的自动保存设置处理，修改已有记忆需确认。关闭此窗口可放弃未返回的结果。"),
+  panel.append(reportElement("p","将这段会话 "+turns.length+" 轮用户消息与已启用记忆；修改已有记忆需确认。"),
     bar(run,control("返回会话",sessionManager)),message,error,results);
 }
 
@@ -471,7 +487,7 @@ function questionForm(d,prompt){
   return form;
 }
 async function pauseAgent(d){
-  if(!confirm("在当前请求或工具结束后暂停？本机服务将保存镜头、对话、候选和工具记录（含终端输出）。本浏览器将保留恢复标识。"))return;
+  if(!confirm("当前步骤结束后暂停并保存断点？"))return;
   d.pauseRequested=true;
   if(!d.reconnectKey)recordJobReconnect(d,true);
   updateJobReconnect(d);refreshProjectJobs();
@@ -579,7 +595,7 @@ function showAgentCheckpoints(selectedId){
         forgetCheckpoint(id,"已删除");showAgentCheckpoints();
       })));
     list.replaceChildren(bar(control("返回断点列表",()=>showAgentCheckpoints())),details,
-      reportElement("p","当前会话需匹配原输入。新标签按原输入打开，不带入其他工程的项目记忆。恢复入队后将移除断点。"),actions);
+      reportElement("p","恢复后将自动移除此断点。"),actions);
   }
 }
 
@@ -720,11 +736,18 @@ function refreshAgentLive(ownerJobs){
   const ids=active.map(d=>String(d.key)),follow=atChatEnd();
   live.hidden=!active.length;
   $("agentWelcome").hidden=!!$("chat").childElementCount||!!active.length;
+  if(!active.length){
+    delete $("assistant").dataset.agentState;
+  }else{
+    const top=active[0]?.live??{};
+    const hasActiveSub=(top.subagents??[]).some(x=>["queued","running","verifying"].includes(x.status));
+    $("assistant").dataset.agentState=hasActiveSub?"subagents":top.tool?"tool":top.reply?"streaming":"thinking";
+  }
   for(const el of [...live.children])if(!ids.includes(el.dataset.key))el.remove();
   for(const d of active.slice().reverse()){
     let row=live.querySelector('[data-key="'+d.key+'"]');
     if(!row){
-      row=document.createElement("section");row.dataset.key=d.key;
+      row=document.createElement("section");row.dataset.key=d.key;row.className="agentLiveRun";
       const stage=reportElement("strong","");stage.className="grow";
       const pause=control("暂停",()=>pauseAgent(d));
       const stop=control("停止",()=>cancelJobDetail(d));
@@ -733,7 +756,9 @@ function refreshAgentLive(ownerJobs){
       review.className="reviewCommand";
       const process=document.createElement("details");
       process.className="toolGroup";process.open=true;
-      process.append(reportElement("summary","思考过程"),document.createElement("div"),
+      const sum=reportElement("summary","思考过程");
+      const phaseStrip=document.createElement("div");phaseStrip.className="agentLivePhase";
+      process.append(sum,phaseStrip,document.createElement("div"),
         document.createElement("div"),reportElement("p",""));
       row.append(reportElement("p",d.question),bar(stage,pause,stop),process,
         document.createElement("div"),document.createElement("div"),document.createElement("div"),
@@ -769,7 +794,7 @@ function refreshAgentLive(ownerJobs){
         runtimeMeta.append(packs);
       }
     }
-    const [title,plan,trace,activity]=process.children;
+    const [title,phaseStrip,plan,trace,activity]=process.children;
     const pause=head.children[1];
     pause.disabled=!jobCanCancel(d)||d.accepting===false||d.pauseRequested;
     pause.textContent=d.pauseRequested?"正在暂停…":"暂停";
@@ -785,25 +810,53 @@ function refreshAgentLive(ownerJobs){
       trace.dataset.count=events.length;
       const lines=events.filter(t=>t.text||t.error||!["ask_user","update_plan"].includes(t.name));
       trace.className="agentTrace";
-      trace.replaceChildren(...lines.map(t=>t.text?agentMessage(d.redact(t.text)):reportElement("div",d.redact(toolLabel(t)))));
+      trace.replaceChildren(...lines.map(t=>{
+        if(t.text)return agentMessage(d.redact(t.text));
+        const item=reportElement("div",d.redact(toolLabel(t)));
+        item.className="traceToolDone"+(t.error?" error":"");
+        return item;
+      }));
     }
     if(s.clarifications?.length&&answers.dataset.count!==String(s.clarifications.length)){
       answers.dataset.count=s.clarifications.length;
       answers.replaceChildren(clarificationView(s.clarifications));
     }
     const value=d.redact(s.reply||s.console||"");
-    const state=s.reply?"answer":s.tool?"tool":"waiting";
+    const activeSubs=(s.subagents??[]).filter(x=>["queued","running","verifying"].includes(x.status));
+    const state=activeSubs.length?"subagents":s.reply?"answer":s.tool?"tool":"waiting";
     if(process.dataset.phase!==state){
       process.open=state!=="answer";
       process.dataset.phase=state;
     }
-    title.textContent="思考过程 · "+(s.tool?"正在执行 "+s.tool:s.reply?"正在回答":events.length?"整理结果":"等待模型响应")+foldedLabel(s.context_usage);
-    activity.textContent=s.context_usage?.compacting?"正在整理较早的记录，保留原文供回查。":s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
-      s.tool?jobProgressText(d):!events.length?"已发送本轮问题和上下文，等待公开摘要或工具调用。":"";
+    const phaseKey=state+"|"+(s.tool||"")+"|"+activeSubs.length+"|"+(s.subagents?.length||0)+"|"+!!s.context_usage?.compacting;
+    if(phaseStrip.dataset.key!==phaseKey){
+      phaseStrip.dataset.key=phaseKey;
+      phaseStrip.dataset.phase=state;
+      if(state==="tool"){
+        phaseStrip.innerHTML='<span class="liveSpinner" aria-hidden="true"></span><span class="phaseText">正在调用 <b>'+escapeHtml(s.tool)+'</b></span>';
+      }else if(state==="subagents"){
+        phaseStrip.innerHTML='<span class="livePulseBars" aria-hidden="true"><i></i><i></i><i></i></span><span class="phaseText">并行子 Agent 探索中（'+activeSubs.length+' / '+(s.subagents?.length||0)+' 运行中）</span>';
+      }else if(state==="answer"){
+        phaseStrip.innerHTML='<span class="liveStreamDot" aria-hidden="true"></span><span class="phaseText">正在生成回复…</span>';
+      }else{
+        phaseStrip.innerHTML='<span class="liveThinkDots" aria-hidden="true"><i></i><i></i><i></i></span><span class="phaseText">'+(s.context_usage?.compacting?"正在压缩较早上下文…":"澄光正在思考…")+'</span>';
+      }
+    }
+    title.textContent="思考过程 · "+(s.tool?"调用 "+s.tool:activeSubs.length?"并行子 Agent ("+activeSubs.length+")":s.reply?"生成回复":events.length?"整理结果":"思考中")+foldedLabel(s.context_usage);
+    activity.textContent=s.context_usage?.compacting?"正在整理较早记录…":s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
+      s.tool?jobProgressText(d):!events.length?"等待模型响应…":"";
+    reply.classList.toggle("agentStreaming",!!value&&state==="answer");
     if(row.lastReply!==value){
       row.lastReply=value;
       reply.replaceChildren();
-      if(value)reply.append(s.console?reportElement("pre",value):agentMessage(value));
+      if(value){
+        reply.append(s.console?reportElement("pre",value):agentMessage(value));
+        if(!s.console){
+          const liveActions=bar(control("在画布实时阅读",()=>openAgentCanvas({kind:"markdown",title:"澄光 · 实时回复",markdown:value})));
+          liveActions.className="liveReplyBar";
+          reply.append(liveActions);
+        }
+      }
     }
     review.hidden=!(s.approval||s.mcp_approval)||d.pauseRequested;
     review.textContent=s.mcp_approval?"审阅 MCP · "+s.mcp_approval.tool:"审阅终端操作";
@@ -813,6 +866,7 @@ function refreshAgentLive(ownerJobs){
   }
   if(follow)scrollChatEnd();
   else $("jumpChat").hidden=atChatEnd();
+  if(typeof refreshAgentDrawer==="function")refreshAgentDrawer();
 }
 
 // Manual commands have no model connection. Sending output to a model is a separate user action.
@@ -875,9 +929,8 @@ async function terminalDialog(){
     }
   }
   panel.append(bar(live,once,$("name").value+" · "+config.shell),
-    reportElement("p","起始目录 "+config.cwd+"　使用本机服务权限，目录不限制文件访问。"),session.view,single);
-  single.append(reportElement("p","每次启动独立进程，输出保留末 16 KiB。仅在手动加入对话并发送后提供给模型。"),
-    command,bar(key,"超时 / 秒",timeout,submit),error,log);
+    reportElement("small","目录："+config.cwd+"（本机服务权限，输出保留末 16 KiB）"),session.view,single);
+  single.append(command,bar(key,"超时 / 秒",timeout,submit),error,log);
   switchView(session.active||!jobDetails.some(d=>d.name==="terminal"&&d.owner.project_id===owner&&jobPending(d)));
   log.className="terminalLog";draw();
   const timer=setInterval(draw,400);
@@ -956,8 +1009,397 @@ function setupAgentPanel(){
   $("agentMcp").onclick=()=>settingsDialog("mcp");
   $("agentNotes").onclick=()=>settingsDialog("projectMemory");
   $("agentShell").onclick=()=>guard(terminalDialog);
-  $("chatSessions").onclick=sessionManager;
+  $("chatSessions").onclick=()=>toggleAgentDrawer();
   $("newChat").onclick=()=>switchChat();
   $("agentContext").onclick=()=>guard(previewAgent);
+  setupAgentDrawerAndCanvas();
   $("agentCheckpoints").onclick=()=>showAgentCheckpoints();
+}
+
+
+// ---- 澄光内嵌会话侧栏、子 Agent 会话与分栏画布 (Canvas) ----
+let agentDrawerTab="sessions";
+let agentCanvasState={open:false,kind:"empty",title:"澄光画布",markdown:"",subagentId:null,subagents:null,runData:null};
+
+function escapeHtml(str){
+  return String(str??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function collectSessionSubagents(){
+  const items=[];
+  for(const d of jobDetails){
+    if(d.name==="agent"&&d.session===conversation&&!d.reconnected&&d.live?.subagents?.length){
+      for(const s of d.live.subagents){
+        items.push({...s,_live:true,_jobKey:d.key,_groupList:d.live.subagents,_runData:null});
+      }
+    }
+  }
+  conversation.forEach((turn,tIdx)=>{
+    for(const run of turn.subagent_runs??[]){
+      const list=(run.ranked??[]).map(r=>({
+        id:r.id,status:r.status,strategy:r.strategy,rounds:r.model_requests,elapsed_s:r.elapsed_s,
+        passed:r.verification?.passed_hard_constraints,merit:r.verification?.merit,
+        worst_rms_um:r.verification?.worst_rms_um,worst_mtf:r.verification?.worst_mtf,
+        goal:r.goal||r.summary||"",summary:r.summary,error:r.error,candidate_ref:r.candidate_ref,
+        verification:r.verification,rank:r.rank,delta_merit:r.delta_merit,delta_worst_rms_um:r.delta_worst_rms_um,
+        _live:false,_turn:tIdx+1,_runData:run
+      }));
+      for(const item of list){
+        item._groupList=list;
+        items.push(item);
+      }
+    }
+  });
+  return items;
+}
+
+function toggleAgentDrawer(force){
+  const drawer=$("agentSessionsDrawer"),btn=$("chatSessions"),aside=$("assistant");
+  if(!drawer)return;
+  const open=force!=null?!!force:drawer.hidden;
+  drawer.hidden=!open;
+  aside.classList.toggle("drawerOpen",open);
+  if(btn)btn.setAttribute("aria-expanded",String(open));
+  if(open){
+    refreshAgentDrawer();
+    if(agentDrawerTab==="sessions")$("drawerSessionSearch")?.focus();
+  }
+}
+
+function switchAgentDrawerTab(tab){
+  agentDrawerTab=tab==="subagents"?"subagents":"sessions";
+  const drawer=$("agentSessionsDrawer");
+  if(!drawer)return;
+  for(const b of drawer.querySelectorAll("[data-drawer-tab]")){
+    const active=b.dataset.drawerTab===agentDrawerTab;
+    b.classList.toggle("active",active);
+    b.setAttribute("aria-selected",String(active));
+  }
+  $("drawerSessionsPane").hidden=agentDrawerTab!=="sessions";
+  $("drawerSubagentsPane").hidden=agentDrawerTab!=="subagents";
+  refreshAgentDrawer();
+}
+
+function refreshAgentDrawer(){
+  const drawer=$("agentSessionsDrawer");
+  if(!drawer)return;
+  const subItems=collectSessionSubagents();
+  const sCount=$("drawerSessionCount"),subCount=$("drawerSubagentCount");
+  if(sCount)sCount.textContent=String(savedChats.length+1);
+  if(subCount)subCount.textContent=String(subItems.length);
+  if(drawer.hidden)return;
+
+  const sList=$("drawerSessionList");
+  const q=($("drawerSessionSearch")?.value||"").trim().toLowerCase();
+  if(sList){
+    sList.replaceChildren();
+    const curTitle=currentChatName();
+    const curPreview=conversation.at(-1)?.task||"尚未开始对话";
+    const curRunning=jobDetails.find(d=>d.session===conversation&&jobPending(d));
+    const curMatch=!q||curTitle.toLowerCase().includes(q)||conversation.some(t=>(t.task+" "+t.answer).toLowerCase().includes(q));
+    if(curMatch){
+      const card=document.createElement("div");card.className="sessionCard active";
+      const top=document.createElement("div");top.className="sessionCardTop";
+      const titleEl=reportElement("strong",curTitle);titleEl.className="sessionCardTitle";
+      const badge=reportElement("span",curRunning?"运行中":"当前");
+      badge.className="sessionStateBadge"+(curRunning?" running":" current");
+      top.append(titleEl,badge);
+      const meta=reportElement("small",conversation.length+" 轮 · "+Array.from(curPreview).slice(0,26).join(""));
+      meta.className="sessionCardMeta";
+      const ops=document.createElement("div");ops.className="sessionCardOps";
+      ops.append(
+        control("重命名",e=>{
+          e.stopPropagation();
+          const next=prompt("重命名当前会话：",curTitle);
+          if(next!=null&&next.trim()){chatTitle=next.trim();refreshConversationExports();refreshProjectState();}
+        }),
+        control("整理记忆",e=>{
+          e.stopPropagation();
+          if(conversation.length)reviewChatMemory({title:curTitle,history:conversation});
+        })
+      );
+      ops.lastChild.disabled=!conversation.length;
+      card.append(top,meta,ops);
+      sList.append(card);
+    }
+
+    savedChats.forEach((chat,index)=>{
+      if(q&&![chat.title,...chat.history.flatMap(t=>[t.task,t.answer,...(t.steps??[]).map(s=>s.text)])].some(t=>String(t||"").toLowerCase().includes(q)))return;
+      const card=document.createElement("div");card.className="sessionCard";
+      const running=jobDetails.find(d=>d.session===chat.history&&jobPending(d));
+      const stateText=running?(running.live?.approval||running.live?.mcp_approval?"待确认":running.live?.question?"待回答":"运行中"):chat.history.length+" 轮";
+      const top=document.createElement("div");top.className="sessionCardTop";
+      const titleEl=reportElement("strong",chat.title||"未命名会话");titleEl.className="sessionCardTitle";
+      const badge=reportElement("span",stateText);
+      badge.className="sessionStateBadge"+(running?" running":"");
+      top.append(titleEl,badge);
+      const preview=chat.history.at(-1)?.task||"空白会话";
+      const meta=reportElement("small",Array.from(preview).slice(0,30).join(""));meta.className="sessionCardMeta";
+      const ops=document.createElement("div");ops.className="sessionCardOps";
+      ops.append(
+        control("重命名",e=>{
+          e.stopPropagation();
+          const next=prompt("重命名会话：",chat.title);
+          if(next!=null&&next.trim()){chat.title=next.trim();refreshAgentDrawer();refreshProjectState();}
+        }),
+        control("删除",e=>{
+          e.stopPropagation();
+          if(confirm("删除「"+chat.title+"」？")){savedChats.splice(index,1);refreshConversationExports();refreshProjectState();}
+        })
+      );
+      card.append(top,meta,ops);
+      card.onclick=()=>{switchChat(index);};
+      sList.append(card);
+    });
+    if(!sList.childElementCount){
+      sList.append(reportElement("p",q?"没有匹配的会话":"暂无历史会话，点击 ＋ 新建对话会自动归档当前会话。"));
+    }
+  }
+
+  const subList=$("drawerSubagentList");
+  if(subList){
+    subList.replaceChildren();
+    if(!subItems.length){
+      subList.append(reportElement("p","暂无子 Agent 会话。当澄光执行并行探索（spawn_subagents）时，各分支会话会显示在这里。"));
+    }else{
+      for(const s of subItems){
+        const card=document.createElement("button");
+        card.type="button";
+        card.className="subagentCard drawerSubCard"+(agentCanvasState.open&&agentCanvasState.subagentId===s.id?" selected":"");
+        card.dataset.status=s.status||"queued";
+        const head=document.createElement("header");
+        const idWrap=document.createElement("span");idWrap.className="subagentIdWrap";
+        const dot=document.createElement("i");dot.className="subagentDot";
+        idWrap.append(dot,reportElement("strong",(s.rank?"#"+s.rank+" ":"")+s.id));
+        const pill=reportElement("span",subagentStatusLabels[s.status]??s.status);pill.className="subagentStatusPill";
+        head.append(idWrap,pill);
+        card.append(head);
+        const strat=subagentStrategyLabels[s.strategy]??s.strategy;
+        const meta=[s._live?"实时运行":s._turn?"第 "+s._turn+" 轮":null,strat,
+          s.elapsed_s?Number(s.elapsed_s).toFixed(1)+" s":null].filter(Boolean).join(" · ");
+        card.append(reportElement("small",meta));
+        if(s.worst_rms_um!=null||s.merit!=null){
+          const m=[s.passed===true?"✓ 通过":s.passed===false?"⚠ 超限":null,
+            s.worst_rms_um!=null?"RMS "+Number(s.worst_rms_um).toPrecision(4)+" μm":null,
+            s.worst_mtf!=null?"MTF "+Number(s.worst_mtf).toPrecision(3):null].filter(Boolean).join(" · ");
+          if(m){const ml=reportElement("small",m);ml.className="subagentMetrics";card.append(ml);}
+        }
+        card.onclick=()=>openSubagentInCanvas(s,s._groupList||subItems,s._runData||null);
+        subList.append(card);
+      }
+    }
+  }
+}
+
+function toggleAgentCanvas(force){
+  const pane=$("agentCanvas"),btn=$("agentCanvasToggle"),aside=$("assistant");
+  if(!pane)return;
+  const open=force!=null?!!force:pane.hidden;
+  agentCanvasState.open=open;
+  pane.hidden=!open;
+  aside.classList.toggle("canvasOpen",open);
+  if(btn)btn.setAttribute("aria-expanded",String(open));
+  if(open&&agentCanvasState.kind==="empty")renderCanvasEmpty();
+  fitLensPreview();
+}
+
+function openAgentCanvas(spec){
+  agentCanvasState={...agentCanvasState,...spec,open:true};
+  const pane=$("agentCanvas"),body=$("agentCanvasBody"),tabs=$("agentCanvasTabs");
+  if(!pane||!body)return;
+  toggleAgentCanvas(true);
+  const kindLabels={markdown:"文档画布",subagent:"子 Agent 会话",candidate:"候选对比",empty:"澄光画布"};
+  $("agentCanvasKind").textContent=kindLabels[spec.kind]??"画布";
+  $("agentCanvasKind").dataset.kind=spec.kind||"empty";
+  $("agentCanvasTitle").textContent=spec.title||"澄光画布";
+  tabs.hidden=true;tabs.replaceChildren();
+  body.replaceChildren();
+
+  if(spec.kind==="markdown"){
+    body.append(agentMessage(spec.markdown||""));
+  }else if(spec.kind==="candidate"){
+    const wrap=document.createElement("div");wrap.className="canvasCandidateView";
+    if($("changes").innerHTML)wrap.append(reportElement("h4","处方变更摘要"),Object.assign(document.createElement("div"),{innerHTML:$("changes").innerHTML}));
+    if($("comparison").innerHTML)wrap.append(reportElement("h4","基准与候选对比"),Object.assign(document.createElement("div"),{innerHTML:$("comparison").innerHTML}));
+    if(!wrap.childElementCount)wrap.append(reportElement("p","当前没有待审阅的候选设计。"));
+    body.append(wrap);
+  }else if(spec.kind==="subagent"){
+    renderSubagentCanvas(spec);
+  }else{
+    renderCanvasEmpty();
+  }
+}
+
+function renderCanvasEmpty(){
+  const body=$("agentCanvasBody");
+  if(!body)return;
+  $("agentCanvasKind").textContent="画布";
+  $("agentCanvasKind").dataset.kind="empty";
+  $("agentCanvasTitle").textContent="澄光画布";
+  $("agentCanvasTabs").hidden=true;
+  body.replaceChildren();
+  const box=document.createElement("div");box.className="canvasEmpty";
+  box.append(reportElement("h4","侧边画布"),reportElement("p","并排阅读长回复、核对候选处方对比，或检查并行子 Agent 分支详情。"));
+  const actions=document.createElement("div");actions.className="canvasEmptyActions";
+  const lastTurn=conversation.at(-1);
+  if(lastTurn?.answer){
+    actions.append(control("打开最新澄光回复",()=>openAgentCanvas({kind:"markdown",title:"第 "+conversation.length+" 轮 · 澄光回复",markdown:lastTurn.answer})));
+  }
+  const subs=collectSessionSubagents();
+  if(subs.length){
+    actions.append(control("查看子 Agent 会话（"+subs.length+"）",()=>openSubagentInCanvas(subs[0],subs[0]._groupList||subs,subs[0]._runData||null)));
+  }
+  if(typeof candidate!=="undefined"&&candidate){
+    actions.append(control("查看当前候选对比",()=>openCandidateInCanvas()));
+  }
+  if(actions.childElementCount)box.append(actions);
+  body.append(box);
+}
+
+function openSubagentRunInCanvas(runData){
+  const list=(runData.ranked??[]).map(r=>({
+    id:r.id,status:r.status,strategy:r.strategy,rounds:r.model_requests,elapsed_s:r.elapsed_s,
+    passed:r.verification?.passed_hard_constraints,merit:r.verification?.merit,
+    worst_rms_um:r.verification?.worst_rms_um,worst_mtf:r.verification?.worst_mtf,
+    goal:r.goal||r.summary||"",summary:r.summary,error:r.error,candidate_ref:r.candidate_ref,
+    verification:r.verification,rank:r.rank,delta_merit:r.delta_merit,delta_worst_rms_um:r.delta_worst_rms_um
+  }));
+  if(!list.length)return;
+  openSubagentInCanvas(list[0],list,runData);
+}
+
+function openSubagentInCanvas(sub,list=null,runData=null){
+  const group=list&&list.length?list:[sub];
+  const mdLines=[
+    "# 子 Agent · "+sub.id,
+    "- 策略："+(subagentStrategyLabels[sub.strategy]??sub.strategy??"—"),
+    "- 状态："+(subagentStatusLabels[sub.status]??sub.status??"—"),
+    sub.elapsed_s?"- 耗时："+sub.elapsed_s+" s":null,
+    sub.merit!=null?"- 评价值："+Number(sub.merit).toPrecision(6):null,
+    sub.worst_rms_um!=null?"- 最差 RMS："+Number(sub.worst_rms_um).toPrecision(6)+" μm":null,
+    sub.worst_mtf!=null?"- 最低 MTF："+Number(sub.worst_mtf).toPrecision(4):null,
+    sub.candidate_ref?"- 候选引用：`"+sub.candidate_ref+"`":null,
+    sub.goal?"\n## 目标\n"+sub.goal:null,
+    sub.summary?"\n## 分支总结\n"+sub.summary:null,
+    sub.error?"\n## 错误信息\n"+sub.error:null,
+  ].filter(Boolean).join("\n");
+  openAgentCanvas({
+    kind:"subagent",
+    title:"子 Agent · "+sub.id,
+    markdown:mdLines,
+    subagentId:sub.id,
+    subagent:sub,
+    subagents:group,
+    runData
+  });
+  refreshAgentDrawer();
+}
+
+function renderSubagentCanvas(spec){
+  const body=$("agentCanvasBody"),tabs=$("agentCanvasTabs");
+  const sub=spec.subagent,group=spec.subagents||[sub];
+  if(group.length>1){
+    tabs.hidden=false;
+    for(const item of group){
+      const b=document.createElement("button");
+      b.type="button";
+      b.className="canvasSubTab"+(item.id===sub.id?" active":"");
+      b.dataset.status=item.status||"queued";
+      b.innerHTML='<i class="subagentDot"></i><span>'+escapeHtml((item.rank?"#"+item.rank+" ":"")+item.id)+'</span>';
+      b.onclick=()=>openSubagentInCanvas(item,group,spec.runData);
+      tabs.append(b);
+    }
+  }
+  const wrap=document.createElement("div");wrap.className="canvasSubagentDetail";
+  const metaBar=document.createElement("div");metaBar.className="canvasMetaBar";
+  const st=reportElement("span",subagentStatusLabels[sub.status]??sub.status);
+  st.className="subagentStatusPill";st.dataset.status=sub.status;
+  const strat=reportElement("span",subagentStrategyLabels[sub.strategy]??sub.strategy??"并行分支");
+  strat.className="toolsetBadge";
+  metaBar.append(st,strat);
+  if(sub.rounds)metaBar.append(reportElement("small","第 "+sub.rounds+" 轮"));
+  if(sub.elapsed_s)metaBar.append(reportElement("small",Number(sub.elapsed_s).toFixed(1)+" s"));
+  wrap.append(metaBar);
+
+  const kpis=document.createElement("div");kpis.className="canvasKpiGrid";
+  const addKpi=(label,val,tone="")=>{
+    const card=document.createElement("div");card.className="canvasKpi"+(tone?" "+tone:"");
+    card.append(reportElement("small",label),reportElement("strong",val));
+    kpis.append(card);
+  };
+  if(sub.passed!=null)addKpi("硬约束",sub.passed?"通过":"存在超限",sub.passed?"ok":"warn");
+  if(sub.merit!=null)addKpi("评价值",Number(sub.merit).toPrecision(5)+(sub.delta_merit!=null?" ("+(sub.delta_merit>0?"+":"")+Number(sub.delta_merit).toPrecision(3)+")":""));
+  if(sub.worst_rms_um!=null)addKpi("最差 RMS",Number(sub.worst_rms_um).toPrecision(5)+" μm");
+  if(sub.worst_mtf!=null)addKpi("最低 MTF",Number(sub.worst_mtf).toPrecision(4));
+  if(sub.verification?.min_ray_fraction!=null)addKpi("最低通光",(sub.verification.min_ray_fraction*100).toFixed(1)+"%");
+  if(kpis.childElementCount)wrap.append(kpis);
+
+  if(sub.candidate_ref){
+    const refBar=bar(
+      reportElement("code",sub.candidate_ref),
+      control("在对话中采用此候选",()=>{
+        composeAgent("请调用 adopt_subagent_candidate 升格并复核子 Agent 候选 "+sub.candidate_ref+"。");
+      })
+    );
+    refBar.className="canvasRefBar";
+    wrap.append(refBar);
+  }
+  if(sub.goal){
+    wrap.append(reportElement("h4","探索目标"),reportElement("p",sub.goal));
+  }
+  if(sub.error){
+    const err=reportElement("div",sub.error);err.className="canvasErrorBox";
+    wrap.append(reportElement("h4","异常信息"),err);
+  }
+  if(sub.summary){
+    wrap.append(reportElement("h4","分支结论"),agentMessage(sub.summary));
+  }
+  if(sub.verification&&Object.keys(sub.verification).length){
+    wrap.append(expandable("统一复算指标 JSON",()=>JSON.stringify(sub.verification,null,2)));
+  }
+  if(spec.runData){
+    wrap.append(bar(control("打开完整排行榜弹窗",()=>subagentStudyPanel(spec.runData))));
+  }
+  body.append(wrap);
+}
+
+function openCandidateInCanvas(){
+  openAgentCanvas({kind:"candidate",title:"候选处方对比",markdown:$("changes").textContent+"\n\n"+$("comparison").textContent});
+}
+
+function setupAgentDrawerAndCanvas(){
+  const drawer=$("agentSessionsDrawer");
+  if(drawer){
+    for(const b of drawer.querySelectorAll("[data-drawer-tab]")){
+      b.onclick=()=>switchAgentDrawerTab(b.dataset.drawerTab);
+    }
+    $("closeAgentDrawer").onclick=()=>toggleAgentDrawer(false);
+    $("drawerSessionSearch").oninput=()=>refreshAgentDrawer();
+    $("drawerNewChat").onclick=()=>{switchChat();refreshAgentDrawer();};
+  }
+  const toggleBtn=$("agentCanvasToggle");
+  if(toggleBtn)toggleBtn.onclick=()=>toggleAgentCanvas();
+  const closeBtn=$("agentCanvasClose");
+  if(closeBtn)closeBtn.onclick=()=>toggleAgentCanvas(false);
+  const wideBtn=$("agentCanvasWide");
+  if(wideBtn)wideBtn.onclick=()=>{
+    const wide=$("assistant").classList.toggle("canvasWide");
+    wideBtn.setAttribute("aria-pressed",String(wide));
+    wideBtn.textContent=wide?"还原":"宽屏";
+    fitLensPreview();
+  };
+  const copyBtn=$("agentCanvasCopy");
+  if(copyBtn)copyBtn.onclick=()=>{
+    const content=agentCanvasState.markdown||$("agentCanvasBody")?.innerText||"";
+    if(content)copyWorkbenchText(content,"复制画布内容");
+  };
+  const exportBtn=$("agentCanvasExport");
+  if(exportBtn)exportBtn.onclick=()=>{
+    const content=agentCanvasState.markdown||$("agentCanvasBody")?.innerText||"";
+    if(!content)return;
+    const fname=(agentCanvasState.title||"澄光画布").replace(/[\\/:*?"<>|]/g,"_")+".md";
+    saveBlob(new Blob([content+"\n"],{type:"text/markdown;charset=utf-8"}),fname);
+  };
+  const candCanvas=$("candidateCanvasBtn");
+  if(candCanvas)candCanvas.onclick=()=>openCandidateInCanvas();
 }

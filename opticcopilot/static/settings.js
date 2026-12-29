@@ -220,7 +220,7 @@ function settingsBackupPanel(form,error) {
   const preview=document.createElement("div"),file=document.createElement("input");
   file.type="file";file.accept=".json,application/json";
   let serial=0;
-  form.append(reportElement("p","迁移范围：主题、表格密度、动效、快捷键、澄光工具权限和镜头表显示列。模型服务配置及密钥、回答偏好、全局或项目记忆、插件、收藏、窗口状态、镜头与工程、恢复草稿均不导出；命名分析预设不在此备份范围。工具权限迁移时不解除本机未识别的原有禁用项。备份不会自动改变当前浏览器设置。"),
+  form.append(reportElement("p","含外观、快捷键、工具权限与镜头表列；不含模型密钥、记忆与工程数据。"),
     control("导出工作台设置 JSON",notice(error,()=>download(workbenchSettingsBackup(),"工作台设置"))),
     bar("选择设置备份",file),preview);
   file.onchange=notice(error,async()=>{
@@ -238,7 +238,7 @@ function settingsBackupPanel(form,error) {
     if(version!==serial||!form.isConnected)return;
     const current=workbenchSettingsBackup().settings,choices=[];
     preview.append(reportElement("h3","迁移预览 · "+selected.name),
-      reportElement("p","请核对当前值与导入值。默认保留本机设置；只有主动勾选的有效设置组才会写入。"));
+      reportElement("p","勾选需要导入的设置组："));
     for(const [group,label] of Object.entries(workbenchBackupGroups)){
       if(!Object.hasOwn(incoming.settings,group))continue;
       const block=document.createElement("fieldset");
@@ -366,7 +366,7 @@ async function settingsDialog(page,initial="") {
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+
       '<label>规划模型<input name="planModel" placeholder="留空沿用设计模型"></label>'+
       '<label>API 密钥<input name="secret" type="password" autocomplete="off" placeholder="仅在当前页面有效"></label>'+
-      '<small class="hint">支持 OpenAI / Responses / Anthropic / Gemini；更换地址时需重填密钥。</small>'+
+      '<small class="hint">更换服务地址时需重填密钥。</small>'+
       '<fieldset class="modelLimits"><legend>并行子 Agent 模型（可选，留空沿用主模型）</legend>'+
       '<label>子 Agent 协议<select name="subagent_provider"><option value="">沿用主模型</option>'+
       '<option value="openai_compatible">OpenAI Chat Completions</option>'+
@@ -431,7 +431,7 @@ async function settingsDialog(page,initial="") {
       f.provider.value=f.endpoint.value=f.model.value=f.planModel.value=f.secret.value="";
       f.subagent_provider.value=f.subagent_endpoint.value=f.subagent_model.value=f.subagent_secret.value="";
       showLimits();
-    }),reportElement("p","长度单位为 token，按服务商公布的窗口填写。自动压缩阈值填 0 关闭，近期原文填 0 自动保留约 10%。压缩会额外调用当前模型。"),editors);
+    }),reportElement("p","单位：token（压缩阈值 0 = 关闭，保留原文 0 = 约 10%）。"),editors);
     showLimits();
     function checkHttpUrl(raw,label){
       const url=new URL(raw);
@@ -461,20 +461,19 @@ async function settingsDialog(page,initial="") {
   } else if (page==="agent") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI / Anthropic / Gemini SSE）</label>'+
       '<label class="inline"><input type="checkbox" name="progressive_tools">按需分层加载光学工具（常驻 4 个核心工具 + 7 个按需领域工具包）</label>'+
-      '<p>工具调用不限总轮数。同一组调用连续重复三遍，参数和结果都没有变化时自动停止。运行中可追加要求、暂停或停止。</p>'+
+      '<small class="hint">同组调用连续 3 次无变化自动停机；运行中可追加、暂停或停止。</small>'+
       '<fieldset class="modelLimits"><legend>执行总预算与停止条件（0 为不限）</legend>'+
       '<label>最大模型请求次数<input type="number" name="max_model_requests" min="0" max="1000" step="1" required></label>'+
       '<label>最大工具调用次数<input type="number" name="max_tool_calls" min="0" max="2000" step="1" required></label>'+
       '<label>最大总 Token 数<input type="number" name="max_total_tokens" min="0" max="50000000" step="1000" required></label>'+
       '<label>墙钟限时（秒）<input type="number" name="max_wall_seconds" min="0" max="86400" step="10" required></label>'+
       '<label>累计数值计算限时（秒）<input type="number" name="max_compute_seconds" min="0" max="86400" step="10" required></label>'+
-      '<small>达到任意非零上限时清晰报告停机原因，并保留已算出的工作版本与候选结果。</small></fieldset>'+
-      '<label>携带最近几轮对话（0 为全部，保留完整会话记录）<input type="number" name="history_turns" min="0" max="200" required></label>'+
-      '<p>上下文长度与自动压缩在「模型」页设置。澄光会保留用户原话、澄清问答、镜头和方案。</p>'+
+      '<small>触达上限时自动停机并保留已有候选。</small></fieldset>'+
+      '<label>携带历史轮数（0 = 全部）<input type="number" name="history_turns" min="0" max="200" required></label>'+
       '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
-      '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
+      '<small class="hint">附加于内置光学规则之后。</small>'+
       '<label class="inline"><input type="checkbox" name="terminal">允许澄光在设计模式申请终端命令</label>'+
-      '<p>未锁定方案时可申请单次命令或任务内交互终端。启动、输入、读取、中断和退出均单独确认，输出会发给当前模型。手动会话独立。终端使用本机服务权限，工作目录不限制文件访问。</p>';
+      '<small class="hint">每步终端操作均需确认；使用本机服务权限。</small>';
     const poolNote=reportElement("p","并行数值计算池状态查询中…");
     form.append(poolNote);
     request("compute-pool").then(info=>{
@@ -509,7 +508,7 @@ async function settingsDialog(page,initial="") {
     save=()=>storePreferences({motion:f.motion.checked,accent:f.accent.value,density:f.density.value,instructions:f.instructions.value.trim()});
   } else if (page==="shortcuts") {
     const current=workbenchShortcuts(), inputs={};
-    form.append("快捷键仅作用于当前工作台。Ctrl/⌘ 在 Windows/Linux 上使用 Ctrl，在 macOS 上使用 Command。可单独关闭操作或设置组合键，不能重复。浏览器或操作系统保留的快捷键可能无法使用。");
+    form.append(reportElement("small","Windows/Linux 用 Ctrl，macOS 用 ⌘；组合键不可重复。"));
     for(const [action,item] of Object.entries(shortcutActions)){
       const label=document.createElement("label"), select=document.createElement("select");
       for(const key of shortcutChoices)select.add(new Option(shortcutLabel(key),key));
@@ -521,7 +520,7 @@ async function settingsDialog(page,initial="") {
       error.textContent="";
     }));
     const fixed=document.createElement("p");
-    fixed.textContent="固定操作：面数据 Enter / Shift + Enter 上下移动；Esc 取消选区或收起窗口；双击标题栏最大化或还原；表格选区 Ctrl/⌘ + C 复制。编辑文本时保留浏览器的撤销、重做与复制行为。";
+    fixed.textContent="固定键：Enter/Shift+Enter 换行 · Esc 取消/收起 · 双击标题栏最大化 · Ctrl/⌘+C 复制选区";
     form.append(fixed);
     save=()=>{
       const shortcuts={},used=new Map();
@@ -534,7 +533,7 @@ async function settingsDialog(page,initial="") {
       storePreferences({shortcuts});
     };
   } else if (page==="memory") {
-    form.innerHTML='<label class="inline"><input type="checkbox" name="enabled">在新请求中使用勾选的记忆</label><p>仅保存在此浏览器。关闭后不再附加这些记忆，已有对话内容仍可作为上下文。</p>';
+    form.innerHTML='<label class="inline"><input type="checkbox" name="enabled">在新请求中使用勾选的记忆</label><small class="hint">仅保存在本地浏览器。</small>';
     const original=p.memory,items=structuredClone(p.memory);
     const auto=document.createElement("input"),autoLabel=document.createElement("label");
     auto.type="checkbox";auto.checked=!!p.autoGlobal;autoLabel.className="inline";
@@ -588,7 +587,7 @@ async function settingsDialog(page,initial="") {
     save=await mcpSettings(form,error);
     if(!save)return;
   } else if (page==="tools") {
-    form.append("允许澄光调用的内置工具。手动设计仍可使用全部工具。按需分层加载模式仍严格服从此处禁用列表。外部工具在「MCP 服务」中单独授权。");
+    form.append(reportElement("small","勾选允许澄光调用的内置工具（外部工具见 MCP 服务）。"));
     const [tools,meta]=await Promise.all([
       request("tools?agent=true").catch(e=>{error.textContent=e.message;}),
       request("toolsets").catch(()=>null),
@@ -646,7 +645,7 @@ function projectMemoryEditor(form,error,initial="") {
   const auto=document.createElement("input"),autoLabel=document.createElement("label");
   auto.type="checkbox";auto.checked=!!draft.auto;autoLabel.className="inline";
   autoLabel.append(auto,"澄光主动保存有原话依据的工程决定和纠正，允许撤销");
-  form.append(enabledLabel,autoLabel,reportElement("p","这些决定随当前工程 JSON 和版本快照保存，不写入浏览器全局记忆。新建或打开其他镜头时清空；关闭后不向模型附加。启用项会发送至配置的模型服务，请勿记录密钥。"),usage,list);
+  form.append(enabledLabel,autoLabel,reportElement("small","随当前工程保存；启用项会发给模型，请勿写入密钥。"),usage,list);
   const add=(text="")=>draft.entries.push({on:true,scope:"",text,version:null});
   if(initial || !draft.entries.length) add(initial);
   const populated=()=>draft.entries.filter(item=>item.scope.trim()||item.text.trim()||item.version);

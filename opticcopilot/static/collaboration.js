@@ -18,9 +18,10 @@ function exportConversation(format) {
 function refreshConversationExports() {
   $("agentWelcome").hidden=!!conversation.length||!$("agentLive").hidden;
   $("chatSessions").textContent="会话 · "+(savedChats.length+1);
-  $("chatSessions").title=currentChatName();
+  $("chatSessions").title="切换历史会话与子 Agent（当前："+currentChatName()+"）";
   $("chatTitleLine").textContent=currentChatName()+" · "+conversation.length+" 轮";
   for (const id of ["exportChatMarkdown","exportChatJson"]) $(id).disabled=!conversation.length;
+  if (typeof refreshAgentDrawer==="function") refreshAgentDrawer();
 }
 
 let refreshChatSearch=()=>{};
@@ -98,8 +99,9 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
   const timeline=response.timeline??[];
   const process=response.process??timeline.map(t=>t.text??toolLabel(t));
   const attachments=response.attachments??[];
+  const subagentRuns=(response.actions??[]).filter(a=>a.name==="spawn_subagents"&&a.result?.ranked).map(a=>a.result);
   history.push({task,attachments,answer:response.answer,mode:response.mode??"design",steps,clarifications,process,
-    history_summary:response.history_summary});
+    history_summary:response.history_summary,subagent_runs:subagentRuns.length?subagentRuns:undefined});
   for (const [who, message] of [
     ["我", task],
     [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
@@ -148,6 +150,14 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
       for(const action of calls)if(action.name==="memory"&&!action.stale&&action.result.proposal&&notes)
         target.append(memoryCard(action.result,notes,allowAuto&&!response.incomplete));
     }else {
+      const openCanvasBtn=control("画布打开",()=>{
+        if(typeof openAgentCanvas==="function"){
+          const heading=Array.from(task).slice(0,28).join("").trim()||"澄光回复";
+          openAgentCanvas({kind:"markdown",title:"第 "+(turn+1)+" 轮 · "+heading,markdown:message});
+        }
+      });
+      openCanvasBtn.className="canvasActionBtn";
+      actions.prepend(openCanvasBtn);
       actions.append(control("从这里分支",()=>forkChat(turn+1)));
       target.append(entry);
       const stopLabels={
@@ -213,8 +223,29 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
       if(action.name==="asphere_study"&&action.result.scores)
         target.append(control("非球面化收益 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
-      if(action.name==="spawn_subagents"&&action.result.ranked)
-        target.append(control("查看子 Agent 并行排行榜（"+action.result.completed+"/"+action.result.total+"）",()=>subagentStudyPanel(action.result)));
+      if(action.name==="spawn_subagents"&&action.result.ranked){
+        const subBox=document.createElement("div");
+        subBox.className="subagentHistoryBlock";
+        const barEl=bar(
+          control("在画布查看子 Agent（"+action.result.completed+"/"+action.result.total+"）",()=>{
+            if(typeof openSubagentRunInCanvas==="function")openSubagentRunInCanvas(action.result);
+            else subagentStudyPanel(action.result);
+          }),
+          control("弹窗排行榜",()=>subagentStudyPanel(action.result))
+        );
+        subBox.append(barEl);
+        if(typeof subagentLiveGrid==="function"){
+          const items=(action.result.ranked??[]).map(r=>({
+            id:r.id,status:r.status,strategy:r.strategy,rounds:r.model_requests,elapsed_s:r.elapsed_s,
+            passed:r.verification?.passed_hard_constraints,merit:r.verification?.merit,
+            worst_rms_um:r.verification?.worst_rms_um,worst_mtf:r.verification?.worst_mtf,
+            goal:r.goal||r.summary||"",summary:r.summary,error:r.error,candidate_ref:r.candidate_ref,
+            verification:r.verification,rank:r.rank,delta_merit:r.delta_merit,delta_worst_rms_um:r.delta_worst_rms_um
+          }));
+          if(items.length)subBox.append(subagentLiveGrid(items,action.result));
+        }
+        target.append(subBox);
+      }
       const wizard=action.name==="optimization_targets";
       if(wizard&&action.result.dimensions?.length)target.append(savedDimensions(action));
       if (wizard && !action.result.added_count) continue;
@@ -340,7 +371,7 @@ function reviewStoredCandidate(name,next,plan,source){
 function candidateArchiveDialog(addCurrent=false) {
   const panel=info("工程候选档案"),error=document.createElement("p"),list=document.createElement("div");
   error.className="error";
-  panel.append("收藏与查看均不采用候选或修改镜头。档案与当前工程一起保存；来源显示原计算记录，缺失时不补造。",error);
+  panel.append("仅存档查看，不修改当前镜头。",error);
   const refresh=()=>{
     list.replaceChildren();
     if(!candidateArchive.length)list.append("此工程暂无候选档案。");
@@ -414,7 +445,7 @@ function candidateComparisonPanel(bundle) {
   const panel=info("多候选同工况复算结果");
   const sampling=bundle.report;
   panel.append("参考镜头："+bundle.baseline.name+" · "+sampling.rings+" 环 · FFT "+sampling.grid+
-    " · "+sampling.frequency_lp_mm+" lp/mm","所有结果来自相同参考镜头的系统工况。仅比较各候选的基准结构；不应用各自优化方案的多重结构增量、不做约束合格或优劣排名。");
+    " · "+sampling.frequency_lp_mm+" lp/mm","按同一参考工况比较基准结构，不含多重结构增量。");
   const csvRows=[];
   for(const entry of bundle.entries){
     const title=document.createElement("h3");
@@ -475,7 +506,7 @@ function candidateCompareDialog() {
     report={rings:sampling.rings,grid:sampling.grid,frequency_lp_mm:sampling.frequency,limits:null};
   panel.append("参考当前镜头："+baseline.name+" · "+report.rings+" 环 · FFT "+report.grid+
     " · "+report.frequency_lp_mm+" lp/mm。",
-    "按当前镜头的波长、视场、物距、孔径、环境、偏振等系统工况，逐项调用既有 version_compare，保留各候选自身曲面、光阑位置和求解规则。若工况不能转换，显示原错误。仅复算基准结构，不套用各候选的多重结构增量或优化约束，也不采用任一方案。");
+    "按当前镜头工况逐项复算基准结构，不修改或采用候选。");
   const selected=candidateArchive.map(entry=>{
     const check=document.createElement("input"),label=document.createElement("label");
     check.type="checkbox";check.checked=true;

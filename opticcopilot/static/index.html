@@ -318,24 +318,57 @@
         </section>
       <section class="card side" id="assistant">
         <div class="agentHeader">
-          <span class="orb"><i></i></span>
+          <span class="orb" aria-hidden="true"><i></i></span>
           <div class="agentTitle"><b>澄光</b><small id="chatTitleLine"></small></div>
-          <button id="chatSessions">会话</button>
+          <button id="chatSessions" class="agentHeaderPill" aria-expanded="false" title="切换历史会话与并行子 Agent">会话</button>
           <button id="newChat" title="开启新对话">＋ 新对话</button>
-          <button id="agentConfig">设置</button>
-          <button id="agentMore" popovertarget="agentMenu">更多 ▾</button>
+          <button id="agentCanvasToggle" class="agentHeaderPill" aria-expanded="false" title="打开/收起侧边画布（报告、对比与子 Agent 详情）">画布</button>
+          <button id="agentConfig" title="智能体与模型设置">设置</button>
+          <button id="agentMore" popovertarget="agentMenu" title="上下文、工具权限、记忆、终端与导出">工具箱 ▾</button>
         </div>
+        <div class="assistantWorkspace" id="assistantWorkspace">
+          <aside class="agentDrawer" id="agentSessionsDrawer" aria-label="会话与子 Agent" hidden>
+            <div class="agentDrawerTabs" role="tablist">
+              <button type="button" class="active" data-drawer-tab="sessions" role="tab" aria-selected="true">历史会话 <span id="drawerSessionCount" class="drawerBadge">1</span></button>
+              <button type="button" data-drawer-tab="subagents" role="tab" aria-selected="false">子 Agent <span id="drawerSubagentCount" class="drawerBadge">0</span></button>
+              <button type="button" id="closeAgentDrawer" class="drawerClose" title="收起侧栏" aria-label="收起侧栏">✕</button>
+            </div>
+            <div class="agentDrawerPane" id="drawerSessionsPane">
+              <div class="agentDrawerTools">
+                <input id="drawerSessionSearch" type="search" placeholder="搜索会话标题或内容…" aria-label="搜索会话">
+                <button type="button" id="drawerNewChat" class="primary" title="新建对话">＋</button>
+              </div>
+              <div id="drawerSessionList" class="drawerList"></div>
+            </div>
+            <div class="agentDrawerPane" id="drawerSubagentsPane" hidden>
+              <div class="agentDrawerSubHint">并行探索分支与历史子 Agent 会话，点击在画布查看详情</div>
+              <div id="drawerSubagentList" class="drawerList"></div>
+            </div>
+          </aside>
+          <div class="assistantChatCol">
         <div class="panel assistantMain">
           <div id="chatBlock">
-            <div class="agentNav" id="agentMenu" popover>
-              <button id="withoutLens">不附带当前镜头</button>
-              <button id="manualTools">手动计算</button>
-              <button id="agentContext">上下文</button><button id="agentTools">工具</button>
-              <button id="agentMcp">MCP 服务</button>
-              <button id="agentNotes">记忆</button><button id="agentShell">终端</button>
-              <button id="agentRequirements">需求</button><button id="agentCheckpoints">断点</button>
-              <button id="exportRunLog">导出运行日志</button>
-              <button id="chatManageToggle" aria-expanded="false">查找与导出</button>
+            <div class="agentNav agentToolbox" id="agentMenu" popover>
+              <div class="toolboxGroup">
+                <div class="toolboxGroupTitle">上下文与运行</div>
+                <button id="agentContext"><span class="tbDot tbBlue"></span><span class="tbText"><b>本轮上下文</b><small>查看提示词、Token 与工具</small></span></button>
+                <button id="agentRequirements"><span class="tbDot tbTeal"></span><span class="tbText"><b>设计需求</b><small>查看当前光学指标约束</small></span></button>
+                <button id="agentCheckpoints"><span class="tbDot tbAmber"></span><span class="tbText"><b>暂停断点</b><small>恢复或管理已暂停任务</small></span></button>
+                <button id="withoutLens"><span class="tbDot tbIndigo"></span><span class="tbText"><b>独立新设计</b><small>不附带当前镜头从零讨论</small></span></button>
+              </div>
+              <div class="toolboxGroup">
+                <div class="toolboxGroupTitle">工具与扩展</div>
+                <button id="agentTools"><span class="tbDot tbViolet"></span><span class="tbText"><b>内置工具权限</b><small>启用或禁用光学计算工具</small></span></button>
+                <button id="agentMcp"><span class="tbDot tbCyan"></span><span class="tbText"><b>MCP 外部服务</b><small>管理外部工具与授权</small></span></button>
+                <button id="agentNotes"><span class="tbDot tbEmerald"></span><span class="tbText"><b>项目记忆</b><small>编辑当前工程的设计决定</small></span></button>
+                <button id="agentShell"><span class="tbDot tbSlate"></span><span class="tbText"><b>本机终端</b><small>运行受控命令行会话</small></span></button>
+                <button id="manualTools"><span class="tbDot tbOrange"></span><span class="tbText"><b>手动数值工具</b><small>直接运行优化/公差/鬼像</small></span></button>
+              </div>
+              <div class="toolboxGroup">
+                <div class="toolboxGroupTitle">会话与日志</div>
+                <button id="chatManageToggle" aria-expanded="false"><span class="tbDot tbBlue"></span><span class="tbText"><b>查找与导出</b><small>搜索对话或导出 MD/JSON</small></span></button>
+                <button id="exportRunLog"><span class="tbDot tbTeal"></span><span class="tbText"><b>导出运行日志</b><small>保存完整调用与计算记录</small></span></button>
+              </div>
             </div>
             <div id="chatManage" hidden>
               <div class="bar">
@@ -420,6 +453,7 @@
         <div class="panel" id="candidate" hidden>
           <div class="candidateHead">
             <button id="candidateToggle" aria-expanded="false" aria-controls="candidateDetails">候选详情</button>
+            <button id="candidateCanvasBtn" title="在侧边画布查看候选对比">画布对比</button>
             <button id="apply" class="primary">采用候选</button>
             <button id="discard">放弃</button>
           </div>
@@ -431,6 +465,20 @@
             <button id="discuss">继续讨论</button>
             <div id="comparison"></div>
           </div>
+        </div>
+          </div>
+          <aside class="agentCanvas" id="agentCanvas" aria-label="澄光画布" hidden>
+            <div class="agentCanvasHeader">
+              <span class="canvasKindBadge" id="agentCanvasKind">画布</span>
+              <strong id="agentCanvasTitle" class="grow">澄光画布</strong>
+              <button type="button" id="agentCanvasCopy" title="复制内容">复制</button>
+              <button type="button" id="agentCanvasExport" title="导出 Markdown">导出</button>
+              <button type="button" id="agentCanvasWide" title="切换宽屏视图" aria-pressed="false">宽屏</button>
+              <button type="button" id="agentCanvasClose" title="关闭画布" aria-label="关闭画布">✕</button>
+            </div>
+            <div class="agentCanvasTabs" id="agentCanvasTabs" hidden></div>
+            <div class="agentCanvasBody" id="agentCanvasBody"></div>
+          </aside>
         </div>
       </section>
       </div>

@@ -624,7 +624,7 @@ function importSnapshotDialog() {
       importButton.disabled=false;
     }catch(error){if(current===revision)message.textContent=error.message;}
   };
-  panel.append("只读导入工作台快照 JSON，按原图、原条件和原始计算记录恢复浮窗，不重新追迹或改变当前镜头。",file,message,list,importButton);
+  panel.append("只读恢复快照浮窗，不改变当前镜头。",file,message,list,importButton);
 }
 function exportSnapshotBatch() {
   const wins=[...$("desktop").children].filter(w=>w.classList.contains("snapshot")&&w.tab?.isConnected&&w.snapshotRecord);
@@ -647,7 +647,7 @@ function exportSnapshotBatch() {
     if(!snapshots.length)throw Error("请至少选择一个快照。");
     download({format:"opticcopilot.snapshots/1",snapshots},"分析快照包");
   }));
-  panel.append("包含原始计算记录、创建时条件和实际图形 PNG 数据。只导出任务栏中的快照，不复算。",
+  panel.append("导出当前快照的原始记录与图像，不重新计算。",
     bar(control("全选",()=>selections.forEach(({check})=>check.checked=true)),
       control("取消全选",()=>selections.forEach(({check})=>check.checked=false)),exportButton),list);
 }
@@ -1532,7 +1532,7 @@ function surfaceColumnDialog() {
     hiddenSurfaceColumns=hidden;applySurfaceColumns();
     $("workspaceInfo").close();
   }));
-  panel.append("面号、面型始终保留。非球面列还受原有「非球面系数」开关控制，隐藏仅影响显示，不改变任何处方数据。",
+  panel.append("仅控制列显示，不改变处方数据。",
     bar(defaultColumns,save),list);
 }
 function setupDesktop() {

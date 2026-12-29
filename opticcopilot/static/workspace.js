@@ -306,6 +306,8 @@ function drawArchivedCalculation(item,target) {
       drawPupilBoundary(graph,data);
     else if(item.name==="engineering"&&data.kind==="object_cone")
       drawCone(graph,data);
+    else if(item.name==="footprint"&&data.fields)
+      surveyPlots("footprint",data,item.args,graph);
     else if(typeof data.png==="string"&&archivedPng("data:image/png;base64,"+data.png))
       renderArchivedGraphs([{label:item.name+" · 记录内原图",legend:[],caption:"",png:"data:image/png;base64,"+data.png}],graph);
     else graph.append("此记录无专用离线图形入口；下方保留原始数据可逐级查看。");
@@ -478,6 +480,11 @@ function showRecords() {
         const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
         matrix.append(control("返回记录",showRecords));
         drawSpotMatrix(item.result,matrix);
+      }));
+      if(item.name==="footprint" && item.result?.fields)row.append(control("查看镜面足迹",()=>{
+        const p=info("历史镜面足迹 · "+item.lens.name+" · "+time);
+        p.append(control("返回记录",showRecords));
+        surveyPlots("footprint",item.result,item.args,p);
       }));
       if (item.name==="engineering" && item.result.kind==="vignetting")
         row.append(control("查看有效入瞳",()=>{
@@ -1639,7 +1646,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
 function surfaceProperties() {
   const current = read();
   const s = current.surfaces[selected];
-  const panel = info("第 " + (selected+1) + " 面 · 面型、坐标与膜系");
+  const panel = info("第 " + (selected+1) + " 面 · 面型、孔径、坐标与膜系");
   const form = document.createElement("form");
   form.innerHTML = `<div class="bar">
     <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="coordinate_break">坐标断点</option></select></label>
@@ -1651,6 +1658,7 @@ function surfaceProperties() {
     <label>口径模式 <select name="clear_mode"><option value="fixed">固定净半口径 (fixed)</option><option value="auto">自动口径 (auto)</option></select></label>
     <label>机械半直径 mm <input name="mech" type="number" min="0.000001" step="any" placeholder="留空按元件自动推导"></label>
   </div>
+  <fieldset id="surfaceRegions"><legend>孔径与遮光</legend></fieldset>
   <div class="bar" id="coordTransform">
     <label>偏心 X mm <input name="decenter_x_mm" type="number" step="any" required></label>
     <label>偏心 Y mm <input name="decenter_y_mm" type="number" step="any" required></label>
@@ -1672,6 +1680,7 @@ function surfaceProperties() {
   <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>`;
   panel.append(form);
   const f = form.elements;
+  const regions = surfaceApertureEditor($("surfaceRegions"),s);
   f.kind.value = s.surface_type === "coordinate_break" ? "coordinate_break" :
     asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
@@ -1724,6 +1733,7 @@ function surfaceProperties() {
     f.curvature.disabled = f.curvature.parentNode.hidden = isCB;
     f.conic.disabled = f.conic.parentNode.hidden = isCB;
     $("aperturePanel").hidden = isCB;
+    $("surfaceRegions").disabled = $("surfaceRegions").hidden = isCB;
     f.clear_mode.disabled = isCB;
     f.mech.disabled = isCB;
     for (const key of asphericKeys) {
@@ -1767,6 +1777,7 @@ function surfaceProperties() {
       return;
     }
     s.surface_type = isCB ? "coordinate_break" : "standard";
+    s.apertures = isCB ? [] : regions.readRegions();
     s.decenter_x_mm = usesReturn ? 0 : f.decenter_x_mm.valueAsNumber;
     s.decenter_y_mm = usesReturn ? 0 : f.decenter_y_mm.valueAsNumber;
     s.tilt_x_deg = usesReturn ? 0 : f.tilt_x_deg.valueAsNumber;
@@ -1809,7 +1820,9 @@ function surfaceProperties() {
     }
     form.inert=true;
     try {
-      const result=(current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface)) ? await request("validate",current) : current;
+      const validateLens=current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface);
+      if(s.apertures.length && !validateLens)await regions.show();
+      const result=validateLens ? await request("validate",current) : current;
       if(!form.isConnected || !$("workspaceInfo").open) return;
       remember(read());
       lens=result;

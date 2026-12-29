@@ -68,13 +68,13 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
     statistic("最大几何半径","μm",rows,f=>f.geo_um,fieldName);
   }else if(view==="footprint"){
     const surface="S"+data.surface+" · ";
-    statistic("最小径向余量","mm",data.fields,f=>f.margin_mm,f=>surface+fieldName(f),true);
+    statistic("最小外圆余量","mm",data.fields,f=>f.margin_mm,f=>surface+fieldName(f),true);
     statistic("最大足迹半径","mm",data.fields,f=>f.radius_mm,f=>surface+fieldName(f));
     statistic("最低通过比例","%",data.fields,f=>f.launched?100*f.passed/f.launched:null,
       f=>fieldName(f)+" · "+f.passed+"/"+f.launched,true);
   }else if(view==="ray"){
     const last=data.path.at(-1),surface=r=>r.surface==="image"?"像面":"S"+r.surface;
-    item("光线状态",data.arrived?"到达像面":surface(last)+"中止",current);
+    item("光线状态",data.arrived?"到达像面":surface(last)+"中止",last.error??current);
     item("累计光程",Number.isFinite(last.opl_mm)?show(last.opl_mm)+" mm":"—",surface(last));
     statistic("最大入射角","°",data.path,r=>r.incidence_deg,surface);
   }else if(view==="field"){

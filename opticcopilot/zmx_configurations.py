@@ -105,8 +105,10 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
 
     emit("APER", 0, [_aperture(state, scale) for state in states])
     for i, group in enumerate(zip(*(state.surfaces for state in states), strict=True), 1):
+        if any(s.apertures != group[0].apertures for s in group):
+            raise ValueError(f"S{i} 的孔径或遮光随结构改变，当前 ZMX 导出不能保留。")
         if any(s.clear != group[0].clear for s in group):
-            raise ValueError(f"S{i} 通光半径随结构改变，固定 CLAP 无法表达该变化。")
+            raise ValueError(f"S{i} 通光半径随结构改变，当前 ZMX 结构表不支持该变化。")
         emit("THIC", i, [s.gap/scale for s in group])
         emit("CRVT", i, [scale/s.radius if s.radius else 0 for s in group])
         emit("CONN", i, [s.conic for s in group])

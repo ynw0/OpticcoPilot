@@ -340,7 +340,7 @@ function renderDiagnostic(view,data,args,display,panel){
         signLabel(v),
         fmt(v.segment_opl_mm, 7),
         fmt(v.opl_mm, 7),
-        v.passed ? "通过" : "中止",
+        v.passed ? "通过" : v.error??"中止",
       ]),
     );
     if (Array.isArray(data.frames) && (data.coaxial === false || data.has_mirrors)) {
@@ -762,7 +762,7 @@ function updateSelectors(current) {
   for (const [id, values, unit] of [
     ["line", current.wavelengths, " nm"],
     ["angle", current.fields, "°"],
-    ["footSurface", current.surfaces.map((_, i) => i + 1), ""],
+    ["footSurface", current.surfaces.flatMap((s, i) => s.surface_type==="coordinate_break"?[]:[i+1]), ""],
     ["spotWave", current.wavelengths, " nm"],
     ["spotRefWave", current.wavelengths, " nm"],
     ["spotField", current.fields, "°"],
@@ -811,32 +811,49 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     canvas.width = canvas.height = 720;
     canvas.className = "psf";
     const ctx = canvas.getContext("2d");
+    const rejected=data.fields.flatMap(f=>(f.lost_points??[]).map(p=>({...p,field_deg:f.field_deg})));
+    const extent=rejected.reduce((max,p)=>p.xy_mm?Math.max(max,...p.xy_mm.map(Math.abs)):max,data.clear_mm);
+    const scale=320/extent, rim=scale*data.clear_mm;
     ctx.translate(360, 360);
+    if(data.mask)ctx.drawImage(apertureCanvas(data.mask),-rim,-rim,2*rim,2*rim);
     ctx.strokeStyle = "#acbfce";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, 0, 320, 0, 2 * Math.PI);
+    ctx.arc(0, 0, rim, 0, 2 * Math.PI);
     ctx.moveTo(-330, 0); ctx.lineTo(330, 0);
     ctx.moveTo(0, -330); ctx.lineTo(0, 330);
     ctx.stroke();
-    const scale = 320 / data.clear_mm;
+    ctx.strokeStyle="#bd5a29";
+    ctx.beginPath();
+    for(const point of rejected)if(point.xy_mm){
+      const x=point.xy_mm[0]*scale,y=-point.xy_mm[1]*scale;
+      ctx.moveTo(x-3,y-3);ctx.lineTo(x+3,y+3);ctx.moveTo(x-3,y+3);ctx.lineTo(x+3,y-3);
+    }
+    ctx.stroke();
     data.fields.forEach((f, i) => {
       ctx.fillStyle = palette(i) + "ab";
       for (const [x,y] of f.xy_mm??[])
         ctx.fillRect(scale*x - 2, -scale*y - 2, 4, 4);
     });
-    panel.append(canvas, "第 " + data.surface + " 面 · 通光半径 " + data.clear_mm + " mm · 只显示通过该面的光线");
-    const header=["面号","波长 nm","半视场 °","环数","通光半径 mm","通过数","发射数","最大半径 mm","径向余量 mm","备注"];
-    const row=f=>[data.surface,data.wavelength_nm,f.field_deg,args.rings,data.clear_mm,
-      f.passed,f.launched,f.radius_mm,f.margin_mm,f.error??(f.passed===0?"无通光":"")];
+    panel.append(canvas,"第 "+data.surface+" 面 · 局部 X/Y · 净半口径 "+data.clear_mm+" mm · 彩点为通过光线"+
+      (data.mask?"，灰色为遮挡区":"")+(rejected.some(p=>p.xy_mm)?"，橙叉为本面首次失效的有效交点":""));
+    const header=["面号","波长 nm","半视场 °","环数","净半口径 mm","通过数","发射数","最大半径 mm","外圆余量 mm","本面入射","到达像面","备注"];
+    const row=f=>[data.surface,data.wavelength_nm,f.field_deg,data.rings??args.rings,data.clear_mm,
+      f.passed,f.launched,f.radius_mm,f.margin_mm,f.incident,f.arrived,f.error??(f.passed===0?"无通光":"")];
     const points=control("导出逐点足迹 CSV",()=>saveTableCsv("光线足迹-逐点",
       [...header,"落点序号（返回顺序）","X mm","Y mm"],
       data.fields.flatMap(f=>(f.xy_mm??[]).map((xy,i)=>[...row(f),i+1,xy[0],xy[1]]))));
     points.disabled=!data.fields.some(f=>Array.isArray(f.xy_mm));
     panel.append(bar(control("导出逐视场足迹 CSV",()=>saveTableCsv("光线足迹-逐视场",header,data.fields.map(row))),points));
     if(data.fields.some(f=>!Array.isArray(f.xy_mm)))panel.append("部分视场未返回逐点明细，未补造落点。");
-    drawTable(["半视场 °", "通过 / 发射", "最大半径 mm", "径向余量 mm"],
-      data.fields.map(f => [f.field_deg, f.passed + " / " + f.launched, fmt(f.radius_mm, 5), fmt(f.margin_mm, 5)]));
+    drawTable(["半视场 °","通过 / 发射","本面入射","到达像面","最大半径 mm","外圆余量 mm"],
+      data.fields.map(f=>[f.field_deg,f.passed+" / "+f.launched,f.incident??"—",f.arrived??"—",fmt(f.radius_mm,5),fmt(f.margin_mm,5)]));
     panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));
+    if(rejected.length)panel.append(bar(control("导出本面失效光线 CSV",()=>saveTableCsv("本面失效光线",
+      ["面号","波长 nm","半视场 °","发射序号","局部 X mm","局部 Y mm","原因"],
+      rejected.map(p=>[data.surface,data.wavelength_nm,p.field_deg,p.ray,p.xy_mm?.[0],p.xy_mm?.[1],p.reason])))));
+    const losses=data.fields.flatMap(f=>(f.losses??[]).map(p=>[data.wavelength_nm,f.field_deg,
+      p.surface==="image"?"像面":p.surface,p.reason,p.count]));
+    if(losses.length)opticalTable(panel,"逐面首次失效统计",["波长 nm","半视场 °","面","原因","光线数"],losses);
   }
 }

@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from .apertures import physical_aperture
 from .cone import cone_marginals, trace_bundle
 from .model import (
     Lens,
@@ -103,7 +104,6 @@ def spectral_material(lens, ns, ks):
 def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipped_surfaces: set[int] | None = None):
     from optiland.materials.ideal import IdealMaterial
     from optiland.optic import Optic
-    from optiland.physical_apertures.radial import RadialAperture
 
     # 单色工具也按镜头定义的工作 F/# 入瞳发射。参考谱线本身直接求解。
     if lens.aperture_type == "workingFNO" and line != lens.working_fno_line:
@@ -160,7 +160,7 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
                 "ry": ry,
                 "rz": rz,
             }
-        aperture = None if unclipped_surfaces and i in unclipped_surfaces else RadialAperture(s.clear)
+        aperture = physical_aperture(None if unclipped_surfaces and i in unclipped_surfaces else s.clear, s.apertures)
         o.surfaces.add(
             index=opt_idx,
             **s.geometry(),

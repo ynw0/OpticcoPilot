@@ -1,4 +1,4 @@
-"""Optiland 实光线的有效入瞳边界，限当前同轴、圆形通光口径模型。"""
+"""Optiland 实光线的有效入瞳边界，限当前同轴透射系统。"""
 
 import math
 import warnings
@@ -25,11 +25,19 @@ class PupilSampling(Model):
 
 
 def _trace(system, hy, px, py, clear):
-    """用 RadialAperture.contains 的平方半径判据计算余量。仅已确认的实体口径裁切可作为负侧。"""
+    """外圆使用平方半径余量，遮光区用原生 contains 括住通断边界。"""
+    from optiland.physical_apertures import RadialAperture
+
     system.trace_generic(0.0, hy, px, py, system.primary_wavelength)
     group = system.surfaces
     x, y, intensity = map(np.asarray, (group.x, group.y, group.intensity))
     margin = clear[:, None]**2 - (x[1:-1]**2 + y[1:-1]**2)
+    for i in range(1, len(clear)+1):
+        aperture = group[i].aperture
+        if not isinstance(aperture, RadialAperture):
+            finite = np.isfinite(x[i]) & np.isfinite(y[i])
+            inside = aperture.contains(x[i, finite], y[i, finite])
+            margin[i-1, finite] = np.where(inside, 1., -1.)
     valid = (intensity[1:] > 0) & np.isfinite(intensity[1:]) & np.isfinite(x[1:]) & np.isfinite(y[1:])
     transmitted = valid.all(axis=0)
     first = np.argmax(~valid, axis=0)
@@ -313,6 +321,8 @@ def pupil_boundary(lens, line, angles, *, spokes=48, rings=12, tolerance=1e-5, d
             except (ValueError, ArithmeticError, UserWarning) as exc:
                 rows.append(dict(field_deg=angle, error=str(exc), edges=[], factors=None, area_fraction=None))
     note = "Optiland 实光线 · 入瞳坐标投影至近轴入瞳平面。面积为归一化单位瞳内的通光面积估计，不含透过率权重。"
+    if any(s.apertures for s in lens.surfaces):
+        note += "组合孔径按实际通断分段。窄缝与支架可能落在采样间，请同时加密方位和径向采样。"
     if depth:
         note += "误差估计为扇区两级面积绝对差之和加径向括区面积，不涵盖采样间未发现的窄带。"
     return dict(fields=rows, aiming=lens.aiming, stop=stop, stop_scale_mm=stop_scale,

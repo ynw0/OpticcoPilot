@@ -188,6 +188,22 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #infoContent fieldset.bar{border:1px solid var(--line);min-width:0;padding:12px}
 #infoContent fieldset.bar input{width:110px}
 
+#surfaceRegions{border:1px solid var(--line);padding:6px 12px 10px;margin:8px 0;min-width:0}
+#surfaceRegions legend{font-weight:600;padding:0 5px}
+#surfaceRegions small{display:block;color:var(--dim);margin:4px 0}
+.regionEditor{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.regionEditor>div{flex:1 1 420px}
+.regionEditor section{border-top:1px solid var(--line);padding:5px 0}
+.regionEditor .bar{flex-wrap:wrap;margin:4px 0}
+.regionEditor strong{min-width:85px}
+.regionEditor label{display:flex;flex-direction:column;gap:2px;font-size:12px}
+#surfaceRegions input{width:86px}
+#surfaceRegions textarea{width:100%;font-family:monospace}
+#surfaceRegions figure{margin:6px 0 0;font-size:12px;text-align:center;white-space:pre-line}
+.regionEditor figure:empty{display:none}
+#surfaceRegions canvas{width:190px;height:190px;background:white;border:1px solid var(--line)}
+#rows input.hasRegions{box-shadow:inset -3px 0 #158d87}
+
 .configuration .configOffset{border-top:1px solid var(--line);padding:8px 0;margin:0}
 .configOffset .bar{margin:0}
 .configOffset input{width:94px}

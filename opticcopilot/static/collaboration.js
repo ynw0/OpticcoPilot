@@ -576,7 +576,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   const names = {
     comment: "备注", radius: "半径", gap: "轴向间距", n: "折射率",
     clear: "通光半径", conic: "圆锥系数", stop: "光阑",
-    coating:"界面", layers:"膜层", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])),
+    coating:"界面", layers:"膜层", apertures:"孔径与遮光", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])),
   };
   for(let i=0;i<Math.max(lens.surfaces.length,next.surfaces.length);i++){
     const a=lens.surfaces[i], b=next.surfaces[i], face=i+1;

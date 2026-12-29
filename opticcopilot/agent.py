@@ -751,6 +751,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+        "镜面 apertures 按顺序组合后受 clear 外圆约束。用 footprint 查看逐面首次失效原因，区分遮光区域、无效交点与其他失光。"
         "有限物距 objectCone 用 engineering 的 object_cone 查实际发射角和权重。区分到达条数比、通过立体角比例 passed_weight 和通量 flux。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
         "converged=false 时说明未收敛，不能据此判定达标或完全遮挡。评价表渐晕行用 pupil_sampling 指定同组设置。"
@@ -1034,6 +1035,10 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and data.get("kind") == "vignetting":
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+    if name == "footprint" and "fields" in data:
+        visible = {k: v for k, v in data.items() if k != "mask"}
+        visible["fields"] = [{k: v for k, v in f.items() if k not in ("xy_mm", "lost_points")}
+                             for f in data["fields"]]
     if name == "engineering" and data.get("kind") == "object_cone":
         visible = {k: v for k, v in data.items() if k != "rays"}
         visible["notice"] = "逐光线方向、权重、失效面与落点可用 read_record 按本轮工具编号回查。"
@@ -1628,7 +1633,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if name in ("zos_compare", "zos_optimize"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name == "full_field" or (name == "engineering" and args.get("kind") == "object_cone"):
+                    if name in ("full_field", "footprint") or (name == "engineering" and args.get("kind") == "object_cone"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "wave_optics" and args.get("kind") == "interferogram":

@@ -18,6 +18,7 @@ from .zmx_merit import MERIT_KEYS, import_merit
 
 ZmxUnit = Literal["MM", "CM", "IN", "METER"]
 MM_PER_UNIT = {"MM": 1.0, "CM": 10.0, "IN": 25.4, "METER": 1000.0}
+REGION_KEYS = {"CLAP", "FLAP", "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID"}
 
 
 class LibraryQuery(Model):
@@ -63,11 +64,11 @@ def _column(header, key, count, default=None):
 def _parse(text):
     header, surfaces, waves, omitted = {}, [], {}, []
     current = header
-    blocked = set("OBDC OBSC SQAP SQOB ELAP ELOB SPID USAP SCAT GARR "
+    blocked = set("USAP SCAT GARR "
                   "NSOH NSOA NSOP NSOPR NOBJ ZPLM PHAS".split())
     global_keys = set("MODE UNIT NAME FTYP ENPD FNUM OBNA FLOA GFAC GCAT XFLN YFLN XFLD "
                       "YFLD FWGN VDXN VDYN VCXN VCYN VANN PWAV ENVD RAIM MNUM".split())
-    surface_keys = set("COMM TYPE CURV DISZ GLAS STOP DIAM MCSD CONI COAT CLAP FLAP HIDE".split())
+    surface_keys = REGION_KEYS | set("COMM TYPE CURV DISZ GLAS STOP DIAM MCSD CONI COAT OBDC HIDE".split())
     lines = text.splitlines()
     image_line = next((i for i in range(len(lines), 0, -1)
                        if lines[i-1].lstrip()[:5].upper().strip() == "SURF"), len(lines))
@@ -252,6 +253,36 @@ def _material(tokens, sources):
     return matches[0]
 
 
+def _regions(row, scale, fixed_clear=None):
+    keys = REGION_KEYS.intersection(row)
+    offset = row.get("OBDC", [0, 0])
+    x, y = _number(offset)*scale, _number(offset, 1)*scale
+    if not keys and not (x or y):
+        return []
+    if len(keys) != 1:
+        raise ValueError("孔径记录缺失或冲突，请核对 OBDC 和表面孔径类型。")
+    key = keys.pop()
+    args = row[key]
+    if len(args) > 2 and _number(args, 2):
+        raise ValueError(f"{key} 带有孔径拾取，当前仅支持独立设置的面孔径。")
+    a, b = _number(args), _number(args, 1)
+    region = dict(offset_x_mm=x, offset_y_mm=y,
+                  operation="subtract" if key in ("OBSC", "SQOB", "ELOB") else "intersect")
+    if key in ("CLAP", "FLAP", "OBSC"):
+        if key == "FLAP":
+            a = 0
+        # 自动净半口径可重新求解，尺寸暂时相同的独立圆孔仍须保留。
+        if key != "OBSC" and not (a or x or y) and b == fixed_clear:
+            return []
+        region.update(shape="circle", inner_mm=a*scale, radius_mm=b*scale)
+    elif key == "SPID":
+        region.update(shape="spider", width_mm=a*scale, arms=b)
+    else:
+        region.update(shape="rectangle" if key.startswith("SQ") else "ellipse",
+                      half_x_mm=a*scale, half_y_mm=b*scale)
+    return [region]
+
+
 def _surface(row, sources, primary, previous, archive_id, scale, glass):
     kind = row["TYPE"][0].upper()
     if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
@@ -261,19 +292,15 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
     curvature = _number(row["CURV"])
     diam_tokens = row["DIAM"]
     clear = _number(diam_tokens)
-    has_aperture = False
-    for key in ("CLAP", "FLAP"):
-        if key in row:
-            if _number(row[key]) != 0:
-                raise ValueError("不支持环形遮拦。")
-            clear = _number(row[key], 1)
-            has_aperture = True
-    clear_mode = "auto" if (len(diam_tokens) > 1 and _number(diam_tokens, 1) == 0 and not has_aperture) else "fixed"
+    if clear == 0 and ("CLAP" in row or "FLAP" in row):
+        clear = _number(row.get("CLAP") or row["FLAP"], 1)
+    clear_mode = "auto" if len(diam_tokens) > 1 and _number(diam_tokens, 1) == 0 else "fixed"
+    apertures = _regions(row, scale, clear if clear_mode == "fixed" or "FLAP" in row else None)
     clear_mm = clear * scale
     medium = _material(glass, sources)
     surface = dict(comment=" ".join(row.get("COMM", [])), radius=scale/curvature if curvature else None,
                    gap=_number(row["DISZ"])*scale, stop="STOP" in row, clear=clear_mm, clear_mode=clear_mode,
-                   n=medium, conic=_number(row.get("CONI", [0])))
+                   n=medium, apertures=apertures, conic=_number(row.get("CONI", [0])))
     if "MCSD" in row:
         mcsd = _number(row["MCSD"]) * scale
         if mcsd > 0 and mcsd >= clear_mm - 1e-9:
@@ -308,6 +335,8 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     if len(rows) < 4:
         raise ValueError("需物面、至少两个光学面和像面。")
     for row in (rows[0],rows[-1]):
+        if _regions(row, scale):
+            raise ValueError("物面和像面上的孔径不能映射到中间光学面。")
         if (row["TYPE"][0] != "STANDARD" or _number(row["CURV"])
                 or any(k in row for k in ("GLAS","COAT","STOP"))):
             raise ValueError("仅支持空气中平面物面和像面。")
@@ -400,6 +429,12 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         "玻璃按 GCAT 原始目录顺序：原始 AGF 优先，其次系统内置 AGF，同目录均无 AGF 时使用 Optiland 厂家库；同名跨目录以 GLAS nd/Vd 辅助识别。未使用模型或近似替代玻璃。",
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
+    masked = [f"S{i}" for i, s in enumerate(lens.surfaces, 1) if s.apertures]
+    if masked:
+        notes.append("、".join(masked)+" 的面孔径与 DIAM 外圆同时裁切光线。可在面属性预览，并在镜面足迹核对。")
+    for i, (row, s) in enumerate(zip(rows[1:-1], lens.surfaces, strict=True), 1):
+        if "FLAP" in row and s.apertures:
+            notes.append(f"S{i} 的偏心或异径 FLAP 按文件当前半径导入，调整净半口径时不联动。")
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
     if variables:
         notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")

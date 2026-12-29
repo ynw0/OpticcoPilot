@@ -213,7 +213,7 @@ TOOLS = {
     "full_field": (FullField, "二维全视场像差。逐点以实光线 OPD 联合拟合 Standard Zernike，报告离焦、初级像散与彗差的幅值和方向、指定项及残差。"
                    "field_deg 为 +Y 中心场，half_x/half_y 为半宽，无穷远用度、有限物距用物高 mm，0 取最大场。"
                    "仅对有效点按系数分量取均值和相对值。单列最大场的赛德尔三级近似，单位 mm。"),
-    "footprint": (Footprint, "指定面号的光线足迹、通光数和径向余量，surface 从 1 开始。"),
+    "footprint": (Footprint, "光线足迹与全系统首次失效统计。surface 从 1 开始，用局部坐标。losses 按面和区域区分净半口径外、孔径遮光、无效交点及其他失光，margin_mm 只量到外圆。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
     "wave_optics": (WaveOptics, "实光线主光线参考球，标量单色。interferogram 用基准或 configurations 中的两臂，"
                     "可将其中一臂设为 null 表示理想球面波。sx/sy/sr 定义归一化子孔径，include_opl 计入主光线光程差。"

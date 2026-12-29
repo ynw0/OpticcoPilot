@@ -131,7 +131,8 @@ ruff format --check opticcopilot tests
 - [ ] 支持 XY 多项式、Zernike 和网格矢高自由曲面，报告有效域和求交失败位置。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。
 - [ ] 支持菲涅尔分区表面、衍射面和全息面，追迹指定级次并核算各级能量。
-- [ ] 支持矩形、椭圆、多边形、中心遮拦和组合孔径，逐面记录截光原因。
+- [x] 支持矩形、椭圆、多边形、中心遮拦、环形和支架，按面局部偏心与旋转组合通光和遮光。面属性预览、顺序追迹、有效入瞳、单光线与镜面足迹共用 Optiland 实体孔径。按视场和面号记录首次失效原因、导出 CSV，澄光读取逐面统计。ZMX 支持单个圆环、矩形、椭圆及对应遮光、支架与偏心，外圆仍限制通光。（apertures.py · physical_aperture / loss_reasons、imaging.py · optic、pupil.py · _trace、aberrations.py · footprint、static/apertures.js / diagnostics.js、zmx.py / zmx_export.py，未运行测试）
+- [ ] 支持 ZMX 孔径拾取和 UDA 文件，保留多轮廓、缩放和旋转，核对越过 DIAM 的孔径与偏心浮动孔径在自动口径调整前后的裁切。
 - [x] 自动计算通光半径、机械半径及安全余量，区分用户固定口径与自动口径。（model.py · Surface.mech / clear_mode / optical_elements / effective_mechanical_radii、imaging.py · AutoAperture / compute_apertures、zmx.py / zmx_export.py · MCSD 与 DIAM 0/1 标志（auto 省略 CLAP）、tools.py · auto_apertures、toolsets.py · aberration_spot、agent.py · PLAN_TOOLS、static/workspace.js · autoApertureDialog / surfaceProperties、static/app.js；tests/test_apertures_mtf.py 覆盖验证/保护光阑与求解/双光束记录（六角环+四方位边缘光线）/sag 极限/ZMX 往返/HTTP，变基后全量 pytest 304 通过 / 1 跳过 / 1 项为远端基准 4078631 既有失败（tests/test_agent_architecture.py::test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation），Chrome 158 无头实操验证预览/应用/撤销）
 - [x] 二维与三维光路按 Zemax 风格渲染净半口径与机械半直径（平边台、单片与胶合组柱面轮廓、光阑外侧刻度不遮挡光束），镜头表拆分为净半口径/机械半直径两列（20 列）。（model.py · optical_elements / effective_mechanical_radii、imaging.py · trace、static/plots.js · layoutElements / extendedSurfaceContour / render、static/space.js · drawSpace / layoutSvgSnapshot、static/index.html / workbench.css / agent-panel.js / desktop.js；node --check 全部通过，Chrome 158 无头验证双高斯 6 片玻璃多边形、1 组外侧 .stopTicks 及 20 列镜头表，0 控制台错误）
 - [x] 按谱线和视场在归一化单位瞳内追迹圆形实体口径的有效入瞳边界。保留采样发现的多段通光、首截光面、边缘投影与瞄准残差，中心通光且单一外缘时报告四轴截距渐晕因子，支持快照、历史和 CSV。（pupil.py · pupil_boundary、engineering.py · engineering、static/engineering.js · drawPupilBoundary，未运行测试）
@@ -431,6 +432,8 @@ ruff format --check opticcopilot tests
 ### 待验证事项
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
+
+- [ ] 核对面孔径与遮光。用准直光在平面光阑上对照环形通光面积比 1−(内半径/外半径)²、矩形和椭圆解析面积。与 OpticStudio 同瞳对照偏心、支架、旋转多边形及复合遮挡的交点和首截光面。逐场核对发射数等于到达数加首次失效总数，并检查自动口径、点列、优化、主光线受阻、ZMX 多单位往返、工作台预览、历史 CSV 和澄光读数。
 
 - [ ] 核对物方光锥。检查有限物距轴上及离轴主光线、两种分布各环实测角、四向边缘净口径、权重之和为 1 及总立体角为 2π(1−cos α)。对照部分截光、全遮挡、镀膜与偏振下的首失效面和通量。核对同环数的标准点列、矩阵及评价表 RMS/R80/FLUX，工作台联查、CSV、历史回放、澄光回查及 ZMX 半角往返。对比 OpticStudio 19.4 同条件数据并记录差异。
 - [ ] 核对全视场像差。用 README 中 Cooke 的 17 × 13 场角网格及有限物距等物高网格，对照同条件正负 X/Y 单轴 Standard Zernike、斜场分量与方向、先减分量均值再合成的幅值。检查形状遮罩、边界、主光线被截、拟合缺秩、全场失败、反射系统、三级分表、CSV、快照及澄光回查。用授权 OpticStudio 对照同场同瞳采样。

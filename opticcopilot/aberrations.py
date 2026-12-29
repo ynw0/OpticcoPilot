@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from .apertures import aperture_map, loss_reasons
 from .cone import trace_bundle
 from .design import Configuration, resolved_configurations
 from .imaging import (
@@ -503,6 +504,8 @@ def trace_path(system, lens, spec):
             }
         )
         if not passed:
+            rows[-1]["error"] = (loss_reasons(surface, np.array([local_coords[0]]), np.array([local_coords[1]]))[0]
+                                 if None not in local_coords else "交点无效")
             break
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
@@ -566,26 +569,53 @@ class Footprint(Model):
 
 
 def footprint(lens: Lens, spec: Footprint, detail: bool):
-    require_coaxial(lens, "同轴光线足迹分析")
     if spec.surface > len(lens.surfaces):
         raise ValueError("足迹图面号超出当前设计。")
+    selected = lens.surfaces[spec.surface - 1]
+    if selected.is_coordinate_break:
+        raise ValueError(f"第 {spec.surface} 面是坐标断点，请选择有实体口径的光学面。")
     system = _system(lens, spec.line)
-    radius = lens.surfaces[spec.surface - 1].clear
+    mapping = optical_surface_indices(lens)
+    frames = surface_frames(lens)
+    radius = selected.clear
     fields = []
     for angle in lens.fields:
         hx, hy = _field(system, lens, angle)
-        trace_bundle(system, lens, (hx, hy), spec.rings)
-        surface = system.surfaces[spec.surface]
-        x, y = np.asarray(surface.x), np.asarray(surface.y)
-        ok = (surface.intensity > 0) & np.isfinite(x) & np.isfinite(y)
-        extent = float(np.hypot(x[ok], y[ok]).max()) if ok.any() else None
-        row = {"field_deg": angle, "passed": int(ok.sum()), "launched": len(x),
-               "radius_mm": extent, "margin_mm": None if extent is None else radius - extent}
-        if detail:
-            row["xy_mm"] = np.column_stack((x[ok], y[ok])).tolist()
+        bundle = trace_bundle(system, lens, (hx, hy), spec.rings)
+        live = np.ones(len(bundle.weight), dtype=bool)
+        row = dict(field_deg=angle, launched=len(live), losses=[])
+        for number, index in mapping.items():
+            hit = system.surfaces[index]
+            xyz = np.column_stack((hit.x, hit.y, hit.z))
+            power = bundle.intensity if number == "image" else hit.intensity
+            passed = live & np.isfinite(xyz).all(axis=1) & np.isfinite(power) & (power > 0)
+            lost = live & ~passed
+            if lost.any() or number == spec.surface:
+                surface = None if number == "image" else lens.surfaces[number-1]
+                frame = frames[-1] if number == "image" else frames[number-1]
+                xy = ((xyz - frame.origin) @ frame.rotation)[:, :2]
+                reasons = loss_reasons(surface, *xy[lost].T) if lost.any() else []
+                labels, counts = np.unique(reasons, return_counts=True)
+                for reason, count in zip(labels, counts, strict=True):
+                    row["losses"].append(dict(surface=number, reason=reason, count=int(count)))
+                if number == spec.surface:
+                    extent = float(np.linalg.norm(xy[passed], axis=1).max()) if passed.any() else None
+                    row.update(incident=int(live.sum()), passed=int(passed.sum()), radius_mm=extent,
+                               margin_mm=None if extent is None else radius - extent)
+                    if detail:
+                        row["xy_mm"] = xy[passed].tolist()
+                        row["lost_points"] = [
+                            dict(ray=int(i+1), reason=reason, xy_mm=xy[i].tolist() if np.isfinite(xy[i]).all() else None)
+                            for i, reason in zip(np.flatnonzero(lost), reasons, strict=True)
+                        ]
+            live = passed
+        row["arrived"] = int(live.sum())
         fields.append(row)
-    return {"surface": spec.surface, "clear_mm": radius, "fields": fields,
-            "wavelength_nm": lens.wavelengths[spec.line]}
+    result = dict(surface=spec.surface, clear_mm=radius, fields=fields, rings=spec.rings,
+                  wavelength_nm=lens.wavelengths[spec.line], apertures=[a.model_dump() for a in selected.apertures])
+    if detail and selected.apertures:
+        result["mask"] = aperture_map(radius, selected.apertures)
+    return result
 
 
 class FocusSeries(Diffraction):

@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
 from . import agent_mcp, checkpoints, compute_pool, jobs, terminal, terminal_session, zmx
+from .apertures import AperturePreview, aperture_map
 from .agent import (
     AGENT_TOOLS,
     AssistantSettings,
@@ -312,6 +313,11 @@ def double_gauss():
 @app.post("/api/validate")
 def validate(lens: Lens):
     return lens
+
+
+@app.post("/api/aperture-preview")
+def preview_aperture(spec: AperturePreview):
+    return aperture_map(spec.clear, spec.apertures)
 
 
 @app.get("/api/tools")

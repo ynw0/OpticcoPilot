@@ -85,6 +85,54 @@ TiltOrder = Literal["decenter_then_tilt", "tilt_then_decenter"]
 CoordReturn = Literal["none", "orientation", "orientation_xy", "orientation_xyz"]
 
 
+class ApertureRegion(Model):
+    operation: Literal["intersect", "union", "subtract"] = "intersect"
+    offset_x_mm: float = 0
+    offset_y_mm: float = 0
+    rotation_deg: float = 0
+
+
+class CircularRegion(ApertureRegion):
+    shape: Literal["circle"]
+    radius_mm: Positive
+    inner_mm: float = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def check_ring(self):
+        if self.inner_mm >= self.radius_mm:
+            raise ValueError("环形孔径的内半径必须小于外半径。")
+        return self
+
+
+class HalfWidthRegion(ApertureRegion):
+    shape: Literal["rectangle", "ellipse"]
+    half_x_mm: Positive
+    half_y_mm: Positive
+
+
+class PolygonRegion(ApertureRegion):
+    shape: Literal["polygon"]
+    vertices_mm: list[tuple[float, float]] = Field(min_length=3)
+
+    @field_validator("vertices_mm")
+    @classmethod
+    def check_vertices(cls, vertices):
+        x, y = np.asarray(vertices).T
+        if x @ np.roll(y, 1) == y @ np.roll(x, 1):
+            raise ValueError("多边形孔径需要按轮廓顺序给出非零面积的顶点。")
+        return vertices
+
+
+class SpiderRegion(ApertureRegion):
+    shape: Literal["spider"]
+    operation: Literal["intersect"] = "intersect"
+    width_mm: Positive
+    arms: int = Field(ge=1)
+
+
+Region = Annotated[CircularRegion | HalfWidthRegion | PolygonRegion | SpiderRegion, Field(discriminator="shape")]
+
+
 class Surface(Model):
     surface_type: Literal["standard", "coordinate_break"] = "standard"
     comment: str = Field(default="", max_length=160)
@@ -93,6 +141,7 @@ class Surface(Model):
     n: Index | list[Index] | Glass | Literal["mirror"] | None = None
     _indices: tuple[float, ...] = PrivateAttr(default=())
     clear: Positive | None = None
+    apertures: list[Region] = Field(default_factory=list, description="面局部坐标 mm，依次组合，最终受净半口径限制")
     mech: Positive | None = Field(default=None, description="机械半直径 mm；留空按所属镜片或胶合组各面最大净半口径自动推导")
     clear_mode: Literal["fixed", "auto"] = Field(default="fixed", description="口径模式：fixed 为用户固定净半口径，auto 为自动口径")
     stop: bool = False
@@ -535,6 +584,8 @@ class Lens(Model):
                     raise ValueError(f"第 {i+1} 面为坐标断点，曲率半径、圆锥和非球面系数须留空或为零。")
                 if s.stop:
                     raise ValueError(f"第 {i+1} 面为坐标断点，不能设为光阑面。")
+                if s.apertures:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，不支持孔径与遮光。")
                 if s.clear is not None:
                     raise ValueError(f"第 {i+1} 面为坐标断点，无物理通光半径，请留空。")
                 if s.mech is not None:

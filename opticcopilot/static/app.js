@@ -182,6 +182,7 @@ function surfaceCoordFields(s = {}) {
     coord_return: s.coord_return ?? "none",
     return_surface: s.return_surface ?? null,
     clear_mode: s.clear_mode ?? "fixed",
+    apertures: s.apertures ?? [],
   };
 }
 function isMirrorSurface(s) {
@@ -266,6 +267,10 @@ function editor() {
       if (key === "clear" && !isCB && (s.clear_mode ?? "fixed") === "auto") {
         el.classList.add("autoClear");
         el.title = "自动口径 · 可在「自动口径」或「面属性」切换";
+      }
+      if(key==="clear" && s.apertures?.length){
+        el.classList.add("hasRegions");
+        el.title += " 面属性 · 孔径与遮光 "+s.apertures.length+" 个区域";
       }
       el.setAttribute(
         "aria-label",

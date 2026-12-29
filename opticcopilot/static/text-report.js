@@ -220,7 +220,7 @@ function formatSingleRayText(entry) {
         textNum(v.local_xyz_mm?.[0], 5), textNum(v.local_xyz_mm?.[1], 5), textNum(v.local_xyz_mm?.[2], 5),
         textNum(v.xyz_mm?.[0], 5), textNum(v.xyz_mm?.[1], 5), textNum(v.xyz_mm?.[2], 5),
         textNum(v.incidence_deg, 4), textNum(v.index_before, 6), textNum(v.index_after, 6),
-        textNum(v.segment_opl_mm, 6), textNum(v.opl_mm, 6), v.passed ? "通过" : "中止",
+        textNum(v.segment_opl_mm, 6), textNum(v.opl_mm, 6), v.passed ? "通过" : v.error??"中止",
       ]),
       Array(13).fill(true).map((v, i) => i !== 0 && i !== 12),
     ),
@@ -343,6 +343,8 @@ function formatAnalysisText(entry, options = {}) {
   }
   if (name === "footprint" || view === "footprint") {
     const d = entry.result;
+    const losses=d.fields.flatMap(f=>(f.losses??[]).map(v=>[textNum(f.field_deg,3),
+      v.surface==="image"?"像面":v.surface,v.reason,v.count]));
     return [
       `镜面足迹 · 第 ${d.surface} 面`,
       "",
@@ -350,12 +352,13 @@ function formatAnalysisText(entry, options = {}) {
       `波长 : ${d.wavelength_nm} nm   净半口径 : ${textNum(d.clear_mm, 4)} mm`,
       "",
       textTable(
-        ["半视场 °", "通过/发射", "最大半径 mm", "径向余量 mm", "备注"],
+        ["半视场 °", "通过/发射", "最大半径 mm", "外圆余量 mm", "备注"],
         (d.fields ?? []).map(f => [
           textNum(f.field_deg, 2), `${f.passed}/${f.launched}`, textNum(f.radius_mm, 5), textNum(f.margin_mm, 5), f.error ?? "",
         ]),
         [true, true, true, true, false],
       ),
+      ...(losses.length?["","全系统逐面首次失效",textTable(["视场 °","面","原因","光线数"],losses)]:[]),
     ].join("\n");
   }
   if (name === "wavefront" || view === "opd") {

@@ -7,6 +7,7 @@ from hashlib import sha256
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from .apertures import native_region
 from .catalogs import BUILTIN_CATALOG_PREFIX, entry
 from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import Lens, glass_indices, require_coaxial, require_transmissive
@@ -161,7 +162,12 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
         row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
                    DIAM=s.clear/scale, CONI=s.conic)
-        if s.clear_mode == "fixed":
+        if s.apertures:
+            region = s.apertures[0]
+            if len(s.apertures) > 1 or region.shape == "polygon" or (region.rotation_deg and region.shape != "circle"):
+                raise ValueError(f"第 {i} 面的组合、多边形或旋转孔径不能用单条原生 ZMX 孔径记录表达，请保存本地工程。")
+            row["CLAP"] = native_region(region, scale)
+        elif s.clear_mode == "fixed":
             row["CLAP"] = RadialAperture(s.clear/scale)
         for j, coefficient in enumerate(geom.get("coefficients", []), 1):
             power = 2*j if kind == "EVENASPH" else j
@@ -191,6 +197,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         if vendor in catalogs:
             raise ValueError(f"{vendor} 同时引用 Optiland 的 {name} 和外部 AGF，子集会遮蔽同名目录。请统一材料来源。")
 
+    if any(s.apertures for s in lens.surfaces):
+        notes.append("已写入面孔径和 DIAM。本地取孔径与净半口径外圆的交集，请在目标软件核对边界裁切。")
     # 0.7.0 原生编码器不写备注、膜系、瞄准和谱线权重，仅在对应记录补充。
     custom = any(name.startswith("OPCF") for name in stacks)
     dat = "OPCFILM.DAT" if custom else "COATING.DAT"

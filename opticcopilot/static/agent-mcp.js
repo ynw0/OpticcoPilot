@@ -10,7 +10,7 @@ async function mcpSettings(form,error){
   if(!form.isConnected)return;
   const servers=new Map((catalog?.servers??[]).map(s=>[s.name,s]));
   const draft=new Map(preferences.mcpServers.map(s=>[s.name,structuredClone(s)]));
-  const description=reportElement("p","发现会连接所选服务。勾选并启用后，设计对话会加载工具说明，实际调用前逐次确认参数。只读规划和锁定方案不连接。");
+  const description=reportElement("p","勾选并启用后加载工具，每次调用前需手动确认。");
   form.append(description);
   if(catalog&&!catalog.installed)form.append(reportElement("p",'请在工作台环境安装 MCP 扩展 · python -m pip install -e ".[mcp]"'));
   const help=expandable("配置服务 · mcp.json",()=>[
@@ -118,7 +118,7 @@ function confirmMcp(detail,call){
   const approve=control("允许本次调用",notice(error,()=>decide(true)));
   const reject=control("拒绝",notice(error,()=>decide(false)));
   panel.append(reportElement("strong",call.server+" / "+call.tool+" · "+call.transport),
-    reportElement("p","以下参数将发送给外部服务。请检查是否包含敏感数据，确认工具可能产生的写入或其他操作。"),
+    reportElement("p","以下参数将发往外部服务，请确认无敏感信息后继续。"),
     reportElement("pre",JSON.stringify(call.arguments,null,2)),
     reportElement("p","文字与结构化结果会交给 "+detail.modelTarget+"，二进制文件留在工作台。"),
     bar(approve,reject),error);

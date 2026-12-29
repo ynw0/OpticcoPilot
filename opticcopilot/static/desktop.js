@@ -1327,7 +1327,7 @@ function surfaceBatchVariables() {
   }
   if(!chosen.length)throw Error("选区没有可独立设置的数值参数。"+(skipped.length?" "+skipped.join("；"):""));
   const panel=info("选区 · 批量固定或变量");
-  panel.append("仅修改共享优化变量，不修改镜头数值、结构独立增量、误差、补偿器或已有求解。固定表示移除共享优化变量。零值新变量请填写实际边界。");
+  panel.append("仅设置或固定共享优化变量，不修改镜头数值；零值新变量请填边界。");
   if(skipped.length)panel.append("以下 "+skipped.length+" 个参数保持原状："+skipped.join("；"));
   const form=document.createElement("form"),mode=document.createElement("select");
   mode.add(new Option("设为共享优化变量","variable"));

@@ -77,7 +77,7 @@ function planTableTransfer(table,kind,getRows,applyRows) {
   const summary=document.createElement("summary");
   summary.textContent="表格复制 / 批量粘贴";
   const help=document.createElement("p");
-  help.textContent="TSV 制表符分隔，按下列字段顺序（可含表头）；空白表示未指定条件。整批通过方案校验后才修改草稿，仍需「保留参数」或执行计算。";
+  help.textContent="TSV 格式（制表符分隔，空白表示不限）；整批校验通过后写入草稿。";
   const schema=document.createElement("code");
   schema.textContent=planTableFields[kind].map(([key])=>key).join(" · ");
   const input=document.createElement("textarea");
@@ -405,7 +405,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const correlated=!optimizing&&getCovariance(previous)!==null;
     if(correlated&&!isOperand&&(parameters.length!==previous.length||parameters.some((p,i)=>
       p.surface!==previous[i].surface||p.parameter!==previous[i].parameter)))
-      throw Error("已启用协方差矩阵：批量替换须保留原误差项身份及行顺序；请先在相关矩阵中取消启用，再增删或重排误差项。");
+      throw Error("已启用协方差矩阵，增删或重排误差项前请先关闭相关矩阵。");
     if(isOperand)operands.forEach((op,i)=>{
       if((op.field_deg!=null&&!current.fields.includes(op.field_deg))||
         (op.wavelength_nm!=null&&!current.wavelengths.includes(op.wavelength_nm))||
@@ -740,7 +740,7 @@ function editErrorCovariance(plan) {
   label.append(enable,"使用一般协方差矩阵");
   const section=document.createElement("div");
   const description=document.createElement("p");
-  description.textContent="仅支持正态误差且组号为 0。输入任意两项相关系数 ρ（−1 至 1），自动对称，协方差 = ρσᵢσⱼ；对角线为 σ²。服务端检查半正定。±σ 单项灵敏度计算仍不使用相关矩阵。";
+  description.textContent="仅限组号 0 正态误差；填 ρ∈[-1,1] 自动对称（协方差 ρσᵢσⱼ，服务端校半正定）。";
   const table=document.createElement("table");
   table.style.minWidth="max-content";
   const overflow=document.createElement("div");

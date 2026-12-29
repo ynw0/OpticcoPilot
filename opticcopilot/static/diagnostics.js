@@ -301,7 +301,7 @@ function renderDiagnostic(view,data,args,display,panel){
             : v.surface;
     const signLabel = (v) => (v.propagation_sign == null ? "—" : v.propagation_sign > 0 ? "+1" : "-1");
     panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
-    panel.append("同时列出全局与局部交点、单位法线和出射方向余弦；入射角相对局部法线，轴夹角相对全局 +Z 轴。坐标断点仅转换局部坐标系；反射面保持前后介质一致并翻转传播方向，分段光程带符号以反映实/虚传播。");
+    panel.append("含全局/局部交点、法线与方向余弦；入射角相对法线，轴夹角相对 +Z 轴，光程带符号。");
     panel.append(bar(control("导出逐面光线 CSV",()=>{
       const stopped=data.path.find(v=>v.passed===false)?.surface;
       saveTableCsv("逐面光线",[

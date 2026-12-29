@@ -79,8 +79,7 @@ function showRunLog(){
   const sessions=runLogSessions(),runs=sessions.flatMap(s=>s.runs);
   const calls=runs.flatMap(r=>r.result?.actions??[]);
   panel.append(reportElement("p","当前工程 · "+sessions.length+" 个会话 · "+runs.length+" 次运行 · "+calls.length+" 次工具调用"),
-    reportElement("p","含对话、可见过程、工具参数、原始数值、错误、输入镜头、候选和编辑器快照。文件包含设计数据，分享前请检查。"),
-    reportElement("p","本地生成，不调用模型。仅保留当前页面实际记录的运行，刷新前请导出。旧工程和重新打开的草稿无法补回历史工具明细。省略服务配置、终端输入输出和独立 ZMX / ZIP 附件。"));
+    reportElement("small","本地生成（含对话、工具参数与镜头快照，不含密钥与终端输出）；刷新页面前请导出。"));
   if(runs.some(r=>r.status==="pending"))panel.append(reportElement("p","当前有运行中的任务，结束后重新导出可取得最终结果。"));
   analysisTable(["发起时间","任务","状态","工具数","请求或错误"],runs.slice().reverse().map(r=>[
     new Date(r.started_at).toLocaleString(),r.name==="requirements"?"整理需求":"对话",({done:"完成",incomplete:"中断",pending:"进行中",failed:"失败",paused:"暂停",cancelled:"取消",submission_failed:"提交失败",unknown:"状态未知"})[r.status]??r.status,

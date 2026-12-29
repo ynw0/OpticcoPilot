@@ -533,7 +533,7 @@ function removeRecoveryDraft(item) {
 
 function showProjectRecovery() {
   const panel=info("本地工程草稿 · 恢复");
-  panel.append("恢复草稿只保存在本浏览器。每个工作副本独立保存，加载新工程仍保持原有草稿。恢复需主动选择，页面启动仍为空白；恢复后需要保存工程文件。");
+  panel.append("草稿仅保存在本浏览器，恢复后请另存工程文件。");
   const list=document.createElement("div"), message=document.createElement("p"),query=document.createElement("input"),
     count=document.createElement("output"),stateFilter=document.createElement("select");
   query.placeholder="搜索工程名称、时间或状态";
@@ -589,7 +589,7 @@ function showProjectRecovery() {
   }),control("刷新草稿",()=>{message.textContent="";draw();})),
     bar(query,stateFilter,control("清除筛选",()=>{query.value="";stateFilter.value="all";draw();})),
     bar(selectMatching,clearSelection,count,exportSelected,deleteSelected),
-    reportElement("p","勾选随搜索保留。批量导出是包含完整工程与原保存时间的 JSON 备份包；单个草稿可直接导出工程文件或恢复。损坏草稿只可清理，不会伪装为有效工程。"),
+    reportElement("p","支持单条恢复/导出或勾选批量导出 JSON 备份；损坏草稿仅支持清理。"),
     message,list);
   function draw(){
     list.replaceChildren();
@@ -934,9 +934,8 @@ function openProjectPackage() {
     if(!file)return;
     const review=await request("project-package/import",file);
     const panel=info("可移植工程包 · 恢复核对");
-    panel.append("工程："+review.project_name+" · ZIP SHA-256："+review.package_sha256,
-      "本次预览仅读取并校验附件，不安装材料、不修改工程。内置 AGF/Optiland 必须匹配摘要与版本；不同的同名外部 AGF 拒绝覆盖。",
-      "本机或内置膜材若与原工程的 COATING.DAT 不同，将明确改为同一原始字节的独立存档引用。档案中的历史原始计算输入及结果仍按原文保留。");
+    panel.append(reportElement("p","工程："+review.project_name+" · SHA-256："+review.package_sha256.slice(0,16)+"…"),
+      reportElement("small","预览仅校验不修改当前工程；外部同名 AGF 拒绝覆盖，不同膜材改用独立字节存档引用。"));
     panel.append(reportTable(["来源标识","引用材料","SHA-256","状态","说明"],review.dependencies.map(dep=>[
       dep.key,dep.codes.join(" · "),dep.sha256,
       {present:"已存在且匹配",restore:"需恢复原始附件",blocked:"阻塞"}[dep.status],
@@ -952,7 +951,7 @@ function openProjectPackage() {
       const label=document.createElement("label");
       label.append(include," 同时恢复归档工作会话");
       panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件 · "+prepared.live_analyses.length+" 个可恢复独立实时分析窗。",
-        "历史图文按原文件离线恢复；实时窗恢复独立参数、原始结果及布局，旧结果保持过期直到手动更新。不重放计算、不采用旧候选；所含旧记录不额外改变当前材料库。");
+        reportElement("small","历史图文离线只读恢复；实时窗保留参数与旧结果，不自动重算。"));
     }
     const apply=control("确认恢复附件并在新标签打开",()=>guard(async()=>{
       ensureProjectSwitchAllowed();
@@ -967,7 +966,7 @@ function openProjectPackage() {
         (prepared&&include.checked?"；已恢复归档工作会话（历史结果为只读）":""));
     }));
     apply.disabled=!review.ready;
-    panel.append("恢复时重新核对清单与目标状态；若最终工程验证失败，当前工程不替换，已经独立恢复的附件保留且不覆盖其他数据。",bar(apply));
+    panel.append(bar(apply));
   });
   picker.click();
 }

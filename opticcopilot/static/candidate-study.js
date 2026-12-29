@@ -11,7 +11,7 @@ function candidateStudyDialog(){
   generated.setAttribute("aria-label","生成初始方案数");
   const count=reportElement("output","");
   panel.append(bar(reportElement("strong",refine?"独立优化与复核":"固定设计复核"),count),
-    reportElement("p","当前镜头始终参加。档案镜头沿用当前系统工况和公共方案，保留各自的曲面、光阑位置与求解。面号按顺序对应。"),
+    reportElement("p","当前镜头与所选档案按同一系统工况参与对比，各自保留曲面与求解。"),
     bar("边界内分层采样",generated,"个初始方案",control("编辑变量与评价函数",()=>guard(()=>{
       $("workspaceInfo").close();openPlan("optimize");
     }))));
@@ -98,7 +98,7 @@ function asphereStudyDialog(){
   const pick=flag=>{checks.forEach(c=>c.checked=flag);update();};
   edge.oninput=update;update();
   const wrap=document.createElement("div");wrap.className="opticalResults asphereSelection";wrap.append(table);
-  panel.append(reportElement("p","每个方案只转换一个面。保留基底圆锥，拟合 A4 到最高阶的偶次项。每项的范围按输入净半口径单独换算，总矢高变化可能更大。"),
+  panel.append(reportElement("p","每方案单面拟合偶次非球面（A4 起），保留基底圆锥系数。"),
     bar("最高阶",order,"每项边缘变化 ±",edge,"μm"),
     bar(control("全选",()=>pick(true)),control("清空",()=>pick(false)),count),wrap,
     reportElement("p",(hasDesignVariables(plan)?"原结构也按公共变量独立优化。":"原结构固定复核，各方案只优化新增的偶次项。")+

@@ -76,7 +76,7 @@ function diagnosisDialog() {
     }))),
     reportElement("p",hasDesignVariables(plan)?"仅试调有上下限的变量，填 0 可跳过。每次复算所有工况，保留原镜头。":
       "未设变量，仅定位最差工况并分析逐面贡献。"),
-    reportElement("p","未设置评价行时按加权 RMS 平方评价。未指定最低通光比例时沿用优化器默认值 100%。"),
+    reportElement("p","未设评价行默认按加权 RMS² 评价；最低通光默认 100%。"),
     expandable("当前方案与约束",()=>JSON.stringify(plan,null,2)),bar(run));
 }
 

@@ -585,9 +585,9 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
   panel.append(bar(save,control("查看 Windows 返回报告",()=>file.click()),file,
     report.rings+" 环 · "+report.local.length+" 个工况 · 主谱线 #"+(report.line+1)));
   panel.append(reportElement("p","GCAT　"+(report.catalogs.join(" / ")||"无")+"　　随附材料　"+(report.attachments.join(" / ")||"无")));
-  if(report.mode==="prepare")panel.append(reportElement("p",report.optimization?
-    "在已授权 Windows 主机配置材料和 ZOSPy，运行 py -3.12 run_zos.py --optimize。请将 result/report.json 带回原方案复核。":
-    "解压到已授权的 Windows 主机，按 README.txt 配置材料和 ZOSPy，运行 py -3.12 run_zos.py。已有原生工程可加 --file edited.zos。可从本次计算记录查看 result/report.json 并审阅 LDE 差异。"));
+  if(report.mode==="prepare")panel.append(reportElement("small",report.optimization?
+    "在授权 Windows 主机运行 py -3.12 run_zos.py --optimize，将 result/report.json 回传复核。":
+    "在授权 Windows 主机运行 py -3.12 run_zos.py（已有工程可加 --file edited.zos），回传 result/report.json 审阅。"));
   panel.append(returned);
   zosComparisonTable(panel,report);
   offerLdeReview(panel,report);
@@ -631,13 +631,11 @@ async function openZosCompare() {
     message.textContent="";
     result.replaceChildren();
     hint.textContent=optimize()?
-      "请先保存单结构优化表，设定有上下限的半径、间隔或圆锥系数变量，以及可写入 MFE 的正权重评价行。"+
-      (prepare()?"离线包不启动 OpticStudio。":"仅在授权 Windows 独立副本上运行 DLS 自动周期。")+
-      "限无穷远 EPD 标准面。原生迭代不受本地边界限制，回读后整组复核。增量填 0 禁止任一工况 RMS 增大，留空仅提示变化。":({
-      prepare:"生成 ZMX、材料依赖、逐光线参考及 Windows 复算程序。此模式不启动 OpticStudio。",
-      standalone:"使用已授权的 Windows 本机独立实例。请先检查 GCAT 目录和所需 AGF，核对通过后复核包内含 .zos 副本。",
-      extension:"请先在 OpticStudio 启用 Interactive Extension。实例 0 表示默认实例。不会加载、保存或替换已打开的处方。"
-    })[mode.value]+"　限无穷远、EPD、近轴瞄准的标准面基准处方。";
+      "需已保存单结构优化表与正权重 MFE 评价行；限无穷远 EPD 标准面（增量填 0 禁止 RMS 增大）。":({
+      prepare:"生成离线 ZMX 与 Windows 复算脚本，不启动 OpticStudio。",
+      standalone:"调用本机授权 OpticStudio 独立实例并回读 .zos 复核。",
+      extension:"只读连接已启用 Interactive Extension 的实例（0 = 默认），不修改原处方。"
+    })[mode.value];
   }
   async function run(compare){
     if((compare&&(!rings.reportValidity()||!growth.reportValidity()))||!instance.reportValidity())return;

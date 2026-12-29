@@ -156,11 +156,24 @@ function setupViewport() {
   };
 }
 
+function infoDialogTone(title) {
+  const t = String(title || "");
+  if (/设置|快捷键|备份/.test(t)) return "settings";
+  if (/澄光|终端|记忆|断点|外部工具|MCP/.test(t)) return "agent";
+  if (/优化|公差|变量|向导|轨迹|非球面|多方案|候选|变焦/.test(t)) return "optim";
+  if (/玻璃|材料|面型|口径|求解|拾取/.test(t)) return "material";
+  if (/ZMX|ZOS|Zemax|LDE|存档/.test(t)) return "zemax";
+  if (/分析|诊断|波前|Zernike|点列|入瞳|光锥|视场|快照|报告|对照|预设/.test(t)) return "analysis";
+  return "project";
+}
+
 function info(title) {
+  const dlg = $("workspaceInfo");
+  dlg.dataset.tone = infoDialogTone(title);
   $("infoTitle").textContent = title;
   $("infoContent").className="panel";
   $("infoContent").replaceChildren();
-  if (!$("workspaceInfo").open) $("workspaceInfo").showModal();
+  if (!dlg.open) dlg.showModal();
   return $("infoContent");
 }
 
@@ -365,7 +378,7 @@ function showOfflineCalculations() {
     message.textContent="已导入 "+imported.length+" 条记录。"+(errors.length?" 未导入："+errors.join("；"):"");
     file.value="";draw();
   };
-  panel.append("接受单条「导出 JSON」或批量「导出匹配记录 JSON」文件。仅保存在本次页面会话的离线列表，不进入正常会话记录。",file,message,bar(query,count,exportButton),list);
+  panel.append("支持单条或批量 JSON；仅在本次会话离线查看。",file,message,bar(query,count,exportButton),list);
   draw();
 }
 const recordFilters={tool:"",lens:"",query:""};
@@ -543,7 +556,7 @@ function showRecords() {
   request("tools").then(tools=>{
     if(!list.isConnected)return;
     replayTools=tools;
-    replayNote.textContent="复算使用原镜头和原工具参数，只新增一条计算记录；不重放模型对话或未保存原始文件的导入。";
+    replayNote.textContent="按原镜头与原参数复算并新增一条记录。";
     draw();
   }).catch(error=>{
     if(list.isConnected)replayNote.textContent="无法读取可复算工具："+error.message;
@@ -1201,8 +1214,7 @@ function showReconnectJobs() {
   enabled.type="checkbox";enabled.checked=jobReconnectEnabled();
   label.append(enabled," 在本机浏览器登记新后台任务的接回信息");
   panel.append(bar(control("返回任务队列",()=>showJobDetails())),label,message,
-    "接回只查询原任务，服务重启可能使运行记录丢失。手动暂停的澄光任务可在断点中继续。接回标识不会进入工程、设置或会话导出。关闭自动登记不影响已保存的信息。",
-    "浏览器登记仅含任务标识、提交时间、工程标签及脱敏镜头和工具参数。手动暂停时本机服务会另存对话与工具结果。",list);
+    reportElement("small","仅保存任务 ID、时间与脱敏参数，不随工程导出；服务重启可能清空运行记录。"),list);
   enabled.onchange=()=>{
     try{localStorage.setItem(jobReconnectPreference,String(enabled.checked));message.textContent="接回登记偏好已更新。";}
     catch(error){enabled.checked=jobReconnectEnabled();message.textContent=error.message;}
@@ -1482,7 +1494,7 @@ function renderSelectedJobDetail(detail){
   const exportButton=control("导出此任务真实结果 JSON",()=>download(detail.resultRecord,detail.name+"-job"));
   const explanation=detail.reconnected?
     (detail.reconnectInputMissing?"原提交输入未保存在本机；仅从服务端获取仍存在的原任务状态和真实结果。":
-      "本机接回信息仅保存脱敏镜头及工具参数，不包含模型对话、服务配置或密钥。旧任务结果不会自动应用。"):
+      "仅含脱敏镜头与工具参数（不含对话或密钥）；旧结果不自动应用。"):
     detail.modelTask?"模型服务配置、启用的私人记忆及凭据不展示。":"保存发送时的镜头及参数，凭据字段已隐藏。";
   const actions=bar(control("复制提交输入",()=>copyWorkbenchText(detail.input,"复制任务输入")),exportButton);
   let offlineButton=null;

@@ -141,7 +141,7 @@ function editCompensation(current,plan,number,select,action) {
   const parameter=parameterPicker(options,current,c,select);
   const span=number(options,"调节范围 ±",c.span,true), steps=number(options,"单侧步数",c.steps,true,true);
   const description=document.createElement("p");
-  description.textContent="同一工件在所有结构中共用一个调节量。组号 0 独立抽样，绝对组号相同共用随机量，负号反向。";
+  description.textContent="组号 0 独立抽样；同组号共用随机量（负号反向）。";
   panel.replaceChildren(bar(choice,keep),options,description);
   enable.onchange=()=>{
     options.hidden=!enable.checked;

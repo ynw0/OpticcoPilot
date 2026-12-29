@@ -53,7 +53,7 @@ function meritWizardPanel(data,body=null){
       if(mapped.size||data.links.some(l=>l.variable))items.prepend(edit);
     }
     items.append(control("修订需求",reviewCurrentRequirements));
-    panel.append(reportElement("p","送入编辑器后，点“像质与制造”可补充 RMS 目标、采样和各面的厚度、间隙约束。点击保留参数或执行计算才会更新工作方案。"));
+    panel.append(reportElement("p","送入编辑器后可补充约束，点击「保留参数」或「执行」后生效。"));
   }else{
     items.append(control("按当前工程重新生成",()=>guard(startMeritWizard)));
     panel.append(reportElement("p","以下结果来自当时的镜头和需求。要修改当前方案，请先按当前工程重新生成。"));

@@ -141,7 +141,7 @@ function result(name, r) {
     s =
       "已按 " +
       lines.length +
-      " 条谱线分别计算。R80 为几何包围能量 80% 半径。畸变以 f-tan 为参考。— 表示指标无定义或不可用。";
+      " 条谱线；R80 为 80% 几何包围半径，畸变以 f-tan 为参考。";
   log.textContent = s;
   if (name === "illuminate") {
     const c = document.createElement("canvas");

@@ -704,7 +704,7 @@ function reportLayout(data=null) {
     '<script>document.getElementById("json").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([document.getElementById("report-data").textContent],{type:"application/json"}));a.download="OpticcoPilot-report-data.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};</script></body></html>';
     saveBlob(new Blob([html],{type:"text/html;charset=utf-8"}),"OpticcoPilot-report.html");
   };
-  panel.append("以当前镜头和采样复算基准及所选方案的全部结构。固定分析可作为图文和原始数据附件加入报告。",
+  panel.append("按当前采样复算所选结构，可附带已固定分析快照。",
     bar(source,generate),reportImportControl(refresh),list,bar(size,downloadReport,exportAttachments));
   if(data) {
     panel.append(bar(control("导出完整 JSON",()=>download(reportData(data),data.input.lens.name+"-engineering")),

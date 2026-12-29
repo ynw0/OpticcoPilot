@@ -988,7 +988,14 @@ function openRequirementsReview(initial) {
   const purposeLabel = document.createElement("label");
   purposeLabel.textContent = "系统用途";
   purposeLabel.append(purpose);
-  panel.append(purposeLabel, reportElement("p","在每行的「工况和权重」指定结构、面号、半场角、谱线或 MTF 频率。带结构外径用 assembly_diameter，入瞳直径用 EPD。装配质量用 mass。良率用 yield_rate，须明确合格条件。机械后焦选 IMGDIST，填起始面号。BFL 从最后一面到平行光近轴焦点。FOCUS_OFFSET 是近轴像面相对传感器的偏差。全径最小片厚选 min_thickness，环带最小边厚选 min_rim，可指定内半径。镜组轴向包络选 axial_span。平隔圈选 spacer_capacity，填空气面号和隔圈内外半径。镜筒单边间隙选 bore_gap，填前面号、镜片外径和筒段起止 Z、内径。留空时取全部适用工况。无法分列的条件留在文字工况中，尺度使用换算后单位。"));
+  const reqRef=document.createElement("details");
+  reqRef.className="reqRefDetails";
+  reqRef.append(
+    reportElement("summary","指标代码与工况速查（点击展开）"),
+    reportElement("p","外径：assembly_diameter · 入瞳：EPD · 质量：mass · 良率：yield_rate · 机械后焦：IMGDIST · 离焦偏差：FOCUS_OFFSET"),
+    reportElement("p","片厚/边厚：min_thickness / min_rim · 轴向包络：axial_span · 隔圈：spacer_capacity · 镜筒间隙：bore_gap（留空取全部适用工况）")
+  );
+  panel.append(purposeLabel, reqRef);
   const metricCodes = ["EFL","BFL","IMGDIST","FOCUS_OFFSET","TTL","EPD","FNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","MECS","MECT","MECA","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",

@@ -83,7 +83,7 @@ function projectTerminal(tab){
   }
   key.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();start();}};
   view.append(bar(state,key,connect,interrupt,exit),screen,bar(clear,copy,attach),
-    reportElement("small","收起窗口后会话继续运行。退出会话、关闭工程或刷新页面会断开连接。选区内容仅在发送对话后交给模型。"));
+    reportElement("small","收起窗口后台继续运行，刷新页面将断开；选区仅在发送后发给模型。"));
   draw();
   tab.terminal={view,focus(){
     layout();

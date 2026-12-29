@@ -869,3 +869,120 @@ body[data-motion=off] .sessionStateBadge.running{animation:none !important}
   background:#ffffff !important;color:#285078 !important;border-radius:6px !important;
 }
 .subagentQuickBtn:hover{background:#e7f2ff !important;color:#0f4c9c !important}
+
+
+/* ==================== 全站统一弹窗视觉规范（分析 / 优化 / 材料 / Zemax / 工程 / 设置） ==================== */
+dialog{
+  border:1px solid #b5c9dc;
+  border-radius:12px;
+  box-shadow:0 18px 54px #0f253c38,0 2px 10px #0f253c14;
+  background:#ffffff;
+  color:#1b3248;
+  overflow:hidden;
+}
+dialog::backdrop{background:#0f243840;backdrop-filter:blur(2px)}
+dialog h2{
+  background:linear-gradient(95deg,#eef5fc 0%,#f7fafd 100%);
+  border-bottom:1px solid #d5e3f0;
+  border-top:3px solid var(--dlg-accent,var(--blue));
+  color:#12304c;
+  padding:11px 16px;
+  font-size:1.05em;
+  letter-spacing:.01em;
+}
+dialog[data-tone=analysis]{--dlg-accent:var(--c-analysis)}
+dialog[data-tone=analysis] h2{background:linear-gradient(95deg,#e9f8f5 0%,#f5fbfa 100%)}
+dialog[data-tone=optim],#planDialog,#wizardDialog{--dlg-accent:var(--c-optim)}
+dialog[data-tone=optim] h2,#planDialog h2,#wizardDialog h2{background:linear-gradient(95deg,#fff6e8 0%,#fffcf7 100%)}
+dialog[data-tone=material]{--dlg-accent:var(--c-lib)}
+dialog[data-tone=material] h2{background:linear-gradient(95deg,#ecf9ef 0%,#f7fcf8 100%)}
+dialog[data-tone=zemax]{--dlg-accent:var(--c-setup)}
+dialog[data-tone=zemax] h2{background:linear-gradient(95deg,#ebf2ff 0%,#f7faff 100%)}
+dialog[data-tone=agent]{--dlg-accent:#6d49c7}
+dialog[data-tone=agent] h2{background:linear-gradient(95deg,#f3efff 0%,#f9f7ff 100%)}
+dialog[data-tone=settings]{--dlg-accent:#335c81}
+dialog[data-tone=settings] h2{background:linear-gradient(95deg,#edf3f9 0%,#f8fafc 100%)}
+dialog[data-tone=project]{--dlg-accent:#475569}
+
+dialog .panel,.plan-content{padding:14px 18px;background:#ffffff}
+dialog p{margin:6px 0;font-size:.93em;line-height:1.55;color:#4a657e}
+dialog small{color:#567089;line-height:1.45}
+dialog h3{
+  font-size:.96em;color:#143554;margin:14px 0 6px;padding-bottom:4px;
+  border-bottom:1px solid #e5eef6;display:flex;align-items:center;gap:6px;
+}
+dialog fieldset{
+  border:1px solid #d5e3f0;border-radius:9px;background:#f9fcff;
+  padding:10px 13px;margin:10px 0;
+}
+dialog fieldset legend{
+  padding:0 7px;font-weight:650;font-size:.93em;color:#163a5c;
+}
+dialog details:not(.toolGroup):not(.contextMeter):not(.subagentSection){
+  border:1px solid #dce7f2;border-radius:8px;background:#f8fbfe;
+  padding:6px 10px;margin:8px 0;
+}
+dialog details:not(.toolGroup):not(.contextMeter):not(.subagentSection)>summary{
+  color:#19436b;font-size:.93em;padding:2px 0;
+}
+dialog details:not(.toolGroup):not(.contextMeter):not(.subagentSection)[open]>summary{
+  margin-bottom:6px;border-bottom:1px solid #e3edf6;padding-bottom:5px;
+}
+dialog table{
+  border-radius:7px;overflow:hidden;border-color:#d2e0ed;margin:10px 0;font-size:.93em;
+}
+dialog th{background:#eaf2f9;color:#1d3f5e;font-weight:650;padding:6px 9px}
+dialog td{padding:5px 8px}
+dialog button{border-radius:6px;padding:4px 10px}
+dialog button.primary{
+  background:linear-gradient(135deg,var(--blue) 0%,color-mix(in srgb,var(--blue) 78%,#2563eb) 100%);
+  border-color:var(--blue);font-weight:600;
+}
+dialog .bar{gap:8px;margin:8px 0}
+dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
+
+/* 目录卡片、诊断与多方案比较统一视觉提升 */
+.catalog{gap:8px;margin:10px 0}
+.catalog button{
+  padding:8px 11px;border-radius:8px;background:#f8fbfe;border:1px solid #d6e4f0;
+  color:#173856;font-weight:500;box-shadow:0 1px 2px #102a460a;
+  transition:border-color .15s,background .15s,transform .12s;
+}
+.catalog button:hover:not(:disabled){
+  background:#edf6ff;border-color:#6aa2df;color:#0d4c8c;transform:translateY(-1px);
+}
+.opticalDiagnosis section,.candidateStudy section{
+  background:#fafdff;border:1px solid #dce8f3;border-radius:9px;
+  padding:10px 13px;margin:10px 0;
+}
+.opticalResults{border:1px solid #d5e3f0;border-radius:8px;margin:8px 0 12px}
+.candidateStudy figure,.spacerPlot figure{
+  background:#ffffff;border:1px solid #d8e5f1;border-radius:9px;padding:8px;
+}
+.reqRefDetails{
+  background:#f4f8fd !important;border-color:#cfe0f2 !important;
+  font-size:.88em;line-height:1.6;color:#3d5973;
+}
+.reqRefDetails p{margin:4px 0;font-size:1em}
+
+/* 方案编辑器 & 向导弹窗底部操作栏 */
+#planForm>.bar,#wizardForm>.bar{
+  background:linear-gradient(180deg,#f5f9fd 0%,#edf4fb 100%);
+  border-top:1px solid #cfe0f0;padding:10px 16px;
+}
+#planForm .controls label,#wizardForm .controls label{
+  background:#f9fcff;border:1px solid #e1ebf4;border-radius:7px;padding:6px 8px;
+  font-size:.9em;color:#2c4a66;
+}
+#planForm .controls input,#planForm .controls select,
+#wizardForm .controls input,#wizardForm .controls select{margin-top:2px}
+
+/* 灯箱图窗美化 */
+#graphViewer .graphHeader{
+  background:linear-gradient(95deg,#162f48 0%,#214466 100%);color:#eef6ff;
+  padding:8px 14px;display:flex;align-items:center;gap:6px;
+}
+#graphViewer .graphHeader button{
+  background:#ffffff16;border-color:#ffffff2e;color:#f0f7ff;font-size:.88em;
+}
+#graphViewer .graphHeader button:hover{background:#ffffff2c;border-color:#7dd3fc;color:#ffffff}

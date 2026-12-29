@@ -470,7 +470,7 @@ function undoChanges(before, after) {
 }
 function showUndoHistory() {
   const panel=info("撤销历史 · "+previous.length+" / 50 步");
-  panel.append("从最近一步到最早一步，只读查看每步修改前后的实际镜头、方案及锁定状态；镜面按面序号对应，增删时不推断镜组映射。");
+  panel.append("按时间倒序只读查看每步修改前后的镜头与方案。");
   if(!previous.length){panel.append("暂无可撤销的操作。");return;}
   let current=null;
   try{current=historyEntry(read());}catch{panel.append("当前输入不完整，最近一步仅能查看修改前的记录。");}
@@ -503,7 +503,7 @@ function updateMode() {
       "",
     ],
     optimize: [
-      "面号从 1 开始。radius 为曲率半径，gap 为轴向间隔，conic 为圆锥系数。starts 是起点总数，seed 为随机种子。",
+      "面号从 1 起；radius 曲率半径、gap 间隔、conic 圆锥系数；starts 起点数、seed 随机种子。",
       {
         starts: 1,
         seed: 42,

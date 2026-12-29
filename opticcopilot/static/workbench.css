@@ -45,6 +45,12 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #surfaceRangeStatus{color:var(--blue);font-weight:600}
 #lde input:not([type=radio]):focus{background:white;outline:2px solid var(--blue);outline-offset:-2px}
 #lde .variable{color:var(--blue)}
+#lde input[data-param="n"]:not([type=radio]){width:calc(100% - 30px);vertical-align:middle}
+#lde td[data-glass]{position:relative}
+#lde td[data-glass] input:not(:focus){color:transparent}
+#lde td[data-glass]:not(:has(input:focus))::after{content:attr(data-glass);position:absolute;inset:0 30px 0 0;line-height:var(--row);overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#lde button.pickGlass{width:30px;min-width:0;padding:5px;color:var(--blue);vertical-align:middle}
+#lde .pickGlass svg{display:block;width:19px;height:19px;pointer-events:none}
 #lde :is(#objectRow,#imageRow) td{color:#657f95;background:#f7fafc}
 #selection{color:#547086;min-width:200px;overflow-wrap:anywhere}
 .rowTools{gap:14px;font-size:.93em;padding:4px 6px}

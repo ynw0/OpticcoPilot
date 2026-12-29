@@ -9,6 +9,52 @@ from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_glass_picker(page):
+    media = page.locator('#rows input[data-param="n"]')
+    original = media.evaluate_all("inputs => inputs.map(el => el.value)")
+    media.nth(2).click()
+    page.locator("#chooseGlass").click()
+    expect(page.locator("#infoTitle")).to_have_text("为第 3 面选择玻璃")
+    expect(page.locator("#glassCurrent")).to_contain_text(original[2])
+    query = page.get_by_role("searchbox", name="搜索玻璃")
+    expect(query).to_be_focused()
+    apply = page.get_by_role("button", name="应用到第 3 面")
+    expect(apply).to_be_disabled()
+    rows = page.locator("#glassOptions label")
+    expect(rows.first).to_be_visible(timeout=90000)
+    query.fill("N-BK7")
+    code = "agf:builtin-SCHOTT:N-BK7"
+    row = rows.filter(has=page.locator(f'input[value="{code}"]'))
+    expect(row).to_contain_text("SCHOTT · 内置 AGF", timeout=30000)
+    row.click()
+    expect(page.locator("#glassPreview")).to_contain_text(code)
+    expect(apply).to_be_enabled()
+    expect(media.nth(2)).to_have_value(original[2])
+    query.fill("NO-GLASS-XYZ")
+    expect(apply).to_be_disabled()
+    expect(page.locator("#glassOptions")).to_contain_text("没有匹配", timeout=30000)
+    query.fill("N-BK7")
+    row.click()
+    page.get_by_role("button", name="取消", exact=True).click()
+    expect(media.nth(2)).to_have_value(original[2])
+
+    page.get_by_role("button", name="为第 4 面选择玻璃").click()
+    expect(page.locator("#infoTitle")).to_have_text("为第 4 面选择玻璃")
+    page.locator("#glassSource").select_option("agf:builtin-SCHOTT")
+    query.fill("n-bk7")
+    row.click()
+    page.get_by_role("button", name="应用到第 4 面").click()
+    expect(page.locator("#workspaceInfo")).not_to_be_visible(timeout=30000)
+    expected = original.copy()
+    expected[3] = code
+    assert media.evaluate_all("inputs => inputs.map(el => el.value)") == expected
+    cell = media.nth(3).locator("..")
+    expect(cell).to_have_attribute("data-glass", "N-BK7")
+    expect(cell).to_have_attribute("title", code)
+    page.locator("#undo").click()
+    expect(media.nth(3)).to_have_value(original[3])
+
+
 def check_zos(page):
     from opticcopilot.zos_runner import expected_readback
 
@@ -498,6 +544,7 @@ def smoke(url, chromium):
                 timeout=30000,
             )
             expect(page.locator("#name")).to_have_value("双高斯 · 50 mm F/2")
+            check_glass_picker(page)
             check_zos(page)
             page.get_by_role("button", name="分析", exact=True).click()
             page.locator("#layout2").click()
@@ -597,7 +644,7 @@ def smoke(url, chromium):
             check_requirements_to_targets(page)
             assert not errors, "\n".join(errors)
             print(
-                "PASS: startup, editing, ZOS-API package, MFE DLS review, full-field spot limits and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
+                "PASS: startup, editing, ZOS-API package, MFE DLS review, full-field spot limits and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass selection and catalog search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"
             )
         finally:
             browser.close()

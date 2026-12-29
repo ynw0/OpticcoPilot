@@ -339,3 +339,34 @@ select[aria-label="镜筒剖面"]{max-width:65%}
     #chatBlock:not([hidden])+.agentComposer:has(.agentScope>:not([hidden])) #args{grid-column:2}
   }
 }
+
+#workspaceInfo:not(.resized):has(.glassPicker){width:min(780px,95vw)}
+#infoContent.glassPicker{display:flex;flex-direction:column;gap:14px;white-space:normal;container-type:inline-size}
+.glassFilters,.glassActions{display:flex;align-items:center;gap:10px}
+.glassFilters input{padding:8px 10px}
+.glassFilters select{width:34%;padding-block:8px}
+.glassList{height:min(410px,51dvh);min-height:120px;overflow:auto;border:1px solid var(--border);border-radius:4px}
+.glassHead,#glassOptions label{display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1.4fr) 5em 4em;gap:10px;align-items:center;padding:10px 14px}
+.glassHead{position:sticky;top:0;z-index:1;background:#e4edf5;font-weight:600;color:#304d63}
+.glassHead span:first-child{grid-column:2}
+.glassHead span:nth-last-child(-n+2),#glassOptions span:nth-last-of-type(-n+2){text-align:right}
+#glassOptions label{cursor:pointer;color:var(--navy);border-top:1px solid var(--line)}
+#glassOptions label:hover{background:var(--wash)}
+#glassOptions input{width:17px;height:17px;margin:0}
+#glassOptions label:has(:checked){background:var(--pale);color:var(--blue);box-shadow:inset 4px 0 var(--blue)}
+#glassOptions label:has(:disabled){color:var(--dim);cursor:default}
+#glassOptions small{grid-column:2/-1;color:#9e3a2e}
+#glassOptions button{display:block;margin:10px auto}
+#glassOptions p{padding:24px;text-align:center;color:var(--dim)}
+.glassActions{flex-wrap:wrap}
+#glassPreview{flex-basis:14em;color:var(--blue)}
+#glassError:empty{display:none}
+@container (max-width:560px){
+  .glassHead,#glassOptions label{grid-template-columns:18px minmax(0,1fr) 5em 4em;padding:8px;gap:5px}
+  .glassHead span:nth-child(2){display:none}
+  #glassOptions span:first-of-type{grid-column:2/-1;grid-row:2}
+  .glassFilters{flex-direction:column;align-items:stretch}
+  .glassFilters select{width:100%}
+  .glassActions{display:grid;grid-template-columns:1fr auto auto}
+  #glassPreview{grid-column:1/-1;grid-row:1}
+}

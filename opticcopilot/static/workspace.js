@@ -515,6 +515,7 @@ function showRecords() {
 function setupWorkspace() {
   setupViewport();
   $("chooseGlass").onclick = () => guard(chooseGlass);
+  $("glassCatalog").onclick = () => guard(openGlassCatalog);
   $("quickSave").onclick = () => $("saveProject").click();
   $("jobDetails").onclick=showJobDetails;
   $("jobPick").onchange=()=>{selectedJobKey=$("jobPick").value;refreshProjectJobs();};
@@ -554,7 +555,153 @@ function setupWorkspace() {
   }
 }
 
+function glassCatalogOptions(select, catalogs) {
+  select.replaceChildren(new Option("全部目录",""));
+  for (const [title, entries] of [
+    ["系统内置玻璃库",catalogs.filter(c=>c.origin==="builtin")],
+    ["自定义与外部玻璃目录",catalogs.filter(c=>c.origin!=="builtin")],
+  ]) {
+    if (!entries.length) continue;
+    const group=document.createElement("optgroup");
+    group.label=title;
+    for (const c of entries) group.append(new Option(
+      c.catalog+" · "+c.source+" · "+c.count+" 项",c.id));
+    select.append(group);
+  }
+}
+
+function glassEditIssue(input) {
+  if (!input) return "请先在镜头数据编辑器中选中一个面。";
+  if (input.readOnly) return "面后介质由拾取控制，请修改源面，或右键编辑拾取规则。";
+  if (isMirrorSurface({n:input.value})) return "此面是反射镜。请先在面属性中取消反射面，再选择玻璃。";
+}
+
+async function applyGlassToSurface(surfaceIndex, input, code, button) {
+  const prior=read(), design=structuredClone(prior);
+  design.surfaces[surfaceIndex].n=code;
+  // Always validate at the lens wavelengths, even when browsing a different band.
+  const validated=await request("validate",design);
+  if (!$("workspaceInfo").open || !button.isConnected || !input.isConnected) return;
+  remember(prior);
+  input.value=code;
+  clearTimeout(refreshTimer);
+  ++solveRevision;
+  updateSolvedCells(validated);
+  $("workspaceInfo").close();
+  resetResults();
+  highlight();
+  input.scrollIntoView({block:"nearest",inline:"nearest"});
+  status("第 "+(surfaceIndex+1)+" 面已应用 "+code+"，可撤销");
+}
+
 function chooseGlass() {
+  const surfaceIndex=selected, target="第 "+(surfaceIndex+1)+" 面";
+  const input=$("rows").rows[surfaceIndex]?.querySelector('[data-param="n"]');
+  const issue=glassEditIssue(input);
+  if (issue) return info("选择玻璃").append(issue);
+  const lens=read(), panel=info("为"+target+"选择玻璃");
+  panel.classList.add("glassPicker");
+  panel.append($("glassPickerTemplate").content.cloneNode(true));
+  const search=$("glassSearch"), catalog=$("glassSource"), results=$("glassOptions");
+  const count=$("glassCount"), preview=$("glassPreview"), apply=$("applyGlass");
+  const error=$("glassError"), original=input.value.trim();
+  $("glassCurrent").textContent=original.includes(":") ? original :
+    !original ? "继承" : original==="1" ? "空气 (n = 1)" : "n = "+original;
+  apply.textContent="应用到"+target;
+  $("cancelGlass").onclick=()=>$("workspaceInfo").close();
+  apply.onclick=()=>guard(async()=>{
+    const code=results.querySelector("input:checked").value;
+    apply.disabled=search.disabled=catalog.disabled=results.inert=true;
+    error.textContent="";
+    apply.textContent="校验中…";
+    try {
+      await applyGlassToSurface(surfaceIndex,input,code,apply);
+    } catch (e) {
+      error.textContent=target+"的介质未更改。"+e.message;
+      apply.disabled=search.disabled=catalog.disabled=results.inert=false;
+      apply.textContent="应用到"+target;
+    }
+  });
+
+  function option(row) {
+    const label=document.createElement("label"), radio=document.createElement("input");
+    radio.type="radio"; radio.name="glassCode"; radio.value=row.code;
+    const name=row.code.split(":").at(-1), meta=row.provenance;
+    const source=row.code.startsWith("agf:") ?
+      ({builtin:"内置 AGF",imported:"已导入 AGF",configured:"外部 AGF"}[meta?.origin] ?? "AGF") : "Optiland";
+    const catalogName=meta?.catalog ?? row.code.split(":").at(-2);
+    label.title=row.code;
+    label.append(radio,reportElement("strong",name),reportElement("span",catalogName+" · "+source),
+      reportElement("span",fmt(row.nd,5)),reportElement("span",fmt(row.vd,2)));
+    if (!row.indices.every(Number.isFinite)) {
+      radio.disabled=true;
+      const why=row.errors.find(message=>message.includes("折射率")) || row.errors[0];
+      label.append(reportElement("small","当前条件不可用 · "+why));
+    } else {
+      label.title+=" · 双击应用到"+target;
+    }
+    radio.onchange=()=>{
+      error.textContent="";
+      preview.textContent=row.code===original ? "已是当前介质" : "将改为 "+row.code;
+      apply.disabled=row.code===original;
+    };
+    radio.onkeydown=e=>{if(e.key==="Enter") apply.click();};
+    label.ondblclick=()=>{if(radio.checked) apply.click();};
+    return label;
+  }
+
+  let timer, revision=0;
+  async function load(offset=0) {
+    const requestId=++revision;
+    count.textContent="正在查询…";
+    try {
+      const data=await request("tool/glass_catalog",{args:{
+        operation:"browse", catalog:catalog.value||null, query:search.value.trim(), offset, limit:30,
+        wavelengths:lens.wavelengths, ...lens.environment,
+      }});
+      if (requestId!==revision) return;
+      const end=offset+data.rows.length;
+      count.textContent=data.matches ? end+" / "+data.matches+" 项" : "0 项";
+      if (!data.matches) results.append(reportElement("p","没有匹配的玻璃，请缩短牌号或切换到全部目录。"));
+      results.append(...data.rows.map(option));
+      if (end<data.matches) {
+        const more=control("加载更多",()=>{more.remove();load(end);});
+        results.append(more);
+      }
+    } catch (e) {
+      if (requestId===revision) count.textContent=e.message;
+    }
+  }
+  function refresh(delay=0) {
+    clearTimeout(timer);
+    ++revision;
+    results.replaceChildren();
+    error.textContent="";
+    preview.textContent="请选择一行玻璃";
+    apply.disabled=true;
+    count.textContent="正在查询…";
+    timer=setTimeout(load,delay);
+  }
+  search.oninput=()=>refresh(180);
+  search.onkeydown=e=>{
+    if (e.isComposing) return;
+    if (e.key==="Enter") refresh();
+    if (e.key==="ArrowDown") {
+      e.preventDefault();
+      const first=results.querySelector("input:enabled");
+      first?.focus();
+      first?.click();
+    }
+  };
+  catalog.onchange=()=>refresh();
+  request("tool/glass_catalog",{args:{operation:"catalogs"}})
+    .then(data=>glassCatalogOptions(catalog,data.catalogs))
+    .catch(e=>{error.textContent=e.message;});
+  refresh();
+  search.focus();
+}
+
+function openGlassCatalog() {
   const surfaceIndex=selected;
   const input = $("rows").rows[surfaceIndex]?.querySelector('[data-param="n"]');
   const panel = info("玻璃目录 · 管理、玻璃图与材料比较");
@@ -637,21 +784,6 @@ function chooseGlass() {
       thermal_wavelength_nm:+thermalWave.value};
   }
   function fmtValue(v,d=6) { return Number.isFinite(v)?Number(v.toPrecision(d)):"—"; }
-  async function applyMaterial(code) {
-    if (!input || input.readOnly) throw Error("材料由拾取控制或无选中镜面，请修改源面。");
-    const prior=read(), design=structuredClone(prior);
-    design.surfaces[surfaceIndex].n=code;
-    // Validate the chosen material at the actual design wavelengths, not
-    // merely the optional browse/diagram wavelengths.
-    await request("validate",design);
-    remember(prior);
-    input.value = code;
-    refreshSolves();
-    $("workspaceInfo").close();
-    resetResults();
-    highlight();
-    input.focus();
-  }
   function drawSelected() {
     selectedPanel.replaceChildren("比较材料（首项为基准）： ");
     for (const code of chosen) {
@@ -675,18 +807,7 @@ function chooseGlass() {
     try {
       const old = catalog.value;
       const r = await request("tool/glass_catalog",{args:{operation:"catalogs"}});
-      catalog.replaceChildren(new Option("所有目录（查询）",""));
-      for (const [title, entries] of [
-        ["系统内置玻璃库",r.catalogs.filter(c=>c.origin==="builtin")],
-        ["自定义与外部玻璃目录",r.catalogs.filter(c=>c.origin!=="builtin")],
-      ]) {
-        if (!entries.length) continue;
-        const group=document.createElement("optgroup");
-        group.label=title;
-        for (const c of entries) group.append(new Option(
-          c.catalog+" · "+c.source+" · "+c.count+" 项",c.id));
-        catalog.append(group);
-      }
+      glassCatalogOptions(catalog,r.catalogs);
       const prefix=input?.value.startsWith("agf:")?input.value.split(":").slice(0,2).join(":"):
         input?.value.includes(":")?"optiland:"+input.value.split(":")[0]:"";
       catalog.value=[...catalog.options].some(o=>o.value===old)&&old?old:
@@ -816,7 +937,7 @@ function chooseGlass() {
     }
     const notes=document.createElement("p");notes.textContent=data.notes.join(" ");body.append(notes);
     const {headers,rows}=tableRows(data);
-    analysisTable(["选择","应用","复制牌号","复制行","收藏",...headers],rows.map(row=>["","","","","",...row]),body);
+    analysisTable(["比较","应用","复制牌号","复制行","收藏",...headers],rows.map(row=>["","","","","",...row]),body);
     const table=body.querySelector("table");
     const tbody=table.tBodies[0];
     favoriteRows.length=0;
@@ -824,8 +945,9 @@ function chooseGlass() {
       const check=document.createElement("input");check.type="checkbox";check.checked=chosen.has(r.code);
       check.onchange=()=>{try{toggle(r.code,check.checked);}catch(e){check.checked=false;status(e.message,true);}};
       tbody.rows[i].cells[0].append(check);
-      const button=control("应用",()=>guard(()=>applyMaterial(r.code)));
-      button.disabled=!input||input.readOnly||(data.operation!=="diagram"&&!r.indices.every(Number.isFinite));
+      const button=control("应用到第 "+(surfaceIndex+1)+" 面",()=>guard(()=>applyGlassToSurface(surfaceIndex,input,r.code,button)));
+      button.title=glassEditIssue(input)||"";
+      button.disabled=!!button.title||(data.operation!=="diagram"&&!r.indices.every(Number.isFinite));
       tbody.rows[i].cells[1].append(button);
       tbody.rows[i].cells[2].append(control("复制",()=>copyWorkbenchText(r.code,"复制完整玻璃牌号")));
       tbody.rows[i].cells[3].append(control("复制",()=>{

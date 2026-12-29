@@ -438,6 +438,24 @@
       <div id="graphStage"><img id="graphImage" draggable="false" alt=""></div>
       <div class="legend" id="graphLegend"></div>
     </dialog>
+    <template id="glassPickerTemplate">
+      <div>当前面后介质　<strong id="glassCurrent"></strong></div>
+      <div class="glassFilters">
+        <input type="search" id="glassSearch" aria-label="搜索玻璃" placeholder="输入牌号或厂商，如 N-BK7、H-K9L" maxlength="192">
+        <select id="glassSource" aria-label="玻璃目录"><option value="">全部目录</option></select>
+      </div>
+      <div class="glassList">
+        <div class="glassHead"><span>牌号</span><span>目录与来源</span><span>nd</span><span>Vd</span></div>
+        <div id="glassOptions" role="radiogroup" aria-label="选择玻璃牌号"></div>
+      </div>
+      <div id="glassError" class="error" role="alert"></div>
+      <div class="glassActions">
+        <small id="glassCount" role="status"></small>
+        <strong class="grow" id="glassPreview" aria-live="polite"></strong>
+        <button id="cancelGlass">取消</button>
+        <button id="applyGlass" class="primary" disabled></button>
+      </div>
+    </template>
     <dialog id="workspaceInfo">
       <h2><span id="infoTitle"></span><button id="closeInfo">关闭</button></h2>
       <div id="infoContent" class="panel"></div>

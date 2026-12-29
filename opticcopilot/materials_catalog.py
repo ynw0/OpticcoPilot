@@ -350,7 +350,13 @@ def glass_catalog(spec: GlassCatalog):
             raise ValueError("请先选择需要绘制玻璃图的目录。")
         q = spec.query.casefold().strip()
         codes = sorted(
-            code for item in inventory for code in item["codes"] if q in code.casefold()
+            (
+                code
+                for item in inventory
+                for code in item["codes"]
+                if q in code.casefold()
+            ),
+            key=lambda code: (code.rsplit(":", 1)[-1].casefold() != q, code),
         )
     total = len(codes)
     if spec.operation == "browse":

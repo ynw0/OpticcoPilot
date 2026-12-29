@@ -37,6 +37,12 @@ LD 0.3 2.5
     return path, hashlib.sha256(raw).hexdigest()
 
 
+def test_exact_glass_names_precede_variants_before_pagination():
+    page = glass_catalog(GlassCatalog(operation="browse", query="n-bk7", limit=3))
+    assert page["matches"] > 3
+    assert all(row["code"].split(":")[-1] == "N-BK7" for row in page["rows"])
+
+
 def test_catalog_inventory_real_agf_provenance_and_pagination(catalog_dir):
     path, digest = catalog_dir
     data = glass_catalog(GlassCatalog(operation="catalogs"))

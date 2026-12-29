@@ -251,7 +251,20 @@ function editor() {
         el.value = s[key] ?? "";
         if (isCB && key !== "gap" && key !== "n") el.disabled = true;
       }
-      tr.insertCell().append(el);
+      const cell = tr.insertCell();
+      cell.append(el);
+      if (key === "n") {
+        const pick = control("", () => {
+          selected = i;
+          highlight();
+          $("chooseGlass").click();
+        });
+        pick.className = "pickGlass";
+        pick.innerHTML = icon("search");
+        pick.title = "为第 " + (i+1) + " 面选择玻璃";
+        pick.setAttribute("aria-label", pick.title);
+        cell.append(pick);
+      }
       if (key === "stop") {
         const coat = document.createElement("button");
         coat.textContent = isCB ? "—" : isMirror ? "反射" : {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
@@ -291,9 +304,16 @@ function highlight() {
   }
   $("layout").querySelectorAll("[data-surface]").forEach(el =>
     el.classList.toggle("picked", +el.dataset.surface === selected));
-  Array.from($("rows").rows).forEach((tr, i) =>
-    tr.classList.toggle("selected", i === selected),
-  );
+  Array.from($("rows").rows).forEach((tr, i) => {
+    tr.classList.toggle("selected", i === selected);
+    // Keep the complete catalog code in the editable value and clipboard.
+    const medium=tr.querySelector('[data-param="n"]'), cell=medium.parentElement;
+    const code=medium.value.includes(":") ? medium.value.trim() : "";
+    if (cell.title===code) return;
+    cell.title=code;
+    if (code) cell.dataset.glass=code.split(":").at(-1);
+    else delete cell.dataset.glass;
+  });
 }
 function read() {
   if([...$("system").querySelectorAll('input[type="number"]')].some(input=>input.validity.badInput))

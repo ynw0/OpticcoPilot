@@ -39,6 +39,16 @@ function resultHighlights(view,data,field){
     const focus=f=>"Δz "+show(f.dz_mm)+" mm · "+fieldName(data);
     statistic("采样最小 RMS","μm",data.samples,f=>f.rms_um,focus,true);
     for(const key of ["T","S"])statistic("采样最高 MTF · "+key,"",data.samples,f=>f[key],focus);
+  }else if(view==="full_field"){
+    item("有效场点",data.valid+" / "+data.requested,data.complete?"域内全部完成":"仅统计成功格点");
+    if(data.valid){
+      for(const [key,label] of [["astigmatism","最大初级像散"],["coma","最大初级彗差"]]){
+        const p=data.peaks.absolute[key];
+        item(label,show(p.waves)+" λ","X "+show(p.x)+"　Y "+show(p.y)+" "+data.unit);
+      }
+      const r=data.max_residual;
+      item("最大拟合残差 RMS",show(r.residual_waves)+" λ","X "+show(r.x)+"　Y "+show(r.y)+" "+data.unit);
+    }
   }else if(view==="opd"||view==="zernike"){
     const rows=data.fields??[data];
     statistic("波前 RMS"+(rows.length>1?" 最大值":""),"λ",rows,r=>r.rms_waves,fieldName);

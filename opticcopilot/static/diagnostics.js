@@ -216,6 +216,7 @@ function renderDiagnostic(view,data,args,display,panel){
   if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
   if(waveViews.has(view))return drawWaveOptics(panel,data,args);
   if(view==="zernike")return drawZernike(panel,data);
+  if(view==="full_field")return drawFullField(panel,data);
   surveyPlots(view, data, args, panel);
   if (view === "energy") {
     const field = data.fields.find(f => f.field_deg === fieldAngle);
@@ -537,7 +538,7 @@ function windowSamplingKeys(view) {
   }
   return ({
     quality:commonSamplingIds,spot_matrix:["rings"],energy:["rings"],through_focus:commonSamplingIds,
-    footprint:["rings"],psf:["grid"],opd:["rings"],zernike:["rings"],
+    footprint:["rings"],psf:["grid"],opd:["rings"],zernike:["rings"],full_field:["rings"],
   })[view]??[];
 }
 function windowSamplingValue(view,id) {return windowSampling.get(view)?.[id]??$(id).value;}
@@ -591,9 +592,11 @@ function analysisOptions() {
   const view = $("view").value;
   $("standard").hidden = view !== "quality";
   $("diagnostic").hidden = view === "quality";
-  $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike"].includes(view);
+  $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
   $("cutLabel").hidden = view!=="opd";
   showZernikeOptions(view);
+  for(const id of fullFieldControls)$(id).parentElement.hidden=view!=="full_field";
+  $("fullFieldHint").hidden=view!=="full_field";
   for(const label of ["spotWaveLabel","spotFieldLabel","spotColorLabel","spotSymbolsLabel","spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotRefWaveLabel","spotScaleLabel","spotAiryLabel","spotCompareLabel"])
     $(label).hidden=view!=="standard_spot";
   if(view==="standard_spot") $("spotRefWave").disabled=$("spotWave").value!=="";
@@ -606,7 +609,7 @@ function analysisOptions() {
     for(const c of configs) picker.add(new Option("基准 + "+c.name,"cfg/"+c.name));
     if([...picker.options].some(o=>o.value===old)) picker.value=old;
   }
-  $("tiltLabel").hidden = !["opd","zernike"].includes(view);
+  $("tiltLabel").hidden = !["opd","zernike","full_field"].includes(view);
   showWaveOptions(view);
   $("footLabel").hidden = view !== "footprint";
   $("stepLabel").hidden = $("spanLabel").hidden = view !== "through_focus";
@@ -625,7 +628,7 @@ function analysisToolName(view) {
   if(waveViews.has(view))return "wave_optics";
   if(engineeringViews.has(view))return "engineering";
   if(view==="quality"||view==="energy")return "analyze";
-  if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike"].includes(view))return view;
+  if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike","full_field"].includes(view))return view;
   if(view==="ray")return "single_ray";
   if(view==="psf")return "diffraction";
   if(view==="opd")return "wavefront";
@@ -673,7 +676,7 @@ function analysisRequest(view) {
     });
   } else if (view === "psf") {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });
-  } else if (view === "opd" || view === "zernike") {
+  } else if (view === "opd" || view === "zernike" || view === "full_field") {
     if (view==="opd") {
       if (!$("cutPoints").value || !$("cutPoints").checkValidity()) throw Error("截面点数须为 3 至 513 的奇数。");
       args.section_points=$("cutPoints").valueAsNumber;
@@ -684,6 +687,7 @@ function analysisRequest(view) {
       remove_tilt: $("removeTilt").checked,
     });
     if(view==="zernike")Object.assign(args,zernikeParameters());
+    if(view==="full_field")Object.assign(args,fullFieldParameters());
   } else if(view!=="field_survey")args.projection = $("projection").value;
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};

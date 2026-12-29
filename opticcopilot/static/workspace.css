@@ -136,7 +136,9 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #operandTable td input[type=number]{max-width:105px}
 #operandTable td input:disabled,#operandTable td select:disabled{opacity:.42}
 #diagnostic .bar input[type=number]{max-width:115px}
-#diagnostic canvas.fieldMap,#infoContent canvas.fieldMap{width:min(100%,760px);height:auto;display:block}
+#diagnostic canvas.fieldMap,#infoContent canvas.fieldMap,.independentResult canvas.fieldMap{width:min(100%,760px);height:auto;display:block}
+.fieldProbe{display:block;background:var(--wash);border-left:3px solid var(--blue);padding:7px 10px;white-space:pre-wrap;line-height:1.6;font-size:13px;font-variant-numeric:tabular-nums}
+#fullFieldHint{color:var(--dim)}
 .snapshot .pupilTable:not(:has(table)),#staleAnalysis .pupilTable:not(:has(table)){display:none}
 #diagnostic details{overflow:auto}
 #diagnostic summary{cursor:pointer;color:var(--blue);padding:8px 0}

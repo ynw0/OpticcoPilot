@@ -193,6 +193,7 @@
               <option value="field_survey">相对照度、主光线角与横向色差</option>
               <option value="footprint">镜面足迹</option>
               <option value="zernike">Zernike 系数与视场曲线</option>
+              <option value="full_field">全视场像差 · 二维波前</option>
               <option value="fans">光线像差扇形图</option>
               <option value="field">场曲与畸变</option>
               <option value="longitudinal">纵向像差</option>
@@ -233,6 +234,14 @@
               <option value="single">单场</option><option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
             </select></label>
             <label hidden>场点数（0 原场点） <input id="zernPoints" type="number" min="0" max="101" value="0" required></label>
+            <label hidden>采样区域 <select id="field_shape"><option value="ellipse">椭圆</option><option value="rectangle">矩形</option></select></label>
+            <label hidden>X 点数 <input id="x_points" type="number" min="3" max="65" value="9" required></label>
+            <label hidden>Y 点数 <input id="y_points" type="number" min="3" max="65" value="9" required></label>
+            <label hidden>X 半宽 <input id="half_x" type="number" min="0" step="any" value="0" required></label>
+            <label hidden>Y 半宽 <input id="half_y" type="number" min="0" step="any" value="0" required></label>
+            <label hidden>拟合项数 <input id="fit_terms" type="number" min="8" max="231" value="28" required></label>
+            <label hidden>指定 Z <input id="term" type="number" min="1" max="231" value="11" required></label>
+            <small id="fullFieldHint" hidden>视场为网格中心。半宽用度，有限物距用物高 mm，0 取最大场。</small>
             <label hidden id="cutLabel">每轴点数 <input id="cutPoints" type="number" min="3" step="2" max="513" value="65"></label>
             <label hidden id="footLabel">面号 <select id="footSurface"></select></label>
             <label hidden id="spanLabel">离焦 ±mm <input id="span" type="number" min="0.000001" step="any" value="0.25"></label>
@@ -642,6 +651,7 @@
     <script src="/plots.js"></script>
     <script src="/reports.js"></script>
     <script src="/zernike.js"></script>
+    <script src="/full-field.js"></script>
     <script src="/wave-optics.js"></script>
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>

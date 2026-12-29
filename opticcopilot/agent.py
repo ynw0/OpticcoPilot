@@ -35,7 +35,7 @@ from .zos_lde import LdeSelection
 PLAN_TOOLS = {
     "ask_user", "update_plan", "read_record", "requirements_validate", "glass_catalog", "match_glasses", "solve_report", "zemax_library", "glasses",
     "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
-    "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
+    "field_survey", "footprint", "through_focus", "zernike", "full_field", "standard_spot", "spot_matrix",
     "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
 }
@@ -664,6 +664,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "ZERN 取有符号 λ，填 zernike_j，保留活塞和倾斜。zernike_settings 指定 basis、terms、obscuration。"
         "默认 osa 从 0 编号共 28 项。fringe、standard、annular 从 1 编号。比较前统一制式、拟合项数、采样、去项及遮拦比。"
         "zernike 扫描可用 report_terms 取指定编号，缺失视场不可用于判断达标。"
+        "二维全视场像差用 full_field。波前项以 λ 表示，峰值按绝对值定位并保留符号。"
+        "区别有效场点和网格外点，说明失效点与拟合残差，不能用最大场的赛德尔近似代替实光线波前。"
         "wave_optics 干涉图默认各臂主光线为相位零点。按方案中的结构名选臂，省略 configurations 沿用当前方案。"
         "include_opl 为真时说明光程起点、A 减 B 的光程差 mm 和计入倍率的相位偏置 λ。"
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
@@ -809,6 +811,17 @@ def tool_content(name, data):
         visible = {k: v for k, v in data.items() if k != "maps"}
         visible["map_names"] = list(data["maps"])
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "full_field" and "points" in data:
+        visible = {k: v for k, v in data.items() if k not in ("points", "seidel")}
+        if "seidel" in data:
+            visible["seidel"] = {k: v for k, v in data["seidel"].items() if k != "surfaces"}
+        visible["failed"] = [dict(x=p["x"], y=p["y"], error=p["error"]) for p in data["points"] if "error" in p]
+        visible["failed_count"] = len(visible["failed"])
+        visible["failed"] = visible["failed"][:12]
+        if len(data["x"]) % 2 and len(data["y"]) % 2:
+            visible["center"] = data["points"][len(data["points"])//2]
+        visible["notice"] = "峰值、均值只含成功格点。失效位置节选前 12 个，逐点原始报告可用 read_record 读取。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "zernike" and "convention" in data:
         visible = {k: v for k, v in data.items() if k not in ("fields", "sections", "fit_samples", "coefficients")}
         rows = data.get("fields", [data])
@@ -953,7 +966,7 @@ def _read_record(spec, history, options, actions, available):
         if name not in available or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        text = json.dumps(result, ensure_ascii=False) if "mcp" in result else tool_content(name, result)
+        text = json.dumps(result, ensure_ascii=False) if "mcp" in result or name == "full_field" else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
     if spec.offset > len(text):
@@ -1315,6 +1328,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         DlsSettings.model_validate(args)
                         args["plan"] = active_plan.model_dump()
                     if name in ("zos_compare", "zos_optimize"):
+                        args.setdefault("line", line)
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name == "full_field":
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "wave_optics" and args.get("kind") == "interferogram":

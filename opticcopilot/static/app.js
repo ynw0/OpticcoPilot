@@ -766,6 +766,7 @@ setupSpace();
 setupWorkspace();
 setupEngineering();
 setupZernike();
+for(const id of fullFieldControls)$(id).oninput=()=>analysisConditionChanged("全视场采样条件已改变");
 setupWaveOptics();
 setupManual();
 setupZemaxLibrary();

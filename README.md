@@ -289,6 +289,20 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 **系数 CSV**　从当前结果、历史或快照导出制式、拟合项数、遮拦比、采样、谱线、视场、去项、有效权重、拟合残差、条件数、j、n、m 及有符号系数（λ、nm）。查看或导出历史数据不调用当前镜头复算。
 
+**分析 → 波前 → 全视场像差**　选择工作谱线、中心场、椭圆或矩形区域，分别指定 X/Y 半宽和点数。可切换离焦、初级像散、初级彗差及指定的标准 Zernike 项，查看原始值、相对场均值或场均值。伪彩色及灰度图支持反色，方向图标用线段表示像散轴、用锥形表示彗差。移动指针或用方向键逐点查看主光线落点、通过数、系数、残差和条件数。**逐点 CSV** 保留采样条件、原始分量、三种显示值及每格状态。计算记录、快照和澄光的工具记录可重新打开原始报告。
+
+使用 HTTP `POST /api/tool/full_field`、后台任务 `POST /api/jobs/full_field` 或同名 MCP 工具时，传入 `lens` 和 `args`。以下参数可配合 [Cooke 三片镜头](examples/cooke_triplet_optiland.json) 计算。
+
+```json
+{"line":1,"field_deg":0,"field_shape":"rectangle","half_x":16,"half_y":12,"x_points":17,"y_points":13,"rings":12,"fit_terms":28,"term":11,"remove_tilt":false}
+```
+
+- `field_deg` 选镜头已有的 +Y 半视场，网格中心 X 为零。无穷远按 X/Y 场角（°）等间距采样。有限物距按物高（mm）等间距采样，中心物高由物距乘以半视场角正切得到。半宽填 0 时取对应的最大场角或物高。两轴点数各 3 至 65，奇数包含中心。
+- 每个域内场点独立建立主光线参考球，复用 Optiland 0.7.0 的 OPD、圆瞳高斯求积和 Standard（Noll）基，按有效点的求积权重联合拟合 8 至 231 项。保留固定的 X/Y 瞳轴。`term` 从 1 开始且不得超过 `fit_terms`。有效权重描述参与拟合的瞳面面积比例。
+- 按 OpticStudio 19.4 中文帮助第 758–761 页，离焦取 Z4。像散幅值为 hypot(Z5, Z6)，角度为 atan2(−Z5, −Z6) 的一半。彗差幅值为 hypot(Z7, Z8)，角度为 atan2(−Z7, −Z8)。角度从 +X 向 +Y 为正，单位为度，零幅值的方向留空。先按有效场点等权平均各有符号系数，再由均值或减均值后的系数组合出幅值和方向。峰值按绝对值定位，有符号项保留符号。
+- `points` 按 Y 从低到高、每行 X 从左到右排列。`columns` 给出 `z_waves` 对应的 j、n、m。灰格在采样形状或归一化单位场圆外，不发射光线。红叉表示主光线未通过、波前无效或拟合失败，原因保留在 `error`。存在失败点时 `complete=false`，统计仅覆盖成功点。全场失败时没有峰值和场均值。
+- 适用于同轴镜头。实光线波前以 λ 或 nm 显示，透射系统另列原镜头最大场的赛德尔三级系数（mm）。反射与折反射系统仅给出实光线波前。含偏心、倾斜、坐标断点的系统暂不支持此分析。
+
 **光程差双轴截面 CSV**　分别按子午与弧矢轴独立采样顺序导出实际瞳坐标、波数与遮挡空值、参考基准、采样与去项方式。直接读取当前显示的计算结果，不发起复算。
 
 **光线足迹 CSV**　分别导出逐视场汇总及实际返回落点，记录面号、波长、环数、口径、通过/发射数、径向余量；未返回明细不补画。直接读取当前显示的计算结果，不发起复算。
@@ -1172,6 +1186,7 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `wave_optics` | `lens`、`args` | 单色干涉图、傅科刀口与实测配准、对比度损失图及计算条件 |
 | `diffraction`、`wavefront` | `lens`、`args` | 指定 `line`、`field_deg` 获取 PSF 和 Strehl 比或波前统计量。HTTP 结果另含图像或瞳面样点 |
 | `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、四种 Zernike 制式的单场拟合与视场曲线 |
+| `full_field` | `lens`、`args` | 二维实光线波前 Zernike 像差、方向、场均值、极值位置、失效格点及单列的三级贡献 |
 | `engineering` | `lens`、`args` | 按 `kind` 调用[工程计算](opticcopilot/engineering.py)，如 `poly_mtf`、`huygens`、`scatter`、`coating_angle`。图形输出在工作台与 HTTP 接口提供 |
 | `zemax_library` | `args` | 按 `query` 搜索本机 ZMX 路径，使用 `offset`、`limit` 分页，返回登记键和可用 AGF 目录 |
 | `zemax_sample` | `args` | 用搜索返回的完整 `key` 转换并追迹镜头数据，返回候选、各色各场结果及未映射记录 |

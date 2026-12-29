@@ -49,7 +49,7 @@ const ribbonPages = {
     像质:"点列图:spot:spotsView 点列图矩阵:grid:/spot_matrix FFT·MTF:graph:mtfView FFT·PSF:psf:/psf 圈入能量:graph:/diffraction_energy 几何线扩散:graph:/geometric_energy 二维视场:grid:/field_map",
     惠更斯:"PSF·/MTF:psf:/huygens 离焦·MTF:graph:/huygens_focus_mtf 视场·MTF:graph:/huygens_field_mtf",
     像差:"像质诊断:search:diagnoseDesign 逐面贡献:grid:/seidel 色焦移:graph:/axial_color 光线像差:fan:/fans 场曲畸变:graph:/field 纵向像差:fan:/longitudinal 波前图:wave:/opd Zernike:wave:/zernike 逐面光线:grid:/ray",
-    波前:"干涉图:wave:/interferogram 傅科分析:psf:/foucault 对比度损失:graph:/contrast_loss",
+    波前:"全视场像差:grid:/full_field 干涉图:wave:/interferogram 傅科分析:psf:/foucault 对比度损失:graph:/contrast_loss",
     更多:"分析目录:search:analysisList 分析预设:save:analysisPresets 常用分析:spot:favoriteAnalysisList 近轴核对:focus:compare",
     计算:"更新:run:@run 导出结果:export:@download"
   },
@@ -120,6 +120,8 @@ const analysisPresetLabels={
   spotAiry:"Airy 圆",spotCompare:"OS Optics 同瞳复算",
   matrixReference:"矩阵参考",matrixDz:"离焦 mm",span:"离焦 ±mm",steps:"单侧步数",
   zernBasis:"Zernike 制式",zernTerms:"拟合项数",zernMask:"遮拦比 ε",zernScan:"视场方向",zernPoints:"扫描点数（0 原场点）",
+  field_shape:"场形",x_points:"X 场点数",y_points:"Y 场点数",half_x:"X 半宽（° 或物高 mm，0 最大场）",
+  half_y:"Y 半宽（° 或物高 mm，0 最大场）",fit_terms:"Standard 拟合项数",term:"指定 Z 项",
   cutPoints:"截面点数",removeTilt:"去除倾斜与活塞",projection:"畸变参考",
   px:"Px",py:"Py",energy_reference:"共同像面参考",
 };
@@ -133,6 +135,7 @@ function analysisPresetControls(view) {
     standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotScale","spotAiry","spotCompare"],
     spot_matrix:["matrixReference","matrixDz"], through_focus:["span","steps"],
     opd:["cutPoints","removeTilt"],zernike:["removeTilt",...Object.values(zernControls)],field:["projection"],ray:["px","py"],
+    full_field:["removeTilt",...fullFieldControls],
   }[view]??[])];
   if(energyViews.has(view)) ids.push("energy_reference");
   if(view.startsWith("wave_rms_")) ids.push("removeTilt");

@@ -146,7 +146,7 @@ ruff format --check opticcopilot tests
 - [x] 输出逐面赛德尔系数、同项正负贡献与合计，标明谱线、参考场及三级近似的适用范围。（aberrations.py · seidel_contributions、engineering.py · diagrams、static/diagnosis.js，未运行测试）
 - [x] 输出逐面 YNI，保留近轴边缘光线的高度、入射侧折射率和带符号入射角。（aberrations.py · yni_contributions、static/engineering.js，未运行测试）
 - [x] 计算多波长轴向色焦移，分开列出近轴焦点、实光线瞳带交轴和参考谱线。（aberrations.py · axial_color、static/diagnosis.js · drawAxialColor，未运行测试）
-- [ ] 补齐全视场像差报告，区分三级近似与实光线结果。
+- [x] 同轴全视场像差报告。矩形及椭圆网格逐点追迹 OPD，标准 Zernike 拟合离焦、初级像散、初级彗差与指定项，保留方向、均值、失效原因和逐点 CSV，另列透射系统最大场的三级近似。工作台、澄光、HTTP、MCP 共用计算。（full_field.py · full_field，static/full-field.js · drawFullField，agent.py · tool_content，未运行测试）
 - [x] 光瞳光程差子午与弧矢截面，采用主光线参考球，可去除倾斜和活塞；保留实际瞳轴样点与截光空值，统一坐标范围。（aberrations.py · wavefront、static/diagnostics.js；Python 3.12 新增两项截光与去项 API 回归通过，Chromium 核对双高斯离轴、截光、切换去项、报告与副窗；按用户要求删除两项过期测试，全量 27 项通过）
 - [x] OPD 独立十字采样覆盖两轴瞳边，截面沿用全瞳去项平面。保留只提取六角环轴点的接口模式。（aberrations.py · wavefront、static/diagnostics.js，未运行测试）
 - [x] 干涉图。以主光线参考球计算单结构对理想波或两结构同瞳 OPD 差，支持去项、条纹倍率、载频、相移和有效域。（wave_optics.py · _interferogram、static/wave-optics.js · drawWaveOptics、tools.py · wave_optics、agent.py · tool_content，未运行测试）
@@ -422,6 +422,7 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 核对全视场像差。用 README 中 Cooke 的 17 × 13 场角网格及有限物距等物高网格，对照同条件正负 X/Y 单轴 Standard Zernike、斜场分量与方向、先减分量均值再合成的幅值。检查形状遮罩、边界、主光线被截、拟合缺秩、全场失败、反射系统、三级分表、CSV、快照及澄光回查。用授权 OpticStudio 对照同场同瞳采样。
 - [ ] 在 Linux Bash 和 Windows PowerShell 分别联调交互终端。核对中文输入、补全、目录保留、Python 交互、连续输出、窗口缩放、跨工程切换、Ctrl+C、退出码和断线清理。核对澄光操作审批、追加要求撤回、手动与任务会话隔离、停止与暂停回收、恢复后不重放输入、令牌和日志范围。
 - [ ] 用本机 opticcopilot-mcp 和独立 Streamable HTTP 服务核对目录分页、同名工具、定义变更、拒绝及超时、暂停与撤权后恢复。核对文字与结构化结果、长结果分页回查、二进制下载和重新附加、日志及模型实际接收范围，确认锁定和只读规划不连接。
 - [ ] 在真实 Chromium 中核对坐标断点/返回与逐面偏倾的界面编辑、二维/三维光路、局部与全局逐面光线表及 CSV 导出，并在授权 OpticStudio 中按相同 Order 0/1 与坐标返回条件对照 Global Vertex 及 Single Ray Trace。

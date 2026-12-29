@@ -382,6 +382,7 @@ function snapshotConditions(record, analysisName) {
     ...Object.entries(waveInputs).map(([key,[,label]])=>[key,label]),
     ["beam_a","测量臂"],["beam_b","参考臂"],["calibration_radius","标定弦半径"],
     ["basis","Zernike 制式"],["terms","拟合项数"],["obscuration","遮拦比 ε"],["scan","扫描方向"],
+    ...(record.name==="full_field"?fullFieldControls.map(id=>[id,analysisPresetLabel(id)]):[]),
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
     ["huygens_pupil","积分瞳点数 / 轴"],["huygens_image","像面点数 / 轴"],["huygens_pitch_um","间距 μm（0 自动）"],
@@ -405,7 +406,9 @@ function snapshotConditions(record, analysisName) {
   details.append(summary);
   analysisTable(["条件","生成快照时的计算记录"],[
     ["镜头",show(l.name)],["分析",analysisName+" · "+show(record.name)],
-    ["计算视场",withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
+    ["计算视场",record.name==="full_field"&&r.x&&r.y?
+      "中心 "+withUnit(fields,"°")+" · X "+r.x[0]+" 至 "+r.x.at(-1)+" · Y "+r.y[0]+" 至 "+r.y.at(-1)+" "+r.unit:
+      withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
     ["显示谱线",Number.isInteger(record.display_line??record.analysis_window?.display_line)&&l.wavelengths?.[record.display_line??record.analysis_window?.display_line]!=null?l.wavelengths[record.display_line??record.analysis_window?.display_line]+" nm":"未记录"],
     ["显示视场",Number.isFinite(record.display_field??record.analysis_window?.display_field)?(record.display_field??record.analysis_window?.display_field)+"°":"未记录"],
     ["独立窗结果状态",record.analysis_window?.display_state==="stale"?"旧结果":record.analysis_window?.display_state==="current"?"当前结果":"未记录"],
@@ -557,6 +560,8 @@ async function validateSnapshotEntries(entries) {
 function snapshotDataTools(item) {
   if(item.name==="wave_optics"&&item.result?.maps)
     return control("查看波前数据",()=>drawArchivedCalculation(item,info("波前快照 · 原始结果")));
+  if(item.name==="full_field"&&item.result?.points)
+    return control("查看全视场像差",()=>drawArchivedCalculation(item,info("全视场像差 · 原始格点")));
   if(item.name==="zernike"&&item.result?.convention)
     return control("查看原 Zernike 数据",()=>drawArchivedCalculation(item,info("Zernike 快照 · 原始拟合结果")));
   if(item.name!=="engineering"||item.result?.kind!=="vignetting")return "";
@@ -704,7 +709,7 @@ function openAnalysis(view, plot="both") {
 // Only the current engineering lens is read on an explicit update. No result is
 // redirected through the primary analysis element or inferred from a snapshot.
 let independentNumber=0;
-const backgroundAnalysisTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike","wave_optics"]);
+const backgroundAnalysisTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike","full_field","wave_optics"]);
 function independentWindows() {
   return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
 }
@@ -718,6 +723,7 @@ const independentParameterControls={
   px:"px",py:"py",energy_reference:"energy_reference"
 };
 function independentParameterLabel(key,view) {
+  if(view==="full_field"&&key==="field_deg")return "网格中心场";
   const labels={
     beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
     surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",

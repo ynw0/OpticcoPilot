@@ -96,7 +96,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "1) glasses 按牌号或厂家检索 Optiland 与本机/内置 AGF 目录各谱线折射率，返回可填入 n 的完整代号（如 schott:N-BK7、agf:builtin-CDGM:H-K9L）；"
             "2) match_glasses 按当前面后介质、谱线权重和温压在真实目录中查找折射率相近的候选，不改处方，单谱线不能推断色散，整镜性能需用 substitute 复核；"
             "3) glass_catalog 比较色散、热光焦度系数与内透射率，单材料热系数不代表整镜无热化；"
-            "4) substitute 对指定面后材料逐一替换，传 optimization 可在相同硬约束下对原材料与候选同条件并行重优化；采购/供货约束只采信有来源记录，缺失不得判通过。"
+            "4) substitute 对指定面后材料逐一替换，传 optimization 可在相同硬约束下对原材料与候选同条件并行重优化。核对各工况 RMS 增幅与最差视场，区分可审阅的 alternative 和推荐的 candidate。采购/供货约束只采信有来源记录，缺失不得判通过。"
         ),
     ),
     "aberration_spot": ToolsetSpec(

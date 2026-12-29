@@ -420,6 +420,8 @@ function showRecords() {
         row.append(control("查看优化向导",()=>meritWizardPanel(item.result)));
       if (item.name==="diagnose"&&item.result?.worst)
         row.append(control("查看像质诊断",()=>diagnosisPanel(item.result)));
+      if (item.name==="substitute")
+        row.append(control("玻璃逐工况复核",()=>glassTrialPanel({...item,time})));
       if (item.name==="candidate_study")
         row.append(control("查看多方案比较",()=>candidateStudyPanel(item.result)));
       for(const action of item.result?.actions??[]){
@@ -435,6 +437,8 @@ function showRecords() {
           row.append(control("优化向导 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
         if(action.name==="diagnose"&&action.result?.worst)
           row.append(control("像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+        if(action.name==="substitute"&&action.result?.samples)
+          row.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel({...action,time})));
         if(action.name==="candidate_study"&&action.result?.scores)
           row.append(control("多方案比较 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
       }

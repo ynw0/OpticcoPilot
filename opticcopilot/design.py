@@ -1895,6 +1895,42 @@ def _substitute_opt_worker(lens_dict, opt_plan_dict):
     return optimize(Lens.model_validate(lens_dict), Optimization.model_validate(opt_plan_dict))
 
 
+def _substitution_fields(reference, after):
+    """Compare the verified fields without repeating the ray trace or copying solver data."""
+    states = []
+    worst = increase = None
+    count = increased = 0
+    # Material and geometry changes leave the configuration, wavelength and field axes fixed.
+    for base, trial in zip(
+        reference.get("configurations", [reference]), after.get("configurations", [after]), strict=True
+    ):
+        name = trial.get("name", "基准")
+        lines = []
+        for old, new in zip(base["lines"], trial["lines"], strict=True):
+            fields = []
+            for ref, field in zip(old["fields"], new["fields"], strict=True):
+                delta = field["rms_um"] - ref["rms_um"]
+                point = dict(
+                    configuration=name, wavelength_nm=new["wavelength_nm"], field_deg=field["field_deg"],
+                    reference_rms_um=ref["rms_um"], rms_um=field["rms_um"], delta_rms_um=delta,
+                )
+                count += 1
+                if worst is None or point["rms_um"] > worst["rms_um"]:
+                    worst = point
+                if delta > 0:
+                    increased += 1
+                    if increase is None or delta > increase["delta_rms_um"]:
+                        increase = point
+                values = {k: field[k] for k in (
+                    "field_deg", "rms_um", "arrived", "launched", "mean_intensity", "distortion_pct", "mtf"
+                ) if k in field}
+                fields.append(dict(values, delta_rms_um=delta))
+            lines.append(dict(wavelength_nm=new["wavelength_nm"], efl_mm=new["efl_mm"], fields=fields))
+        states.append(dict(name=name, lines=lines, violations=trial["violations"]))
+    return dict(configurations=states, condition_count=count, increased_count=increased,
+                worst_rms=worst, largest_rms_increase=increase)
+
+
 def substitute(lens: Lens, plan: Substitution):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -2009,12 +2045,15 @@ def substitute(lens: Lens, plan: Substitution):
         except (ValueError, ArithmeticError) as exc:
             rows.append(dict(row, state="error", error=str(exc)[:600]))
             continue
-        rows.append(dict(row, merit=after["merit"],
-                         rms_um=after["weighted_rms_um"], violations=after["violations"],
-                         efl_mm=[line["efl_mm"] for line in after["lines"]],
-                         state="optical_fail" if after["violations"] else "pass"))
-        if not after["violations"] and (best is None or after["merit"] < best["merit"]):
-            best, candidate, candidate_plan, best_glass = after, changed, local_plan, code
+        row.update(merit=after["merit"], rms_um=after["weighted_rms_um"],
+                   violations=after["violations"], efl_mm=[line["efl_mm"] for line in after["lines"]],
+                   field_comparison=_substitution_fields(reference, after),
+                   state="optical_fail" if after["violations"] else "pass")
+        rows.append(row)
+        if not after["violations"]:
+            row["alternative"] = dict(lens=changed.model_dump(), candidate_plan=local_plan)
+            if best is None or after["merit"] < best["merit"]:
+                best, candidate, candidate_plan, best_glass = after, changed, local_plan, code
     optical_improved = best is not None and (bool(reference["violations"]) or best["merit"] < reference["merit"])
     improved = best is not None and (optical_improved or bool(reference_material["violations"]))
     result = {"surface": plan.surface, "before": before, "samples": rows, "improved": improved,

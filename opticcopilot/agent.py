@@ -430,12 +430,17 @@ def _brief(data):
         reference = data["reference_optimization"]
         if reference and any("dls" in run or "orthogonal" in run for run in reference["runs"]):
             reference = {k: v for k, v in reference.items() if k != "runs"}
-        report.update(reoptimized=data["reoptimized"], reference_optimization=reference,
-                      reference_material=data["reference_material"], selected_glass=data.get("selected_glass"),
-                      improvement_reason=data.get("improvement_reason"),
-                      candidates=[{k: row[k] for k in
-                                   ("glass", "state", "merit", "rms_um", "violations", "material", "error") if k in row}
-                                  for row in data["samples"][:12]])
+        selected = data.get("selected_glass")
+        report.update(surface=data["surface"], reoptimized=data["reoptimized"], reference_optimization=reference,
+                      reference={k: data["reference"][k] for k in ("rings", "weighted_rms_um", "merit", "violations")},
+                      reference_material=data["reference_material"], selected_glass=selected,
+                      improvement_reason=data.get("improvement_reason"), candidates=[])
+        for row in sorted(data["samples"], key=lambda r: r["glass"] != selected)[:12]:
+            candidate = {k: row[k] for k in
+                         ("glass", "state", "merit", "rms_um", "violations", "material", "error") if k in row}
+            if "field_comparison" in row:
+                candidate.update({k: v for k, v in row["field_comparison"].items() if k != "configurations"})
+            report["candidates"].append(candidate)
     if "normalized_requirements" in data:
         report.update(ready=data["ready"], missing=data["missing"], conflicts=data["conflicts"],
                       notices=data["notices"], normalized_requirements=data["normalized_requirements"][:20],
@@ -1022,6 +1027,8 @@ def tool_content(name, data):
                                    edge_shift_um=r["shifts_um"][-1], missing_zones=r["shifts_um"].count(None))
                               for r in data["lines"]])
     if name == "candidate_study" and "scores" in data:
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+    if name == "substitute" and "reference_optimization" in data:
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
     if name == "zemax_sample":
         visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
@@ -1748,6 +1755,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                             on_event=_sub_worker_event if is_subagent else None,
                             cancel_check=cancel_check,
                         )
+                        if name == "substitute":
+                            data["input_lens"] = current.model_dump()
                     if hooks and hooks.after_tool:
                         hooks.after_tool(name, data, {"revision": revision, "current": current})
                     if "candidate" in data and options.mode == "design":

@@ -59,16 +59,19 @@ function studyProvenance(data,trial){
     score:data.scores[trial.number-1],result:trial.result};
 }
 
-function studyCurves(panel,trials){
-  const measured=trials.filter(t=>t.result);
+function studyCurves(panel,measured,initial=null){
   if(!measured.length)return;
-  const states=t=>t.result.after.configurations??[t.result.after];
+  const states=t=>t.report.configurations??[t.report];
   const config=document.createElement("select"),wave=document.createElement("select"),
     metric=document.createElement("select"),plot=document.createElement("div");
   config.setAttribute("aria-label","比较结构");wave.setAttribute("aria-label","比较波长");
   metric.setAttribute("aria-label","比较指标");
   states(measured[0]).forEach((s,i)=>config.add(new Option(s.name??"基准",i)));
   states(measured[0])[0].lines.forEach((l,i)=>wave.add(new Option(l.wavelength_nm+" nm",i)));
+  if(initial){
+    config.selectedIndex=states(measured[0]).findIndex(s=>(s.name??"基准")===initial.configuration);
+    wave.selectedIndex=states(measured[0])[0].lines.findIndex(l=>l.wavelength_nm===initial.wavelength_nm);
+  }
   const fields=t=>states(t)[+config.value].lines[+wave.value].fields;
   function draw(){
     const samples=measured.flatMap(fields);
@@ -91,9 +94,15 @@ function studyCurves(panel,trials){
     metric.replaceChildren(...Array.from(values.keys(),key=>new Option(key,key)));
     if(values.has(selected))metric.value=selected;
     const value=values.get(metric.value),angles=fields(measured[0]).map(f=>f.field_deg);
-    const series=measured.map(t=>({name:"#"+t.number+" "+t.name,y:fields(t).map(value)}));
+    const series=measured.map(t=>({name:t.label,y:fields(t).map(value)}));
     plot.replaceChildren();
     chart(metric.value+" / 物方半视场 °",angles,series,plot);
+    if(series.length===2) {
+      const [a,b]=series;
+      plot.append(reportTable(["视场 °",a.name,b.name,"差值"],angles.map((angle,i)=>[
+        angle,a.y[i],b.y[i],a.y[i]==null||b.y[i]==null ? null : b.y[i]-a.y[i]
+      ])));
+    }
     plot.append(control("导出当前曲线 CSV",()=>saveTableCsv("多方案-"+metric.value.replaceAll("/","-"),
       ["结构","波长 nm","视场 °","指标",...series.map(s=>s.name)],
       angles.map((angle,i)=>[config.selectedOptions[0].text,states(measured[0])[0].lines[+wave.value].wavelength_nm,
@@ -154,7 +163,9 @@ function candidateStudyPanel(data){
   }
   panel.append(table,bar(archiveAll,control("比较表 CSV",exportScores),
     control("完整记录 JSON",()=>download(data,"多方案比较")),control("候选档案",()=>candidateArchiveDialog())),note);
-  studyCurves(panel,data.trials);
+  studyCurves(panel,data.trials.filter(t=>t.result).map(t=>({
+    label:"#"+t.number+" "+t.name,report:t.result.after
+  })));
   panel.append(detail);
   function inspect(number){
     const t=data.trials[number-1],s=data.scores[number-1],r=t.result;

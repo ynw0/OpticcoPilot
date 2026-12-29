@@ -215,6 +215,7 @@ ruff format --check opticcopilot tests
 - [x] 实现本地 Hammer 搜索，结合自适应局部扰动、拉丁超立方分层起点与有界 DLS，保留各起点合格方案、搜索预算和逐点加密复核记录。（design.py · optimize、_solve、static/studies.js · hammerReport，本地算法，未运行测试）
 - [x] 从固定几何玻璃替换扩展到替换后再优化，约束供应、色散、热特性及成本。（design.py · Substitution、GlassConstraints、substitute；原材料和各材料共用优化计划及硬约束，目录真实色散、温区平均热色散；供货和报价只采用用户填写的来源记录，未知不能满足硬约束；两项 API 回归及 Chromium）
 - [x] 从当前面及真实目录按工作谱线、权重和温压查找相近玻璃，查看逐色折射率差，勾选多种牌号送入整镜替换复核，也可从选玻璃直接带入单个牌号。复核表对照原材料基准和各候选的加权 RMS、评价函数与逐色焦距。（materials_catalog.py · match_glasses，tools.py、agent.py、static/workspace.js · chooseGlass、manual.js · replaceGlass、studies.js · studyResult，同轴纯透射整镜复核复用 substitute。按用户要求未运行测试或浏览器验证。）
+- [x] 玻璃替换按牌号逐结构、波长和视场对照原材料，定位最差 RMS 及最大增幅，支持导出逐工况 CSV。通过约束的备选可独立送审和收藏，保留实算镜头、重优化方案及对应基准。澄光、计算历史和候选档案可回看。（design.py · substitute、_substitution_fields，agent.py · _brief，static/studies.js · glassTrialPanel、candidate-study.js · studyCurves、collaboration.js · candidateArchiveSource。按用户要求未运行测试。待验证串行与并行重优化的逐场对照、候选送审及工程重开后的档案回看。）
 - [ ] 逐面比较非球面化收益，支持面型转换并报告拟合误差和像质变化。
 - [ ] 按设计指标生成初始结构，支持镜片拆分、合并、增删后的约束重建和复算。
 - [ ] 多目标优化输出 Pareto 候选，展示像质、尺寸、成本和良率的取舍。

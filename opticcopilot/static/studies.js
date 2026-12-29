@@ -241,6 +241,103 @@ function operandEditor(current, operands, number, select) {
   return values;
 }
 
+function glassTrialSource(entry,row,time=entry.time??null) {
+  const {surface,reference,reference_material,reoptimized,selected_glass}=entry.result;
+  // The archive already stores the actual lens and plan beside its read-only evidence.
+  const {alternative,...sample}=row;
+  return {tool:"substitute",time,input_revision:entry.input_revision??null,
+    input_lens:entry.lens??entry.result.input_lens??null,arguments:entry.args??entry.arguments,
+    result:{surface,reference,reference_material,reoptimized,selected_glass,samples:[sample]}};
+}
+
+function exportGlassConditions(data) {
+  const ref=data.reference, states=ref.configurations??[ref];
+  const headers=[
+    "面号","原介质","完整牌号","状态","原因","同条件重优化","复核环数","结构","波长 nm","视场 °",
+    "原材料焦距 mm","替换后焦距 mm","原材料 RMS μm","替换后 RMS μm","ΔRMS μm",
+    "原材料到达数","原材料发射数","替换后到达数","替换后发射数","原材料相对通量","替换后相对通量"
+  ];
+  const rows=[];
+  for(const row of data.samples) {
+    const common=[data.surface,data.reference_material.glass,row.glass,row.state,
+      row.error||row.violations?.join("，"),data.reoptimized,ref.rings];
+    if(!row.field_comparison) {
+      rows.push([...common,...Array(headers.length-common.length).fill(null)]);
+      continue;
+    }
+    row.field_comparison.configurations.forEach((state,i)=>state.lines.forEach((line,j)=>{
+      const base=states[i].lines[j];
+      line.fields.forEach((field,k)=>{
+        const old=base.fields[k];
+        rows.push([...common,state.name,line.wavelength_nm,field.field_deg,base.efl_mm,line.efl_mm,
+          old.rms_um,field.rms_um,field.delta_rms_um,old.arrived,old.launched,field.arrived,field.launched,
+          old.mean_intensity,field.mean_intensity]);
+      });
+    }));
+  }
+  saveTableCsv("第"+data.surface+"面-玻璃逐工况复核",headers,rows);
+}
+
+function glassTrialPanel(entry,code=entry.result.selected_glass) {
+  const data=entry.result, ref=data.reference;
+  const panel=info("第 "+data.surface+" 面 · 玻璃逐工况复核");
+  panel.classList.add("candidateStudy","glassTrials");
+  const pick=document.createElement("select"), detail=document.createElement("section");
+  pick.setAttribute("aria-label","复核玻璃牌号");
+  const states={pass:"通过",optical_fail:"光学超限",material_fail:"材料不符",error:"计算失败"};
+  for(const row of data.samples) {
+    const label=row.glass===data.selected_glass ? "系统推荐" : states[row.state];
+    pick.add(new Option(row.glass+" · "+label,row.glass));
+  }
+  const initial=data.samples.find(r=>r.glass===code)??data.samples.find(r=>r.alternative)??
+    data.samples.find(r=>r.field_comparison)??data.samples[0];
+  pick.value=initial.glass;
+  const baseLabel=data.reoptimized ? "原材料同条件重优化" : "原处方";
+  panel.append(bar(pick,control("导出逐工况 CSV",()=>exportGlassConditions(data))),
+    reportElement("p","基准为"+baseLabel+"　·　"+data.reference_material.glass+"　·　"+ref.rings+" 环复核"),detail);
+  const location=p=>p.configuration+" · "+p.wavelength_nm+" nm · "+p.field_deg+"°";
+  function draw(){
+    const row=data.samples[pick.selectedIndex], comparison=row.field_comparison, alt=row.alternative;
+    detail.replaceChildren();
+    if(row.error) detail.append(reportElement("p",row.error));
+    for(const message of row.violations??[]) detail.append(reportElement("p",message));
+    if(!comparison) return;
+    const worst=comparison.worst_rms, increase=comparison.largest_rms_increase;
+    const score=reportElement("strong","加权 RMS "+fmt(ref.weighted_rms_um,5)+" → "+fmt(row.rms_um,5)+
+      " μm　·　评价函数 "+fmt(ref.merit,6)+" → "+fmt(row.merit,6));
+    const local=reportElement("p",increase ?
+      "RMS 增大 "+comparison.increased_count+" / "+comparison.condition_count+" 个工况，最大增幅出现在 "+
+        location(increase)+"　"+fmt(increase.reference_rms_um,5)+" → "+fmt(increase.rms_um,5)+" μm" :
+      "已复核 "+comparison.condition_count+" 个工况，各工况 RMS 均未增大。");
+    if(increase) local.className="rmsIncrease";
+    detail.append(score,local,reportElement("p","替换后最大 RMS "+fmt(worst.rms_um,5)+" μm　·　"+location(worst)));
+    if(alt) {
+      const name="第 "+data.surface+" 面 · "+row.glass;
+      const source=glassTrialSource(entry,row);
+      const message=reportElement("span","");
+      const save=control("收藏到候选档案",()=>{
+        if(candidateArchive.length>=30) {
+          message.textContent="候选档案已达 30 项，请先整理档案。";
+          return;
+        }
+        storeCandidate(name.slice(0,120),baseLabel+" · "+ref.rings+" 环复核 · "+row.glass+
+          " · 加权 RMS "+row.rms_um+" μm",{lens:alt.lens,plan:alt.candidate_plan,source});
+        save.disabled=true;
+        message.textContent="已收藏，随工程保存。";
+        refreshProjectState();
+      });
+      const review=control("送入候选区",()=>guard(()=>{
+        if(reviewStoredCandidate(name,alt.lens,alt.candidate_plan,source)) expandCandidate(true);
+      }));
+      review.className="primary";
+      detail.append(bar(review,save,control("导出镜头",()=>download(alt.lens,"玻璃复核-"+row.glass.split(":").at(-1))),message));
+    }
+    studyCurves(detail,[{label:baseLabel,report:ref},{label:row.glass,report:comparison}],increase??worst);
+  }
+  pick.onchange=draw;
+  draw();
+}
+
 function studyResult(name, data, entry=null) {
   const historical = entry !== null;
   entry ??= record;
@@ -297,13 +394,22 @@ function studyResult(name, data, entry=null) {
       return (delta>0 ? "+" : "")+fmt(delta,digits);
     };
     const referenceIssues=[...original.violations,...ref.violations];
-    analysisTable(["材料","加权 RMS μm","ΔRMS μm","评价函数","Δ评价函数","复核结果"],[
-      ["原材料基准",fmt(ref.weighted_rms_um,4),"—",fmt(ref.merit,6),"—",
+    analysisTable(["材料","加权 RMS μm","ΔRMS μm","评价函数","Δ评价函数","RMS 增大","复核结果"],[
+      ["原材料基准",fmt(ref.weighted_rms_um,4),"—",fmt(ref.merit,6),"—","—",
         referenceIssues.join("，")||"满足已设约束"],
       ...rows.map(r=>[r.glass,fmt(r.rms_um,4),change(r.rms_um,ref.weighted_rms_um,4),
-        fmt(r.merit,6),change(r.merit,ref.merit,6),r.error||r.violations?.join("，")||
-        (r.glass===data.selected_glass ? "待采用候选" : "满足已设约束")])
+        fmt(r.merit,6),change(r.merit,ref.merit,6),r.field_comparison ?
+          r.field_comparison.increased_count+" / "+r.field_comparison.condition_count : "—",
+        r.error||r.violations?.join("，")||(r.glass===data.selected_glass ? "系统推荐" : "满足已设约束")])
     ]);
+    const table=panel.lastElementChild;
+    rows.forEach((row,i)=>{
+      if(!row.field_comparison) return;
+      const cells=table.tBodies[0].rows[i+1].cells;
+      if(row.field_comparison.increased_count) cells[5].className="rmsIncrease";
+      cells[6].append(document.createElement("br"),control("逐场对照",()=>glassTrialPanel(entry,row.glass)));
+    });
+    panel.append(bar(control("全部牌号逐工况 CSV",()=>exportGlassConditions(data))));
     const focus=reportElement("details","");
     focus.append(reportElement("summary",(ref.configurations ? "基准结构 · " : "")+
       "逐色焦距 mm"+(data.reoptimized ? "与重优化前后对照" : "")));

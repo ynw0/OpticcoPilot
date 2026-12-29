@@ -32,6 +32,11 @@ dialog pre{max-height:52vh;overflow:auto}
 .candidateStudy section{border-top:1px solid var(--line);padding-top:12px}
 .candidateStudy figure{margin:10px auto;max-width:720px}
 .candidateStudy canvas{width:100%;height:auto}
+.glassTrials>.bar>select{flex:1;min-width:12em}
+.glassTrials section>p{margin:6px 0}
+.glassTrials section>.bar select{max-width:100%}
+.glassTrials th{white-space:normal}
+.glassTrials .rmsIncrease,#diagnostic td.rmsIncrease{font-weight:600;color:#a44112}
 #infoContent{white-space:pre-line;overflow-wrap:anywhere}
 #infoContent form,#infoContent .bar,#infoContent table{white-space:normal}
 #infoTitle{overflow-wrap:anywhere}

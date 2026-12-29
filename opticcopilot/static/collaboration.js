@@ -205,6 +205,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看需求与评价行 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
       if(action.name==="diagnose"&&action.result.worst)
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+      if(action.name==="substitute"&&action.result.samples)
+        target.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel(action)));
       if(action.name==="candidate_study"&&action.result.scores)
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
       if(action.name==="spawn_subagents"&&action.result.ranked)
@@ -287,6 +289,10 @@ function candidateArchiveSource(next,plan,item,time=null) {
       return structuredClone({tool:item.name,time,input_lens:item.lens,arguments:item.args,
         result:{before,after,structureReport}});
     }
+    if(item.name==="substitute"){
+      const trial=item.result.samples.find(r=>same(r.alternative?.lens,r.alternative?.candidate_plan));
+      if(trial)return structuredClone(glassTrialSource(item,trial,time));
+    }
     if(["optimize","substitute","zemax_import","zos_lde"].includes(item.name)&&same(item.result?.candidate,item.result?.candidate_plan))
       return structuredClone({tool:item.name,time,input_lens:item.name==='zemax_import'?null:item.lens??null,
         arguments:item.args??null,source:item.source??null,result:item.result});
@@ -298,6 +304,10 @@ function candidateArchiveSource(next,plan,item,time=null) {
       if(action.name==="candidate_study"&&same(action.result?.candidate,action.result?.candidate_plan)){
         const data=action.result;
         return structuredClone({...studyProvenance(data,data.trials[data.best_number-1]),time,input_revision:action.input_revision});
+      }
+      if(action.name==="substitute"&&same(action.result?.candidate,action.result?.candidate_plan)){
+        const trial=action.result.samples.find(r=>r.glass===action.result.selected_glass);
+        if(trial)return structuredClone(glassTrialSource(action,trial,time));
       }
       if(["optimize","substitute","propose","adopt_subagent_candidate"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan))
         return structuredClone({tool:action.name,time,input_revision:action.input_revision??null,
@@ -358,6 +368,8 @@ function candidateArchiveDialog(addCurrent=false) {
           candidateArchive=candidateArchive.filter(item=>item.id!==entry.id);
           refreshProjectState();refresh();
         })),source);
+      if(entry.source?.tool==="substitute" && entry.source.result?.samples?.some(r=>r.field_comparison))
+        box.append(control("查看保存的玻璃复核",()=>glassTrialPanel(entry.source)));
       list.append(box);
     }
   };

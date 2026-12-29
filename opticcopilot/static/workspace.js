@@ -223,7 +223,7 @@ function showHistoricalInput(item,time) {
 async function rerunHistoricalCalculation(item,time) {
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["merit_wizard","diagnose","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -443,6 +443,8 @@ function showRecords() {
         row.append(control("查看优化向导",()=>meritWizardPanel(item.result)));
       if (item.name==="diagnose"&&item.result?.worst)
         row.append(control("查看像质诊断",()=>diagnosisPanel(item.result)));
+      if (item.name==="reverse_elements"&&item.result?.reversed_lens)
+        row.append(control("镜组翻转复核",()=>reversePanel(item.result)));
       if (item.name==="substitute")
         row.append(control("玻璃逐工况复核",()=>glassTrialPanel({...item,time})));
       if (item.name==="candidate_study")
@@ -462,6 +464,8 @@ function showRecords() {
           row.append(control("优化向导 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
         if(action.name==="diagnose"&&action.result?.worst)
           row.append(control("像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+        if(action.name==="reverse_elements"&&action.result?.reversed_lens)
+          row.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
         if(action.name==="optimize"&&action.result?.trajectory)
           row.append(trajectoryButton(action));
         if(action.name==="substitute"&&action.result?.samples)
@@ -1115,7 +1119,7 @@ function jobContext(target) {
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
-const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
+const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",reverse_elements:"镜组翻转复核",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",full_field:"全视场像差",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};

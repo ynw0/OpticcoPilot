@@ -59,6 +59,15 @@ def os_project(lens: Lens, line: int = 0):
     ).payload()
 
 
+def optiland_first_order(lens: Lens, line: int):
+    """Optiland 的 F2 相对像面，工作台后焦距相对最后一个光学面。"""
+    o = optic(lens, line)
+    return {
+        "efl_mm": float(o.paraxial.f2()),
+        "bfl_mm": float(o.paraxial.F2() + lens.surfaces[-1].gap),
+    }
+
+
 def compare(lens: Lens):
     from os_optics.local import EvaluationSession
 
@@ -70,11 +79,7 @@ def compare(lens: Lens):
         os = engine.paraxial_analysis(
             p, {"components": ["prescription"], "wavelength_nm": wave}
         )["system"]
-        o = optic(lens, line)
-        ol = {
-            "efl_mm": float(o.paraxial.f2()),
-            "bfl_mm": float(o.paraxial.F2() + lens.surfaces[-1].gap),
-        }
+        ol = optiland_first_order(lens, line)
         for key, value in ol.items():
             values = {"matrix": local[key], "os_optics": os[key], "optiland": value}
             if not all(v is not None and np.isfinite(v) for v in values.values()):

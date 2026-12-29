@@ -51,6 +51,7 @@ from .zmx import LibraryQuery, Sample, ZmxUnit, library, sample
 from .engineering import Engineering, engineering
 from .wave_optics import WaveOptics, wave_optics
 from .optical_solves import solve_report
+from .reverse_elements import ReverseElements, reverse_elements
 from .optimization_targets import OptimizationTargets, optimization_targets
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, Positive, glass_indices
 from .requirements import RequirementsRecord, validate_requirements
@@ -154,6 +155,11 @@ TOOLS = {
                       "返回完整牌号和逐色差值，不改处方。单谱线不能推断色散，整镜性能需再用 substitute 复核。"),
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
+    "reverse_elements": (
+        ReverseElements,
+        "只读复核同轴透射镜组翻转。first、last 是完整镜组首末面，包含两端。使用原工况复算，"
+        "返回逐面映射、翻转处方、变量范围与前后评价，无自动采用或优化。澄光沿用当前工作方案。",
+    ),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
     "zos_connection": (ZosConnection, "检查服务端 ZOS-API 环境。environment 不连接，standalone 实际启动独立实例，extension 只读连接交互扩展。读取授权和版本后断开。"),
     "zos_lde": (ZosLde, "report 传 ZOS-API 回读报告。交互扩展或指定文件先留空 selected 列出差异，再指定单元格复算。原生 DLS 须传原 plan 和包含 native_trace 的报告，留空 selected，整组复算同瞳点光斑。仅返回待审候选，不写回原生工程。"),
@@ -318,6 +324,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return optimization_targets(lens, params)
     if name == "solve_report":
         return solve_report(lens)
+    if name == "reverse_elements":
+        return reverse_elements(lens, params)
     if name == "zemax_library":
         return library(params)
     if name == "zos_connection":

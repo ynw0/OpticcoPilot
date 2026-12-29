@@ -63,7 +63,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
     "optimization": ToolsetSpec(
         name="optimization",
         title="优化与求解",
-        summary="评价表向导、制造约束生成、DLS/正交/Hammer 优化、参数扫描、多方案比较与参数求解复核",
+        summary="评价表向导、制造约束生成、DLS/正交/Hammer 优化、参数扫描、镜组翻转、多方案比较与参数求解复核",
         tools=frozenset({
             "merit_wizard",
             "optimization_targets",
@@ -71,6 +71,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "scan",
             "candidate_study",
             "asphere_study",
+            "reverse_elements",
             "solve_report",
         }),
         guide=(
@@ -81,6 +82,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "4) candidate_study 同条件并行比较 1–8 个额外起点，best_number 只在通过硬约束方案中排名，complete=false 时说明未完成项；"
             "5) solve_report 复核拾取/边厚/总长/焦面/曲率求解目标与残差，受控单元格不得独立优化或偏移。"
             "6) asphere_study 比较各面单独增加偶次项的实算收益。先看原结构复核、约束及最差工况，区分拟合误差与优化后的矢高变化。"
+            "7) reverse_elements 按完整镜片或镜组试翻，仅报告复算差异、最差工况及超限。原处方未改变，不得宣称已经采用。"
         ),
     ),
     "materials": ToolsetSpec(

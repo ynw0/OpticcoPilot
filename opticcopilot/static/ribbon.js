@@ -113,7 +113,7 @@ const ribbonTabs = [
         "拾取求解:tune:@solve", "求解报告:page:solveReport"
       ],
       编辑器: [
-        "面属性:lens:@properties", "视场数据:grid:$fields",
+        "面属性:lens:@properties", "翻转镜组:lens:reverseElements", "视场数据:grid:$fields",
         "波长数据:wave:$waves", "系统摘要:page:$summary"
       ],
       偏好与配置: [
@@ -702,6 +702,7 @@ function setupRibbon() {
   $("candidateArchive").onclick=()=>candidateArchiveDialog();
   $("candidateStudy").onclick=()=>guard(candidateStudyDialog);
   $("insertLens").onclick=()=>guard(insertLensDialog);
+  $("reverseElements").onclick=()=>guard(()=>reverseDialog());
   $("asphereStudy").onclick=()=>guard(asphereStudyDialog);
   $("diagnoseDesign").onclick=()=>guard(diagnosisDialog);
   $("meritWizard").onclick=()=>guard(startMeritWizard);

@@ -49,6 +49,7 @@ from .llm_client import (
 )
 from .merit_wizard import WizardSettings, check_agent_plan
 from .model import Lens, Model
+from .reverse_elements import ReverseRange
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .subagents import AdoptCandidate, SpawnSubagents, run_subagents
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty
@@ -597,6 +598,7 @@ def _without_shadow_pixels(text):
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False, is_subagent=False):
     tools = dict(TOOLS)
+    tools["reverse_elements"] = (ReverseRange, TOOLS["reverse_elements"][1])
     tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。仅按用户指定的逐工况 RMS 允许增量设置 max_rms_increase_um，不能另传方案。")
     tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
@@ -685,6 +687,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         functions.pop("candidate_study", None)
     if plan or not {"optimize", "propose"} <= functions.keys():
         functions.pop("asphere_study", None)
+    if plan or not {"merit", "propose"} <= functions.keys():
+        functions.pop("reverse_elements", None)
     if "candidate_study" in functions:
         study = functions["candidate_study"]["function"]
         if "propose" not in functions:
@@ -875,6 +879,16 @@ def _spot_summary(spot):
 
 
 def tool_content(name, data):
+    if name == "reverse_elements" and "reversed_lens" in data:
+        visible = {k: data[k] for k in ("first", "last", "condition_count", "increased_count",
+                                         "worst_rms", "largest_rms_increase")}
+        for key in ("before", "after"):
+            report = data[key]
+            visible[key] = dict(rings=report["rings"], merit=report["merit"],
+                                weighted_rms_um=report["weighted_rms_um"],
+                                violation_count=len(report["violations"]), violations=report["violations"][:5])
+        visible["notice"] = "仅试翻，未更改工作处方。超限各列最多五项。面号对应、处方和完整结果可用 read_record 回查。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "terminal":
         return json.dumps(data, ensure_ascii=False, allow_nan=False)
     if "mcp" in data:
@@ -1128,7 +1142,7 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study")
+        full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study", "reverse_elements")
                 or (name == "engineering" and result.get("kind") == "object_cone"))
         text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
@@ -1602,9 +1616,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         if active_plan:
                             args["plan"] = active_plan.model_dump(mode="json")
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name == "diagnose":
+                    if name in ("diagnose", "reverse_elements"):
                         if "plan" in args:
-                            raise ValueError("诊断只能沿用当前方案，请勿传入 plan。")
+                            raise ValueError("该工具只能沿用当前方案，请勿传入 plan。")
                         if active_plan:
                             args["plan"] = active_plan.model_dump(mode="json")
                             raw = json.dumps(args, ensure_ascii=False)

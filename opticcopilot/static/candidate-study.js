@@ -318,3 +318,150 @@ function candidateStudyPanel(data){
   }
   inspect(data.best_number??1);
 }
+
+function meritComparison(before,after,left,right){
+  return reportTable(["指标",left,right,"差值"],[
+    ["评价值",before.merit,after.merit,after.merit-before.merit],
+    ["加权 RMS μm",before.weighted_rms_um,after.weighted_rms_um,after.weighted_rms_um-before.weighted_rms_um],
+    ["硬约束超限数",before.violations.length,after.violations.length,after.violations.length-before.violations.length]
+  ]);
+}
+
+async function reverseDialog(prior=null){
+  const original=read(),range=selectedSurfaceRange();
+  const panel=info("翻转镜组");
+  if(!isLensCoaxial(original)||original.surfaces.some(isMirrorSurface)){
+    panel.append("镜组翻转支持同轴纯透射镜头。");return;
+  }
+  const message=reportElement("p","正在核对镜片边界…");
+  panel.append(message);
+  let current;
+  try{current=await request("validate",original);}
+  catch(e){message.textContent=e.message;return;}
+  if(!message.isConnected||!$("workspaceInfo").open)return;
+  const elements=editorLensElements(current.surfaces);
+  if(!elements.length){message.textContent="没有两侧为空气的完整镜片。";return;}
+  const first=document.createElement("select"),last=document.createElement("select");
+  first.setAttribute("aria-label","起始镜片");last.setAttribute("aria-label","终止镜片");
+  first.add(new Option("选择镜片",""));last.add(new Option("选择镜片",""));
+  for(const group of elements){
+    const a=group[0]+1,b=group.at(-1)+1;
+    const label="S"+a+"–S"+b+" · "+(group.length===2?"单片":(group.length-1)+" 片胶合");
+    first.add(new Option(label,a));last.add(new Option(label,b));
+    if(group.includes(range?.startRow??selected))first.value=a;
+    if(group.includes(range?.endRow??selected))last.value=b;
+  }
+  if(prior){first.value=prior.first;last.value=prior.last;}
+  const run=control("翻转并复算",()=>guard(async()=>{
+    const plan=JSON.parse(savedPlans.get("optimize")??"{}");
+    const body={lens:original,args:{first:+first.value,last:+last.value,plan}};
+    $("workspaceInfo").close();
+    await queueCalculation("reverse_elements",body,result=>{
+      record={name:"reverse_elements",...body,result};
+      $("download").disabled=false;
+      if(!$("workspaceInfo").open)reversePanel(result,body);
+      status("镜组翻转复核完成，原处方未改动。");
+    });
+  }));
+  run.className="primary";
+  function update(){
+    const a=+first.value,b=+last.value;
+    run.disabled=!a||!b||a>=b;
+    message.textContent=run.disabled?"请按光线传播顺序选择起始和终止镜片。":
+      "将翻转 S"+a+"–S"+b+"，共 "+(b-a+1)+" 面。包含组内空气间隔和光阑，保留末面以后的间隔及其求解。";
+  }
+  first.onchange=()=>{
+    if(+last.value<=+first.value)last.selectedIndex=first.selectedIndex;
+    update();
+  };
+  last.onchange=update;update();
+  panel.replaceChildren(bar("起始",first,"终止",last),message,
+    reportElement("p","沿光轴反转面序和面型，薄膜改按反向入射排列。按当前方案复核全部结构，不重新优化。"),bar(run));
+}
+
+// 公差偏差和加工要求可能带有方向、相关性或装配语义，不能仅靠重排面号迁移。
+function reverseConflicts(data,plans){
+  const {first,last}=data, conflicts=[];
+  const check=(row,name)=>{
+    if(row?.surface>=first && row.surface<=last && !(row.surface===last&&row.parameter==="gap"))
+      conflicts.push(name+"引用 S"+row.surface);
+  };
+  const tolerance=plans.tolerance;
+  tolerance?.deviations?.forEach((r,i)=>check(r,"公差偏差第 "+(i+1)+" 行"));
+  check(tolerance?.compensator,"公差补偿器");
+  tolerance?.limits?.operands?.forEach((r,i)=>check(r,"公差评价第 "+(i+1)+" 行"));
+  for(const cfg of tolerance?.limits?.configurations??[]){
+    for(const r of cfg.offsets??[]){
+      if(r.group_end>=last&&r.surface<=first)continue;
+      if(r.group_end>=first&&r.surface<=last)conflicts.push("公差结构「"+cfg.name+"」的镜组边界");
+      else check(r,"公差结构「"+cfg.name+"」");
+    }
+  }
+  plans.zoom?.blanks?.forEach((r,i)=>check(r,"变焦毛坯第 "+(i+1)+" 行"));
+  requirementsRecord?.draft.requirements.forEach((r,i)=>check(r,"需求第 "+(i+1)+" 行"));
+  requirementsRecord?.draft.variables.forEach((r,i)=>check(r,"需求变量第 "+(i+1)+" 行"));
+  return conflicts;
+}
+
+function reversePanel(data,body=null){
+  const {first,last,before,after,mapping,input_lens:original,reversed_lens:design}=data;
+  const panel=info("镜组翻转 · S"+first+"–S"+last+" · "+original.name);
+  panel.classList.add("candidateStudy");
+  const error=reportElement("p","");error.className="error";
+  const actions=bar(control("按当前镜头重新复核",()=>guard(()=>reverseDialog(data))),
+    control("下载复核记录",()=>download(data,original.name+"-镜组翻转")));
+  if(body){
+    const apply=control("采用翻转并定位",()=>guard(async()=>{
+      try{
+        if(JSON.stringify(read())!==JSON.stringify(body.lens)||
+            JSON.stringify(JSON.parse(savedPlans.get("optimize")??"{}"))!==JSON.stringify(body.args.plan))
+          throw Error("镜头或方案已经改变，请重新复核。");
+        const plans=mappedPlans(original.surfaces.map((_,i)=>i+1));
+        const conflicts=reverseConflicts(data,plans);
+        if(conflicts.length)throw Error("请先调整相关引用。"+conflicts.join("，"));
+        if(plans.optimize)plans.optimize.variables=data.reversed_plan.variables;
+        await validateSurfacePlans(design,plans);
+        if(!apply.isConnected||!$("workspaceInfo").open)return;
+        $("workspaceInfo").close();
+        applySurfaceEdit(body.lens,{design,plans,requirements:requirementsRecord},first-1,"已翻转 S"+first+"–S"+last+"。");
+      }catch(e){error.textContent=e.message;}
+    }));
+    apply.className="primary";
+    apply.disabled=$("lockPlan").checked||after.violations.length>0;
+    if(apply.disabled)error.textContent=$("lockPlan").checked?"方案已锁定，仅可查看复核结果。":"翻转后存在硬约束超限，保留原处方。";
+    actions.prepend(apply);
+  }
+  const stop=model=>"S"+(model.surfaces.findIndex(s=>s.stop)+1);
+  panel.append(actions,error,reportElement("p",(body?"尚未写入":"只读记录")+" · 光阑 "+stop(original)+" → "+stop(design)+
+    " · "+after.rings+" 环 · "+data.condition_count+" 个工况，其中 "+data.increased_count+" 个 RMS 增大。"),
+    meritComparison(before,after,"翻转前","翻转后"));
+  for(const v of after.violations)panel.append(reportElement("p",v));
+  const point=data.largest_rms_increase??data.worst_rms;
+  panel.append(reportElement("strong",(data.largest_rms_increase?"RMS 增幅最大":"翻转后 RMS 最大")+" · "+
+    point.configuration+" · "+point.wavelength_nm+" nm · "+point.field_deg+"° · "+
+    fmt(point.reference_rms_um)+" → "+fmt(point.rms_um)+" μm"));
+  studyCurves(panel,[{label:"翻转前",report:before},{label:"翻转后",report:after}],point);
+  const paraxial=document.createElement("details");
+  paraxial.append(reportElement("summary","逐结构、逐色近轴核对 · 矩阵与 Optiland 绝对差容限 "+data.paraxial_tolerance_mm+" mm"));
+  const rows=[];
+  for(const [stage,report] of [["翻转前",before],["翻转后",after]]){
+    for(const state of report.configurations??[report])for(const line of state.lines){
+      for(const [key,label] of [["efl_mm","有效焦距"],["bfl_mm","后焦距"]]){
+        const ref=line.optiland[key];
+        rows.push([stage,state.name??"基准",line.wavelength_nm,label,line[key],ref,Math.abs(line[key]-ref)]);
+      }
+    }
+  }
+  opticalTable(paraxial,"镜组翻转近轴核对",["处方","结构","波长 nm","指标","矩阵 mm","Optiland mm","绝对差 mm"],rows);
+  panel.append(paraxial);
+  opticalTable(panel,"镜组翻转面号对照",["原面","新面","原 R mm","新 R mm","间隔来源","原间隔 mm","新间隔 mm","面后介质","膜层数","矢高误差 nm"],
+    mapping.map(m=>{
+      const src=original.surfaces[m.original-1],dst=design.surfaces[m.surface-1];
+      return ["S"+m.original,"S"+m.surface,src.radius??"∞",dst.radius??"∞","原 S"+m.space,
+        original.surfaces[m.space-1].gap,dst.gap,dst.n,dst.layers.length,m.max_sag_error_nm];
+    }));
+  panel.append(reportElement("p","矢高误差取轴上至净半口径 "+data.sag_samples+" 个位置，比较 Optiland 和写回面型相对原面反向矢高的最大绝对差。"));
+  if(data.reversed_plan.variables.length)opticalTable(panel,"翻转后共享变量",
+    ["面","参数","下限","上限"],data.reversed_plan.variables.map(v=>["S"+v.surface,v.parameter,v.lower,v.upper]));
+  panel.append(expandable("翻转后的完整镜头数据",()=>JSON.stringify(design,null,2)));
+}

@@ -1964,7 +1964,7 @@ def _substitute_opt_worker(lens_dict, opt_plan_dict):
     return optimize(Lens.model_validate(lens_dict), Optimization.model_validate(opt_plan_dict), record_trace=False)
 
 
-def _substitution_fields(reference, after):
+def compare_fields(reference, after):
     """Compare the verified fields without repeating the ray trace or copying solver data."""
     states = []
     worst = increase = None
@@ -1991,7 +1991,7 @@ def _substitution_fields(reference, after):
                     if increase is None or delta > increase["delta_rms_um"]:
                         increase = point
                 values = {k: field[k] for k in (
-                    "field_deg", "rms_um", "arrived", "launched", "mean_intensity", "distortion_pct", "mtf"
+                    "field_deg", "rms_um", "arrived", "launched", "mean_intensity", "passed_weight", "distortion_pct", "mtf"
                 ) if k in field}
                 fields.append(dict(values, delta_rms_um=delta))
             lines.append(dict(wavelength_nm=new["wavelength_nm"], efl_mm=new["efl_mm"], fields=fields))
@@ -2116,7 +2116,7 @@ def substitute(lens: Lens, plan: Substitution):
             continue
         row.update(merit=after["merit"], rms_um=after["weighted_rms_um"],
                    violations=after["violations"], efl_mm=[line["efl_mm"] for line in after["lines"]],
-                   field_comparison=_substitution_fields(reference, after),
+                   field_comparison=compare_fields(reference, after),
                    state="optical_fail" if after["violations"] else "pass")
         rows.append(row)
         if not after["violations"]:

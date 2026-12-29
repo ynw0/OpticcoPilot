@@ -374,13 +374,17 @@ async function prepareSurfaceEdit(original,order,surfaces,validate=true) {
   const draft={...original,surfaces,solves};
   const design=validate || solves.length || savedPlans.size || surfaces.some(s=>s.return_surface!=null)
     ? await request("validate",draft) : draft;
+  await validateSurfacePlans(design,plans);
+  return {design,plans,requirements,order};
+}
+
+async function validateSurfacePlans(design,plans) {
   for(const [name,plan] of Object.entries(plans)){
     const zoom=name==="zoom";
     const args=zoom ? {...plan,limits:plans.optimize?.limits??{}} : plan;
     try { await request("plan/"+(zoom?"zoom_sweep":name),{lens:design,args}); }
     catch(e){ throw Error(surfacePlanNames[name]+"方案无法沿用。"+e.message); }
   }
-  return {design,plans,requirements,order};
 }
 
 function applySurfaceEdit(original,edit,index,message) {

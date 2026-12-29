@@ -141,9 +141,8 @@ function refreshSystem() {
 }
 const keys = ["radius", "gap", "n", "clear", "mech", "conic"];
 const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
-function derivedElementMech(design) {
-  const surfs = design?.surfaces ?? [];
-  const out = surfs.map(s => s.surface_type === "coordinate_break" ? null : (s.mech ?? s.clear));
+function editorLensElements(surfs) {
+  const elements=[];
   const isGlass = s => {
     if (!s || s.surface_type === "coordinate_break" || isMirrorSurface(s)) return false;
     if (typeof s.n === "number") return s.n > 1;
@@ -158,11 +157,19 @@ function derivedElementMech(design) {
       while (j < surfs.length && isGlass(surfs[j]) && j + 1 < surfs.length && surfs[j + 1].surface_type !== "coordinate_break") {
         idx.push(j + 1); j++;
       }
-      const maxC = Math.max(...idx.map(k => surfs[k].clear ?? 0));
-      const maxM = Math.max(maxC, ...idx.map(k => surfs[k].mech ?? 0));
-      for (const k of idx) out[k] = maxM;
+      elements.push(idx);
       i = j + 1;
     } else i++;
+  }
+  return elements;
+}
+function derivedElementMech(design) {
+  const surfs = design?.surfaces ?? [];
+  const out = surfs.map(s => s.surface_type === "coordinate_break" ? null : (s.mech ?? s.clear));
+  for(const idx of editorLensElements(surfs)){
+    const maxC = Math.max(...idx.map(k => surfs[k].clear ?? 0));
+    const maxM = Math.max(maxC, ...idx.map(k => surfs[k].mech ?? 0));
+    for (const k of idx) out[k] = maxM;
   }
   return out;
 }

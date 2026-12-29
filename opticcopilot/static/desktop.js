@@ -1455,7 +1455,8 @@ function parameterContextMenu(input,index) {
   panel.append(reportElement("p","前插和后插会创建参与追迹的平面，面后为空气，初始间隔 1 mm。"),
     bar(control("前插一面 · Insert",edit("insertBefore")),
     control("后插一面 · Ctrl+Insert",edit("add")),
-    control("插入镜头…",()=>guard(insertLensDialog)),control("删除此面",edit("remove"))));
+    control("插入镜头…",()=>guard(insertLensDialog)),control("翻转镜组…",()=>guard(()=>reverseDialog())),
+    control("删除此面",edit("remove"))));
 }
 function locateSurface(number) {
   const rows=$("rows").rows;
@@ -1953,11 +1954,7 @@ async function insertLensDialog() {
     apply.className="primary";
     result.append(bar(apply,"来源 S1–S"+added.length+" → "+range+"　原光阑 → S"+
       (edit.design.surfaces.findIndex(s=>s.stop)+1)+"　"+after.rings+" 环复核，未优化"),
-      reportTable(["指标","插入前","插入后","差值"],[
-        ["评价值",before.merit,after.merit,after.merit-before.merit],
-        ["加权 RMS μm",before.weighted_rms_um,after.weighted_rms_um,after.weighted_rms_um-before.weighted_rms_um],
-        ["硬约束超限数",before.violations.length,after.violations.length,after.violations.length-before.violations.length]
-      ]));
+      meritComparison(before,after,"插入前","插入后"));
     for(const violation of after.violations)result.append(reportElement("p",violation));
     const mapping=document.createElement("details");
     mapping.append(reportElement("summary","查看全部面号、材料和求解后的间隔"));

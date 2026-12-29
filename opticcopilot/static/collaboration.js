@@ -215,6 +215,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看需求与评价行 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
       if(action.name==="diagnose"&&action.result.worst)
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+      if(action.name==="reverse_elements"&&action.result.reversed_lens)
+        target.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
       if(action.name==="optimize"&&action.result.trajectory)
         target.append(trajectoryButton(action));
       if(action.name==="substitute"&&action.result.samples)

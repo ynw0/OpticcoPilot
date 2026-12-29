@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from .cone import trace_bundle
 from .design import Configuration, resolved_configurations
 from .imaging import (
     _UNSUPPORTED_PARAXIAL_MSG,
@@ -573,7 +574,7 @@ def footprint(lens: Lens, spec: Footprint, detail: bool):
     fields = []
     for angle in lens.fields:
         hx, hy = _field(system, lens, angle)
-        system.trace(hx, hy, system.primary_wavelength, spec.rings, "hexapolar")
+        trace_bundle(system, lens, (hx, hy), spec.rings)
         surface = system.surfaces[spec.surface]
         x, y = np.asarray(surface.x), np.asarray(surface.y)
         ok = (surface.intensity > 0) & np.isfinite(x) & np.isfinite(y)
@@ -707,20 +708,22 @@ class SpotMatrix(Model):
     selected_configuration: str | None = Field(default=None, description="解析全部拾取后，仅输出基准和此结构")
 
 
-def _matrix_rays(system, angle, rings, use_chief):
+def _matrix_rays(system, lens, angle, rings, use_chief):
     field = normalized_field(system, angle)
-    system.trace(0., field, system.primary_wavelength, rings, "hexapolar")
+    bundle = trace_bundle(system, lens, (0., field), rings)
     group = system.surfaces
     xy = np.column_stack((group.x[-1], group.y[-1]))
-    power = np.asarray(group.intensity[-1]).ravel()
-    xy = xy[(power > 0) & np.isfinite(power) & np.isfinite(xy).all(axis=1)]
+    power = bundle.power
+    ok = (power > 0) & np.isfinite(power) & np.isfinite(xy).all(axis=1)
+    xy = xy[ok]
     cell = dict(field_deg=angle, launched=len(power), arrived=len(xy))
     if not len(xy):
         cell["error"] = "无有效光线到达像面"
         return cell, None
-    center = xy.mean(axis=0)
+    weights = bundle.weight[ok]
+    center = np.average(xy, axis=0, weights=weights)
     cell.update(centroid_mm=center.tolist(),
-                rms_um=float(1000*np.sqrt(np.mean(np.sum((xy-center)**2, axis=1)))))
+                rms_um=float(1000*np.sqrt(np.average(np.sum((xy-center)**2, axis=1), weights=weights))))
     if use_chief:
         try:
             ray = system.trace_generic(0., field, 0., 0., system.primary_wavelength)
@@ -776,7 +779,7 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                     progress(f"点列矩阵 · {name} · {wave:g} nm", count, total)
                     count += 1
                     try:
-                        cell, xy = _matrix_rays(system, angle, spec.rings, use_chief)
+                        cell, xy = _matrix_rays(system, current, angle, spec.rings, use_chief)
                     except (ValueError, ArithmeticError) as exc:
                         cell, xy = dict(field_deg=angle, error=str(exc)[:250]), None
                     fields.append((cell, xy))
@@ -794,12 +797,14 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                         continue
                     offsets = (xy - ref)*1000
                     extent = max(extent, float(np.abs(offsets).max()))
-                    cell.update(reference_mm=ref,
-                                centroid_offset_um=((np.asarray(cell["centroid_mm"])-ref)*1000).tolist(),
-                                reference_rms_um=float(np.sqrt(np.mean(np.sum(offsets**2, axis=1)))))
+                    # 平行轴定理保留原几何权重，无需为每个结构再缓存一份逐光线权重。
+                    delta = (np.asarray(cell["centroid_mm"])-ref)*1000
+                    cell.update(reference_mm=ref, centroid_offset_um=delta.tolist(),
+                                reference_rms_um=math.hypot(cell["rms_um"], *delta))
                     if detail:
                         cell["spots_um"] = offsets.tolist()
                 lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], epd_mm=diameters[i], fields=rows))
     return dict(lines=lines, extent_um=extent, reference=spec.reference,
+                cone_sampling=lens.cone_sampling if lens.aperture_type == "objectCone" else None,
                 aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.aperture_type == "workingFNO" else None,
                 reference_nm=lens.wavelengths[spec.line] if common else None, rings=spec.rings)

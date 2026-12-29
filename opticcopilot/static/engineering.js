@@ -1,6 +1,7 @@
 "use strict";
 const engineeringGroups = {
   "光线与场": {
+    object_cone:"物方光锥 · 发射角、权重与落点",
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
     vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔逐面贡献",
     yni:"YNI 冷反射贡献", axial_color:"多波长轴向色焦移",
@@ -82,7 +83,7 @@ function engineeringOptions(view) {
   for (const [id,[kind]] of Object.entries(engineeringInputs))
     $(id).parentElement.hidden = Array.isArray(kind) ? !kind.includes(view) : kind !== view;
   if (!engineeringViews.has(view)) return;
-  $("angle").hidden = !energyViews.has(view) && !["poly_mtf","fft_sections","huygens","huygens_focus_mtf","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
+  $("angle").hidden = !energyViews.has(view) && !["object_cone","poly_mtf","fft_sections","huygens","huygens_focus_mtf","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
   $("footLabel").hidden = !["glass_dispersion","internal_transmission","coating_angle","coating_spectrum","surface","angle_height","scatter"].includes(view);
   const focus = ["wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","huygens_focus_mtf"].includes(view);
   $("spanLabel").hidden = !focus && view !== "focus_spots";
@@ -93,7 +94,7 @@ function engineeringParams(view) {
   const args = {kind:view, line:+$("line").value, rings:$("rings").valueAsNumber, grid:+$("grid").value};
   if (view==="vignetting" || view==="pupil" || huygensViews.includes(view)) delete args.grid;
   if (view==="pupil" || view==="huygens") delete args.rings;
-  if (["seidel","yni","axial_color"].includes(view)) delete args.grid;
+  if (["seidel","yni","axial_color","object_cone"].includes(view)) delete args.grid;
   if (view==="seidel" || view==="yni") delete args.rings;
   if (!$("angle").hidden) args.field_deg = +$("angle").value;
   if (!$("footLabel").hidden) args.surface = +$("footSurface").value;
@@ -137,6 +138,7 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"))
 function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text) {
   panel.append(data.note || "");
   if (energyViews.has(data.kind)) return drawEnergy(panel,data);
+  if (data.kind==="object_cone") return drawCone(panel,data);
   if (data.kind==="vignetting") return drawPupilBoundary(panel,data);
   if (data.kind==="field_map") return drawFieldMap(panel,data);
   if (data.kind.startsWith("wave_rms_")) return drawWaveDistribution(panel,data);
@@ -599,4 +601,103 @@ function drawPupilBoundary(panel,data) {
   }
   pick.onchange=mode.onchange=draw;
   draw();
+}
+
+function coneSamplingLabel(mode) {
+  return mode==="angle"?"等角度":"等立体角";
+}
+
+function drawCone(panel,data) {
+  const num=x=>x==null?"—":String(+x.toPrecision(6)), pct=x=>num(100*x)+"%";
+  const {rays,bands,centroid_mm:center}=data;
+  const mode=coneSamplingLabel(data.cone_sampling);
+  const title="物方光锥-"+data.wavelength_nm+"nm-"+data.field_deg+"°-"+mode;
+  const statusOf=r=>r.image_mm?"到达":r.lost_surface==="image"?"像面失效":"第 "+r.lost_surface+" 面失效";
+  const header=["序号","环","相对主光线 °","方位 °","相对 +Z °","L","M","N","立体角 sr","发射权重","到达功率","像面 X mm","像面 Y mm","状态"];
+  const row=(r,i)=>[i+1,r.ring,r.angle_deg,r.azimuth_deg,r.polar_deg,...r.direction,r.solid_angle_sr,
+    r.weight,r.power,r.image_mm?.[0],r.image_mm?.[1],statusOf(r)];
+  panel.append(bar(data.wavelength_nm+" nm · "+data.field_deg+"° · 半锥角 "+data.half_angle_deg+"° · "+mode+" · "+data.rings+" 环",
+    control("导出逐光线 CSV",()=>saveTableCsv(title,
+      ["波长 nm","视场 °","采样","半锥角 °","物点 X mm","物点 Y mm","物点 Z mm",...header],
+      rays.map((r,i)=>[data.wavelength_nm,data.field_deg,mode,data.half_angle_deg,...data.origin_mm,...row(r,i)])))));
+  panel.append(reportElement("p","物点 ("+data.origin_mm.map(num).join(", ")+") mm · 主光线 ("+
+    data.axis.map(num).join(", ")+") · "+data.aiming+" · Ω "+num(data.solid_angle_sr)+" sr"));
+  panel.append(reportElement("p","到达 "+data.arrived+" / "+data.launched+" · 通过立体角 "+pct(data.passed_weight)+
+    " · 相对通量 "+pct(data.flux)+(center?" · 像面质心 ("+center.map(num).join(", ")+") mm · RMS "+num(data.rms_um)+" μm":" · "+data.missing_reason)));
+
+  const figure=document.createElement("figure"), canvas=document.createElement("canvas"), output=document.createElement("output");
+  canvas.width=960;canvas.height=494;canvas.className="fieldMap";
+  figure.append(reportElement("figcaption","发射方向与像面落点 · 蓝色到达，灰色失效。移入查看，点击定位到该环。"),canvas,output);
+  panel.append(figure);
+  const ctx=canvas.getContext("2d"), radius=191, cy=243;
+  const span=rays.reduce((s,r)=>r.image_mm?Math.max(s,Math.abs(r.image_mm[0]-center[0]),Math.abs(r.image_mm[1]-center[1])):s,0);
+  const launch=[], hits=[];
+  rays.forEach((r,i)=>{
+    const angle=(r.azimuth_deg??0)*Math.PI/180, rho=radius*r.angle_deg/data.half_angle_deg;
+    launch.push([242+rho*Math.cos(angle),cy-rho*Math.sin(angle),i]);
+    if(r.image_mm) hits.push([718+radius*(r.image_mm[0]-center[0])/(span||1),
+      cy-radius*(r.image_mm[1]-center[1])/(span||1),i]);
+  });
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,960,494);
+  ctx.font="18px sans-serif";ctx.textAlign="center";ctx.strokeStyle="#d3e0eb";ctx.fillStyle="#344b61";
+  for(const x of [242,718]){
+    ctx.fillText(x===242?"主光线法平面 · 角度投影":"像面 ΔX / ΔY · 质心参考",x,28);
+    ctx.strokeRect(x-radius,cy-radius,2*radius,2*radius);
+    ctx.beginPath();ctx.moveTo(x-radius,cy);ctx.lineTo(x+radius,cy);ctx.moveTo(x,cy-radius);ctx.lineTo(x,cy+radius);ctx.stroke();
+    ctx.fillText(x===242?"半径 "+num(data.half_angle_deg)+"°":center?"两轴 ±"+num(span*1000)+" μm":"无落点",x,467);
+  }
+  for(const fraction of [.25,.5,.75,1]){
+    ctx.beginPath();ctx.arc(242,cy,radius*fraction,0,2*Math.PI);ctx.stroke();
+  }
+  const size=Math.max(1.25,Math.min(4,58/data.rings));
+  for(const points of [launch,hits])for(const [x,y,i] of points){
+    ctx.fillStyle=rays[i].image_mm?"#176fae":"#a9b6c2";
+    ctx.beginPath();ctx.arc(x,y,size,0,2*Math.PI);ctx.fill();
+  }
+  const base=ctx.getImageData(0,0,canvas.width,canvas.height);
+  function highlight(i){
+    ctx.putImageData(base,0,0);
+    const r=rays[i];
+    for(const p of [launch[i],hits.find(p=>p[2]===i)])if(p){
+      ctx.strokeStyle="#db6815";ctx.lineWidth=3;
+      ctx.beginPath();ctx.arc(p[0],p[1],8,0,2*Math.PI);ctx.stroke();
+    }
+    output.textContent="#"+(i+1)+" · 环 "+r.ring+" · θ "+num(r.angle_deg)+"° · +Z 夹角 "+num(r.polar_deg)+
+      "° · 权重 "+pct(r.weight)+" · "+(r.image_mm?"像面 ("+r.image_mm.map(num).join(", ")+") mm":statusOf(r));
+  }
+  function nearest(event){
+    const box=canvas.getBoundingClientRect();
+    const x=(event.clientX-box.left)*canvas.width/box.width,y=(event.clientY-box.top)*canvas.height/box.height;
+    let limit=Infinity, index;
+    for(const [px,py,i] of x<480?launch:hits){
+      const d=(x-px)**2+(y-py)**2;
+      if(d<limit){limit=d;index=i;}
+    }
+    return index;
+  }
+  highlight(0);
+  canvas.onpointermove=event=>{const i=nearest(event);if(i!=null)highlight(i);};
+  const ring=document.createElement("select"), table=document.createElement("div");
+  ring.setAttribute("aria-label","查看光锥采样环");
+  table.className="opticalResults";
+  for(const b of bands)ring.add(new Option("环 "+b.ring+" · "+num(b.angle_deg)+"°",b.ring));
+  function showRing(){
+    const indices=rays.flatMap((r,i)=>r.ring===+ring.value?[i]:[]);
+    const grid=reportTable(header,indices.map(i=>row(rays[i],i)));
+    indices.forEach((index,j)=>grid.tBodies[0].rows[j].onpointerenter=()=>highlight(index));
+    table.replaceChildren(grid);
+  }
+  ring.onchange=showRing;
+  canvas.onclick=event=>{
+    event.stopPropagation();
+    const i=nearest(event);
+    if(i!=null){ring.value=rays[i].ring;showRing();highlight(i);}
+  };
+  panel.append(bar("逐光线",ring),table);
+  showRing();
+  chart("逐环通过比例与透射率 / 发射半角 °",bands.map(b=>b.angle_deg),[
+    {name:"通过条数比",y:bands.map(b=>b.arrived/b.launched)},
+    {name:"透射率",y:bands.map(b=>b.transmission)}],panel);
+  opticalTable(panel,title+"-逐环",["环","发射半角 °","到达","发射","立体角 sr","发射权重","透射率"],
+    bands.map(b=>[b.ring,b.angle_deg,b.arrived,b.launched,b.solid_angle_sr,b.weight,b.transmission]));
 }

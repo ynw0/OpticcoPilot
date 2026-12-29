@@ -5,6 +5,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from .cone import cone_bundle, cone_marginals
 from .engines import os_project
 from .imaging import chief_ray, normalized_field, optic
 from .jobs import progress
@@ -379,7 +380,7 @@ def _plot_spots(result, spec):
 def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     from importlib.metadata import version
 
-    from optiland.analysis.spot_diagram import SpotDiagram
+    from optiland.analysis.spot_diagram import SpotData, SpotDiagram
 
     require_coaxial(lens, "同轴标准点列图与 OS 同瞳复算")
     lines = list(range(len(lens.wavelengths))) if spec.line is None else [spec.line]
@@ -400,12 +401,27 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     if count * len(lines) * len(angles) > 2_000_000:
         raise ValueError("点列图超过 200 万条采样光线，请降低密度或选择单波长/视场。")
 
-    # Native polychromatic optic with exact per-line n/k and a single primary
-    # wavelength for aperture/pupil aiming. The entire field/wavelength matrix
-    # comes from one official SpotDiagram invocation, not independent re-centering.
-    progress("Optiland 原生多波长点列图", 0, 1)
+    cone = lens.aperture_type == "objectCone"
+    diagram = SpotDiagram
+    if cone:
+        # Optiland 0.7 的 SpotDiagram 在此逐场逐色生成 SpotData。保留其多色参考和艾里斑算法。
+        class ConeDiagram(SpotDiagram):
+            def _generate_field_data(self, field, wavelength, num_rays, distribution, coordinates):
+                bundle = cone_bundle(self.optic, lens, field, wavelength, num_rays, distribution)
+                g = self.optic.surfaces
+                return SpotData(g.x[-1], g.y[-1], bundle.intensity, bundle.weight)
+
+            def generate_marginal_rays_cosines(self, H_x, H_y, wavelength):
+                rays = cone_marginals(self.optic, lens, (H_x, H_y), wavelength)
+                directions = np.column_stack((rays.L, rays.M, rays.N))
+                directions[~(rays.i > 0)] = np.nan
+                return tuple(directions)
+
+        diagram = ConeDiagram
+
+    progress("Optiland 多波长点列图", 0, 1)
     system = optic(lens, reference_line, all_wavelengths=len(lines) > 1)
-    spot = SpotDiagram(
+    spot = diagram(
         system,
         fields="all" if spec.field_deg is None else indices[0],
         num_rings=_sample_count(spec),
@@ -442,9 +458,12 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
             points, intensity = points[valid], intensity[valid]
             # Normalize total launch weights per wavelength; blocked rays are
             # excluded from both geometric RMS and centroid, not synthesized.
-            ray_weights = np.full(len(points), weights[line] / count)
-            if data.weight is not None:
-                ray_weights *= np.asarray(data.weight)[valid]
+            if cone:
+                ray_weights = weights[line] * data.weight[valid]
+            else:
+                ray_weights = np.full(len(points), weights[line] / count)
+                if data.weight is not None:
+                    ray_weights *= np.asarray(data.weight)[valid]
             samples.append((line, points, intensity, ray_weights))
         all_points = np.concatenate([p for _, p, _, _ in samples])
         all_weights = np.concatenate([w for _, _, _, w in samples])
@@ -511,6 +530,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
             }
             if detail or spec.include_points:
                 series.update(spots_mm=points.tolist(), intensity=intensity.tolist())
+                if cone:
+                    series["launch_weights"] = (ray_weights / weights[line]).tolist()
             row["wavelengths"].append(series)
         # Preserve single-wavelength absolute point fields for existing clients.
         if len(lines) == 1 and (detail or spec.include_points):
@@ -550,8 +571,14 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         "note": "Optiland 原生像面落点。每个视场共用主光线或全部选中色的加权质心参考；"
         "RMS 按谱线权重及实际通过采样点计算，图轴与半径均为 μm。",
     }
+    if cone:
+        result["cone_sampling"] = lens.cone_sampling
+        result["engine"] += " · 物方光锥"
+        result["note"] = "物方光锥按立体角与谱线权重计算质心和 RMS。四向边缘光线未全部通过时不绘制艾里椭圆。"
     if spec.compare_os:
         try:
+            if cone:
+                raise ValueError("OS 同瞳接口不支持有限物点的角度发射，未执行对照。")
             if spec.distribution == "random" or (
                 spec.distribution == "uniform"
                 and spec.sampling % 2 == 0

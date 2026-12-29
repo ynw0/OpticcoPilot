@@ -400,7 +400,8 @@ function renderEngineeringReport(data) {
       ...(input.aperture_type==="workingFNO"?[["工作 F/# 参考波长 nm",input.wavelengths[input.working_fno_line]]]:[]),
       ["视场 °",input.fields],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
       ["波长权重",input.wavelength_weights ?? "等权"],["环境",input.environment ?? "未声明温压"],
-      ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["瞳面采样","六角环 "+data.sampling.rings],
+      ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["几何采样","六角环 "+data.sampling.rings+
+        (input.aperture_type==="objectCone"&&input.cone_sampling?" · "+coneSamplingLabel(input.cone_sampling)+" · 立体角加权":"")],
       ["FFT 网格",data.sampling.fft_grid+" × "+data.sampling.fft_grid],
       ["MTF 观察频率 lp/mm",data.sampling.frequency_lp_mm],["畸变 / 点列参考","f-tan / 质心"],
     ]),

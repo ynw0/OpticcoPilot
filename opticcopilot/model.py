@@ -459,6 +459,8 @@ class Lens(Model):
     aperture_type: Literal["EPD", "imageFNO", "objectNA", "float_by_stop_size",
                            "workingFNO", "objectCone"] = "EPD"
     aperture_value: Positive | None = None
+    cone_sampling: Literal["solid_angle", "angle"] = Field(
+        default="solid_angle", description="物方半锥角的几何光束径向分布，等立体角或等角度")
     working_fno_line: int = Field(default=0, ge=0, description="近轴工作 F/# 定义谱线，从 0 开始")
     agf_absorption: bool = False
     environment: Environment | None = None
@@ -489,6 +491,8 @@ class Lens(Model):
 
     @model_validator(mode="after")
     def validate_geometry(self):
+        if self.aperture_type != "objectCone":
+            self.cone_sampling = "solid_angle"
         if self.aperture_type != "workingFNO":
             self.working_fno_line = 0
         elif self.working_fno_line >= len(self.wavelengths):

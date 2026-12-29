@@ -130,6 +130,7 @@ function refreshSystem() {
   $("apertureUnit").textContent = $("apertureType").selectedOptions[0].text;
   const reference=$("workingFnoLine");
   $("workingFnoLabel").hidden=$("apertureType").value!=="workingFNO";
+  $("coneLabel").hidden=$("apertureType").value!=="objectCone";
   for(const select of [reference,$("line")]){
     const prior=select.value;
     select.replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
@@ -208,6 +209,7 @@ function surfaceKindLabel(s) {
 function editor() {
   $("name").value = lens.name;
   $("apertureType").value = lens.aperture_type ?? "EPD";
+  $("coneSampling").value = lens.cone_sampling ?? "solid_angle";
   $("epd").disabled = $("apertureType").value === "float_by_stop_size";
   $("epd").value = ($("apertureType").value === "EPD" ? lens.epd : lens.aperture_value) ?? "";
   $("agfAbsorption").checked = !!lens.agf_absorption;
@@ -401,6 +403,7 @@ function read() {
   const result = {
     name: $("name").value,
     aperture_type: $("apertureType").value,
+    cone_sampling: $("apertureType").value==="objectCone"?$("coneSampling").value:"solid_angle",
     working_fno_line: $("apertureType").value==="workingFNO"?+$("workingFnoLine").value:0,
     aperture_value: ["EPD","float_by_stop_size"].includes($("apertureType").value) ? null : $("epd").valueAsNumber,
     epd: $("apertureType").value === "EPD" ? $("epd").valueAsNumber : null,

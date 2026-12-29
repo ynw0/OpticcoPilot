@@ -577,6 +577,8 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     ["wavelength_weights","谱线权重"], ["aiming", "瞄准方式"], ["object_distance_mm", "物距 mm"],
     ["wavelengths", "波长 nm"], ["fields", "视场 °"], ["solves","参数求解"],
   ]) change("system",label,key,lens[key],next[key]);
+  if(lens.aperture_type==="objectCone"||next.aperture_type==="objectCone")
+    change("system","光锥采样","cone_sampling",lens.cone_sampling??"solid_angle",next.cone_sampling??"solid_angle");
   const names = {
     comment: "备注", radius: "半径", gap: "轴向间距", n: "折射率",
     clear: "通光半径", conic: "圆锥系数", stop: "光阑",
@@ -656,6 +658,7 @@ async function reviewCandidate() {
     ["agf_absorption","polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
       k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
     (baseline.working_fno_line??0)!==(candidate.working_fno_line??0) ||
+    (baseline.cone_sampling??"solid_angle")!==(candidate.cone_sampling??"solid_angle") ||
     baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )
     throw Error("两份镜头数据的物距、瞄准方式、孔径、视场、偏振、环境、权重或波长不同，无法按相同条件比较。");

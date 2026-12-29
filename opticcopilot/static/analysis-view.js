@@ -36,6 +36,10 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
     else statistic("最大参考 RMS","μm",rows,f=>f.reference_rms_um,condition);
     statistic("最低通光比例","%",rows,f=>f.launched&&Number.isFinite(f.arrived)?100*f.arrived/f.launched:null,
       f=>condition(f)+" · "+f.arrived+"/"+f.launched,true);
+  }else if(view==="object_cone"){
+    item("立体角",show(data.solid_angle_sr)+" sr",coneSamplingLabel(data.cone_sampling)+" · "+data.half_angle_deg+"°");
+    item("通过立体角比例",show(100*data.passed_weight)+"%",data.arrived+" / "+data.launched+" 条到达");
+    item("相对通量",show(100*data.flux)+"%",current);
   }else if(view==="through_focus"){
     const focus=f=>"Δz "+show(f.dz_mm)+" mm · "+fieldName(data);
     statistic("最小 RMS","μm",data.samples,f=>f.rms_um,focus,true);

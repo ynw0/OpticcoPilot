@@ -6,6 +6,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from .cone import cone_marginals, trace_bundle
 from .model import (
     Lens,
     Model,
@@ -424,14 +425,15 @@ def trace(
 
         for angle in lens.fields:
             try:
-                o.trace(
-                    0.0, normalized_field(o, angle), wave / 1000, rings, "hexapolar"
-                )
+                bundle = trace_bundle(o, lens, (0., normalized_field(o, angle)), rings)
             except UnsupportedParaxialGeometryError as exc:
                 raise ValueError(_UNSUPPORTED_PARAXIAL_MSG) from exc
+            except ValueError as exc:
+                raise ValueError(f"{angle:g}°、{wave:g} nm 追迹失败，{exc}") from exc
             group = o.surfaces
             xg, yg, zg = np.asarray(group.x[-1]), np.asarray(group.y[-1]), np.asarray(group.z[-1])
-            ok = (group.intensity[-1] > 0) & np.isfinite(xg) & np.isfinite(yg) & np.isfinite(zg)
+            power = bundle.power
+            ok = (power > 0) & np.isfinite(power) & np.isfinite(xg) & np.isfinite(yg) & np.isfinite(zg)
             if not ok.any():
                 raise ValueError(f"{angle}°、{wave} nm 没有光线到达像面。")
             if coaxial:
@@ -439,21 +441,25 @@ def trace(
             else:
                 local_hits = (np.column_stack((xg[ok], yg[ok], zg[ok])) - image_frame.origin) @ image_frame.rotation
                 lx, ly = local_hits[:, 0], local_hits[:, 1]
-            dx, dy = lx - lx.mean(), ly - ly.mean()
+            weights = bundle.weight[ok]
+            cx, cy = np.average(lx, weights=weights), np.average(ly, weights=weights)
+            dx, dy = lx - cx, ly - cy
             row = {
                 "field_deg": angle,
-                "rms_um": float(np.sqrt(np.mean(dx**2 + dy**2)) * 1000),
-                "image_height_mm": float(ly.mean()),
+                "rms_um": float(np.sqrt(np.average(dx**2 + dy**2, weights=weights)) * 1000),
+                "image_height_mm": float(cy),
                 "arrived": int(ok.sum()),
                 "launched": len(xg),
             }
+            if lens.aperture_type == "objectCone":
+                row.update(cone_sampling=lens.cone_sampling, passed_weight=float(weights.sum()))
             if not coaxial:
-                row["image_x_mm"] = float(lx.mean())
+                row["image_x_mm"] = float(cx)
             if detail or with_chief:
                 # 只统计抵达像面的光线，按光线剩余强度计算几何包围能量。
                 radii = np.hypot(dx, dy) * 1000
                 order = radii.argsort()
-                cumulative = np.cumsum(np.asarray(group.intensity[-1])[ok][order])
+                cumulative = np.cumsum(power[ok][order])
                 row["ee80_um"] = float(
                     radii[order[np.searchsorted(cumulative, 0.8 * cumulative[-1])]]
                 )
@@ -486,7 +492,7 @@ def trace(
                     xyz[:, i, :][:, [2, 1]].tolist()
                     for i in chosen
                 ]
-            row["mean_intensity"] = float(np.sum(group.intensity[-1][ok]) / len(xg))
+            row["mean_intensity"] = float(power[ok].sum())
             fields.append(row)
         if detail or with_chief or frequency is not None:
             for field in fields:
@@ -710,8 +716,8 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
             reference = chief["height_mm"]
         offset = chief["height_mm"] - reference
         hy = normalized_field(o, field_deg)
-        o.trace(0, hy, wave / 1000, rings, "hexapolar")
-        flux = float(np.mean(o.surfaces.intensity[-1]))
+        bundle = trace_bundle(o, lens, (0., hy), rings)
+        flux = float(bundle.power.sum())
         weight = flux * (lens.wavelength_weights[i] if lens.wavelength_weights else 1)
         if not np.isfinite(weight) or weight <= 0:
             raise ValueError(f"{wave:g} nm 透过通量无效。")
@@ -788,9 +794,12 @@ def compute_apertures(lens: Lens, spec: AutoAperture) -> dict:
         o = optic(lens_tr, line_idx, unclipped_surfaces=targets or None)
         for angle in lens_tr.fields:
             hy = normalized_field(o, angle)
-            o.trace(0.0, hy, wave / 1000.0, spec.rings, "hexapolar")
+            trace_bundle(o, lens_tr, (0., hy), spec.rings)
             _record_hits(o.surfaces)
-            o.trace_generic(0.0, hy, cardinal_px, cardinal_py, wave / 1000.0)
+            if lens_tr.aperture_type == "objectCone":
+                cone_marginals(o, lens_tr, (0., hy), o.primary_wavelength)
+            else:
+                o.trace_generic(0.0, hy, cardinal_px, cardinal_py, wave / 1000.0)
             _record_hits(o.surfaces)
 
     updated_dict = lens.model_dump()

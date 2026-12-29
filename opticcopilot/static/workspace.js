@@ -304,6 +304,8 @@ function drawArchivedCalculation(item,target) {
       drawFieldMap(graph,data);
     else if(item.name==="engineering"&&data.kind==="vignetting"&&Number.isFinite(data.epd_mm)&&data.epd_mm>0&&Array.isArray(data.fields)&&data.fields.length)
       drawPupilBoundary(graph,data);
+    else if(item.name==="engineering"&&data.kind==="object_cone")
+      drawCone(graph,data);
     else if(typeof data.png==="string"&&archivedPng("data:image/png;base64,"+data.png))
       renderArchivedGraphs([{label:item.name+" · 记录内原图",legend:[],caption:"",png:"data:image/png;base64,"+data.png}],graph);
     else graph.append("此记录无专用离线图形入口；下方保留原始数据可逐级查看。");
@@ -482,6 +484,12 @@ function showRecords() {
           const p=info("历史有效入瞳 · "+item.lens.name+" · "+time);
           p.append(bar(control("返回记录",showRecords),item.result.note));
           drawPupilBoundary(p,item.result);
+        }));
+      if (item.name==="engineering" && item.result.kind==="object_cone")
+        row.append(control("查看物方光锥",()=>{
+          const p=info("历史物方光锥 · "+item.lens.name+" · "+time);
+          p.append(bar(control("返回记录",showRecords),item.result.note));
+          drawCone(p,item.result);
         }));
       if (item.name==="engineering" && item.result.kind==="field_map")
         row.append(control("查看视场图",()=>{

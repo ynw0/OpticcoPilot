@@ -12,7 +12,9 @@ from .advanced_analysis import (
     HUYGENS_SCANS, TRANSFER_KINDS, WAVE_KINDS, huygens_image, transfer_analysis, wave_distribution,
 )
 from .energy_analysis import ENERGY_KINDS, energy_analysis
-from .imaging import chief_ray, coating_for, field_axis, normalized_field, optic, polychromatic, shared_aperture, trace
+from .cone import cone_report, trace_bundle
+from .imaging import (chief_ray, coating_for, field_axis, normalized_field, optic, optical_surface_indices,
+                      polychromatic, shared_aperture, trace)
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 from .pupil import PupilSampling
@@ -23,7 +25,7 @@ class Engineering(Diffraction, PupilSampling):
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "vignetting", "angle_height", "jones", "seidel", "yni", "axial_color", "yybar", "focus_spots",
-        "mtf_field", "rms_field", "wave_field", "field_map",
+        "mtf_field", "rms_field", "wave_field", "field_map", "object_cone",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
         "diffraction_energy", "geometric_energy",
@@ -175,9 +177,9 @@ def ray_distribution(lens, spec, detail):
         raise ValueError("前向散射只支持近轴入瞳瞄准、忽略偏振的理想透射系统。")
     kernel = ForwardScatter(spec) if scatter else None
     o = optic(lens, spec.line, scatter=(spec.surface, kernel) if scatter else None)
-    o.trace(0, normalized_field(o, spec.field_deg), o.primary_wavelength, spec.rings, "hexapolar")
+    bundle = trace_bundle(o, lens, (0, normalized_field(o, spec.field_deg)), spec.rings)
     group = o.surfaces
-    x, y, w = [np.asarray(v[-1]).ravel() for v in (group.x, group.y, group.intensity)]
+    x, y, w = np.asarray(group.x[-1]).ravel(), np.asarray(group.y[-1]).ravel(), bundle.power
     ok = (w > 0) & np.isfinite(x+y+w)
     if not ok.any():
         raise ValueError("没有有效光线到达像面。")
@@ -187,7 +189,7 @@ def ray_distribution(lens, spec, detail):
     xy -= center
     radius = np.linalg.norm(xy, axis=1)*1000
     result = dict(launched=len(w), arrived=int(ok.sum()), center_mm=center.tolist(),
-                  rms_um=float(np.sqrt(weights @ (radius**2))), flux=float(w[ok].sum()/len(w)))
+                  rms_um=float(np.sqrt(weights @ (radius**2))), flux=float(w[ok].sum()))
     if scatter:
         order = radius.argsort()
         result.update(seed=spec.seed, scattered=kernel.count,
@@ -379,20 +381,21 @@ def field_map(lens, spec):
         point = dict(ix=i+half, iy=j+half, x=float(hx*extent), y=float(hy*extent))
         points.append(point)
         try:
-            system.trace(hx, hy, system.primary_wavelength, spec.rings, "hexapolar")
+            bundle = trace_bundle(system, lens, (hx, hy), spec.rings)
             g = system.surfaces
-            x, y, power = [np.asarray(a[-1]).ravel() for a in (g.x, g.y, g.intensity)]
+            x, y, power = np.asarray(g.x[-1]).ravel(), np.asarray(g.y[-1]).ravel(), bundle.power
             valid = (power > 0) & np.isfinite(x+y+power)
             point.update(arrived=int(valid.sum()), launched=len(x))
             if not valid.any():
                 point["error"] = "无有效光线到达像面"
                 continue
-            point.update(pass_fraction=float(valid.mean()), flux=float(power[valid].sum()/len(x)))
+            point.update(pass_fraction=float(valid.mean()), flux=float(power[valid].sum()))
             xy = np.column_stack((x[valid], y[valid]))
-            center = xy.mean(axis=0)
+            geometric = bundle.weight[valid]
+            center = np.average(xy, axis=0, weights=geometric)
             xy -= center
             point.update(image_x_mm=float(center[0]), image_y_mm=float(center[1]),
-                         rms_um=float(np.sqrt(np.mean(np.sum(xy**2, axis=1)))*1000))
+                         rms_um=float(np.sqrt(np.average(np.sum(xy**2, axis=1), weights=geometric))*1000))
             weights = power[valid] / power[valid].sum()
             gx, gy = np.abs(weights @ np.exp(-2j*np.pi*spec.frequency*xy))
             point.update(geo_x=float(gx), geo_y=float(gy))
@@ -409,12 +412,13 @@ def field_map(lens, spec):
             point["error"] = str(exc)[:300]
     return dict(points=points, size=spec.map_size, extent=float(extent), unit="mm" if distance else "°",
                 frequency=spec.frequency, rings=spec.rings, grid=spec.grid,
-                note="圆形视场内逐点追迹。RMS 取等权质心半径，几何 MTF 按剩余光强加权。X、Y 为固定像面方向。")
+                note="圆形视场内逐点追迹。RMS 取几何质心半径，几何 MTF 按到达功率加权。X、Y 为固定像面方向。")
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
-    require_coaxial(lens, "同轴工程分析")
-    require_transmissive(lens, "工程分析")
+    if spec.kind != "object_cone":
+        require_coaxial(lens, "同轴工程分析")
+        require_transmissive(lens, "工程分析")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):
@@ -440,7 +444,11 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind in WAVE_KINDS | ENERGY_KINDS | TRANSFER_KINDS | {"poly_mtf", "spectrum", "rms_field", "mtf_field"}:
         lens = shared_aperture(lens)
-    if spec.kind in WAVE_KINDS:
+    if spec.kind == "object_cone":
+        system = optic(lens, spec.line)
+        field = (0., normalized_field(system, spec.field_deg))
+        result = cone_report(system, lens, field, spec.rings, [0, *optical_surface_indices(lens)])
+    elif spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)
     elif spec.kind in ENERGY_KINDS:
         result = energy_analysis(lens, spec)

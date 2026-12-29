@@ -59,6 +59,10 @@
           </select></label>
             <label id="workingFnoLabel" hidden>F/# 参考波长<select id="workingFnoLine"></select></label>
             <label><span id="apertureUnit">入瞳直径 mm</span><input id="epd" type="number" step="any"></label>
+            <label id="coneLabel" hidden>光锥采样<select id="coneSampling" title="几何光束绕当前场点主光线发射，两种分布均按立体角积分">
+              <option value="solid_angle">等立体角</option>
+              <option value="angle">等角度</option>
+            </select></label>
           </details>
           <details open><summary>视场</summary>
             <label>半视场 °<input id="fields"></label>

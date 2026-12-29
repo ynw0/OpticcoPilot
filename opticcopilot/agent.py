@@ -751,6 +751,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+        "有限物距 objectCone 用 engineering 的 object_cone 查实际发射角和权重。区分到达条数比、通过立体角比例 passed_weight 和通量 flux。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
         "converged=false 时说明未收敛，不能据此判定达标或完全遮挡。评价表渐晕行用 pupil_sampling 指定同组设置。"
         "VCX/VCY、VDX/VDY 由四轴截距估计，不自动写入镜头。PUPX/PUPY 是截面最大绝对光瞳像差 %。"
@@ -1033,6 +1034,10 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and data.get("kind") == "vignetting":
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+    if name == "engineering" and data.get("kind") == "object_cone":
+        visible = {k: v for k, v in data.items() if k != "rays"}
+        visible["notice"] = "逐光线方向、权重、失效面与落点可用 read_record 按本轮工具编号回查。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and "seidel" in data:
         visible = dict(wavelength_nm=data["wavelength_nm"], **data["seidel"])
     if name == "engineering" and data.get("kind") == "axial_color":
@@ -1118,7 +1123,8 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        full = "mcp" in result or name in ("full_field", "optimize", "asphere_study")
+        full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study")
+                or (name == "engineering" and result.get("kind") == "object_cone"))
         text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
@@ -1622,7 +1628,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if name in ("zos_compare", "zos_optimize"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name == "full_field":
+                    if name == "full_field" or (name == "engineering" and args.get("kind") == "object_cone"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "wave_optics" and args.get("kind") == "interferogram":

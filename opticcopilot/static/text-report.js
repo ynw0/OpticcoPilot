@@ -82,6 +82,7 @@ function formatAnalyzeText(entry, options = {}) {
     out.push(`波长 : ${(L.wavelength_nm / 1000).toFixed(4)} μm (${L.wavelength_nm} nm)`);
   }
   out.push(`采样 : 几何追迹 ${rings} 环` + (hasMtf ? `，瞳面 ${pGrid}×${pGrid}，FFT ${fGrid}×${fGrid}` : ""));
+  if (L.fields?.[0]?.cone_sampling) out.push("物方光锥   "+coneSamplingLabel(L.fields[0].cone_sampling)+"   立体角加权");
   out.push(`偏振 : ${textPolLabel(poly?.polarization ?? lensData.polarization)}   光线瞄准 : ${textAimLabel(poly?.aiming ?? lensData.aiming)}`);
   out.push("面   : 像面");
   if (L.coaxial !== false && Number.isFinite(L.efl_mm)) {
@@ -178,6 +179,7 @@ function formatStandardSpotText(entry) {
     `波长 : ${waves.join(" / ")} nm`,
     `参考 : ${d.reference === "chief_ray" ? "主光线 " + (d.reference_nm ?? d.wavelength_nm) + " nm" : "加权质心"}`,
     `采样 : ${d.distribution || "—"} (${d.sampling ?? "—"})，每视场发射 ${d.launched_per_field ?? "—"} 条`,
+    ...(d.cone_sampling?["物方光锥   "+coneSamplingLabel(d.cone_sampling)+"   立体角加权"]:[]),
     "",
     textTable(
       ["视场 °", "综合RMS μm", "GEO μm", "到达/发射", "参考X mm", "参考Y mm", "备注"],
@@ -382,6 +384,7 @@ function formatAnalysisText(entry, options = {}) {
       "全视场、多波长点列图矩阵",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}   参考 : ${d.reference}   环数 : ${d.rings}`,
+      ...(d.cone_sampling?["物方光锥   "+coneSamplingLabel(d.cone_sampling)+"   立体角加权"]:[]),
       "",
       textTable(
         ["结构", "离焦 mm", "波长 nm", "视场 °", "质心RMS μm", "参考RMS μm", "ΔY μm", "到达/发射", "说明"],
@@ -406,6 +409,25 @@ function formatAnalysisText(entry, options = {}) {
       `Strehl 比 : ${textNum(d.strehl, 6)}`,
       `像素间距 : ${d.pixel_um?.map(v => textNum(v, 5)).join(" × ")} μm`,
       `阵列尺寸 : ${d.shape?.join(" × ")}`,
+    ].join("\n");
+  }
+  if (entry.result.kind === "object_cone") {
+    const d = entry.result;
+    const vector = values => values.map(v => textNum(v, 8)).join("  ");
+    return [
+      "物方光锥   "+(entry.lens?.name || "未命名"),
+      d.wavelength_nm+" nm   视场 "+d.field_deg+"°   半锥角 "+d.half_angle_deg+"°   "+coneSamplingLabel(d.cone_sampling),
+      "物点 mm   "+vector(d.origin_mm),
+      "主光线    "+vector(d.axis)+"   "+textAimLabel(d.aiming),
+      "立体角 "+d.solid_angle_sr.toPrecision(9)+" sr   到达 "+d.arrived+"/"+d.launched+
+        "   通过立体角 "+textNum(100*d.passed_weight)+"%   相对通量 "+textNum(100*d.flux)+"%",
+      d.centroid_mm ? "像面质心 mm   "+vector(d.centroid_mm)+"   RMS "+textNum(d.rms_um)+" μm" : d.missing_reason,
+      "",
+      textTable(["环","发射角 °","立体角 sr","权重","到达/发射","透射率 %"],
+        d.bands.map(b=>[b.ring,textNum(b.angle_deg),b.solid_angle_sr.toPrecision(9),
+          b.weight.toPrecision(9),b.arrived+"/"+b.launched,textNum(100*b.transmission)])),
+      "",
+      d.note,
     ].join("\n");
   }
   if (name === "engineering" && entry.result?.kind === "seidel") {

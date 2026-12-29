@@ -202,6 +202,7 @@ def professional_report(lens: Lens, spec: ReportSpec):
         "lens_sha256": fingerprint(lens),
         "sampling": {
             "distribution": "hexapolar",
+            "cone_sampling": lens.cone_sampling if lens.aperture_type == "objectCone" else None,
             "rings": spec.rings,
             "fft_grid": spec.grid,
             "frequency_lp_mm": spec.frequency_lp_mm,
@@ -223,6 +224,7 @@ _CONDITIONS = (
     "epd",
     "aperture_type",
     "aperture_value",
+    "cone_sampling",
     "working_fno_line",
     "environment",
     "polarization",

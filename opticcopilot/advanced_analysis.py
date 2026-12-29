@@ -3,6 +3,7 @@
 import numpy as np
 
 from .aberrations import Diffraction, diffraction, wavefront_pupil
+from .cone import trace_bundle
 from .imaging import chief_intercept, field_axis, normalized_field, optic
 from .jobs import progress
 from .model import Lens
@@ -25,12 +26,10 @@ def _focus_positions(spec):
     return np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1)
 
 
-def _rays(system, field, rings):
-    system.trace(*field, system.primary_wavelength, rings, "hexapolar")
+def _rays(system, field, rings, lens):
+    power = trace_bundle(system, lens, field, rings).power
     group = system.surfaces
-    x, y, power = [
-        np.asarray(a[-1]).ravel() for a in (group.x, group.y, group.intensity)
-    ]
+    x, y = np.asarray(group.x[-1]).ravel(), np.asarray(group.y[-1]).ravel()
     passed = (power > 0) & np.isfinite(x) & np.isfinite(y) & np.isfinite(power)
     return np.column_stack((x[passed], y[passed])), power[passed], len(power)
 
@@ -66,11 +65,14 @@ def _wave_point(system, field, wave, spec):
         point["error"] = str(exc)
         # OPD may be undefined despite some transmitted rays, so preserve actual clipping.
         try:
-            _, intensity, launched = _rays(system, field, spec.rings)
+            system.trace(*field, system.primary_wavelength, spec.rings, "hexapolar")
+            group = system.surfaces
+            intensity = np.asarray(group.intensity[-1])
+            live = (intensity > 0) & np.isfinite(intensity) & np.isfinite(group.x[-1]) & np.isfinite(group.y[-1])
             point.update(
-                arrived=len(intensity),
-                launched=launched,
-                flux=float(intensity.sum() / launched),
+                arrived=int(live.sum()),
+                launched=intensity.size,
+                flux=float(intensity[live].sum() / intensity.size),
             )
         except (ArithmeticError, ValueError):
             pass
@@ -227,8 +229,8 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
             system = optic(lens, line)
             source["epd_mm"] = float(np.asarray(system.paraxial.EPD()).item())
             field = (0.0, normalized_field(system, spec.field_deg))
-            xy, power, launched = _rays(system, field, spec.rings)
-            flux = float(power.sum() / launched)
+            xy, power, launched = _rays(system, field, spec.rings, lens)
+            flux = float(power.sum())
             source.update(
                 arrived=len(power),
                 launched=launched,

@@ -6,6 +6,7 @@ import numpy as np
 from scipy.interpolate import CubicHermiteSpline, PchipInterpolator, PPoly
 
 from .assembly import bore_crossings
+from .cone import trace_bundle
 from .design import Configuration, Offset
 from .imaging import normalized_field, optic
 from .jobs import progress
@@ -17,22 +18,23 @@ def best_detector_shift(lens, rings, stroke):
     for k, wave in enumerate(lens.wavelengths):
         system = optic(lens, k)
         for j, angle in enumerate(lens.fields):
-            system.trace(0.0, normalized_field(system, angle), wave/1000, rings, "hexapolar")
+            bundle = trace_bundle(system, lens, (0., normalized_field(system, angle)), rings)
             g = system.surfaces
             x, y, l, m, n = (np.asarray(v[-1]).ravel() for v in (g.x, g.y, g.L, g.M, g.N))
-            passed = np.asarray(g.intensity[-1]).ravel() > 0
+            passed = (bundle.intensity > 0) & np.isfinite(bundle.intensity)
             good = passed & np.isfinite(x) & np.isfinite(y) & np.isfinite(l) & np.isfinite(m) & (n > 0) & np.isfinite(n)
             if good.sum() < 2 or np.any(passed & ~good):
                 raise ValueError(f"{wave:g} nm / {angle:g}° 缺少可用于像面补偿的有效正向光线。")
             r = np.column_stack((x[good], y[good]))
             u = np.column_stack((l[good]/n[good], m[good]/n[good]))
-            r -= r.mean(axis=0)
-            u -= u.mean(axis=0)
+            weights = bundle.weight[good]
+            r -= np.average(r, axis=0, weights=weights)
+            u -= np.average(u, axis=0, weights=weights)
             weight = ((lens.wavelength_weights[k] if lens.wavelength_weights else 1) *
                       (lens.field_weights[j] if lens.field_weights else 1))
-            a += weight*float(np.sum(u*u))/len(r)
-            b += weight*float(np.sum(r*u))/len(r)
-            c += weight*float(np.sum(r*r))/len(r)
+            a += weight*float(np.average(np.sum(u*u, axis=1), weights=weights))
+            b += weight*float(np.average(np.sum(r*u, axis=1), weights=weights))
+            c += weight*float(np.average(np.sum(r*r, axis=1), weights=weights))
             weight_sum += weight
     if not math.isfinite(a+b+c) or a <= 0:
         raise ValueError("光束斜率没有有效离散度，无法确定最佳像面。")

@@ -125,7 +125,7 @@ const ribbonTabs = [
     name: "分析", tone: "analysis",
     groups: {
       光路: [
-        "二维布局:lens:layout2", "三维布局:cube:layout3", "有效入瞳:spot:/vignetting"
+        "二维布局:lens:layout2", "三维布局:cube:layout3", "物方光锥:fan:/object_cone", "有效入瞳:spot:/vignetting"
       ],
       常用像质: [
         "点列图:spot:spotsView", "FFT MTF:graph:mtfView", "像质诊断:search:diagnoseDesign"
@@ -372,7 +372,7 @@ function analysisPresetLabel(id) {
 }
 function analysisPresetControls(view) {
   if(waveViews.has(view))return [...windowSamplingKeys(view),"removeTilt",...waveParameterKeys(view)];
-  const sampling=huygensViews.includes(view)?windowSamplingKeys(view):commonSamplingIds;
+  const sampling=huygensViews.includes(view)||view==="object_cone"?windowSamplingKeys(view):commonSamplingIds;
   const ids=[...sampling,...({
     standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotScale","spotAiry","spotCompare"],
     spot_matrix:["matrixReference","matrixDz"], through_focus:["span","steps"],

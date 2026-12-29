@@ -1088,10 +1088,15 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   font-size: 12.5px;
   color: #92400e;
 }
+.engineCompareRows {
+  max-height: 36vh;
+  overflow: auto;
+}
 .engineCompareTable {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13px;
+  white-space: nowrap;
   margin-top: 6px;
 }
 .engineCompareTable th,
@@ -1101,6 +1106,8 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   text-align: right;
 }
 .engineCompareTable th {
+  position: sticky;
+  top: 0;
   font-weight: 600;
   color: #475569;
   background: #f8fafc;

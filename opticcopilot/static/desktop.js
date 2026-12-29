@@ -938,6 +938,7 @@ function renderIndependentResult(state,entry,display) {
     const data=entry.result.lines[display.line];
     if(!data)throw Error("该结果未返回所选谱线。");
     const standard=$("standard").cloneNode(true);
+    standard.querySelector("#standardEngineCompare")?.remove();
     const table=standard.querySelector("#quality"),title=standard.querySelector("#mtftitle"),
       spot=standard.querySelector("#spots"),mtf=standard.querySelector("#mtf");
     standard.removeAttribute("id");standard.hidden=false;

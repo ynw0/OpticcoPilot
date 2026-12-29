@@ -183,9 +183,9 @@ function setupAnalysisViewport(win) {
 
     const engSel = document.createElement("select");
     engSel.className = "zEngineSelect";
-    engSel.title = "选择当前分析窗口的计算引擎";
+    engSel.title = "主图使用本地数据。Zemax 复算要求成功，双引擎对照可在复算失败时保留本地结果。";
     engSel.setAttribute("aria-label", "计算引擎");
-    for (const [val, text] of [["native", "原生"], ["zemax", "Zemax"], ["both", "双引擎"]]) {
+    for (const [val, text] of [["native", "本地"], ["zemax", "Zemax 复算"], ["both", "双引擎对照"]]) {
       engSel.add(new Option(text, val));
     }
     const initEng = (typeof activeComputeEngine === "function" ? activeComputeEngine() : "native");
@@ -469,22 +469,37 @@ function renderEngineComparison(comp, host=null) {
   head.className = "engineCompareHead";
   const badge = document.createElement("span");
   badge.className = "engineBadge " + (comp.engine || "both");
-  badge.textContent = comp.engine === "zemax" ? "Zemax 引擎" : "双引擎对照 · 原生 + Zemax";
+  badge.textContent = comp.engine === "zemax" ? "Zemax 复算" : "双引擎对照";
   const meta = document.createElement("small");
   if (comp.status === "ok") {
     const parts = [
       comp.opticstudio ? "OpticStudio " + comp.opticstudio : "",
       comp.zos_mode === "extension" ? "交互扩展" : "独立实例",
-      comp.max_abs_delta_rms_um != null ? "最大 |ΔRMS| " + fmt(comp.max_abs_delta_rms_um, 4) + " μm" : "",
+      comp.prescription_checked ? "已回读核对处方" : "处方未核对",
+      comp.reference === "chief_ray" ? fmt(comp.reference_nm, 2) + " nm 主光线参考" :
+        comp.reference === "centroid" ? "按谱线权重取共同质心" :
+        comp.reference === "per_line_centroid" ? "逐谱线质心" : "",
+      comp.prescription_checked && comp.max_abs_delta_rms_um != null ? "最大 |ΔRMS| " + fmt(comp.max_abs_delta_rms_um, 4) + " μm" : "",
     ].filter(Boolean);
     meta.textContent = parts.join(" · ");
   } else {
-    meta.textContent = "Zemax 引擎未就绪（已显示原生引擎结果）";
+    meta.textContent = comp.status === "unsupported" ? "仅本地计算" : "复算未完成，已保留本地结果";
   }
   head.append(badge, meta);
   card.append(head);
 
-  if (comp.status === "unavailable") {
+  if (comp.status === "ok") {
+    if (comp.prescription_checked == null) {
+      card.append(reportElement("p","旧记录缺少处方核对信息，请重新计算后比较。"));
+    } else {
+      card.append(reportElement("small","主图和主表使用本地数据，OpticStudio 结果单独列在此处。"));
+    }
+    if (comp.readback_note) card.append(reportElement("p",comp.readback_note));
+    head.append(control("下载复算数据",()=>download(comp,"Zemax-"+comp.tool)));
+  }
+  if (comp.status === "unsupported") {
+    card.append(reportElement("p",comp.message));
+  } else if (comp.status === "unavailable") {
     const msg = reportElement("p", comp.message || "未检测到可用的本机 Zemax / OpticStudio 环境。");
     msg.className = "engineCompareMsg";
     const cfgBtn = control("配置 Zemax 安装目录", () => settingsDialog("engine"));
@@ -493,29 +508,34 @@ function renderEngineComparison(comp, host=null) {
     const table = document.createElement("table");
     table.className = "engineCompareTable";
     const thead = document.createElement("thead");
-    thead.innerHTML = "<tr><th>波长 nm</th><th>视场 °</th><th>原生 RMS μm</th><th>Zemax RMS μm</th><th>ΔRMS μm</th><th>到达光线 (原 / Z)</th></tr>";
+    thead.innerHTML = "<tr><th>波长 nm</th><th>视场 °</th><th>本地 RMS μm</th><th>Zemax RMS μm</th><th>ΔRMS μm</th><th>到达 (本地 / Z)</th></tr>";
     const tbody = document.createElement("tbody");
     for (const r of comp.comparison_rows) {
       const tr = document.createElement("tr");
-      const delta = r.delta_rms_um == null ? "—" : (r.delta_rms_um >= 0 ? "+" : "") + fmt(r.delta_rms_um, 4);
-      tr.innerHTML =
-        "<td>" + fmt(r.wavelength_nm, 2) + "</td>" +
-        "<td>" + fmt(r.field_deg, 2) + "</td>" +
-        "<td>" + fmt(r.native_rms_um, 3) + "</td>" +
-        "<td>" + fmt(r.zemax_rms_um, 3) + "</td>" +
-        "<td>" + delta + "</td>" +
-        "<td>" + (r.native_arrived ?? "—") + " / " + (r.zemax_arrived ?? "—") + "</td>";
+      const delta = !comp.prescription_checked || r.delta_rms_um == null ? "—" : (r.delta_rms_um >= 0 ? "+" : "") + fmt(r.delta_rms_um, 4);
+      for (const value of [
+        fmt(r.wavelength_nm, 2),fmt(r.field_deg, 2),
+        r.native_rms_um == null ? "—" : fmt(r.native_rms_um, 3),
+        r.zemax_rms_um == null ? "—" : fmt(r.zemax_rms_um, 3),
+        r.reason || delta, (r.native_arrived ?? "—") + " / " + (r.zemax_arrived ?? "—")
+      ]) tr.insertCell().textContent = value;
       tbody.append(tr);
     }
     table.append(thead, tbody);
-    card.append(table);
+    const scroll = document.createElement("div");
+    scroll.className = "engineCompareRows";
+    scroll.append(table);
+    card.append(scroll, reportElement("small","ΔRMS = Zemax − 本地。到达数不同时，两侧各自统计有效落点。"));
+    if (comp.fft_mtf) card.append(reportElement("p","下载数据另含首视场、主波长的 Zemax FFT MTF 曲线。"));
+    if (comp.mtf_note) card.append(reportElement("p","FFT MTF 未完成，"+comp.mtf_note));
   } else if (comp.single_ray) {
     const sr = comp.single_ray;
     const xy = sr.xy_mm ? "(" + fmt(sr.xy_mm[0], 5) + ", " + fmt(sr.xy_mm[1], 5) + ") mm" : "未到达像面";
     card.append(reportElement("p", "Zemax 实光线像面交点：" + xy + " · 错误码 " + sr.error + " · 渐晕 " + sr.vignette));
   } else if (comp.native_analysis) {
     const keys = Object.keys(comp.native_analysis);
-    card.append(reportElement("p", "Zemax 原生分析已完成：" + keys.join("、")));
+    const condition = comp.field_deg == null ? "" : " · " + comp.field_deg + "° · " + comp.wavelength_nm + " nm";
+    card.append(reportElement("p","OpticStudio " + keys.join("、") + condition + "。原生分析参数和数据可下载，未计算跨引擎差值。"));
   }
   if (host) host.append(card);
   return card;

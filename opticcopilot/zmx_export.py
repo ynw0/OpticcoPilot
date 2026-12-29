@@ -2,7 +2,7 @@
 
 import math
 import re
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -16,6 +16,14 @@ from .zmx import MM_PER_UNIT, ZmxUnit
 from .zmx_configurations import export_configurations
 from .zmx_controls import export_controls
 from .zmx_merit import export_merit
+
+
+def export_attachments(export):
+    """读取本次导出随附的玻璃目录和膜系文件。"""
+    if export["attachments"]:
+        with ZipFile(BytesIO(b64decode(export["zip"]))) as bundle:
+            for name in export["attachments"]:
+                yield name, bundle.read(name)
 
 
 def _text(lines):

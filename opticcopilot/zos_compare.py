@@ -19,7 +19,7 @@ from .jobs import preview_lens, progress
 from .model import Lens, Model
 from .zemax_data import decode
 from .zmx import _parse
-from .zmx_export import export_zmx
+from .zmx_export import export_attachments, export_zmx
 from .zmx_merit import export_merit
 
 
@@ -71,9 +71,8 @@ def probe(spec):
         return info
 
 
-def _reference(lens, spec, zmx):
-    from optiland.distribution import HexagonalDistribution
-
+def prescription_reference(lens, line, zmx):
+    """从导出文件取得原生材料名，几何和各波长折射率以当前处方为准。"""
     _, rows, _, _ = _parse(decode(zmx))
     surfaces = []
     for s, row in zip(lens.surfaces, rows[1:-1], strict=True):
@@ -88,11 +87,6 @@ def _reference(lens, spec, zmx):
                 "indices": [s.index(i) for i in range(len(lens.wavelengths))],
             }
         )
-    grid = HexagonalDistribution()
-    grid.generate_points(spec.rings)
-    px, py = np.asarray(grid.x), np.asarray(grid.y)
-    pupil = np.column_stack((px, py)).tolist()
-    cases, summary = local_cases(lens, pupil)
     return {
         "name": lens.name,
         "zmx_sha256": sha256(zmx).hexdigest(),
@@ -100,13 +94,22 @@ def _reference(lens, spec, zmx):
         "field_weights": lens.field_weights or [1.0] * len(lens.fields),
         "wavelengths": lens.wavelengths,
         "wavelength_weights": lens.wavelength_weights or [1.0] * len(lens.wavelengths),
-        "line": spec.line,
+        "line": line,
         "epd": lens.epd,
         "surfaces": surfaces,
-        "rings": spec.rings,
-        "pupil": pupil,
-        "cases": cases,
-    }, summary
+    }
+
+
+def _reference(lens, spec, zmx):
+    from optiland.distribution import HexagonalDistribution
+
+    ref = prescription_reference(lens, spec.line, zmx)
+    grid = HexagonalDistribution()
+    grid.generate_points(spec.rings)
+    pupil = np.column_stack((grid.x, grid.y)).tolist()
+    cases, summary = local_cases(lens, pupil)
+    ref.update(rings=spec.rings, pupil=pupil, cases=cases)
+    return ref, summary
 
 
 def local_cases(lens, pupil):
@@ -213,6 +216,26 @@ def _optimization(lens, spec):
     }
 
 
+def reference_limit(lens: Lens) -> str | None:
+    if (
+        lens.object_distance_mm is not None
+        or lens.aperture_type != "EPD"
+        or lens.aiming != "paraxial"
+    ):
+        return "ZOS-API 逐光线对照目前限无穷远物距、EPD、近轴瞄准。"
+    if (
+        lens.environment
+        or lens.solves
+        or lens.agf_absorption
+        or lens.polarization not in ("ignore", "unpolarized")
+    ):
+        return "当前对照不支持温压修正、求解关系、体吸收或指定偏振态。"
+    for i, s in enumerate(lens.surfaces, 1):
+        if any(s.asphere) or s.coating == "film":
+            return f"S{i} 对照仅支持无膜系的标准球面、平面及圆锥面。"
+    return None
+
+
 def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
     if (
         isinstance(spec, ZosCompare)
@@ -220,22 +243,9 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
         and spec.mode != "extension"
     ):
         raise ValueError("仅交互扩展可指定实例编号。")
-    if (
-        lens.object_distance_mm is not None
-        or lens.aperture_type != "EPD"
-        or lens.aiming != "paraxial"
-    ):
-        raise ValueError("ZOS-API 逐光线对照目前限无穷远物距、EPD、近轴瞄准。")
-    if (
-        lens.environment
-        or lens.solves
-        or lens.agf_absorption
-        or lens.polarization not in ("ignore", "unpolarized")
-    ):
-        raise ValueError("当前对照不支持温压修正、求解关系、体吸收或指定偏振态。")
-    for i, s in enumerate(lens.surfaces, 1):
-        if any(s.asphere) or s.coating == "film":
-            raise ValueError(f"S{i} 对照仅支持无膜系的标准球面、平面及圆锥面。")
+    limit = reference_limit(lens)
+    if limit:
+        raise ValueError(limit)
     if (
         len(lens.fields)
         * len(lens.wavelengths)
@@ -320,10 +330,8 @@ def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
     stream = BytesIO()
     with ZipFile(stream, "w", ZIP_DEFLATED) as archive:
         archive.writestr("design.zmx", zmx)
-        if export.get("zip"):
-            with ZipFile(BytesIO(b64decode(export["zip"]))) as bundle:
-                for key in export["attachments"]:
-                    archive.writestr(key, bundle.read(key))
+        for key, data in export_attachments(export):
+            archive.writestr(key, data)
         archive.writestr("reference.json", _json(ref))
         archive.writestr("run_zos.py", Path(zos_runner.__file__).read_bytes())
         archive.writestr("report.json", _json(report))

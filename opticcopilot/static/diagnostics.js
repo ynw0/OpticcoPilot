@@ -756,8 +756,7 @@ function finishAnalysis(current,name,args,view,result,submittedLine,sequence,sub
   markLiveAnalysisCurrent(record);
   updateWindowSamplingStatus(args);
   $("download").disabled = false;
-  const engTag = result?.engine_comparison?.engine === "zemax" ? "Zemax · " :
-    result?.engine_comparison?.engine === "both" ? "Optiland + Zemax · " : "Optiland · ";
+  const engTag = result?.engine_comparison?.status === "ok" ? "本地 + Zemax · " : "本地 · ";
   status(
     engTag +
       ((view === "spot_matrix" || data.wavelengths_nm?.length > 1) ? "多波长 · " : data.wavelength_nm + " nm · ") +

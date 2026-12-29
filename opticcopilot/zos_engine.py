@@ -1,237 +1,221 @@
-"""统一计算引擎路由：支持原生引擎 (Optiland)、Zemax 引擎 (ZOS-API) 以及双引擎同屏对照。"""
+"""保留 Optiland 原始结果，按选定模式附上 OpticStudio 实际复算数据。"""
 
 from __future__ import annotations
 
-import math
+from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+import numpy as np
 
 from . import zos_runner
 from .exchange import NativeSettings, _native_analysis, _zemax_lock
 from .imaging import normalized_field, optic
-from .model import Lens, require_coaxial, require_transmissive
-from .zmx_export import export_zmx
+from .model import Lens
+from .spot_analysis import StandardSpot, _coordinates, _radii
+from .tools import TOOLS
+from .zmx_export import export_attachments, export_zmx
+from .zos_compare import prescription_reference, reference_limit
 
-# 支持通过 Zemax ZOS-API 同步计算或对照的工具集合
+_ANALYSES = {
+    "wavefront": "wavefront",
+    "zernike": "zernike",
+    "diffraction": "fft_psf",
+    "aberrations": "ray_fan",
+    "through_focus": "focus_mtf",
+}
+_ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf"}
 ZEMAX_CAPABLE_TOOLS = frozenset({
-    "analyze",
-    "standard_spot",
-    "single_ray",
-    "wavefront",
-    "zernike",
-    "diffraction",
-    "aberrations",
-    "through_focus",
-    "engineering",
+    "analyze", "standard_spot", "single_ray", "engineering", *_ANALYSES,
 })
 
 
-def _hex_pupil(rings: int) -> list[tuple[float, float]]:
-    rings = max(1, min(int(rings), 32))
-    pupil: list[tuple[float, float]] = [(0.0, 0.0)]
-    for i in range(1, rings + 1):
-        radius = i / rings
-        steps = 6 * i
-        for j in range(steps):
-            angle = math.tau * j / steps
-            pupil.append((radius * math.cos(angle), radius * math.sin(angle)))
-    return pupil
-
-
-def _write_temp_zmx(folder: Path, lens: Lens, line: int = 0) -> Path:
-    require_coaxial(lens, "Zemax 引擎同轴导出")
-    require_transmissive(lens, "Zemax 引擎透射导出")
-    exported = export_zmx(lens, line=line)
-    zmx_path = folder / "design.zmx"
-    zmx_path.write_bytes(exported["zmx_bytes"])
-    for rel, content in (exported.get("attachments") or {}).items():
-        target = folder / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
-    return zmx_path
-
-
-def _native_field_hy(lens: Lens, line: int, field_deg: float) -> float:
-    system = optic(lens, line)
-    return float(normalized_field(system, field_deg))
-
-
-def _zemax_batch_spots(system, lens: Lens, rings: int, line_filter: int | None = None, field_filter: float | None = None):
-    pupil = _hex_pupil(rings)
+def _zemax_batch_spots(system, lens, spec, line_idx):
+    standard = isinstance(spec, StandardSpot)
+    sampling = spec if standard else StandardSpot(sampling=spec.rings)
+    if sampling.distribution == "random":
+        raise ValueError("随机点列无法复用本次瞳点，请选六角或方格采样后对照。")
+    if lens.aperture_type == "objectCone":
+        raise ValueError("归一化瞳追迹与物方光锥采样不同，无法对照。")
+    pupil = _coordinates(sampling).tolist()
+    lines = range(len(lens.wavelengths)) if sampling.line is None else [sampling.line]
+    fields = lens.fields if sampling.field_deg is None else [sampling.field_deg]
+    weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
+    local = optic(lens, line_idx)
     rows = []
-    line_indices = [line_filter] if line_filter is not None else list(range(len(lens.wavelengths)))
-    fields = [field_filter] if field_filter is not None else list(lens.fields)
-    for li in line_indices:
-        if li < 0 or li >= len(lens.wavelengths):
-            continue
-        wave = lens.wavelengths[li]
-        for angle in fields:
-            hy = _native_field_hy(lens, li, angle)
+    for angle in fields:
+        hy = float(normalized_field(local, angle))
+        samples = {}
+        for li in lines:
             rays = zos_runner.trace_rays(system, pupil, 0.0, hy, li + 1)
-            pts = [r["xy"] for r in rays if "xy" in r]
-            stats = zos_runner.spot_stats(pts)
+            samples[li] = [r["xy"] for r in rays if "xy" in r]
+
+        # 标准点列中各谱线共用参考点。常规追迹则每条谱线单独取质心。
+        center = None
+        if standard and spec.reference == "chief_ray":
+            chief = zos_runner.trace_rays(system, [(0.0, 0.0)], 0.0, hy, line_idx + 1)
+            center = chief[0].get("xy")
+        elif standard and any(samples.values()):
+            # 各谱线发射数相同，截光后每个有效落点保留所属谱线的权重。
+            points = np.concatenate([p for p in samples.values() if p])
+            w = np.repeat([weights[i] for i in lines], [len(samples[i]) for i in lines])
+            center = np.average(points, axis=0, weights=w).tolist()
+
+        for li, points in samples.items():
+            coords = np.asarray(points)
+            centroid = coords.mean(axis=0) if points else None
+            if not standard:
+                center = centroid.tolist() if points else None
+            rms, geo = _radii(coords, center)
             rows.append({
                 "line": li,
-                "wavelength_nm": wave,
+                "wavelength_nm": lens.wavelengths[li],
                 "field_deg": angle,
-                "launched": len(rays),
-                "arrived": len(pts),
-                "rms_um": stats["rms"] * 1000.0 if stats else None,
-                "geo_um": stats["maximum"] * 1000.0 if stats else None,
-                "centroid_um": [stats["centroid"][0] * 1000.0, stats["centroid"][1] * 1000.0] if stats else None,
-                "spots_mm": pts,
+                "launched": len(pupil),
+                "arrived": len(points),
+                "rms_um": rms,
+                "geo_um": geo,
+                "centroid_um": (centroid * 1000).tolist() if points else None,
+                "center_mm": center,
+                "spots_mm": points,
             })
     return rows
 
 
-def _extract_native_spot_map(name: str, native_result: dict) -> dict[tuple[int, float], dict]:
-    mapping: dict[tuple[int, float], dict] = {}
-    if not isinstance(native_result, dict):
-        return mapping
-    if name == "analyze":
-        for li, line_data in enumerate(native_result.get("lines") or []):
-            for f in line_data.get("fields") or []:
-                deg = f.get("field_deg")
-                if deg is not None:
-                    mapping[(li, float(deg))] = {
-                        "rms_um": f.get("rms_um"),
-                        "geo_um": f.get("geo_um"),
-                        "arrived": f.get("arrived"),
-                        "launched": f.get("launched"),
-                    }
-    elif name == "standard_spot":
-        wave = native_result.get("wavelength_nm")
-        for f in native_result.get("fields") or []:
-            deg = f.get("field_deg")
-            li = f.get("line", 0)
-            if deg is not None:
-                mapping[(int(li), float(deg))] = {
-                    "rms_um": f.get("rms_um"),
-                    "geo_um": f.get("geo_um"),
-                    "arrived": f.get("arrived"),
-                    "launched": f.get("launched"),
-                    "wavelength_nm": f.get("wavelength_nm", wave),
-                }
-    return mapping
+def _verify_prescription(system, ref, stage):
+    for check in zos_runner._readback(system, ref):
+        if not check["match"]:
+            raise ValueError(
+                f"{stage} OpticStudio 处方不一致，{check['key']} "
+                f"预期 {check['expected']}，回读 {check['actual']}。不采用复算结果。"
+            )
 
 
-def _run_zemax_for_tool(name: str, args: dict, lens: Lens, settings: dict) -> dict:
-    zos_mode = settings.get("zos_mode", "standalone")
-    zos_instance = settings.get("zos_instance", 0) if zos_mode == "extension" else None
-    zemax_dir = settings.get("zemax_dir") or None
-    line_idx = int(args.get("line") or 0)
-    rings = int(args.get("rings") or 8)
-    grid = int(args.get("grid") or 128)
-    if grid not in (32, 64, 128, 256, 512):
-        grid = 128
-
+def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict) -> dict:
+    mode = settings["zos_mode"]
+    instance = settings["zos_instance"] if mode == "extension" else None
+    line = getattr(spec, "line", 0)
+    if line is None:
+        line = spec.reference_line
+    limit = reference_limit(lens)
+    if mode == "extension" and limit:
+        raise ValueError("交互扩展无法核对当前工程。" + limit)
+    exported = export_zmx(lens, line=line)
+    zmx = b64decode(exported["zmx"])
+    ref = None if limit else prescription_reference(lens, line, zmx)
     with _zemax_lock, TemporaryDirectory() as tmp:
-        zmx_path = _write_temp_zmx(Path(tmp), lens, line=line_idx)
-        with zos_runner.connection(zos_mode, zos_instance, opticstudio_directory=zemax_dir) as (system, info):
-            if zos_mode == "standalone":
-                zos_runner.load_system(system, zmx_path)
+        path = Path(tmp) / "design.zmx"
+        if mode == "standalone":
+            path.write_bytes(zmx)
+            for filename, data in export_attachments(exported):
+                path.with_name(filename).write_bytes(data)
+        with zos_runner.connection(mode, instance, opticstudio_directory=settings["zemax_dir"] or None) as (system, info):
+            if mode == "standalone":
+                zos_runner.load_system(system, path)
+            if ref:
+                _verify_prescription(system, ref, "计算前")
 
-            payload: dict = {
+            payload = {
                 "status": "ok",
                 "tool": name,
-                "opticstudio": info.get("opticstudio"),
-                "license": info.get("license"),
-                "zos_mode": zos_mode,
-                "zemax_dir": info.get("zemax_dir") or "",
+                "args": spec.model_dump(mode="json"),
+                "zmx_sha256": ref["zmx_sha256"] if ref else None,
+                "opticstudio": info["opticstudio"],
+                "license": info["license"],
+                "zos_mode": mode,
+                "zemax_dir": info["zemax_dir"],
+                "prescription_checked": not limit,
+                "readback_note": limit,
+                "export_notes": exported["notes"],
             }
-
             if name in ("analyze", "standard_spot"):
-                line_filter = args.get("line") if name == "standard_spot" else None
-                field_filter = args.get("field_deg") if name == "standard_spot" else None
-                rows = _zemax_batch_spots(system, lens, rings, line_filter=line_filter, field_filter=field_filter)
-                payload["rows"] = rows
-                if name == "analyze" and args.get("frequency"):
+                payload["rows"] = _zemax_batch_spots(system, lens, spec, line)
+                payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
+                payload["reference_nm"] = lens.wavelengths[line]
+                if name == "analyze" and spec.frequency is not None:
+                    # 额外曲线只代表首视场和主波长，不替代工作台的复色 MTF。
                     try:
-                        mtf_res = _native_analysis(
-                            system, zmx_path,
-                            NativeSettings(operation="fft_mtf", field=1, wavelength=line_idx + 1, grid=grid),
+                        mtf = _native_analysis(
+                            system, path, NativeSettings(operation="fft_mtf", grid=spec.grid)
                         )
-                        payload["fft_mtf"] = mtf_res.get("fft_mtf")
-                    except Exception as exc:
+                        payload["fft_mtf"] = mtf["fft_mtf"]
+                    except (ValueError, RuntimeError) as exc:
                         payload["mtf_note"] = str(exc)
-                return payload
-
-            if name == "single_ray":
-                field_deg = float(args.get("field_deg", lens.fields[0]))
-                px = float(args.get("px", 0.0))
-                py = float(args.get("py", 0.0))
-                hy = _native_field_hy(lens, line_idx, field_deg)
-                traced = zos_runner.trace_rays(system, [(px, py)], 0.0, hy, line_idx + 1)
-                ray = traced[0] if traced else {}
+            elif name == "single_ray":
+                hy = float(normalized_field(optic(lens, line), spec.field_deg))
+                ray = zos_runner.trace_rays(system, [(spec.px, spec.py)], 0.0, hy, line + 1)[0]
                 payload["single_ray"] = {
-                    "field_deg": field_deg,
-                    "wavelength_nm": lens.wavelengths[line_idx],
-                    "px": px,
-                    "py": py,
+                    "field_deg": spec.field_deg,
+                    "wavelength_nm": lens.wavelengths[line],
+                    "px": spec.px,
+                    "py": spec.py,
                     "arrived": "xy" in ray,
                     "xy_mm": ray.get("xy"),
-                    "error": ray.get("error", 0),
-                    "vignette": ray.get("vignette", 0),
+                    "error": ray["error"],
+                    "vignette": ray["vignette"],
                 }
-                return payload
-
-            # Map remaining optical analysis tools to ZOSPy native analyses
-            field_deg = args.get("field_deg")
-            field_idx = 1
-            if field_deg is not None and field_deg in lens.fields:
-                field_idx = lens.fields.index(field_deg) + 1
-            op_map = {
-                "wavefront": "wavefront",
-                "zernike": "zernike",
-                "diffraction": "fft_psf",
-                "aberrations": "ray_fan",
-                "through_focus": "focus_mtf",
-                "engineering": "fft_mtf",
-            }
-            op = op_map.get(name, "report")
-            freq = float(args.get("frequency") or 50.0)
-            native_res = _native_analysis(
-                system,
-                zmx_path,
-                NativeSettings(
-                    operation=op,
-                    field=field_idx,
-                    wavelength=line_idx + 1,
-                    grid=grid,
-                    frequency=freq if freq > 0 else 50.0,
-                ),
-            )
-            payload["native_analysis"] = native_res
+            else:
+                op = _ENGINEERING[spec.kind] if name == "engineering" else _ANALYSES[name]
+                angle = getattr(spec, "field_deg", lens.fields[0])
+                if angle not in lens.fields:
+                    raise ValueError("OpticStudio 工程中没有该视场。")
+                selected = NativeSettings(
+                    operation=op, field=lens.fields.index(angle) + 1, wavelength=line + 1,
+                    grid=getattr(spec, "grid", 128), frequency=getattr(spec, "frequency", 50.0),
+                )
+                payload["field_deg"] = angle
+                payload["wavelength_nm"] = lens.wavelengths[line]
+                payload["native_analysis"] = _native_analysis(system, path, selected)
+            if mode == "extension":
+                _verify_prescription(system, ref, "计算后")
             return payload
 
 
 def _attach_deltas(name: str, native_result: dict, zos_payload: dict) -> dict:
-    if name in ("analyze", "standard_spot") and "rows" in zos_payload:
-        native_map = _extract_native_spot_map(name, native_result)
-        enriched = []
-        max_abs_delta = None
-        for row in zos_payload["rows"]:
-            key = (int(row["line"]), float(row["field_deg"]))
-            nat = native_map.get(key) or native_map.get((0, float(row["field_deg"])))
-            n_rms = nat.get("rms_um") if nat else None
-            z_rms = row.get("rms_um")
-            delta_rms = (z_rms - n_rms) if (z_rms is not None and n_rms is not None) else None
-            if delta_rms is not None:
-                max_abs_delta = max(max_abs_delta or 0.0, abs(delta_rms))
-            enriched.append({
-                "wavelength_nm": row["wavelength_nm"],
-                "field_deg": row["field_deg"],
-                "native_rms_um": n_rms,
-                "zemax_rms_um": z_rms,
-                "delta_rms_um": delta_rms,
-                "native_geo_um": nat.get("geo_um") if nat else None,
-                "zemax_geo_um": row.get("geo_um"),
-                "native_arrived": nat.get("arrived") if nat else None,
-                "zemax_arrived": row.get("arrived"),
-                "launched": row.get("launched"),
-            })
-        zos_payload["comparison_rows"] = enriched
-        zos_payload["max_abs_delta_rms_um"] = max_abs_delta
+    if "rows" not in zos_payload:
+        return zos_payload
+    if name == "analyze":
+        native_map = {
+            (li, line["wavelength_nm"], f["field_deg"]): f
+            for li, line in enumerate(native_result["lines"]) for f in line["fields"]
+        }
+    else:
+        native_map = {
+            (wave["line"], wave["wavelength_nm"], f["field_deg"]): wave
+            for f in native_result["fields"] for wave in f["wavelengths"]
+        }
+    enriched = []
+    for row in zos_payload["rows"]:
+        key = (row["line"], row["wavelength_nm"], row["field_deg"])
+        nat = native_map.get(key, {})
+        n_rms, z_rms = nat.get("rms_um"), row["rms_um"]
+        reason = None
+        if not zos_payload["prescription_checked"]:
+            reason = "处方未回读核对"
+        elif not nat:
+            reason = "本地无对应谱线和视场"
+        elif row["launched"] != nat["launched"]:
+            reason = "发射数不同"
+        elif n_rms is None or z_rms is None:
+            reason = "无有效落点或参考点"
+        enriched.append({
+            "line": row["line"],
+            "wavelength_nm": row["wavelength_nm"],
+            "field_deg": row["field_deg"],
+            "native_rms_um": n_rms,
+            "zemax_rms_um": z_rms,
+            "delta_rms_um": None if reason else z_rms - n_rms,
+            "reason": reason,
+            "native_geo_um": nat.get("geo_um"),
+            "zemax_geo_um": row["geo_um"],
+            "native_arrived": nat.get("arrived"),
+            "zemax_arrived": row["arrived"],
+            "launched": row["launched"],
+        })
+    zos_payload["comparison_rows"] = enriched
+    zos_payload["max_abs_delta_rms_um"] = max(
+        (abs(r["delta_rms_um"]) for r in enriched if not r["reason"]), default=None
+    )
     return zos_payload
 
 
@@ -244,55 +228,27 @@ def run_with_engine(
     engine: str = "native",
     native_executor,
 ) -> dict:
-    """按选定引擎执行计算：native / zemax / both。"""
     if engine == "native" or lens is None or name not in ZEMAX_CAPABLE_TOOLS:
         return native_executor()
-
-    settings = zos_runner.load_engine_settings()
-
-    if engine == "both":
-        native_result = native_executor()
-        try:
-            zos_payload = _run_zemax_for_tool(name, args, lens, settings)
-            zos_payload["engine"] = "both"
-            _attach_deltas(name, native_result, zos_payload)
-            if isinstance(native_result, dict):
-                native_result["engine_comparison"] = zos_payload
-        except Exception as exc:
-            if isinstance(native_result, dict):
-                native_result["engine_comparison"] = {
-                    "engine": "both",
-                    "status": "unavailable",
-                    "tool": name,
-                    "message": str(exc),
-                    "environment": zos_runner.environment(),
-                }
-        return native_result
-
-    if engine == "zemax":
-        # Zemax 引擎模式：必须成功调用 OpticStudio；为保证前端二维/图表视图可正常渲染，
-        # 先运行 Zemax 引擎拿到原生结果，再与基础显示结构融合并标记 engine="zemax"。
-        zos_payload = _run_zemax_for_tool(name, args, lens, settings)
-        zos_payload["engine"] = "zemax"
-        native_result = native_executor()
-        if isinstance(native_result, dict):
-            _attach_deltas(name, native_result, zos_payload)
-            # 在 analyze / standard_spot 中用 Zemax 计算的 RMS / GEO / 到达数覆盖主展示字段
-            if name == "analyze" and "rows" in zos_payload:
-                by_key = {(r["line"], float(r["field_deg"])): r for r in zos_payload["rows"]}
-                for li, line_data in enumerate(native_result.get("lines") or []):
-                    for f in line_data.get("fields") or []:
-                        zr = by_key.get((li, float(f["field_deg"])))
-                        if zr:
-                            if zr["rms_um"] is not None:
-                                f["rms_um"] = zr["rms_um"]
-                            if zr["geo_um"] is not None:
-                                f["geo_um"] = zr["geo_um"]
-                            f["arrived"] = zr["arrived"]
-                            f["launched"] = zr["launched"]
-                            if zr.get("spots_mm"):
-                                f["spots_mm"] = zr["spots_mm"]
-            native_result["engine_comparison"] = zos_payload
-        return native_result
-
-    raise ValueError(f"不支持的计算引擎：{engine}")
+    if engine not in ("zemax", "both"):
+        raise ValueError(f"不支持的计算引擎：{engine}")
+    result = native_executor()
+    spec = TOOLS[name][0].model_validate(args)
+    if name == "engineering" and spec.kind not in _ENGINEERING:
+        result["engine_comparison"] = {
+            "engine": engine, "tool": name, "status": "unsupported",
+            "message": "此分析仅在本地计算，没有对应的 ZOS-API 复算项。",
+        }
+        return result
+    try:
+        payload = _run_zemax_for_tool(name, spec, lens, zos_runner.load_engine_settings())
+        payload["engine"] = engine
+        result["engine_comparison"] = _attach_deltas(name, result, payload)
+    except (ValueError, RuntimeError, OSError) as exc:
+        if engine == "zemax":
+            raise RuntimeError(f"Zemax 复算失败，{exc}") from exc
+        result["engine_comparison"] = {
+            "engine": engine, "tool": name, "status": "unavailable",
+            "message": str(exc), "environment": zos_runner.environment(),
+        }
+    return result

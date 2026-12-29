@@ -405,7 +405,7 @@ function reverseConflicts(data,plans){
 
 function reversePanel(data,body=null){
   const {first,last,before,after,mapping,input_lens:original,reversed_lens:design}=data;
-  const panel=info("镜组翻转 · S"+first+"–S"+last+" · "+original.name);
+  const panel=info("镜组翻转 · 本地 Optiland · S"+first+"–S"+last+" · "+original.name);
   panel.classList.add("candidateStudy");
   const error=reportElement("p","");error.className="error";
   const actions=bar(control("按当前镜头重新复核",()=>guard(()=>reverseDialog(data))),

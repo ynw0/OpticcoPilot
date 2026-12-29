@@ -403,7 +403,7 @@ function studyResult(name, data, entry=null) {
     const medium=typeof original.glass==="string" ? original.glass : "n = "+original.glass;
     title.textContent=(historical ? "历史结果 · "+entry.lens.name+" · " : "")+
       "第 "+data.surface+" 面 · 玻璃替换"+(data.reoptimized ? "重优化" : "复核");
-    panel.append(reportElement("p","原介质 "+medium+"　·　"+ref.rings+" 环复算　·　"+
+    panel.append(reportElement("p","本地 Optiland　·　原介质 "+medium+"　·　"+ref.rings+" 环复算　·　"+
       (data.reoptimized ? "相对原材料同条件重优化结果" : "相对当前处方")));
     const change=(value,base,digits)=>{
       if (value==null) return "—";

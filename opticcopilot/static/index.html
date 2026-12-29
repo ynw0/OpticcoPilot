@@ -99,7 +99,7 @@
           <h2><button id="expandTable" title="展开系统参数">›</button>镜头数据编辑器 <small id="count"></small>
             <div class="grow"></div><button id="add" title="在选中面后插入一面（Ctrl+Insert）。前插请按 Insert 或右击单元格。">＋ 后插面</button><button id="remove">− 删除面</button>
             <button id="properties">面属性</button><button id="chooseGlass">选玻璃</button><button id="autoAperture" title="按真实光线范围计算净半口径与机械半直径">自动口径</button>
-            <select id="computeEngine" class="engineSelect" aria-label="计算引擎" title="选择光线追迹与分析计算引擎"><option value="native">原生引擎</option><option value="zemax">Zemax 引擎</option><option value="both">原生 + Zemax</option></select><button id="run" class="primary">追迹</button>
+            <select id="computeEngine" class="engineSelect" aria-label="计算引擎" title="主图使用本地数据。Zemax 复算要求成功，双引擎对照可在复算失败时保留本地结果。"><option value="native">本地计算</option><option value="zemax">Zemax 复算</option><option value="both">双引擎对照</option></select><button id="run" class="primary">追迹</button>
           </h2>
           <div id="sheetTabs">
             <button data-sheet="surfaces" class="active">面数据</button><button data-sheet="fields">视场数据</button>

@@ -397,10 +397,11 @@ async function settingsDialog(page,initial="") {
   if (page==="engine") {
     form.innerHTML =
       '<label>默认计算引擎<select name="compute_engine">' +
-        '<option value="native">原生引擎 (Optiland)</option>' +
-        '<option value="zemax">Zemax 引擎 (ZOS-API)</option>' +
-        '<option value="both">原生 + Zemax 双引擎对照</option>' +
+        '<option value="native">本地计算 (Optiland)</option>' +
+        '<option value="zemax">Zemax 复算（须成功）</option>' +
+        '<option value="both">双引擎对照（复算失败时保留本地结果）</option>' +
       '</select></label>' +
+      '<small class="hint">主图使用本地数据。支持复算的分析单列 OpticStudio 结果。玻璃替换、镜组翻转等设计操作仍在本地计算。</small>' +
       '<fieldset class="modelLimits"><legend>Zemax / OpticStudio 配置</legend>' +
         '<label>Zemax 安装文件夹<input name="zemax_dir" placeholder="例如 C:\\Program Files\\Ansys Zemax OpticStudio 2024 R1.03"></label>' +
         '<small class="hint">填写包含 OpticStudio.exe 与 ZOSAPI.dll 的安装目录（留空则自动从 Windows 注册表查找）。</small>' +

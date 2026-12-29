@@ -19,7 +19,14 @@ from .imaging import (
     shared_aperture,
 )
 from .jobs import progress
-from .model import Lens, Model, require_coaxial, surface_frames
+from .model import (
+    Lens,
+    Model,
+    propagation_signs,
+    require_coaxial,
+    require_transmissive,
+    surface_frames,
+)
 from .zernike import ZernikeSettings, fit_coefficients, fit_grid
 
 
@@ -154,6 +161,7 @@ def seidel_contributions(lens, coefficients):
 def yni_contributions(lens, line, system):
     """OpticStudio 19.4 帮助 §YNI 贡献。采用 Optiland 近轴角约定 i = u_in + cy。"""
     require_coaxial(lens, "逐面近轴 YNI 贡献")
+    require_transmissive(lens, "逐面近轴 YNI 贡献")
     y, u = system.paraxial.marginal_ray()
     heights, slopes = np.ravel(y), np.ravel(u)
     values = []
@@ -364,6 +372,7 @@ def trace_path(system, lens, spec):
     surfaces = system.surfaces
     frames = surface_frames(lens)
     mapping = optical_surface_indices(lens)
+    signs = propagation_signs(lens)
     rows = []
     positions = (surfaces.x, surfaces.y, surfaces.z)
     directions = (surfaces.L, surfaces.M, surfaces.N)
@@ -376,9 +385,9 @@ def trace_path(system, lens, spec):
     curr_dir = _values([a[0, 0] for a in directions])
     curr_intensity = _values([intensities[0, 0]])[0]
     entries = [
-        (i, s, frames[i - 1]) for i, s in enumerate(lens.surfaces, 1)
-    ] + [("image", None, frames[-1])]
-    for surf_id, surface, frame in entries:
+        (i, s, frames[i - 1], signs[i - 1]) for i, s in enumerate(lens.surfaces, 1)
+    ] + [("image", None, frames[-1], signs[-1])]
+    for surf_id, surface, frame, prop_sign in entries:
         if surface is not None and surface.is_coordinate_break:
             valid_dir = None not in curr_dir
             dir_arr = np.array(curr_dir, dtype=float) if valid_dir else None
@@ -399,6 +408,8 @@ def trace_path(system, lens, spec):
                     "incidence_deg": None,
                     "axis_angle_deg": None,
                     "index_before": curr_index,
+                    "index_after": curr_index,
+                    "propagation_sign": prop_sign,
                     "segment_opl_mm": 0.0,
                     "opl_mm": opl,
                     "intensity": curr_intensity,
@@ -429,8 +440,10 @@ def trace_path(system, lens, spec):
         segment = incidence = None
         local_normal = global_normal = None
         index = curr_index
+        index_after = curr_index if surface is None else surface.index(spec.line)
         if passed:
-            if None in incoming or not math.hypot(*incoming):
+            in_norm = 0.0 if None in incoming else math.hypot(*incoming)
+            if not in_norm:
                 raise ValueError(f"面 {surf_id} 的入射方向无效。")
             local_normal_vec = _local_normal(surface, local_coords[0], local_coords[1])
             local_normal = [float(v) for v in local_normal_vec]
@@ -442,27 +455,32 @@ def trace_path(system, lens, spec):
                 )
             )
             if prev_hit is not None:
-                segment = index * math.dist(prev_hit, coords)
+                # 沿光线传播方向取有符号几何路程，兼顾正/反/折叠传播及虚交点光程。
+                delta = [coords[k] - prev_hit[k] for k in range(3)]
+                segment = index * math.sumprod(incoming, delta) / in_norm
             else:
                 # 不使用引擎为无穷远物点构造的有限发射距离。
                 if distance is None:
-                    segment = math.sumprod(incoming, coords) / math.hypot(*incoming)
+                    segment = math.sumprod(incoming, coords) / in_norm
                 else:
                     obj_pt = _values([a[0, 0] for a in positions])
-                    if None in obj_pt or math.sumprod(incoming, [coords[k] - obj_pt[k] for k in range(3)]) <= 0:
+                    if None in obj_pt:
+                        raise ValueError("有限物距物点坐标无效。")
+                    step = math.sumprod(incoming, [coords[k] - obj_pt[k] for k in range(3)]) / in_norm
+                    if step <= 0:
                         raise ValueError("有限物距首面入射光线没有正向传播分量。")
-                    segment = math.dist(obj_pt, coords)
+                    segment = step
             opl += segment
             prev_hit = coords
             prev_opt = opt_i
             curr_dir = outgoing
             curr_intensity = _values([intensities[opt_i, 0]])[0]
-            if surface is not None:
-                curr_index = surface.index(spec.line)
+            curr_index = index_after
+        kind = "image" if surface is None else "mirror" if surface.is_mirror else "standard"
         rows.append(
             {
                 "surface": surf_id,
-                "surface_type": "image" if surface is None else "standard",
+                "surface_type": kind,
                 "xyz_mm": coords,
                 "local_xyz_mm": local_coords,
                 "normal": global_normal,
@@ -475,6 +493,8 @@ def trace_path(system, lens, spec):
                 "axis_angle_deg": math.degrees(math.atan2(math.hypot(*incoming[:2]), abs(incoming[2])))
                 if passed else None,
                 "index_before": index,
+                "index_after": index_after,
+                "propagation_sign": prop_sign,
                 "segment_opl_mm": segment,
                 "opl_mm": opl if passed else None,
                 "intensity": _values([intensities[opt_i, 0]])[0],
@@ -487,6 +507,7 @@ def trace_path(system, lens, spec):
         "wavelength_nm": lens.wavelengths[spec.line],
         "field_deg": spec.field_deg, "px": spec.px, "py": spec.py,
         "coaxial": lens.is_coaxial,
+        "has_mirrors": lens.has_mirrors,
         "opl_reference": "object_point" if distance is not None else "first_vertex_wavefront",
         "frames": [f.to_dict() for f in frames],
         "path": rows,
@@ -508,6 +529,7 @@ def field_survey(lens: Lens, spec: FieldSurvey):
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出当前设计。")
     lens = shared_aperture(lens)
+    final_sign = propagation_signs(lens)[-1]
     angles = field_axis(lens, spec.points)
     lines = []
     for i, wave in enumerate(lens.wavelengths):
@@ -520,7 +542,7 @@ def field_survey(lens: Lens, spec: FieldSurvey):
             illumination = [None] * len(angles)
         else:
             illumination = _values(100 * np.asarray(data["relative_illumination"][0]))
-        rays = [chief_ray(system, angle) for angle in angles]
+        rays = [chief_ray(system, angle, propagation_sign=final_sign) for angle in angles]
         lines.append({
             "wavelength_nm": wave, "illumination_pct": illumination,
             "chief_mm": [r and r["height_mm"] for r in rays],

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .model import Lens, first_order, require_coaxial, surface_frames
+from .model import Lens, first_order, propagation_signs, require_coaxial, surface_frames
 
 
 def optical_surface_indices(lens: Lens) -> dict[int | str, int]:
@@ -113,23 +113,27 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
                 return extinction(s.n, lens.wavelengths[j])
             return 0
 
-        if all_wavelengths:
-            material = spectral_material(lens, [s.index(j) for j in range(len(lens.wavelengths))],
-                                         [extinction_at(j) for j in range(len(lens.wavelengths))])
+        if s.is_mirror:
+            material = "mirror"
+            coating = None
         else:
-            material = IdealMaterial(s.index(line), extinction_at(line))
-        coating = "fresnel" if s.coating == "fresnel" else None
-        if s.coating == "film":
             if all_wavelengths:
-                from optiland.coatings import ThinFilmCoating
-
-                layers = []
-                for layer in s.layers:
-                    ns, ks = zip(*(layer.index(wave) for wave in lens.wavelengths), strict=True)
-                    layers.append((spectral_material(lens, ns, ks), layer.thickness_nm, None))
-                coating = ThinFilmCoating(before, material, layers)
+                material = spectral_material(lens, [s.index(j) for j in range(len(lens.wavelengths))],
+                                             [extinction_at(j) for j in range(len(lens.wavelengths))])
             else:
-                coating = coating_for(lens, line, i-1)
+                material = IdealMaterial(s.index(line), extinction_at(line))
+            coating = "fresnel" if s.coating == "fresnel" else None
+            if s.coating == "film":
+                if all_wavelengths:
+                    from optiland.coatings import ThinFilmCoating
+
+                    layers = []
+                    for layer in s.layers:
+                        ns, ks = zip(*(layer.index(wave) for wave in lens.wavelengths), strict=True)
+                        layers.append((spectral_material(lens, ns, ks), layer.thickness_nm, None))
+                    coating = ThinFilmCoating(before, material, layers)
+                else:
+                    coating = coating_for(lens, line, i-1)
         pose = {"thickness": s.gap}
         if not coaxial:
             frame = frames[i - 1]
@@ -154,7 +158,8 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False):
             is_stop=s.stop,
             aperture=RadialAperture(s.clear),
         )
-        before = material
+        if not s.is_mirror:
+            before = material
         opt_idx += 1
     if coaxial:
         o.surfaces.add(index=opt_idx)
@@ -259,7 +264,7 @@ def chief_intercept(system, field):
     return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
 
 
-def chief_ray(system, angle, image_frame=None):
+def chief_ray(system, angle, image_frame=None, propagation_sign=1):
     hy = normalized_field(system, angle)
     ray = system.trace_generic(0.0, hy, 0.0, 0.0, system.primary_wavelength)
     if ray.i[0] <= 0 or not np.isfinite([ray.i[0], ray.x[0], ray.y[0], ray.z[0], ray.L[0], ray.M[0], ray.N[0]]).all():
@@ -270,9 +275,12 @@ def chief_ray(system, angle, image_frame=None):
         return {
             "height_mm": float(pos[1]),
             "x_mm": float(pos[0]),
-            "angle_deg": float(np.degrees(np.arctan2(direction[1], direction[2]))),
+            "angle_deg": float(np.degrees(np.arctan2(direction[1], abs(direction[2])))),
         }
-    return {"height_mm": float(ray.y[0]), "angle_deg": float(np.degrees(np.arctan2(ray.M[0], ray.N[0])))}
+    return {
+        "height_mm": float(ray.y[0]),
+        "angle_deg": float(np.degrees(np.arctan2(ray.M[0], propagation_sign * ray.N[0]))),
+    }
 
 
 def fft_axes(system, field, grid):
@@ -306,6 +314,7 @@ def trace(
     lens = shared_aperture(lens)
     frames = surface_frames(lens)
     image_frame = frames[-1]
+    final_sign = propagation_signs(lens)[-1]
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
@@ -403,7 +412,7 @@ def trace(
             fields.append(row)
         if detail or with_chief or frequency is not None:
             for field in fields:
-                field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame)
+                field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame, final_sign)
         if with_distortion:
             fields[0]["distortion_pct"] = None
             for field, sample in zip(
@@ -440,9 +449,13 @@ def trace(
                         item.update(frequency=x.tolist(), modulation=y.tolist())
                     row["mtf"][label] = item
         paraxial = first_order(lens, line) if coaxial else {"efl_mm": None, "bfl_mm": None, "abcd": None}
-        output = dict(wavelength_nm=wave, epd_mm=epd, coaxial=coaxial, **paraxial, fields=fields)
+        output = dict(
+            wavelength_nm=wave, epd_mm=epd, coaxial=coaxial, has_mirrors=lens.has_mirrors,
+            **paraxial, fields=fields,
+        )
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
+        if not coaxial or lens.has_mirrors:
             output["frames"] = [f.to_dict() for f in frames]
         if detail:
             output["profiles_mm"] = profiles
@@ -467,6 +480,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
 
     require_coaxial(lens, "同轴多色衍射 MTF")
     lens = shared_aperture(lens)
+    final_sign = propagation_signs(lens)[-1]
     f = np.asarray(frequencies, dtype=float)
     otf = np.zeros((2, len(f)), dtype=complex)
     valid = np.ones(otf.shape, dtype=bool)
@@ -476,7 +490,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
     for i, wave in enumerate(lens.wavelengths):
         progress(f"多色 OTF · {field_deg:g}°", i, len(lens.wavelengths))
         o = optic(lens, i)
-        chief = chief_ray(o, field_deg)
+        chief = chief_ray(o, field_deg, propagation_sign=final_sign)
         if chief is None:
             raise ValueError(f"{wave:g} nm 主光线未通过，不能对齐单色 PSF。")
         if reference is None:

@@ -4,15 +4,16 @@ import math
 
 from .model import (
     EdgeThickness, Lens, MarginalSlope, MaterialPickup, ParaxialFocus, Pickup, RayAngle, RayHeight,
-    SurfacePower, TrackLength, transfer_matrix,
+    SurfacePower, TrackLength, propagation_signs, transfer_matrix,
 )
 
 
 def _axial(lens, rule):
     a, b, c, d = transfer_matrix(lens, lens.wavelengths.index(rule.wavelength_nm))
-    # 空气中的轴上物点，首面参考高度归一为 1 mm。
+    # 空气中的轴上物点，首面参考高度归一为 1 mm。末面像方为空气，出射斜率为约化斜率乘传播符号。
     slope = 1/lens.object_distance_mm if lens.object_distance_mm else 0.0
-    return a+b*slope, c+d*slope
+    final_sign = propagation_signs(lens)[-1]
+    return a+b*slope, (c+d*slope)/final_sign
 
 
 def _ray(lens, rule):
@@ -38,6 +39,7 @@ def _angle(hit):
 
 def solve_image(lens, rule):
     last = lens.surfaces[-1]
+    final_sign = propagation_signs(lens)[-1]
     if isinstance(rule, ParaxialFocus):
         y, slope = _axial(lens, rule)
         target, distance = 0, 0
@@ -49,8 +51,8 @@ def solve_image(lens, rule):
     if abs(slope) < 1e-14:
         raise ValueError(f"S{rule.surface} 参考光线的 Y 斜率为零或接近零，无法唯一确定像面。")
     gap = distance + (target-y)/slope
-    if not math.isfinite(gap) or gap <= 0:
-        raise ValueError(f"S{rule.surface} 所求像距 {gap:g} mm 不是有限正值。")
+    if not math.isfinite(gap) or gap * final_sign <= 0:
+        raise ValueError(f"S{rule.surface} 所求像距 {gap:g} mm 与当前像方传播方向不符。")
     result = last.model_copy(update={"gap": gap})
     if isinstance(rule, RayHeight):
         check = lens.model_copy(update={"surfaces": [*lens.surfaces[:-1], result]})

@@ -302,7 +302,9 @@ async function editSurfaceOrder(action) {
     to++;
     order.splice(to,0,0);
   }else if(action==="remove"){
-    if(order.length<=2) throw Error("至少保留两个光学面。");
+    const remaining = original.surfaces.filter((_, i) => i !== selected);
+    if(!remaining.length || (remaining.length < 2 && !remaining.some(isMirrorSurface)))
+      throw Error("透射系统至少保留两个光学面，反射系统至少保留一个反射面。");
     order.splice(selected,1);
     to=Math.max(0,selected-1);
     next.solves=next.solves.filter(r=>r.surface!==selected+1);

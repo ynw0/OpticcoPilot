@@ -82,26 +82,63 @@ function drawSpace() {
   if (!line) return;
   const imageZ = line.frames?.at(-1)?.origin_mm?.[2];
   const length = Number.isFinite(imageZ) ? imageZ : lens.surfaces.reduce((sum, s) => sum + s.gap, 0);
-  const radius = Math.max(
-    1,
-    ...lens.surfaces.filter(s => s.clear != null).map(s => s.clear),
-    ...line.fields.map(f => Math.abs(f.image_height_mm)),
-    ...(line.frames ?? []).map(fr => Math.hypot(fr.origin_mm[0], fr.origin_mm[1])),
-  );
-  const launches = line.fields.flatMap(f => f.rays_xyz_mm.map(r => r[0]));
-  const first = Math.min(0, ...launches.map(p => p[2]));
-  const height = Math.max(radius, ...launches.map(p => Math.hypot(p[0],p[1])));
+  const localSag = (s, h) => {
+    const r2 = h * h;
+    let d = r2 * r2 * ((s.a4 ?? 0) + r2 * ((s.a6 ?? 0) + r2 * ((s.a8 ?? 0) + r2 * (s.a10 ?? 0))));
+    d += Math.abs(h) ** 3 * ((s.a3 ?? 0) + r2 * ((s.a5 ?? 0) + r2 * ((s.a7 ?? 0) + r2 * (s.a9 ?? 0))));
+    if (s.radius == null) return d;
+    return d + (r2 / s.radius) / (1 + Math.sqrt(Math.max(0, 1 - (1 + (s.conic ?? 0)) * (h / s.radius) ** 2)));
+  };
+  const toGlobal = (frame, [x, y, z]) => {
+    const o = frame.origin_mm, R = frame.rotation;
+    return [
+      o[0] + R[0][0]*x + R[0][1]*y + R[0][2]*z,
+      o[1] + R[1][0]*x + R[1][1]*y + R[1][2]*z,
+      o[2] + R[2][0]*x + R[2][1]*y + R[2][2]*z,
+    ];
+  };
+  const samplePoints = [[0, 0, 0]];
+  for (const fr of line.frames ?? []) samplePoints.push(fr.origin_mm);
+  for (const field of line.fields) {
+    for (const ray of field.rays_xyz_mm) {
+      for (const p of ray) samplePoints.push(p);
+    }
+  }
+  line.profiles_mm.forEach((profile, index) => {
+    const s = lens.surfaces[index];
+    if (!profile?.length || s.surface_type === "coordinate_break") return;
+    const frame = line.frames?.[index];
+    if (frame && line.coaxial === false) {
+      const edgeZ = localSag(s, s.clear);
+      for (const [lx, ly] of [[s.clear,0],[-s.clear,0],[0,s.clear],[0,-s.clear]])
+        samplePoints.push(toGlobal(frame, [lx, ly, edgeZ]));
+    } else {
+      for (const [z, h] of [profile[0], profile.at(-1)]) {
+        const r = Math.abs(h);
+        samplePoints.push([-r, -r, z], [r, r, z]);
+      }
+    }
+  });
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  for (const [x, y, z] of samplePoints) {
+    if (x < xMin) xMin = x; if (x > xMax) xMax = x;
+    if (y < yMin) yMin = y; if (y > yMax) yMax = y;
+    if (z < zMin) zMin = z; if (z > zMax) zMax = z;
+  }
+  const cx = (xMin + xMax) / 2, cyMid = (yMin + yMax) / 2, cz = (zMin + zMax) / 2;
+  const rx = Math.max(1e-3, (xMax - xMin) / 2);
+  const ry = Math.max(1e-3, (yMax - yMin) / 2);
+  const rz = Math.max(1e-3, (zMax - zMin) / 2);
   const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
   const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
-  // 按当前观察方向拟合原有轴向和径向显示范围；沿轴视图不受镜头长度压缩。
-  const depth=Math.max(1e-3, (length-first)/2);
-  const uBound=Math.abs(cy)*depth+Math.abs(sy)*height;
-  const vBound=Math.abs(sp*sy)*depth+Math.hypot(cp,sp*cy)*height;
-  const scale = Math.min(585/uBound,280/vBound)*camera.scale;
+  // 按当前观察方向拟合三维包围盒投影范围；兼容反射折返与任意三维折叠光路。
+  const uBound = Math.max(1e-3, Math.abs(cy) * rz + Math.abs(sy) * rx);
+  const vBound = Math.max(1e-3, Math.abs(cp) * ry + Math.abs(sp * sy) * rz + Math.abs(sp * cy) * rx);
+  const scale = Math.min(585 / uBound, 280 / vBound) * camera.scale;
   function project([x, y, z]) {
-    z -= (length + first) / 2;
-    const u = cy * z - sy * x;
-    const v = cp * y + sp * (sy * z + cy * x);
+    const dx = x - cx, dy = y - cyMid, dz = z - cz;
+    const u = cy * dz - sy * dx;
+    const v = cp * dy + sp * (sy * dz + cy * dx);
     return [720 + scale * u, 340 - scale * v];
   }
   function path(points, color, width) {
@@ -120,27 +157,18 @@ function drawSpace() {
     const a=range[0]+(range[1]-range[0])*i/96;
     return [Math.cos(a) * r, Math.sin(a) * r, z];
   });
-  const localSag = (s, h) => {
-    const r2 = h * h;
-    let d = r2 * r2 * ((s.a4 ?? 0) + r2 * ((s.a6 ?? 0) + r2 * ((s.a8 ?? 0) + r2 * (s.a10 ?? 0))));
-    d += Math.abs(h) ** 3 * ((s.a3 ?? 0) + r2 * ((s.a5 ?? 0) + r2 * ((s.a7 ?? 0) + r2 * (s.a9 ?? 0))));
-    if (s.radius == null) return d;
-    return d + (r2 / s.radius) / (1 + Math.sqrt(Math.max(0, 1 - (1 + (s.conic ?? 0)) * (h / s.radius) ** 2)));
-  };
-  const toGlobal = (frame, [x, y, z]) => {
-    const o = frame.origin_mm, R = frame.rotation;
-    return [
-      o[0] + R[0][0]*x + R[0][1]*y + R[0][2]*z,
-      o[1] + R[1][0]*x + R[1][1]*y + R[1][2]*z,
-      o[2] + R[2][0]*x + R[2][1]*y + R[2][2]*z,
-    ];
-  };
-  path([[0,0,0],[0,0,length]], "#728899", 1.8);
+  const axisPoints = line.frames?.length >= 2 ? line.frames.map(fr => fr.origin_mm) : [[0,0,0],[0,0,length]];
+  path(axisPoints, "#728899", 1.8);
   line.profiles_mm.forEach((profile, index) => {
     const s = lens.surfaces[index];
     if (!profile?.length || s.surface_type === "coordinate_break") return;
     const stop = s.stop;
+    const mirror = isMirrorSurface(s);
     const frame = line.frames?.[index];
+    const wire = mirror ? "#2f4e639e" : "#3b87b68f";
+    const cutEdge = mirror ? "#1d3d52" : "#42677e";
+    const rim = stop ? "#efb166" : mirror ? "#1d3d52" : "#267c9f";
+    const rimWidth = stop ? 5 : mirror ? 3.2 : 2;
     if (frame && line.coaxial === false) {
       const hs = Array.from({length: 41}, (_, k) => s.clear * (cut === "full" ? (-1 + 2*k/40) : (k/40)));
       const count = cut === "full" ? 8 : cut === "half" ? 8 : 12;
@@ -148,29 +176,29 @@ function drawSpace() {
         const a = cut === "full" ? Math.PI * j / count : range[0] + (range[1] - range[0]) * j / count;
         const boundary = cut !== "full" && (j === 0 || j === count);
         path(hs.map(h => toGlobal(frame, [h * Math.cos(a), h * Math.sin(a), localSag(s, h)])),
-          boundary ? "#42677e" : "#3b87b68f", boundary ? 2.8 : 1);
+          boundary ? cutEdge : wire, boundary ? 2.8 : 1);
       }
       const edgeZ = localSag(s, s.clear);
       path(Array.from({length: 97}, (_, k) => {
         const a = range[0] + (range[1] - range[0]) * k / 96;
         return toGlobal(frame, [Math.cos(a) * s.clear, Math.sin(a) * s.clear, edgeZ]);
-      }), stop ? "#efb166" : "#267c9f", stop ? 5 : 2);
+      }), rim, rimWidth);
       return;
     }
     if(cut==="full"){
       for (let j = 0; j < 8; j++) {
         const a = Math.PI * j / 8;
-        path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]),"#3b87b68f",1);
+        path(profile.map(([z, h]) => [h * Math.cos(a), h * Math.sin(a), z]), wire, 1);
       }
     }else{
       const half=profile.filter(([,h])=>h>=0), count=cut==="half"?8:12;
       for(let j=0;j<=count;j++){
         const a=range[0]+(range[1]-range[0])*j/count;
         const boundary=j===0||j===count;
-        path(half.map(([z,h])=>[h*Math.cos(a),h*Math.sin(a),z]),boundary?"#42677e":"#3b87b68f",boundary?2.8:1);
+        path(half.map(([z,h])=>[h*Math.cos(a),h*Math.sin(a),z]), boundary ? cutEdge : wire, boundary ? 2.8 : 1);
       }
     }
-    path(ring(...profile.at(-1)), stop ? "#efb166" : "#267c9f", stop ? 5 : 2);
+    path(ring(...profile.at(-1)), rim, rimWidth);
   });
   for (const [i, field] of line.fields.entries()) {
     if (hiddenFields.has(i)) continue;

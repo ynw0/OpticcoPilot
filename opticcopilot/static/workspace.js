@@ -617,7 +617,7 @@ function chooseGlass() {
   waves.size = 21;
   thickness.type = temp.type = pressure.type = thermalWave.type = "number";
   for (const n of [thickness,temp,pressure,thermalWave]) n.step = "any";
-  thickness.value = selected < current.surfaces.length ? current.surfaces[selected].gap : 10;
+  thickness.value = selected < current.surfaces.length ? (Math.abs(current.surfaces[selected].gap) || 10) : 10;
   thickness.min = 0.00001; pressure.min = 0; thermalWave.min = 1;
   temp.placeholder = "目录参考";
   temp.value = env?.temperature_c ?? "";
@@ -1470,6 +1470,7 @@ function surfaceProperties() {
   const form = document.createElement("form");
   form.innerHTML = `<div class="bar">
     <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="coordinate_break">坐标断点</option></select></label>
+    <label id="mirrorLabel"><input type="checkbox" name="is_mirror"> 反射面 (MIRROR)</label>
     <label>顶点曲率 1/mm <input name="curvature" type="number" step="any" required></label>
     <label>圆锥系数 <input name="conic" type="number" step="any" required></label>
   </div><div class="bar" id="coefficients"></div>
@@ -1490,7 +1491,7 @@ function surfaceProperties() {
   <div id="layersPanel">按入射侧到基底的顺序输入。输入常数 n、k 或 COATING.DAT 膜材名。膜材名按波长查表，k 留为 0。
   <table><thead><tr><th>n 或膜材</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
   <button type="button" id="addLayer">添加膜层</button></div>
-  <p class="hint">普通面的偏心与倾斜仅作用于当前面；坐标断点会改变后续全部面的局部坐标系，返回目标面号 0 表示全局基准。切换面型并应用将清除不适用参数。</p>
+  <p class="hint">普通面的偏心与倾斜仅作用于当前面；反射面将材料设为 mirror（当前仅支持理想反射），同轴奇数次反射后厚度为负；坐标断点会改变后续全部面的局部坐标系，返回目标面号 0 表示全局基准。切换面型并应用将清除不适用参数。</p>
   <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>`;
   panel.append(form);
   const f = form.elements;
@@ -1498,6 +1499,7 @@ function surfaceProperties() {
     asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
   if(f.kind.value !== "coordinate_break" && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
+  f.is_mirror.checked = isMirrorSurface(s);
   f.curvature.value = s.radius == null ? 0 : 1/s.radius;
   f.conic.value = s.conic ?? 0;
   f.decenter_x_mm.value = s.decenter_x_mm ?? 0;
@@ -1537,6 +1539,9 @@ function surfaceProperties() {
   function update() {
     const isCB = f.kind.value === "coordinate_break";
     const usesReturn = isCB && f.coord_return.value !== "none";
+    const isMirror = !isCB && f.is_mirror.checked;
+    $("mirrorLabel").hidden = isCB;
+    f.is_mirror.disabled = isCB || !!ruleFor(current, selected + 1, "n");
     f.curvature.disabled = f.curvature.parentNode.hidden = isCB;
     f.conic.disabled = f.conic.parentNode.hidden = isCB;
     for (const key of asphericKeys) {
@@ -1550,27 +1555,28 @@ function surfaceProperties() {
     for (const key of ["decenter_x_mm","decenter_y_mm","tilt_x_deg","tilt_y_deg","tilt_z_deg","tilt_order"]) {
       f[key].disabled = usesReturn;
     }
-    $("coatingBar").hidden = isCB;
-    f.coating.disabled = isCB;
-    $("layersPanel").hidden = isCB || f.coating.value !== "film";
+    $("coatingBar").hidden = isCB || isMirror;
+    f.coating.disabled = isCB || isMirror;
+    $("layersPanel").hidden = isCB || isMirror || f.coating.value !== "film";
     for (const input of form.querySelectorAll("tbody input")) input.disabled = $("layersPanel").hidden;
   }
   $("addLayer").onclick = () => addLayer();
   (s.layers ?? []).forEach(addLayer);
-  f.kind.onchange = f.coating.onchange = f.coord_return.onchange = update;
+  f.kind.onchange = f.is_mirror.onchange = f.coating.onchange = f.coord_return.onchange = update;
   update();
   form.onsubmit = async e => {
     e.preventDefault();
     const isCB = f.kind.value === "coordinate_break";
     const usesReturn = isCB && f.coord_return.value !== "none";
-    const layers = !isCB && f.coating.value === "film" ? Array.from(form.querySelectorAll("tbody tr"), tr => {
+    const isMirror = !isCB && f.is_mirror.checked;
+    const layers = !isCB && !isMirror && f.coating.value === "film" ? Array.from(form.querySelectorAll("tbody tr"), tr => {
       const [index, thickness, loss] = tr.querySelectorAll("input");
       const text = index.value.trim();
       const source = Number.isFinite(+text) ? {n:+text} : {material:text};
       return {...source, thickness_nm:thickness.valueAsNumber, k:loss.valueAsNumber};
     }) : [];
     const error=form.querySelector("[role=alert]");
-    if (!isCB && f.coating.value === "film" && (!layers.length || layers.some(l => !(l.n > 0 || (l.material && !l.k)) || !l.thickness_nm))) {
+    if (!isCB && !isMirror && f.coating.value === "film" && (!layers.length || layers.some(l => !(l.n > 0 || (l.material && !l.k)) || !l.thickness_nm))) {
       error.textContent = "请输入至少一层正折射率、正厚度的膜层。";
       return;
     }
@@ -1602,15 +1608,22 @@ function surfaceProperties() {
       s.conic = f.conic.valueAsNumber;
       for (const key of asphericKeys) s[key] = f[key].disabled ? 0 : f[key].valueAsNumber;
       if (s.clear == null) s.clear = 10;
-      if (s.n == null) s.n = 1;
-      if (!(s.gap > 0)) s.gap = 1;
-      s.coating = f.coating.value;
-      s.layers = layers;
-      if (s.coating !== "ideal" && current.polarization === "ignore") current.polarization = "unpolarized";
+      if (isMirror) {
+        s.n = "mirror";
+        s.coating = "ideal";
+        s.layers = [];
+      } else {
+        if (s.n == null || isMirrorSurface(s)) s.n = 1;
+        s.coating = f.coating.value;
+        s.layers = layers;
+        if (s.coating !== "ideal" && current.polarization === "ignore") current.polarization = "unpolarized";
+      }
+      const hasMirrors = current.surfaces.some(isMirrorSurface);
+      if (!Number.isFinite(s.gap) || (!hasMirrors && isLensCoaxial(current) && !(s.gap > 0))) s.gap = 1;
     }
     form.inert=true;
     try {
-      const result=(current.solves.length || !isLensCoaxial(current)) ? await request("validate",current) : current;
+      const result=(current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface)) ? await request("validate",current) : current;
       if(!form.isConnected || !$("workspaceInfo").open) return;
       remember(read());
       lens=result;

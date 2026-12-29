@@ -85,7 +85,8 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .drawing{background-color:#fbfdfe;background-image:linear-gradient(#e5edf5 1px,transparent 1px),linear-gradient(90deg,#e5edf5 1px,transparent 1px);background-size:50px 50px;border:1px solid var(--line)}
 #layout,#space{width:100%;display:block;touch-action:none;cursor:grab}
 #layout [data-surface]{stroke:#307a9c;stroke-width:1.5;cursor:pointer}
-#layout .picked,#layout [data-surface]:hover{stroke:#cd721b;stroke-width:2.4}
+#layout [data-surface].mirror{stroke:#1d3d52;stroke-width:2.6}
+#layout [data-surface].picked,#layout [data-surface]:hover{stroke:#cd721b;stroke-width:2.6}
 .metrics{justify-content:space-between;color:var(--dim);font-size:.9em}
 .metrics b{display:block;color:#24445e;font-weight:550}
 .legend{font-size:.93em;gap:14px}

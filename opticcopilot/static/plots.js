@@ -11,7 +11,7 @@ function render() {
     ["后焦距", fmt(L.bfl_mm)],
     ["名义 F/#", L.efl_mm == null ? "—" : fmt(Math.abs(L.efl_mm) / L.epd_mm, 2)],
     ["入瞳 mm", fmt(L.epd_mm)],
-    [L.coaxial === false ? "像面 Z" : "总长", fmt(total, 2)],
+    [L.coaxial === false || L.has_mirrors ? "像面 Z" : "总长", fmt(total, 2)],
   ]
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")
     .join("");
@@ -35,12 +35,13 @@ function render() {
   let svg = '<path d="M10 170H710" stroke="#a1b4bf" stroke-dasharray="5 4"/>';
   lens.surfaces.forEach((s, j) => {
     if (!contours[j]?.length) return;
-    if (L.indices[j] > 1 && contours[j + 1]?.length)
+    const mirror = isMirrorSurface(s);
+    if (!mirror && L.indices[j] > 1 && contours[j + 1]?.length)
       svg +=
         '<polygon fill="#267f9c" fill-opacity=".27" stroke="#649cb4" points="' +
         poly([...contours[j], ...contours[j + 1].slice().reverse()]) +
         '"/>';
-    svg += '<polyline data-surface="' + j + '" fill="none" points="' + poly(contours[j]) + '"><title>面 ' + (j+1) + '</title></polyline>';
+    svg += '<polyline data-surface="' + j + '"' + (mirror ? ' class="mirror"' : '') + ' fill="none" points="' + poly(contours[j]) + '"><title>面 ' + (j+1) + (mirror ? ' (反射面)' : '') + '</title></polyline>';
     if (s.stop) {
       const p0 = contours[j][0], p1 = contours[j].at(-1);
       svg +=

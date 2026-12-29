@@ -9,7 +9,7 @@ from .aberrations import SingleRay, seidel_contributions, single_ray, yni_contri
 from .design import Optimization, Variable, summary
 from .imaging import optic
 from .jobs import progress
-from .model import Lens, Model, Positive, require_coaxial
+from .model import Lens, Model, Positive, require_coaxial, require_transmissive
 from .reporting import _mtf_at
 
 
@@ -83,6 +83,7 @@ def _surface_evidence(lens, worst):
 
 def diagnose(lens: Lens, spec: Diagnosis):
     require_coaxial(lens, "同轴像差诊断与试步")
+    require_transmissive(lens, "像差诊断与试步")
     plan = spec.plan
     progress("像质诊断 · 逐结构复核", 0)
     base, readings, index = _measure(lens, plan.limits, spec)

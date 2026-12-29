@@ -123,7 +123,7 @@ ruff format --check opticcopilot tests
 
 - [x] 有限物距和无穷远同轴透射系统，支持平面、球面、圆锥面、径向 A3 至 A10 非球面和逐面光线数据。（model.py、imaging.py、aberrations.py）
 - [x] 实现局部坐标、偏心、倾斜、坐标断点及返回，输出局部和全局交点、法线与方向余弦。（model.py · Surface / surface_frames / require_coaxial、imaging.py · optic / trace、aberrations.py · trace_path / single_ray、tools.py、static/app.js / workspace.js / diagnostics.js / plots.js / space.js / analysis-view.js；Python 3.12 全量 pytest 267 通过 / 1 跳过，含 tests/test_coordinates.py 7 项：倾斜平板解析 Snell 偏移与光程、Order 0/1 互逆与三种坐标返回、偏心球面解析求交、三维复合偏倾非球面矢量 Snell（误差 < 1e-11）、倾斜像面局部点列及全部同轴专用入口显式拒绝；全部前端脚本通过 node --check，未运行 Chromium 交互实操或授权 OpticStudio 对照，反射折叠光路与 ZMX COORDBRK 互转另行开发）
-- [ ] 支持反射面、折反射及折叠光路，正确处理传播方向、介质顺序和光程。
+- [x] 支持反射面、折反射及折叠光路，正确处理传播方向、介质顺序和光程。（model.py · Surface.is_mirror / Lens.has_mirrors / propagation_signs / require_transmissive / _matrix / first_order / minimum_gap / validate_geometry、optical_solves.py · _axial / solve_image、imaging.py · optic / chief_ray / trace / polychromatic、aberrations.py · trace_path / field_survey / yni_contributions、engines.py / zmx_export.py / zoom.py / diagnosis.py / engineering.py / pupil.py / wave_optics.py / reporting.py / design.py / tools.py、static/app.js / workspace.js / diagnostics.js / plots.js / space.js / solves.js / workbench.css；Python 3.12 全量 pytest 273 通过 / 1 跳过，含 tests/test_mirrors.py 6 项：单抛物面镜解析焦距/矢高净距/矢量反射/恒定光程与衍射极限 MTF、经典卡塞格林双镜四类孔径与零球差恒定光程、N-BK7 曼金折反射镜介质回传与拾取/近轴焦点求解/多色 MTF、45° 折叠镜与透镜双约定（Zemax 负厚度与翻转局部 +Z）全局交点/方向/光程等价（误差 < 1e-11）、90° 离轴抛物面镜解析聚焦与带符号恒定光程（误差 < 1e-10），以及全部纯透射限定模块与 HTTP 422 显式拒绝；全部前端脚本通过 node --check，修改文件 Ruff 零新增告警。未运行 Chromium 交互实操或授权 OpticStudio 对照；仅支持理想反射面 coating="ideal"，反射膜系、反射系统优化/公差/工程分析及 ZMX MIRROR 互转另行开发）
 - [ ] 支持柱面和环曲面，计算矢高、交点、法线及两个主截面的曲率。
 - [ ] 支持 XY 多项式、Zernike 和网格矢高自由曲面，报告有效域和求交失败位置。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。
@@ -418,6 +418,7 @@ ruff format --check opticcopilot tests
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
 - [ ] 在真实 Chromium 中核对坐标断点/返回与逐面偏倾的界面编辑、二维/三维光路、局部与全局逐面光线表及 CSV 导出，并在授权 OpticStudio 中按相同 Order 0/1 与坐标返回条件对照 Global Vertex 及 Single Ray Trace。
+- [ ] 在真实 Chromium 中核对单反射镜、卡塞格林、曼金折反射镜及 45°/90° 折叠光路的反射面切换、二维/三维光路显示、逐面光线表（面后折射率、传播方向与带符号光程）及 CSV 导出，并在授权 OpticStudio 中对照同条件近轴焦距、Single Ray Trace、点列图与 OPD。
 - [ ] 核对多附件粘贴、拖入、删除、文字预览、扫描与图文 PDF、Office 表格和工作簿起始行列。用真实视觉及纯文本模型核对多轮、仅文字、历史压缩回查、编辑分支、断点、工程重开和日志附件范围。
 - [ ] 复核百万窗口下默认 80 万触发线、16 万自动摘要上限、38.4 万输出与剩余空间。核对模型目录声明、无效档位校验、开关对照、限流、端点及规划模型切换，检查对话、需求、记忆和压缩请求的真实出站参数。
 - [ ] 用支持用量回报和无回报的模型分别核对 JSON 与 SSE、两种输出参数、设计与规划模型切换、输出预留、阈值边界、超长分段和压缩失败。检查连续追问、分支及工程重开后的摘要复用，修改原文或缩小历史范围后不带入旧摘要。

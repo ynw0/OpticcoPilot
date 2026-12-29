@@ -273,9 +273,12 @@ function renderDiagnostic(view,data,args,display,panel){
         ? "像面"
         : v.surface_type === "coordinate_break"
           ? v.surface + " (坐标断点)"
-          : v.surface;
+          : v.surface_type === "mirror"
+            ? v.surface + " (反射面)"
+            : v.surface;
+    const signLabel = (v) => (v.propagation_sign == null ? "—" : v.propagation_sign > 0 ? "+1" : "-1");
     panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
-    panel.append("同时列出全局与局部交点、单位法线和出射方向余弦；入射角相对局部法线，轴夹角相对全局 +Z 轴。坐标断点不折射光线，仅转换局部坐标系。");
+    panel.append("同时列出全局与局部交点、单位法线和出射方向余弦；入射角相对局部法线，轴夹角相对全局 +Z 轴。坐标断点仅转换局部坐标系；反射面保持前后介质一致并翻转传播方向，分段光程带符号以反映实/虚传播。");
     panel.append(bar(control("导出逐面光线 CSV",()=>{
       const stopped=data.path.find(v=>v.passed===false)?.surface;
       saveTableCsv("逐面光线",[
@@ -284,7 +287,7 @@ function renderDiagnostic(view,data,args,display,panel){
         "全局法线 Nx","全局法线 Ny","全局法线 Nz","局部法线 Nx","局部法线 Ny","局部法线 Nz",
         "全局入射 L","全局入射 M","全局入射 N","局部入射 L","局部入射 M","局部入射 N",
         "全局出射 L","全局出射 M","全局出射 N","局部出射 L","局部出射 M","局部出射 N",
-        "入射角 °","入射轴夹角 °","面前 n",
+        "入射角 °","入射轴夹角 °","面前 n","面后 n","传播方向",
         "分段光程 mm","累计光程 mm","相对强度","状态","错误原因",
       ],data.path.map(v=>[
         data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,v.surface_type??"standard",
@@ -292,14 +295,14 @@ function renderDiagnostic(view,data,args,display,panel){
         ...[0,1,2].map(k=>v.normal?.[k]),...[0,1,2].map(k=>v.local_normal?.[k]),
         ...[0,1,2].map(k=>v.incoming_lmn?.[k]),...[0,1,2].map(k=>v.local_incoming_lmn?.[k]),
         ...[0,1,2].map(k=>v.lmn?.[k]),...[0,1,2].map(k=>v.local_lmn?.[k]),
-        v.incidence_deg,v.axis_angle_deg,v.index_before,
+        v.incidence_deg,v.axis_angle_deg,v.index_before,v.index_after,v.propagation_sign,
         v.segment_opl_mm,v.opl_mm,v.intensity,v.passed===true?"通过":v.passed===false?"中止":"",
         v.error??(v.passed===false?"未提供中止原因":""),
       ]));
     })));
     drawTable(
       ["面", "全局 X/Y/Z mm", "局部 X/Y/Z mm", "全局法线", "局部法线", "全局 L/M/N", "局部 L/M/N",
-       "入射角 °", "面前 n", "分段光程 mm", "累计光程 mm", "状态"],
+       "入射角 °", "面前 n", "面后 n", "传播", "分段光程 mm", "累计光程 mm", "状态"],
       data.path.map((v) => [
         surfLabel(v),
         triple(v.xyz_mm, 5).join(", "),
@@ -310,22 +313,27 @@ function renderDiagnostic(view,data,args,display,panel){
         triple(v.local_lmn, 6).join(", "),
         fmt(v.incidence_deg, 6),
         fmt(v.index_before, 7),
+        fmt(v.index_after, 7),
+        signLabel(v),
         fmt(v.segment_opl_mm, 7),
         fmt(v.opl_mm, 7),
         v.passed ? "通过" : "中止",
       ]),
     );
-    if (Array.isArray(data.frames) && data.coaxial === false) {
+    if (Array.isArray(data.frames) && (data.coaxial === false || data.has_mirrors)) {
       drawTable(
         ["面", "类型", "全局原点 X/Y/Z mm", "局部 X 轴", "局部 Y 轴", "局部 Z 轴"],
-        data.frames.map((fr) => [
-          fr.surface === "image" ? "像面" : fr.surface,
-          fr.surface_type === "coordinate_break" ? "坐标断点" : fr.surface_type === "image" ? "像面" : "标准",
-          triple(fr.origin_mm, 5).join(", "),
-          triple(fr.axes?.x, 6).join(", "),
-          triple(fr.axes?.y, 6).join(", "),
-          triple(fr.axes?.z, 6).join(", "),
-        ]),
+        data.frames.map((fr) => {
+          const isMir = typeof fr.surface === "number" && isMirrorSurface(currentLens.surfaces[fr.surface - 1]);
+          return [
+            fr.surface === "image" ? "像面" : fr.surface,
+            fr.surface_type === "coordinate_break" ? "坐标断点" : fr.surface_type === "image" ? "像面" : isMir ? "反射面" : "标准",
+            triple(fr.origin_mm, 5).join(", "),
+            triple(fr.axes?.x, 6).join(", "),
+            triple(fr.axes?.y, 6).join(", "),
+            triple(fr.axes?.z, 6).join(", "),
+          ];
+        }),
       );
     }
   } else if (view === "opd") {

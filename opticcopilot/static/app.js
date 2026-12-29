@@ -152,6 +152,9 @@ function surfaceCoordFields(s = {}) {
     return_surface: s.return_surface ?? null,
   };
 }
+function isMirrorSurface(s) {
+  return typeof s?.n === "string" && s.n.trim().toLowerCase() === "mirror";
+}
 function isLensCoaxial(design) {
   return !(design?.surfaces ?? []).some(
     (s) =>
@@ -166,7 +169,8 @@ function isLensCoaxial(design) {
 function surfaceKindLabel(s) {
   if (s.surface_type === "coordinate_break")
     return s.coord_return && s.coord_return !== "none" ? "坐标返回" : "坐标断点";
-  const base = asphericKeys.some((k) => s[k]) ? "非球面" : "标准";
+  const aspheric = asphericKeys.some((k) => s[k]);
+  const base = isMirrorSurface(s) ? (aspheric ? "非球面镜" : "反射镜") : (aspheric ? "非球面" : "标准");
   const tilted = s.decenter_x_mm || s.decenter_y_mm || s.tilt_x_deg || s.tilt_y_deg || s.tilt_z_deg;
   return tilted ? base + "·偏倾" : base;
 }
@@ -199,6 +203,7 @@ function editor() {
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
     const isCB = s.surface_type === "coordinate_break";
+    const isMirror = !isCB && isMirrorSurface(s);
     tr.insertCell().textContent = i + 1;
     const kind = document.createElement("button");
     kind.className = "kind";
@@ -249,7 +254,7 @@ function editor() {
       tr.insertCell().append(el);
       if (key === "stop") {
         const coat = document.createElement("button");
-        coat.textContent = isCB ? "—" : {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
+        coat.textContent = isCB ? "—" : isMirror ? "反射" : {ideal:"理想",fresnel:"裸面",film:"薄膜"}[tr.film.coating];
         coat.onclick = kind.onclick;
         tr.insertCell().append(coat);
         const variable = document.createElement("button");
@@ -276,10 +281,13 @@ function highlight() {
   const row = $("rows").rows[selected];
   if (row) {
     const [r, gap, medium] = row.querySelectorAll("[data-param]");
+    const isMirror = medium.value.trim().toLowerCase() === "mirror";
     $("selection").textContent = row.film.surface_type === "coordinate_break"
       ? "S" + (selected+1) + "　" + surfaceKindLabel(row.film) + "　厚度 " + gap.value + " mm"
-      : "S" + (selected+1) + "　R " + (r.value || "∞") +
-        "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
+      : isMirror
+        ? "S" + (selected+1) + "　R " + (r.value || "∞") + "　厚度 " + gap.value + " mm　反射镜"
+        : "S" + (selected+1) + "　R " + (r.value || "∞") +
+          "　厚度 " + gap.value + " mm　介质 " + medium.value + "　" + row.film.coating;
   }
   $("layout").querySelectorAll("[data-surface]").forEach(el =>
     el.classList.toggle("picked", +el.dataset.surface === selected));
@@ -294,10 +302,12 @@ function read() {
     let vals = Array.from(tr.querySelectorAll("[data-param]"));
     const isCB = tr.film.surface_type === "coordinate_break";
     const material = vals[2].value.trim();
-    const n = material === "" && isCB ? null : material.includes(":") ? material : (() => {
-      const parsed = list(material);
-      return parsed.length === 1 ? parsed[0] : parsed;
-    })();
+    const n = material === "" && isCB ? null :
+      material.toLowerCase() === "mirror" ? "mirror" :
+      material.includes(":") ? material : (() => {
+        const parsed = list(material);
+        return parsed.length === 1 ? parsed[0] : parsed;
+      })();
     if (isCB) {
       return {
         ...tr.film,

@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from .catalogs import BUILTIN_CATALOG_PREFIX, entry
 from .materials_catalog import C_LINE, D_LINE, F_LINE
-from .model import Lens, glass_indices, require_coaxial
+from .model import Lens, glass_indices, require_coaxial, require_transmissive
 from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, ZmxUnit
 from .zmx_configurations import export_configurations
@@ -119,6 +119,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     from optiland.physical_apertures.radial import RadialAperture
 
     require_coaxial(lens, "当前 ZMX 导出")
+    require_transmissive(lens, "当前 ZMX 导出")
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
     requested_line = line

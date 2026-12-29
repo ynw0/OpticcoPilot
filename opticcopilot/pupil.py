@@ -9,7 +9,7 @@ from scipy.optimize.elementwise import find_root
 
 from .imaging import normalized_field, optic
 from .jobs import progress
-from .model import Model, require_coaxial
+from .model import Model, require_coaxial, require_transmissive
 
 
 class PupilSampling(Model):
@@ -282,6 +282,7 @@ def pupil_boundary(lens, line, angles, *, spokes=48, rings=12, tolerance=1e-5, d
     from optiland.rays.ray_aiming.initialization import get_stop_radius_strategy
 
     require_coaxial(lens, "同轴有效入瞳边界追迹")
+    require_transmissive(lens, "有效入瞳边界追迹")
     system = optic(lens, line)
     stop = int(system.surfaces.stop_index)
     clear = np.asarray([s.clear for s in lens.surfaces])

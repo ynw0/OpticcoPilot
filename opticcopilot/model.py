@@ -1,4 +1,4 @@
-"""轴对称顺序系统。长度用 mm，波长用 nm，视场为物方半角。"""
+"""顺序光学系统（透射、反射、折反射与折叠光路）。长度用 mm，波长用 nm，视场为物方半角。"""
 
 import math
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from scipy.optimize import brentq
 from scipy.spatial.transform import Rotation
 
@@ -90,7 +90,7 @@ class Surface(Model):
     comment: str = Field(default="", max_length=160)
     radius: float | None = None
     gap: float
-    n: Index | list[Index] | Glass | None = None
+    n: Index | list[Index] | Glass | Literal["mirror"] | None = None
     _indices: tuple[float, ...] = PrivateAttr(default=())
     clear: Positive | None = None
     stop: bool = False
@@ -116,9 +116,20 @@ class Surface(Model):
     a8: float = 0
     a10: float = 0
 
+    @field_validator("n", mode="before")
+    @classmethod
+    def _normalize_mirror(cls, value):
+        if isinstance(value, str) and value.strip().lower() == "mirror":
+            return "mirror"
+        return value
+
     @property
     def is_coordinate_break(self):
         return self.surface_type == "coordinate_break"
+
+    @property
+    def is_mirror(self):
+        return self.n == "mirror"
 
     @property
     def has_transform(self):
@@ -411,11 +422,33 @@ def resolve_surfaces(lens):
                 value = rule.target_mm + surface.sag(h) - (following.sag(h) if following else 0)
             except (ValueError, ArithmeticError) as exc:
                 raise ValueError(f"S{i} 边厚求解在高度 {h:g} mm 处无有效矢高。") from exc
-        if (not math.isfinite(value) or (param in ("gap", "clear") and value <= 0)
+        signs = _propagation_signs(result)
+        next_is_cb = i < n and result[i].is_coordinate_break
+        bad_gap = (
+            param == "gap"
+            and not surface.is_coordinate_break
+            and (
+                value * signs[i - 1] <= 0
+                if lens.is_coaxial
+                else (not next_is_cb and (value == 0 if lens.has_mirrors else value <= 0))
+            )
+        )
+        if (not math.isfinite(value) or bad_gap or (param == "clear" and value <= 0)
                 or (param == "radius" and value == 0)):
             raise ValueError(f"S{i}.{param} 求解结果 {value:g} 不满足物理条件。")
         result[i-1] = surface.model_copy(update={param: value})
     return result
+
+
+def _propagation_signs(surfaces) -> list[int]:
+    """返回每个面后空间的传播方向奇偶性（+1 为正向，每经一次反射翻转符号）。"""
+    direction = 1
+    signs: list[int] = []
+    for s in surfaces:
+        if s.is_mirror:
+            direction = -direction
+        signs.append(direction)
+    return signs
 
 
 class Lens(Model):
@@ -438,12 +471,16 @@ class Lens(Model):
     fields: list[Annotated[float, Field(ge=0, lt=90)]] = Field(
         min_length=1, max_length=20
     )
-    surfaces: list[Surface] = Field(min_length=2, max_length=100)
+    surfaces: list[Surface] = Field(min_length=1, max_length=100)
     solves: list[Solve] = Field(default_factory=list)
 
     @property
     def is_coaxial(self):
         return not any(s.is_coordinate_break or s.has_transform for s in self.surfaces)
+
+    @property
+    def has_mirrors(self):
+        return any(s.is_mirror for s in self.surfaces)
 
     def is_solved(self, surface, parameter):
         return any(r.surface == surface and r.parameter == parameter for r in self.solves)
@@ -476,10 +513,18 @@ class Lens(Model):
         if len(set(self.wavelengths)) != len(self.wavelengths):
             raise ValueError("波长不能重复。")
         coaxial = self.is_coaxial
+        mirrors = self.has_mirrors
+        if len(self.surfaces) < 2 and not mirrors:
+            raise ValueError("纯透射系统至少需要 2 个光学面；单面反射镜请将介质设为 mirror。")
         if not coaxial and self.aperture_type in ("imageFNO", "workingFNO"):
             raise ValueError("含偏心、倾斜或坐标断点的系统暂不支持像方 F/# 或近轴工作 F/# 孔径，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
+        signs = _propagation_signs(self.surfaces)
         for i, s in enumerate(self.surfaces):
+            direction = signs[i]
+            next_is_cb = i + 1 < len(self.surfaces) and self.surfaces[i + 1].is_coordinate_break
             if s.is_coordinate_break:
+                if s.is_mirror:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，不能设为反射面 mirror。")
                 if s.radius is not None or s.conic != 0 or any(s.asphere):
                     raise ValueError(f"第 {i+1} 面为坐标断点，曲率半径、圆锥和非球面系数须留空或为零。")
                 if s.stop:
@@ -499,23 +544,41 @@ class Lens(Model):
                     if s.has_transform:
                         raise ValueError(f"第 {i+1} 面启用了坐标返回，请将手动偏心与倾斜参数保持为零。")
             else:
-                if s.gap <= 0:
-                    raise ValueError(f"第 {i+1} 面的轴向间隔必须大于 0。")
+                if not self.is_solved(i + 1, "gap"):
+                    if coaxial:
+                        if s.gap * direction <= 0:
+                            if direction < 0:
+                                raise ValueError(f"第 {i+1} 面位于奇数次反射后的反向传播空间，轴向间隔须小于 0。")
+                            raise ValueError(f"第 {i+1} 面的轴向间隔必须大于 0。")
+                    elif not next_is_cb:
+                        if mirrors:
+                            if s.gap == 0:
+                                raise ValueError(f"第 {i+1} 面的轴向间隔不能为 0（仅紧邻坐标断点前允许为 0）。")
+                        elif s.gap <= 0:
+                            raise ValueError(f"第 {i+1} 面的轴向间隔必须大于 0。")
                 if s.n is None:
-                    raise ValueError(f"第 {i+1} 面缺少介质折射率或玻璃牌号。")
+                    raise ValueError(f"第 {i+1} 面缺少介质折射率、玻璃牌号或 mirror。")
+                if s.is_mirror and (s.coating != "ideal" or s.layers):
+                    raise ValueError(f"第 {i+1} 面为反射面，当前仅支持理想反射 ideal。")
                 if s.clear is None:
                     raise ValueError(f"第 {i+1} 面缺少通光半径 clear。")
                 if s.coord_return != "none" or s.return_surface is not None:
                     raise ValueError(f"第 {i+1} 面不是坐标断点，不能设置坐标返回。")
         if sum(s.stop for s in self.surfaces) != 1:
             raise ValueError("请指定一个光阑面。")
-        if not coaxial and self.solves:
+        if (not coaxial or mirrors) and self.solves:
             for rule in self.solves:
-                if not isinstance(rule, (Pickup, MaterialPickup)):
+                if not coaxial and not isinstance(rule, (Pickup, MaterialPickup)):
                     raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解仅支持同轴系统，含偏心、倾斜或坐标断点时请先解除。")
+                if mirrors and not isinstance(rule, (Pickup, ParaxialFocus)):
+                    raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解暂不支持反射系统，反射系统目前支持同量纲拾取与同轴近轴焦点求解。")
                 if rule.surface <= len(self.surfaces) and self.surfaces[rule.surface - 1].is_coordinate_break:
                     raise ValueError(f"S{rule.surface} 为坐标断点，不支持参数求解。")
-                if rule.source <= len(self.surfaces) and self.surfaces[rule.source - 1].is_coordinate_break:
+                if (
+                    isinstance(rule, (Pickup, MaterialPickup))
+                    and rule.source <= len(self.surfaces)
+                    and self.surfaces[rule.source - 1].is_coordinate_break
+                ):
                     raise ValueError(f"S{rule.source} 为坐标断点，不能作为拾取源。")
         focus = None
         angle = None
@@ -546,7 +609,7 @@ class Lens(Model):
                 raise ValueError(f"第 {i+1} 面的薄膜类型与膜层列表不一致。")
             if self.polarization == "ignore" and s.coating != "ideal":
                 raise ValueError(f"第 {i+1} 面启用了膜层，请选择无偏振或指定偏振态。")
-            if self.is_solved(i+1, "n"):
+            if self.is_solved(i+1, "n") or s.is_mirror:
                 continue
             if isinstance(s.n, str):
                 try:
@@ -561,16 +624,18 @@ class Lens(Model):
         if self.solves:
             self.surfaces = resolve_surfaces(self)
         for i, s in enumerate(self.surfaces):
+            prev = (1.0,) * len(self.wavelengths) if i == 0 else tuple(
+                self.surfaces[i - 1].index(j) for j in range(len(self.wavelengths))
+            )
             if s.is_coordinate_break:
-                prev = (1.0,) * len(self.wavelengths) if i == 0 else tuple(
-                    self.surfaces[i - 1].index(j) for j in range(len(self.wavelengths))
-                )
                 if s.n is None:
                     s._indices = prev
                 elif any(not math.isclose(s.index(j), prev[j], rel_tol=0.0, abs_tol=1e-12)
                          for j in range(len(self.wavelengths))):
                     raise ValueError(f"第 {i + 1} 面为坐标断点，介质折射率必须与前面介质一致。")
                 continue
+            if s.is_mirror:
+                s._indices = prev
             if s.radius == 0 or (s.radius is None and s.conic != 0):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
             if s.radius is not None and (1 + s.conic) * (s.clear / s.radius) ** 2 >= 1:
@@ -591,16 +656,29 @@ class Lens(Model):
                 h, sag = minimum_sag_difference(None, s, 0, s.clear)
                 if self.object_distance_mm + sag <= 0:
                     raise ValueError(f"物面与首面在半径 {h:g} mm 处相交。")
-            h, delta = minimum_sag_difference(s, after, 0, edge)
-            distance = s.gap + delta
+            if signs[i] > 0:
+                h, delta = minimum_sag_difference(s, after, 0, edge)
+                distance = s.gap + delta
+            else:
+                h, delta = minimum_sag_difference(after, s, 0, edge)
+                distance = -s.gap + delta
             if not math.isfinite(distance) or distance <= 0:
                 raise ValueError(f"第 {i + 1} 面与下一面相交或间距无效，半径 {h:g} mm。")
         return self
 
 
+def propagation_signs(lens: Lens) -> list[int]:
+    return _propagation_signs(lens.surfaces)
+
+
 def require_coaxial(lens: Lens, operation: str):
     if not lens.is_coaxial:
         raise ValueError(f"{operation}仅支持同轴系统，当前镜头包含偏心、倾斜或坐标断点。")
+
+
+def require_transmissive(lens: Lens, operation: str):
+    if lens.has_mirrors:
+        raise ValueError(f"{operation}当前仅支持纯透射系统，当前镜头包含反射面。")
 
 
 def _rotation_x(rad: float):
@@ -772,8 +850,14 @@ def minimum_gap(lens: Lens, surface: int):
     current = lens.surfaces[surface - 1]
     following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
     radius = min(current.clear, following.clear) if following else current.clear
-    h, delta = minimum_sag_difference(current, following, 0, radius, samples=129)
-    return {"surface": surface, "height_mm": h, "mm": current.gap + delta}
+    direction = propagation_signs(lens)[surface - 1]
+    if direction > 0:
+        h, delta = minimum_sag_difference(current, following, 0, radius, samples=129)
+        clearance = current.gap + delta
+    else:
+        h, delta = minimum_sag_difference(following, current, 0, radius, samples=129)
+        clearance = -current.gap + delta
+    return {"surface": surface, "height_mm": h, "mm": clearance}
 
 
 def transfer_matrix(lens: Lens, line: int):
@@ -782,9 +866,11 @@ def transfer_matrix(lens: Lens, line: int):
 
 
 def _matrix(surfaces, line, *, to_next=False):
-    a, b, c, d, n = 1.0, 0.0, 0.0, 1.0, 1.0
+    a, b, c, d, n, direction = 1.0, 0.0, 0.0, 1.0, 1.0, 1
     for i, s in enumerate(surfaces):
-        m = s.index(line)
+        if s.is_mirror:
+            direction = -direction
+        m = direction * s.index(line)
         power = (m - n) / s.radius if s.radius else 0.0
         c, d = c - power * a, d - power * b
         if to_next or i + 1 < len(surfaces):
@@ -797,4 +883,5 @@ def first_order(lens: Lens, line: int):
     a, b, c, d = transfer_matrix(lens, line)
     if abs(c) < 1e-14:
         raise ValueError("系统为无焦或接近无焦，无法给出有限焦距。")
-    return {"efl_mm": -1 / c, "bfl_mm": -a / c, "abcd": [[a, b], [c, d]]}
+    final_sign = propagation_signs(lens)[-1]
+    return {"efl_mm": -final_sign / c, "bfl_mm": -final_sign * a / c, "abcd": [[a, b], [c, d]]}

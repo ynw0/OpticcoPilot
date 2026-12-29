@@ -738,7 +738,7 @@ function projectFiles() {
     });
   const fileInput = $("externalFile");
   const form = $("nativeForm");
-  $("nativeSettings").onclick = () => $("nativeDialog").showModal();
+  if ($("nativeSettings")) $("nativeSettings").onclick = () => $("nativeDialog").showModal();
   $("nativeCancel").onclick = () => $("nativeDialog").close();
   $("nativeOp").onchange = () => {
     const op = $("nativeOp").value;

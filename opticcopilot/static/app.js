@@ -113,6 +113,7 @@ function resetResults() {
     "legend",
     "quality",
     "qualityHighlights",
+    "standardEngineCompare",
     "mtfLegend",
     "mtftitle",
     "mtfCondition",
@@ -629,7 +630,8 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
     if(useWindowSampling)args=applyWindowSampling("quality",args);
     if(!isLensCoaxial(lens)) args={...args, frequency:null, with_distortion:false};
   }
-  const body = { lens, args },sequence=liveAnalysisSequence;
+  const engine = activeComputeEngine(name === "analyze" ? $("analysis") : null);
+  const body = { lens, args, engine },sequence=liveAnalysisSequence;
   if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
     return queueCalculation(name, body, r => finishRun(name, body, r));
   const result=await request("tool/"+name,body);
@@ -647,6 +649,7 @@ function finishRun(name, body, r) {
     if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
     updateSelectors(lens);
     render();
+    if (typeof renderEngineComparison === "function") renderEngineComparison(r.engine_comparison, $("standardEngineCompare"));
   }
   record = { name, ...body, result: r };
   $("download").disabled = false;
@@ -657,6 +660,17 @@ function finishRun(name, body, r) {
   if (name === "analyze") {record.display_line=Number($("line").value);markLiveAnalysisCurrent(record);updateWindowSamplingStatus(body.args);}
 }
 $("mode").onchange = $("source").onchange = updateMode;
+if ($("computeEngine")) {
+  $("computeEngine").onchange = () => {
+    const val = $("computeEngine").value;
+    storePreferences({ compute_engine: val });
+    for (const sel of document.querySelectorAll(".zEngineSelect")) {
+      sel.dataset.overridden = "false";
+    }
+    syncComputeEngineUI(val);
+    request("engine/settings", { default_engine: val }).catch(() => {});
+  };
+}
 $("args").oninput = () => {
   if (chatModes.includes($("mode").value))
     $("chat").dataset.draft = $("args").value;
@@ -852,6 +866,7 @@ guard(async () => {
   blankDesign = data.lens;
   lens = structuredClone(blankDesign);
   applyPreferences(data.model);
+  if (typeof syncEngineSettingsFromServer === 'function') syncEngineSettingsFromServer();
   $("source").replaceChildren(...data.cases.map((key) => new Option(key, key)));
   editor();
   updateMode();

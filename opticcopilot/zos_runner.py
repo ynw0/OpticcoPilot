@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import sys
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
@@ -13,24 +14,130 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def environment():
+_LOADED_OPTICSTUDIO_DIR = None
+
+
+def _engine_config_path():
+    custom = os.environ.get("OPTICCOPILOT_ENGINE_CONFIG", "").strip()
+    if custom:
+        return Path(custom)
+    return Path.home() / ".opticcopilot" / "engine_settings.json"
+
+
+def normalize_opticstudio_dir(raw):
+    text = (raw or "").strip().strip('"').strip("'")
+    if not text:
+        return ""
+    if text.lower().endswith(".exe"):
+        return str(Path(text).parent)
+    return text
+
+
+def load_engine_settings():
+    defaults = {
+        "zemax_dir": normalize_opticstudio_dir(os.environ.get("OPTICCOPILOT_ZEMAX_DIR", "")),
+        "default_engine": "native",
+        "zos_mode": "standalone",
+        "zos_instance": 0,
+    }
+    cfg = _engine_config_path()
+    if not cfg.is_file():
+        return defaults
+    try:
+        stored = json.loads(cfg.read_text("utf-8"))
+        if not isinstance(stored, dict):
+            return defaults
+    except (OSError, ValueError):
+        return defaults
+    zemax_dir = normalize_opticstudio_dir(stored.get("zemax_dir", defaults["zemax_dir"]))
+    default_engine = stored.get("default_engine", "native")
+    if default_engine not in ("native", "zemax", "both"):
+        default_engine = "native"
+    zos_mode = stored.get("zos_mode", "standalone")
+    if zos_mode not in ("standalone", "extension"):
+        zos_mode = "standalone"
+    try:
+        zos_instance = max(0, int(stored.get("zos_instance", 0)))
+    except (TypeError, ValueError):
+        zos_instance = 0
+    return {
+        "zemax_dir": zemax_dir,
+        "default_engine": default_engine,
+        "zos_mode": zos_mode,
+        "zos_instance": zos_instance,
+    }
+
+
+def save_engine_settings(data):
+    current = load_engine_settings()
+    if "zemax_dir" in data:
+        current["zemax_dir"] = normalize_opticstudio_dir(data.get("zemax_dir"))
+    if "default_engine" in data:
+        if data["default_engine"] not in ("native", "zemax", "both"):
+            raise ValueError("默认计算引擎仅支持 native、zemax 或 both。")
+        current["default_engine"] = data["default_engine"]
+    if "zos_mode" in data:
+        if data["zos_mode"] not in ("standalone", "extension"):
+            raise ValueError("ZOS-API 连接模式仅支持 standalone 或 extension。")
+        current["zos_mode"] = data["zos_mode"]
+    if "zos_instance" in data and data["zos_instance"] is not None:
+        inst = int(data["zos_instance"])
+        if inst < 0:
+            raise ValueError("实例编号不能为负数。")
+        current["zos_instance"] = inst
+    cfg = _engine_config_path()
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+    return current
+
+
+def environment(opticstudio_directory=None):
     try:
         package = version("zospy")
     except PackageNotFoundError:
         package = None
-    return {"platform": sys.platform, "zospy": package, "connected": False}
+    settings = load_engine_settings()
+    target_dir = (
+        normalize_opticstudio_dir(opticstudio_directory)
+        if opticstudio_directory is not None
+        else settings["zemax_dir"]
+    )
+    dir_exists = bool(target_dir) and Path(target_dir).is_dir()
+    dll_found = dir_exists and (
+        (Path(target_dir) / "ZOSAPI.dll").is_file()
+        or (Path(target_dir) / "OpticStudio.exe").is_file()
+    )
+    restart_required = (
+        _LOADED_OPTICSTUDIO_DIR is not None
+        and target_dir != _LOADED_OPTICSTUDIO_DIR
+    )
+    return {
+        "platform": sys.platform,
+        "zospy": package,
+        "connected": False,
+        "zemax_dir": target_dir,
+        "zemax_dir_exists": dir_exists,
+        "zemax_dll_found": dll_found,
+        "loaded_dir": _LOADED_OPTICSTUDIO_DIR,
+        "restart_required": restart_required,
+        "ready": sys.platform == "win32" and package is not None,
+    }
 
 
 @contextmanager
-def connection(mode, instance=None):
+def connection(mode, instance=None, opticstudio_directory=None):
     """外层调用方串行化 ZOSPy 单例。交互扩展不接管已有任务。"""
-    info = environment()
+    global _LOADED_OPTICSTUDIO_DIR
+    info = environment(opticstudio_directory)
+    target_dir = info["zemax_dir"]
     if sys.platform != "win32":
         raise RuntimeError(
-            "ZOS-API 需要 Windows 和已授权的 OpticStudio。可先生成离线复核包。"
+            "ZOS-API 需要 Windows 和已授权的 OpticStudio。请在 Windows 环境运行，或在「设置 → 计算引擎」生成离线复核包。"
         )
-    if info["zospy"] != "2.2.0":
-        raise RuntimeError("请在运行服务的 Windows 环境安装 zospy==2.2.0。")
+    if not info["zospy"]:
+        raise RuntimeError('请在运行服务的 Windows 环境安装 ZOSPy（pip install ".[zemax]"）。')
+    if target_dir and not Path(target_dir).is_dir():
+        raise RuntimeError(f"配置的 Zemax 安装目录不存在：{target_dir}")
     if mode not in ("standalone", "extension") or (
         instance is not None and mode != "extension"
     ):
@@ -42,7 +149,16 @@ def connection(mode, instance=None):
         raise RuntimeError(f"无法加载 ZOSPy 或 .NET，{exc}") from exc
 
     try:
-        zos = zp.ZOS.get_instance() or zp.ZOS()
+        existing = zp.ZOS.get_instance()
+        if existing is not None:
+            if _LOADED_OPTICSTUDIO_DIR is not None and target_dir != _LOADED_OPTICSTUDIO_DIR:
+                raise RuntimeError(
+                    "已加载的 OpticStudio 目录已变更，请重启 OpticcoPilot 服务后再使用新目录。"
+                )
+            zos = existing
+        else:
+            zos = zp.ZOS(opticstudio_directory=target_dir) if target_dir else zp.ZOS()
+            _LOADED_OPTICSTUDIO_DIR = target_dir
         if zos.Application is not None:
             raise RuntimeError("当前进程已有 ZOS-API 连接，未接管该连接。")
         try:

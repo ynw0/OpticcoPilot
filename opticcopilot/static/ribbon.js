@@ -117,7 +117,7 @@ const ribbonTabs = [
         "波长数据:wave:$waves", "系统摘要:page:$summary"
       ],
       偏好与配置: [
-        "系统设置:tune:!model"
+        "计算引擎:tune:!engine", "系统设置:tune:!model"
       ]
     }
   },
@@ -204,9 +204,6 @@ const ribbonTabs = [
       非序列与偏振: [
         "光源探测:psf:~illuminate", "鬼像路径:lens:~ghosts",
         "前向散射:spot:/scatter", "偏振光瞳:wave:/jones"
-      ],
-      原生追迹: [
-        "矩形探测器:grid:^detector", "实光线:spot:^spot"
       ]
     }
   },
@@ -241,9 +238,8 @@ const ribbonTabs = [
         ]}
       ],
       扩展与记录: [
-        { label: "OpticStudio / 插件", glyph: "plugin", items: [
-          "ZOS-API 对照:trace:zosCompare", "OpticStudio 原生:lens:nativeSettings",
-          "原生目录:grid:^catalog", "运行插件:run:pluginRun"
+        { label: "引擎与插件", glyph: "plugin", items: [
+          "计算引擎设置:tune:!engine", "运行插件:run:pluginRun"
         ]},
         { label: "计算与任务", glyph: "clock", items: [
           "计算记录:clock:@recordsBtn", "后台任务详情:clock:jobDetailsMenu",

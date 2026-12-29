@@ -397,7 +397,7 @@ async function importFiles(design,attached) {
 }
 
 function setupZemaxLibrary() {
-  $("zosCompare").onclick=()=>guard(openZosCompare);
+  if($("zosCompare"))$("zosCompare").onclick=()=>guard(openZosCompare);
   $("writeZmx").onclick=()=>guard(async()=>{
     const current=read(), line=current.aperture_type==="workingFNO"?current.working_fno_line:+$("line").value;
     await exportReview(current,line,JSON.parse(savedPlans.get("optimize")||"{}"));

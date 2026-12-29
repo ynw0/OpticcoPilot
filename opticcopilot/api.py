@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, model_validator
 
-from . import agent_mcp, checkpoints, compute_pool, jobs, terminal, terminal_session, zmx
+from . import agent_mcp, checkpoints, compute_pool, jobs, terminal, terminal_session, zmx, zos_engine, zos_runner
 from .apertures import AperturePreview, aperture_map
 from .agent import (
     AGENT_TOOLS,
@@ -38,7 +38,7 @@ from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
 from .design import Optimization, Tolerance, manufacturing_lens, tolerance_inputs
 from .engines import cases, load_source
-from .exchange import NativeSettings, evaluate_upload
+from .exchange import NativeSettings, _zemax_lock, evaluate_upload
 from .model import Lens, Model
 from .requirements import RequirementsRecord
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
@@ -64,6 +64,20 @@ app = FastAPI(title="OpticcoPilot", lifespan=lifespan)
 class Request(Model):
     lens: Lens | None = None
     args: dict = Field(default_factory=dict)
+    engine: Literal["native", "zemax", "both"] = "native"
+
+
+class EngineSettingsUpdate(Model):
+    zemax_dir: str | None = Field(default=None, max_length=512)
+    default_engine: Literal["native", "zemax", "both"] | None = None
+    zos_mode: Literal["standalone", "extension"] | None = None
+    zos_instance: int | None = Field(default=None, ge=0)
+
+
+class ZemaxTestRequest(Model):
+    zemax_dir: str | None = Field(default=None, max_length=512)
+    zos_mode: Literal["standalone", "extension"] = "standalone"
+    zos_instance: int | None = Field(default=None, ge=0)
 
 
 class Task(Model):
@@ -352,11 +366,44 @@ def source(key: str):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get("/api/engine/settings")
+def get_engine_settings():
+    settings = zos_runner.load_engine_settings()
+    return {"settings": settings, "environment": zos_runner.environment(settings["zemax_dir"])}
+
+
+@app.post("/api/engine/settings")
+def update_engine_settings(body: EngineSettingsUpdate):
+    try:
+        payload = body.model_dump(exclude_none=True)
+        settings = zos_runner.save_engine_settings(payload)
+        return {"settings": settings, "environment": zos_runner.environment(settings["zemax_dir"])}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/engine/test-zemax")
+def test_zemax_connection(body: ZemaxTestRequest):
+    try:
+        instance = body.zos_instance if body.zos_mode == "extension" else None
+        with _zemax_lock, zos_runner.connection(
+            body.zos_mode, instance, opticstudio_directory=body.zemax_dir
+        ) as (_, info):
+            return info
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/tool/{name}")
 def tool(name: str, body: Request):
     if name not in TOOLS:
         raise HTTPException(404, "没有该工具。")
     try:
+        if body.engine != "native" and body.lens is not None:
+            return zos_engine.run_with_engine(
+                name, body.args, body.lens, detail=True, engine=body.engine,
+                native_executor=lambda: execute(name, body.args, body.lens, detail=True),
+            )
         return execute(name, body.args, body.lens, detail=True)
     except (ValueError, ArithmeticError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -711,6 +758,15 @@ def start_job(name: Literal["merit_wizard", "diagnose", "reverse_elements", "can
                 body.task, history=body.history, attachments=body.attachments, settings=body.settings, api_key=x_model_key
             ), interactive=True)
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
+            if body.engine != "native":
+                return jobs.submit(
+                    lambda: zos_engine.run_with_engine(
+                        name, body.args, body.lens, detail=True, engine=body.engine,
+                        native_executor=lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True),
+                    ),
+                    parallel=False,
+                    preview_tool="optimize" if name == "optimize" else None,
+                )
             return jobs.submit(lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True),
                                parallel=True, preview_tool="optimize" if name == "optimize" else None)
         raise ValueError("任务类型与请求不符或缺少镜头数据。")

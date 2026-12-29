@@ -8,9 +8,46 @@ const preferences = {
   progressive_tools:true, budget:{...defaultBudget},
   instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], mcpServers:[], shortcuts:{},
+  compute_engine:"native", zemax_dir:"", zos_mode:"standalone", zos_instance:0,
   analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},modelThinking:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
+function activeComputeEngine(win=null) {
+  const localSel=win?.querySelector?.(".zEngineSelect");
+  const val=localSel?.value || $("computeEngine")?.value || preferences.compute_engine || "native";
+  return ["native","zemax","both"].includes(val) ? val : "native";
+}
+function syncComputeEngineUI(engine=preferences.compute_engine||"native") {
+  const val=["native","zemax","both"].includes(engine) ? engine : "native";
+  const top=$("computeEngine");
+  if(top){
+    top.value=val;
+    top.dataset.engine=val;
+  }
+  for(const sel of document.querySelectorAll(".zEngineSelect")){
+    if(sel.dataset.overridden!=="true"){
+      sel.value=val;
+      sel.dataset.engine=val;
+    }
+  }
+}
+async function syncEngineSettingsFromServer() {
+  try{
+    const data=await request("engine/settings");
+    if(data?.settings){
+      const next={
+        zemax_dir:data.settings.zemax_dir||"",
+        zos_mode:data.settings.zos_mode||"standalone",
+        zos_instance:data.settings.zos_instance??0,
+      };
+      if(!localStorage.getItem("optic.preferences") && data.settings.default_engine){
+        next.compute_engine=data.settings.default_engine;
+      }
+      Object.assign(preferences,next);
+      syncComputeEngineUI(preferences.compute_engine);
+    }
+  }catch{}
+}
 const shortcutActions={
   save:{label:"保存工程",button:"saveProject",initial:"Mod+s"},
   run:{label:"追迹 / 发送对话",button:"run",initial:"Mod+Enter"},
@@ -118,6 +155,7 @@ function applyPreferences(defaultModel=serverModel) {
   serverModel=defaultModel;
   updateReasoningOptions();
   document.body.dataset.accent=preferences.accent;
+  syncComputeEngineUI(preferences.compute_engine);
   document.body.dataset.density=preferences.density;
   document.body.classList.toggle("still",!preferences.motion);
   $("model").textContent=($("agentMode").value==="plan" && preferences.planModel) || preferences.model || serverModel || "未配置模型";
@@ -327,6 +365,7 @@ async function settingsDialog(page,initial="") {
   nav.className="settingsNav";
   nav.setAttribute("aria-label","设置分类");
   const navItems=[
+    ["engine","tune","计算引擎"],
     ["model","model","模型与协议"],
     ["agent","tune","智能体"],
     ["personal","person","外观与偏好"],
@@ -355,7 +394,104 @@ async function settingsDialog(page,initial="") {
   const p=preferences;
   let save;
   if(page==="backup") return settingsBackupPanel(form,error);
-  if (page==="model") {
+  if (page==="engine") {
+    form.innerHTML =
+      '<label>默认计算引擎<select name="compute_engine">' +
+        '<option value="native">原生引擎 (Optiland)</option>' +
+        '<option value="zemax">Zemax 引擎 (ZOS-API)</option>' +
+        '<option value="both">原生 + Zemax 双引擎对照</option>' +
+      '</select></label>' +
+      '<fieldset class="modelLimits"><legend>Zemax / OpticStudio 配置</legend>' +
+        '<label>Zemax 安装文件夹<input name="zemax_dir" placeholder="例如 C:\\Program Files\\Ansys Zemax OpticStudio 2024 R1.03"></label>' +
+        '<small class="hint">填写包含 OpticStudio.exe 与 ZOSAPI.dll 的安装目录（留空则自动从 Windows 注册表查找）。</small>' +
+        '<label>ZOS-API 连接方式<select name="zos_mode">' +
+          '<option value="standalone">独立后台实例 (Standalone · 自动打开临时副本)</option>' +
+          '<option value="extension">交互扩展 (Extension · 连接已打开的 OpticStudio)</option>' +
+        '</select></label>' +
+        '<label class="zosInstanceRow">交互扩展实例编号<input name="zos_instance" type="number" min="0" step="1" value="0"></label>' +
+      '</fieldset>';
+    const f=form.elements;
+    const instRow=form.querySelector(".zosInstanceRow");
+    const syncInst=()=>{instRow.hidden=f.zos_mode.value!=="extension";};
+    f.compute_engine.value=p.compute_engine||"native";
+    f.zemax_dir.value=p.zemax_dir||"";
+    f.zos_mode.value=p.zos_mode||"standalone";
+    f.zos_instance.value=String(p.zos_instance??0);
+    f.zos_mode.onchange=syncInst;
+    syncInst();
+
+    const envBox=document.createElement("div");
+    envBox.className="engineEnvStatus";
+    envBox.textContent="正在检查本机 Zemax 环境…";
+    const testOut=reportElement("p","");
+    testOut.className="hint";
+    const testBtn=control("测试 Zemax 连接",async()=>{
+      testBtn.disabled=true;
+      testOut.textContent="正在连接 OpticStudio…";
+      try{
+        const res=await request("engine/test-zemax",{
+          zemax_dir:f.zemax_dir.value.trim(),
+          zos_mode:f.zos_mode.value,
+          zos_instance:f.zos_mode.value==="extension"?Math.max(0,Number(f.zos_instance.value)||0):null,
+        });
+        testOut.textContent="连接成功 · OpticStudio "+(res.opticstudio||"")+" · 许可 "+(res.license||"有效")+" · 模式 "+(res.system_mode||"");
+      }catch(e){
+        testOut.textContent="连接失败："+e.message;
+      }finally{
+        testBtn.disabled=false;
+      }
+    });
+    const offlineWrap=document.createElement("details");
+    offlineWrap.className="engineOfflineDetails";
+    offlineWrap.append(
+      reportElement("summary","跨机离线复核包（Linux 服务端 / 无本机 OpticStudio 时使用）"),
+      bar(
+        control("生成 / 导入离线复核包",()=>{
+          $("workspaceInfo").close();
+          if(typeof openZosCompare==="function") guard(openZosCompare);
+        }),
+        control("打开原生 .zmx/.zos 文件",()=>{
+          $("workspaceInfo").close();
+          if($("nativeDialog")) $("nativeDialog").showModal();
+        })
+      )
+    );
+    form.append(envBox,bar(testBtn),testOut,offlineWrap);
+
+    request("engine/settings").then(data=>{
+      if(!form.isConnected||!data)return;
+      if(data.settings){
+        if(!f.zemax_dir.value && data.settings.zemax_dir) f.zemax_dir.value=data.settings.zemax_dir;
+        f.zos_mode.value=data.settings.zos_mode||f.zos_mode.value;
+        f.zos_instance.value=String(data.settings.zos_instance??0);
+        syncInst();
+      }
+      const env=data.environment||{};
+      const parts=[
+        "服务端系统："+(env.platform||"unknown"),
+        "ZOSPy："+(env.zospy||"未安装"),
+        env.zemax_dir?(env.zemax_dir_exists?(env.zemax_dll_found?"目录已检测到 ZOSAPI":"目录存在（未检测到 ZOSAPI.dll）"):"目录不存在"):"未指定目录（自动检测）",
+      ];
+      if(env.restart_required) parts.push("切换目录需重启服务");
+      envBox.textContent=parts.join(" · ");
+      envBox.dataset.ready=String(!!env.ready);
+    }).catch(()=>{envBox.textContent="无法读取服务端引擎状态。";});
+
+    save=async()=>{
+      const compute_engine=f.compute_engine.value;
+      const zemax_dir=f.zemax_dir.value.trim();
+      const zos_mode=f.zos_mode.value;
+      const zos_instance=Math.max(0,Number(f.zos_instance.value)||0);
+      await request("engine/settings",{
+        zemax_dir,
+        default_engine:compute_engine,
+        zos_mode,
+        zos_instance,
+      });
+      storePreferences({compute_engine,zemax_dir,zos_mode,zos_instance});
+      syncComputeEngineUI(compute_engine);
+    };
+  } else if (page==="model") {
     const providerOptions='<option value="">自动识别</option>'+
       '<option value="openai_compatible">OpenAI Chat Completions</option>'+
       '<option value="openai_responses">OpenAI Responses</option>'+
@@ -632,7 +768,7 @@ async function settingsDialog(page,initial="") {
   form.append(submit);
   form.onsubmit=e=>{
     e.preventDefault();
-    notice(error,()=>{save();$("workspaceInfo").close();status("设置已保存");})();
+    notice(error,async()=>{await save();$("workspaceInfo").close();status("设置已保存");})();
   };
 }
 

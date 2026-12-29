@@ -962,6 +962,10 @@ function renderIndependentResult(state,entry,display) {
       target:content,lens:entry.lens,field:display.field,title:state.title
     });
   }
+  if (entry?.result?.engine_comparison && typeof renderEngineComparison === "function") {
+    const cmpNode = renderEngineComparison(entry.result.engine_comparison);
+    if (cmpNode) content.prepend(cmpNode);
+  }
   state.body.replaceChildren(...content.childNodes);
   state.win.refreshAnalysisText?.();
   const displayed=independentDisplayedRecord(state);
@@ -1063,7 +1067,7 @@ async function updateIndependentAnalysis(win) {
     // Use the same lens validation endpoint, including server-side solves,
     // without overwriting the editor or changing the primary analysis.
     const current=await request("validate",raw);
-    const body={lens:current,args};
+    const body={lens:current,args,engine:activeComputeEngine(state.win)};
     if(backgroundAnalysisTools.has(state.name)){
       await queueCalculation(state.name,body,null,null,{title:state.title,metadata,canApply,complete,settled});
       return;

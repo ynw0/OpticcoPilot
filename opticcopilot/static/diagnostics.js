@@ -733,10 +733,11 @@ async function showAnalysis() {
   status("正在追迹…");
   $("download").disabled = true;
   $("log").replaceChildren();
+  const engine = activeComputeEngine($("analysis"));
   if (backgroundAnalysisTools.has(name))
-    return queueCalculation(name, {lens:current, args}, result =>
+    return queueCalculation(name, {lens:current, args, engine}, result =>
       finishAnalysis(current,name,args,view,result,line,sequence,angle));
-  finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args}),line,sequence,angle);
+  finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args,engine}),line,sequence,angle);
 }
 function finishAnalysis(current,name,args,view,result,submittedLine,sequence,submittedField) {
   if(sequence!==liveAnalysisSequence){
@@ -747,12 +748,18 @@ function finishAnalysis(current,name,args,view,result,submittedLine,sequence,sub
   const data = view === "energy" ? result.lines[line] : result;
   lens = current;
   drawDiagnostic(view,data,args,{target:$("diagnostic"),lens:current,field:submittedField,title:$("view").selectedOptions[0].text});
+  if (result?.engine_comparison && typeof renderEngineComparison === "function") {
+    const cmpNode = renderEngineComparison(result.engine_comparison);
+    if (cmpNode) $("diagnostic").prepend(cmpNode);
+  }
   record = { name, lens, args, result, display_line:view==="energy"?line:null, display_field:view==="energy"?submittedField:null };
   markLiveAnalysisCurrent(record);
   updateWindowSamplingStatus(args);
   $("download").disabled = false;
+  const engTag = result?.engine_comparison?.engine === "zemax" ? "Zemax · " :
+    result?.engine_comparison?.engine === "both" ? "Optiland + Zemax · " : "Optiland · ";
   status(
-    "Optiland · " +
+    engTag +
       ((view === "spot_matrix" || data.wavelengths_nm?.length > 1) ? "多波长 · " : data.wavelength_nm + " nm · ") +
       $("view").selectedOptions[0].text,
   );

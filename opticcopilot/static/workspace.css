@@ -986,3 +986,122 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   background:#ffffff16;border-color:#ffffff2e;color:#f0f7ff;font-size:.88em;
 }
 #graphViewer .graphHeader button:hover{background:#ffffff2c;border-color:#7dd3fc;color:#ffffff}
+
+
+/* Unified Compute Engine Selector & Dual-Engine Comparison Card */
+.engineSelect,
+.zEngineSelect {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border, #d0dce8);
+  background: var(--surface, #fff);
+  color: var(--ink, #17283a);
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.engineSelect[data-engine="zemax"],
+.zEngineSelect[data-engine="zemax"] {
+  border-color: #d97706;
+  background: #fffbeb;
+  color: #b45309;
+}
+.engineSelect[data-engine="both"],
+.zEngineSelect[data-engine="both"] {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+.zEngineSelect {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+.engineEnvStatus {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #f4f7fb;
+  border: 1px solid #d9e3ee;
+  color: #334e68;
+  margin: 8px 0 4px;
+}
+.engineEnvStatus[data-ready="true"] {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+.engineOfflineDetails {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.engineOfflineDetails summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+.engineOfflineDetails .bar {
+  margin-top: 8px;
+}
+.engineCompareHost:empty {
+  display: none;
+}
+.engineCompareCard {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #ddd6fe;
+  background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%);
+}
+.engineCompareCard.unavailable {
+  border-color: #fde68a;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+}
+.engineCompareHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.engineBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ede9fe;
+  color: #5b21b6;
+}
+.engineBadge.zemax {
+  background: #fef3c7;
+  color: #92400e;
+}
+.engineCompareMsg {
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  color: #92400e;
+}
+.engineCompareTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.engineCompareTable th,
+.engineCompareTable td {
+  padding: 4px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: right;
+}
+.engineCompareTable th {
+  font-weight: 600;
+  color: #475569;
+  background: #f8fafc;
+}

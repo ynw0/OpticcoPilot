@@ -438,7 +438,7 @@ function showAgentCheckpoints(selectedId){
     details.append(reportElement("strong",source.lens?.name??"新建设计"),
       reportElement("p",source.task),
       reportElement("div",[saved.mode==="plan"?"只读规划":"设计",saved.model,
-        "模型请求 "+saved.used+" / "+saved.budget,"工具记录 "+saved.actions.length,"工作版本 v"+saved.revision].join("　·　")));
+        "已请求模型 "+saved.used+" 次","工具记录 "+saved.actions.length,"工作版本 v"+saved.revision].join("　·　")));
     for(const text of saved.guidance)details.append(reportElement("p","追加 · "+text));
     if(saved.steps.length)details.append(planView(saved.steps,true));
     if(saved.clarifications.length)details.append(clarificationView(saved.clarifications));

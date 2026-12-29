@@ -5,7 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
-  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", max_rounds:16, history_turns:0,
+  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0,
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={
@@ -74,7 +74,7 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
     auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
     reasoning_effort:$("reasoningEffort").value,stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
-    max_rounds:preferences.max_rounds,history_turns:preferences.history_turns};
+    history_turns:preferences.history_turns};
 }
 function agentBusy(yes) {
   document.body.classList.toggle("thinking",yes);
@@ -298,7 +298,7 @@ async function settingsDialog(page,initial="") {
     $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});
   } else if (page==="agent") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI 兼容 SSE）</label>'+
-      '<label>每次任务最多请求模型的轮数，最后一轮总结<input type="number" name="max_rounds" min="2" max="64" required></label>'+
+      '<p>工具调用不限总轮数。同一组调用连续重复三遍，参数和结果都没有变化时自动停止。运行中可追加要求、暂停或停止。</p>'+
       '<label>携带最近几轮对话（0 为全部，保留完整会话记录）<input type="number" name="history_turns" min="0" max="200" required></label>'+
       '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
       '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
@@ -306,9 +306,9 @@ async function settingsDialog(page,initial="") {
       '<p>仅服务端已配置且未锁定手工方案时可用。每条命令单独确认。批准后，输出会发给当前模型。终端拥有服务进程的本机权限，工作目录不构成隔离。</p>';
     const f=form.elements;
     for(const key of ["stream","terminal"]) f[key].checked=p[key];
-    for(const key of ["max_rounds","history_turns","system_prompt"]) f[key].value=p[key];
+    for(const key of ["history_turns","system_prompt"]) f[key].value=p[key];
     save=()=>storePreferences({stream:f.stream.checked,terminal:f.terminal.checked,system_prompt:f.system_prompt.value.trim(),
-      max_rounds:f.max_rounds.valueAsNumber,history_turns:f.history_turns.valueAsNumber});
+      history_turns:f.history_turns.valueAsNumber});
   } else if (page==="personal") {
     form.innerHTML='<label>主题色<select name="accent"><option value="blue">光谱蓝</option><option value="jade">孔雀青</option><option value="indigo">靛青</option></select></label>'+
       '<label>表格密度<select name="density"><option value="normal">标准</option><option value="compact">紧凑</option><option value="airy">宽松</option></select></label>'+

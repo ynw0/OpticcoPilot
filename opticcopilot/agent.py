@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from . import jobs, terminal
 from .agent_memory import MEMORY_GUIDE, MemoryEdit, memory_proposal, review_history
@@ -50,7 +50,14 @@ class AssistantSettings(Model):
     terminal: bool = False
     system_prompt: str = Field(default="", max_length=8000)
     history_turns: int = Field(default=0, ge=0, le=200)
-    max_rounds: int = Field(default=16, ge=2, le=64)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_limit(cls, values):
+        # 已打开的旧工作台仍可能提交该字段。
+        if isinstance(values, dict) and "max_rounds" in values:
+            return {k: v for k, v in values.items() if k != "max_rounds"}
+        return values
 
 
 class Step(Model):
@@ -515,6 +522,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
             )
     system = (
         "你是光学设计助手澄光。调用工具取得数值，使用简体中文说明条件、改动、最差视场和未验证项。"
+        "工具调用不限总轮数。遇到错误先根据原因调整输入或方法。相同调用反复得到相同结果时，利用已有记录作答，说明仍受阻的部分。"
         "把每个波长、视场和方向分别与要求比较，缺失值不能视为合格。不要修改用户给定的要求。"
         "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原设计保持不变。"
         "单条镜头数据的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
@@ -760,6 +768,19 @@ def model_target(options, api_key):
             "requires_key": bool(key)}
 
 
+def _repeated_cycle(batches):
+    """检查连续重复的整组调用。第二遍提醒模型，第三遍才中断。"""
+    repeated = 0
+    for size in range(1, len(batches)//2 + 1):
+        if batches[-1] != batches[-size-1]:
+            continue
+        if batches[-size:] == batches[-2*size:-size]:
+            repeated = size
+            if batches[-size:] == batches[-3*size:-2*size]:
+                return size, True
+    return repeated, False
+
+
 def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimization | None = None,
               settings: AssistantSettings | None = None, api_key=None, transport=None, working_plan=None, zoom=None,
               requirements: RequirementsRecord | None = None, interactive=False, resume=None):
@@ -767,7 +788,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     url, model, api_key = _model_connection(options, api_key)
     state = resume or {}
     used = state.get("used", 0)
-    budget = state.get("budget", options.max_rounds)
+    batches = []
     current = lens
     revision = state.get("revision", 0)
     candidate_plan = None
@@ -834,7 +855,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
             for c in remaining
         ]
         saved = dict(
-            target=model_target(options, api_key), tools=list(functions), budget=budget, used=used,
+            target=model_target(options, api_key), tools=list(functions), used=used,
             actions=actions, timeline=timeline, guidance=guidance, steps=steps, clarifications=clarifications,
             current=current.model_dump(mode="json") if revision else None, candidate_plan=candidate_plan,
             line=line, revision=revision, pending=calls,
@@ -852,6 +873,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         }
 
     def steer(notes):
+        if notes:
+            batches.clear()
         for note in notes:
             guidance.append(note)
             messages.append({"role": "user", "content": "本轮追加要求，保留已完成的计算并据此调整后续步骤。\n"+note})
@@ -862,17 +885,21 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     with httpx.Client(
         headers=headers, timeout=300, transport=transport, trust_env=False
     ) as client:
-        while used < budget:
+        while True:
             continuing = bool(pending)
-            final = not continuing and used == budget - 1
-            notes = take_guidance(final=final)
+            cycle, stuck = _repeated_cycle(batches)
+            notes = take_guidance(answering=stuck)
             steer(notes)
             if notes and pending:
                 pending = []
                 continue
             if jobs.pause_requested():
                 return checkpoint(pending)
-            available = {} if final else available_tools(functions, current)
+            if stuck and not notes:
+                names = " → ".join(name for batch in batches[-cycle:] for name, _, _ in batch)
+                return result(f"已停止重复调用。{names} 连续执行了三遍，参数和结果均未变化。"
+                              "已保留工具记录和候选，请核对最后一组结果。", incomplete=True)
+            available = available_tools(functions, current)
             if continuing:
                 # 本批已占用过一次模型请求，只执行剩余工具。
                 calls, pending = pending, []
@@ -882,10 +909,14 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     restore_records()
                     resume = None
                 used += 1
-                progress("澄光规划" if options.mode == "plan" else "澄光设计", used, budget)
+                progress("澄光规划" if options.mode == "plan" else "澄光设计", used)
                 jobs.publish(reply="", round=used, console="", active_tool=None)
-                if final:
-                    messages[0]["content"] += "\n本轮执行预算已用完，请根据现有结果总结，明确未完成项。"
+                messages[0]["content"] = system
+                if cycle and not notes:
+                    messages[0]["content"] += (
+                        f"\n最近 {cycle} 轮工具调用已连续重复两遍，参数和结果均未变化。"
+                        "请按已有证据作答，或换用能获得新信息的方法。再次原样重复会停止本轮。"
+                    )
                 try:
                     msg = completion(client, url + "/chat/completions", {
                         "model": model,
@@ -916,12 +947,14 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
             deferred = []
             asked = False
             answer = None
+            batch = []
             for index, call in enumerate(calls):
                 deferred.extend(take_guidance())
                 if jobs.pause_requested() and not (deferred or asked):
                     return checkpoint(calls[index:])
                 name = call["function"]["name"]
                 raw = call["function"]["arguments"]
+                args = raw  # JSON 解析失败时仍可识别同一条错误请求。
                 progress("澄光工具 · " + name, len(actions) + 1)
                 source_revision = revision
                 started = monotonic()
@@ -1064,6 +1097,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     data = {"error": str(exc)[:1200]}
                     content = json.dumps(data, ensure_ascii=False)
                 elapsed = round(monotonic() - started, 3)
+                # 比较实际参数和结果，忽略调用 ID、耗时与重新打包产生的 ZIP 字节差异。
+                outcome = {k: v for k, v in data.items() if k not in ("elapsed_s", "zip")}
+                batch.append((name, args, outcome))
                 actions.append({"name": name, "arguments": raw, "result": data, "elapsed_s": elapsed,
                                 "input_revision": source_revision, "output_revision": revision})
                 preview = jobs.finish_preview(current, revision, revision != source_revision, data)
@@ -1075,5 +1111,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
             if answer is not None and not continuing:
                 messages.append({"role": "user", "content": answer})
+            if answer is not None:
+                batches.clear()
+            elif not continuing:
+                batches.append(batch)
             steer(deferred)
-    return result("工具调用已达本轮上限，请检查计算记录。", incomplete=True)

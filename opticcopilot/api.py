@@ -445,7 +445,7 @@ def preview_checkpoint(key: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return {
         "source": state["source"], "model": state["target"]["model"], "mode": state["target"]["mode"],
-        "used": state["used"], "budget": state["budget"], "revision": state["revision"],
+        "used": state["used"], "revision": state["revision"],
         "steps": state["steps"], "guidance": state["guidance"], "clarifications": state["clarifications"],
         "actions": state["actions"], "candidate": state["current"], "candidate_plan": state["candidate_plan"],
         "line": state["line"], "requires_key": state["target"]["requires_key"],

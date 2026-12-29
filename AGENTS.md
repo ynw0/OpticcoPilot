@@ -381,7 +381,7 @@ ruff format --check opticcopilot tests
 - [ ] 数值求解器支持迭代中暂停及断点续算，保留输入版本、随机状态和已用计算预算。实现候选并行比较。
 - [x] 项目记忆关联设计决策、适用范围和记录版本，支持人工修订、删除和跨工程隔离。澄光按启用范围提出全局或项目条目的增删改，手工审阅、检查原条目冲突后保存。（agent.py · memory_proposal，static/settings.js · projectMemoryEditor / assistantOptions，static/agent-panel.js · memoryCard，未运行测试）
 - [x] 澄光多会话、会话搜索和工程持久化，运行中可切换会话，迟到回复归原会话，保留工作版本、工具用时和参数，Markdown 表格及代码块本地渲染。（api.py · SavedChat，static/agent-panel.js · switchChat / deliverChatReply / toolCard，static/collaboration.js · logTurn，static/project.js，未运行测试）
-- [x] 流式对话与工具参数合并、任务进度和取消、模型请求上限与历史窗口、系统提示词补充和本轮上下文预览、按条件查看及引用可用工具。（agent_stream.py · completion，agent.py · prepare_agent / run_agent，api.py · agent_context，static/agent-panel.js · previewAgent / refreshAgentLive，未运行测试）
+- [x] 流式对话与工具参数合并、任务进度和取消、模型请求计数与历史窗口、系统提示词补充和本轮上下文预览、按条件查看及引用可用工具。（agent_stream.py · completion，agent.py · prepare_agent / run_agent，api.py · agent_context，static/agent-panel.js · previewAgent / refreshAgentLive，未运行测试）
 - [x] 手动本机终端、后台设计对话逐条申请命令、确认或拒绝、追加要求撤回、超时与停止、输出查看和复用。仅显式配置后启用，工作目录不提供沙箱隔离。（terminal.py · run，jobs.py · ask_terminal / decide_terminal，api.py · start_terminal，static/agent-panel.js · terminalDialog / confirmCommand，未运行测试）
 - [x] 澄光多步任务显示执行计划和实际工具活动，缺少关键条件时原地提问，回答后以相同工作副本继续。计划及答复随会话保存。（agent.py · UpdatePlan / Question / run_agent，jobs.py · ask_user / respond，api.py · answer_agent，static/agent-panel.js · planView / questionForm，未运行测试）
 - [x] 对话工作区统一滚动与输入，支持从历史轮次分支、引用选中面、执行中追加或另发、回到最新消息和中断后取回问题。（static/agent-panel.js · forkChat / refreshAgentLive / interruptedChat，static/collaboration.js · logTurn / setupAgentGuidance，static/index.html、workspace.css，未运行测试）
@@ -389,6 +389,8 @@ ruff format --check opticcopilot tests
 - [ ] 澄光联调验证。核对真实流式模型的分段工具参数、断流后已完成结果、跨工程跨会话迟到回复、旧工程恢复、记忆冲突与禁用、锁定方案和权限全关。分平台核对终端批准与拒绝、超时、取消及子进程回收，确认口令不进入模型和存档。
 
 ### 澄光长任务、记忆与扩展工具
+
+- [x] 取消澄光规划、设计与断点续算的固定轮数上限。按完整工具批次比较实际参数和结果，连续两遍提醒模型，三遍相同才因重复中断。保留记录与候选，用户追加或回答后重新判断。（agent.py · run_agent / _repeated_cycle、api.py · preview_checkpoint、static/settings.js、static/agent-panel.js，未运行测试）
 
 - [ ] 统一管理多次计算的总预算与停止条件，分开报告耗尽预算、锁定冲突、没有找到合格方案和有依据的不可行。
 - [ ] 按任务、工程和镜头版本检索相关设计决策，显示出处和适用范围，标识过期或互相冲突的条件。保留人工审阅和禁用范围。
@@ -419,6 +421,7 @@ ruff format --check opticcopilot tests
 - [ ] 核对拾取联动、非球面系数偏移和倍率、无界变量标记、近轴 F 数求解及求解与多重结构共同回读；与原生 Cooke 的逐面数据对照。（tests/test_zmx_controls.py，未运行）
 - [ ] 核对厘米物高、英寸导出、非球面缩放、N-BK7 d 线参考值、真空环境与 24 条谱线、当前结构非第一列及结构表回读。用授权 OpticStudio 比较多结构各位置的几何和追迹输出。（tests/test_zmx_adapter.py，未运行）
 - [ ] 核对 SCHOTT SK16 与 AR 在无外部目录时的来源、附件优先、工程往返、物高权重、奇偶非球面、常数 AGF 及膜层顺序。用授权 OpticStudio 回读并比较逐面光线。（tests/test_zmx_adapter.py，未运行）
+- [ ] 核对澄光超过 16、64 轮仍能调用工具，旧设置和旧断点不再限次。覆盖单工具、多工具交替、重复报错后修正、连续改变参数或候选、追加、提问、暂停与恢复，检查循环停止时的记录和候选。
 - [ ] 核对规划工具权限、锁定方案、模型请求和工具执行时的追加消息、取消与任务结束竞争。（tests/test_agent_integrated_tools.py，未运行）
 - [ ] 用平面限光的圆盘面积、离轴截距和中心遮挡核对入瞳边界，检查三种瞄准、截光面、未收敛、257 点光瞳截面、操作数和 CSV。（tests/test_pupil.py，未运行）
 - [ ] 对照 README 有效入瞳窄带算例。12 环、144 方位、5 级、半径容差 1e-8、面积比容差 1e-6，270° 区间端点绝对误差目标 2e-8，面积比绝对误差目标 2e-6。核对未发现通光与未收敛、非均匀方位权重、首截光面统计、旧预设、快照与 TSV、澄光摘要及优化与公差判据。

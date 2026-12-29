@@ -439,7 +439,19 @@ def check_chief_operands(page):
     row.get_by_label("适用结构").select_option("基准")
     page.locator("#operands tr").first.get_by_text("删除").click()
     expect(page.locator("#planError")).to_contain_text("第 3 行正在引用")
+    for metric in ("IMGDIST", "FOCUS_OFFSET"):
+        page.locator("#addOperand").click()
+        row = page.locator("#operands tr").last
+        row.get_by_label("评价指标").select_option(metric)
+        expect(row.get_by_label("视场")).to_be_disabled()
+        if metric == "IMGDIST":
+            row.get_by_label("面号").select_option("10")
+            expect(row.get_by_label("波长")).to_be_disabled()
+        else:
+            expect(row.get_by_label("面号")).to_be_disabled()
+            expect(row.get_by_label("波长")).to_be_enabled()
     page.locator('#planForm button[value="merit"]').click()
+    expect(page.locator("#diagnostic")).to_contain_text("软目标非零残差")
     expect(page.locator("#diagnostic")).to_contain_text(
         "光阑中心瞄准残差", timeout=90000
     )
@@ -447,6 +459,9 @@ def check_chief_operands(page):
         page.get_by_role("button", name="导出评价函数逐行 CSV", exact=True).click()
     with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
+    assert [r["指标"] for r in rows[-2:]] == ["IMGDIST", "FOCUS_OFFSET"]
+    assert "S10" in rows[-2]["条件"] and float(rows[-2]["复核值"]) > 0
+    rows = rows[:-2]
     assert [r["指标"] for r in rows] == ["CHRD"] * 11 + ["AIMERR", "MAX"]
     assert abs(float(rows[5]["复核值"]) * 1000 - float(rows[-2]["复核值"])) < 1e-8
     assert rows[-2]["硬约束状态"] == "超限"

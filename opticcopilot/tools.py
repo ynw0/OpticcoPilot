@@ -59,6 +59,7 @@ from .materials_catalog import GlassCatalog, glass_catalog
 
 
 class Analysis(Model):
+    include_mtf_curves: bool = Field(default=False, description="有 frequency 时一并保存各方向的原始频率与调制度数组")
     with_distortion: bool = False
     frequency: Positive | None = None
     rings: int = Field(default=8, ge=2, le=64)
@@ -173,6 +174,8 @@ TOOLS = {
         Limits,
         (
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
+            "IMGDIST 从指定 surface 顶点量至像面，含保护窗。BFL 从最后一面量至平行光近轴焦点。"
+            "FOCUS_OFFSET 为当前物距的近轴像面减实际像面，正值在传感器之后，单位 mm。"
             "MINGAP 指定 surface，取到下一面公共口径的最小轴向距离。MINTH 取指定镜片全径最小厚度，"
             "MINEDGE 取从 inner_radius_mm（默认两面较小的通光半径）起的环带最小厚度，口径外等高。"
             "BOREGAP 按镜片前面号 surface、外径 diameter_mm、筒段 start_mm、end_mm 和内径 inner_diameter_mm 计算最小单边间隙 mm，"

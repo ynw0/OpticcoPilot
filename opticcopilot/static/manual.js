@@ -336,6 +336,7 @@ function renderEngineeringReport(data) {
       const requirements=Object.entries(result.requirements).map(([key,value])=>[key,value]);
       if(requirements.length) article.append(reportTable(["约束设置","值"],requirements));
       article.append(reportElement("p",result.violations.join("；") || "未发现硬约束超限。"));
+      if(result.soft_residual_count)article.append(reportElement("p","软目标非零残差 "+result.soft_residual_count+" 项，详见逐行复算。"));
     }
     if(result.operands.length) article.append(reportTable(["行","指标","工况","实算","关系","目标","归一残差","贡献","硬约束","超限"],
       result.operands.map(r=>[r.number,r.metric,r.scope+(r.source_scope?" · "+r.source_scope:""),r.value,r.relation,r.target,r.residual,r.contribution,r.hard,r.violated])));

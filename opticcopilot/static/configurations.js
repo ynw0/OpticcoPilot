@@ -221,6 +221,22 @@ function operandCsvRows(a,b) {
   ]);
 }
 function operandReport(a,b,container=$("diagnostic")) {
+  const groups=new Map();
+  let total=0;
+  for(const v of b.operands??[]){
+    if(!Number.isFinite(v.contribution))continue;
+    const key="第 "+v.number+" 行 "+v.metric;
+    groups.set(key,(groups.get(key)??0)+v.contribution);
+    total+=v.contribution;
+  }
+  const parts=[];
+  if(total>0){
+    const [label,amount]=[...groups].sort((x,y)=>y[1]-x[1])[0];
+    parts.push(label+" 占本表平方贡献 "+fmt(100*amount/total,1)+"%");
+  }
+  if(b.soft_residual_count)parts.push("软目标非零残差 "+b.soft_residual_count+" 项");
+  if(!b.operands?.some(r=>r.hard))parts.push("本表未设硬约束行");
+  if(parts.length)container.append(reportElement("p",parts.join(" · ")));
   container.append(bar(control("导出评价函数逐行 CSV",()=>saveTableCsv("评价函数-"+(b.name??"基准"),
     operandCsvHeader,operandCsvRows(a,b)))));
   analysisTable(["行","指标","条件","要求","原值","复核值","归一残差","平方贡献"],

@@ -16,7 +16,8 @@ const metrics = {
   MECS:"MECS 弧矢剪切 MTF", MECT:"MECT 子午剪切 MTF", MECA:"MECA 平均剪切 MTF", FOUC:"FOUC 阴影 RMS 差",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
-  EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "后焦距 mm", FNO: "光圈数",
+  EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "末面至无穷远物近轴焦点 mm", IMGDIST:"指定面顶点至像面 mm",
+  FOCUS_OFFSET:"近轴像面偏差 mm（正值在像面后）", FNO: "光圈数",
   CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "公共半径处边厚 mm", MINGAP: "最小轴向间隙 mm",
   BOREGAP:"镜筒单边间隙 mm", SPACER:"平隔圈可用厚度 mm", MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
   ...rowMetrics,
@@ -180,7 +181,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
+      surface.disabled = !ray && !chief && !["IMGDIST","CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -193,8 +194,8 @@ function operandEditor(current, operands, number, select) {
         input.parentElement.hidden=barrel;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = combined || ["CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
-      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FNO", "YNIP"].includes(key);
+      wave.disabled = combined || ["IMGDIST","CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
+      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !contrast && !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       const spacer=key==="SPACER";

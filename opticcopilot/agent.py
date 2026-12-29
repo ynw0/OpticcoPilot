@@ -98,7 +98,52 @@ class Exchange(Model):
     clarifications: list[Clarification] = Field(default_factory=list)
 
 
+def _trace_extrema(line):
+    fields = line["fields"]
+    mtf = [{"field_deg": f["field_deg"], "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
+           for f in fields for axis, curve in f.get("mtf", {}).items()]
+    result = {k: line[k] for k in ("wavelength_nm", "epd_mm", "efl_mm", "bfl_mm")}
+    result.update(field_count=len(fields), max_rms=max(fields, key=lambda f: f["rms_um"]),
+                  lowest_throughput=min(fields, key=lambda f: f["arrived"] / f["launched"]))
+    if mtf:
+        valid = [r for r in mtf if r["value"] is not None]
+        result.update(min_mtf=min(valid, key=lambda r: r["value"], default=None), missing_mtf=len(mtf)-len(valid))
+    if any(f.get("distortion_pct") is not None for f in fields):
+        result["max_distortion"] = max((f for f in fields if f.get("distortion_pct") is not None),
+                                       key=lambda f: abs(f["distortion_pct"]))
+    return result
+
+
+def _aberration_extrema(data):
+    """Largest magnitude, with its sign and real coordinate. Omitted rays stay missing."""
+    def peak(axis, samples, values):
+        pairs = [(x, y) for x, y in zip(samples, values, strict=True) if y is not None]
+        x, y = max(pairs, key=lambda pair: abs(pair[1]), default=(None, None))
+        return {axis: x, "value": y, "missing": len(samples) - len(pairs), "count": len(samples)}
+
+    curve = data["curvature"]
+    distortion = data["distortion"]
+    return {
+        "notice": "各序列按绝对值最大取实际采样，保留符号。missing 为缺测数，完整曲线见计算记录。",
+        "wavelength_nm": data["wavelength_nm"],
+        "projection": data["projection"],
+        "fans": [
+            {"field_deg": row["field_deg"],
+             "tangential_um": peak("py", data["pupil"], row["tangential_um"]),
+             "sagittal_um": peak("px", data["pupil"], row["sagittal_um"])}
+            for row in data["fans"]
+        ],
+        "longitudinal_mm": peak("py", data["zones"], data["longitudinal_mm"]),
+        "curvature": {key: peak("field_deg", curve["field_deg"], curve[key])
+                      for key in ("tangential_mm", "sagittal_mm")},
+        "distortion_pct": peak("field_deg", [r["field_deg"] for r in distortion],
+                               [r["percent"] for r in distortion]),
+    }
+
+
 def _brief(data):
+    if "fans" in data and "longitudinal_mm" in data:
+        return _aberration_extrema(data)
     report = {"notice": "结果已节选，完整数据在计算记录中。未列出的数据不能推断为达标。"}
     if "added_count" in data and "plan" in data:
         dimensions = data.get("dimensions", [])
@@ -163,6 +208,7 @@ def _brief(data):
         report[stage] = {
             "merit": block["merit"], "rms_um": block.get("rms_um"),
             "violations": failures[:10], "violations_count": len(failures),
+            "soft_residual_count": block.get("soft_residual_count"),
             "largest_contributions": sorted(rows, key=lambda r: -r["contribution"])[:8],
         }
         if block.get("configurations"):
@@ -376,6 +422,9 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
         "筒内径 inner_diameter_mm，以上尺寸均换成 mm。单边最小间隙用 >=，不得把直径差直接当单边间隙。"
         "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
+        "机械后焦用 IMGDIST，须核实起始面 surface 与像面。BFL 是末面到平行光近轴焦点。"
+        "近轴像面相对传感器的偏差用 FOCUS_OFFSET。后焦基准不清时列入 missing，不猜起始面。"
+        "MTF 的频率、阈值、场点、方向、单色或多色、公差良率各自核对，不能从一个百分比推定含义。"
         "不同的光学量不要混同，例如物高与像高、全视场与半视场、焦距与工作距离。"
         "可调变量只有用户授权的才列入，未知上下界留空，材料等离散候选填 choices。"
         "每项 source 必须逐字摘引用户原话。missing 列出必须澄清的缺失条件；"
@@ -524,10 +573,19 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "你是光学设计助手澄光。调用工具取得数值，使用简体中文说明条件、改动、最差视场和未验证项。"
         "工具调用不限总轮数。遇到错误先根据原因调整输入或方法。相同调用反复得到相同结果时，利用已有记录作答，说明仍受阻的部分。"
         "把每个波长、视场和方向分别与要求比较，缺失值不能视为合格。不要修改用户给定的要求。"
-        "优化和建模工具只创建候选，返回 adopted=true 后后续计算会使用候选。用户的原设计保持不变。"
+        "优化和建模工具只创建候选。adopted=true 仅表示本次任务后续计算使用候选。"
+        "不能据此宣称编辑器已更新、用户已采用、已保存版本或已下载。历史答复不能证明当前状态。"
+        "导出完整运行日志可在工作台澄光的更多菜单点「导出运行日志」，无需重算或改用 ZMX。"
+        "日志记录可见过程和已留存数据。导出点列明细时 standard_spot 设 include_points=true。"
+        "analyze 指定 frequency 时工作台默认保留两向曲线。不要编造版本号、调用台账或把推断称为已确认。"
         "单条镜头数据的字段为曲率半径 radius、轴向间隔 gap、面后折射率 n、通光半径 clear、光阑 stop、圆锥系数 conic，非球面 a3 到 a10，coating 为 ideal、fresnel 或 film，film 要求 layers 列表，每层含 n、k、thickness_nm。保留系统孔径、物距、环境、偏振、权重及未授权更改的各面参数。n 可用目录:牌号，如 schott:N-BK7。"
         "用户引用的 @S 加数字表示本轮镜头中从 1 起算的面号，先核对引用是否仍与当前镜头匹配。"
         "先识别系统类型、目标和硬约束。关键条件缺失时向用户询问，给出假设时明确标注。"
+        "百分数不能自动解释成奈奎斯特频率比例或良率。禁止添加占位约束、删除失效的验收项或把软目标当作硬约束。"
+        "violations 为空只表示未检测到已配置硬约束的违反，soft_residual_count 是有非零残差的软目标采样数。"
+        "BFL 是从最后一面起算的近轴后焦距。机械后焦须确认基准面，用 IMGDIST 指定 surface 至像面，含后续保护窗。"
+        "用 FOCUS_OFFSET 评价近轴焦面偏差。调焦须在同一实际像面复核 TTL、机械距离、全部谱线、视场和 T/S，"
+        "不可用轴上峰值证明全场达标。优化停滞不能证明结构不可能或片数不足。"
         "新建成像系统时按需求选择结构。可用 search 和 inspect_lens 检索并查阅初始结构，也可用 zemax_library 搜索本地样例并用 zemax_sample 生成候选。必须说明原生文件转换遗漏项。"
         "核实材料和适用条件后用 propose 提交完整镜头数据。"
         "镜头 solves 中 pickup 从同量纲 source_parameter 拾取，省略则同名，乘 factor 加 offset。material 联动材料，edge 指定边厚，length 指定面间总长。"
@@ -654,6 +712,16 @@ def tool_content(name, data):
         if len(data.get("native_issues", [])) > 20:
             data.update(native_issue_count=len(data["native_issues"]), native_issues=data["native_issues"][:20])
     visible = data
+    if name == "analyze" and "lines" in data:
+        # Keep the engine curves in the local action. The model only needs
+        # the requested frequency and the measured range, even in a small case.
+        visible = {"lines": [
+            {**line, "fields": [
+                {**field, "mtf": {axis: {k: v for k, v in curve.items() if k not in ("frequency", "modulation")}
+                                  for axis, curve in field["mtf"].items()}} if "mtf" in field else field
+                for field in line["fields"]
+            ]} for line in data["lines"]
+        ]}
     if name == "wave_optics" and "maps" in data:
         visible = {k: v for k, v in data.items() if k != "maps"}
         visible["map_names"] = list(data["maps"])
@@ -756,6 +824,17 @@ def tool_content(name, data):
     if name == "zmx_export":
         visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
     content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if len(content) > 25000 and name == "analyze" and "lines" in data:
+        return json.dumps({
+            "notice": "逐谱线保留最差实测工况，缺测另计。完整数据见运行日志。",
+            "lines": [_trace_extrema(line) for line in data["lines"]],
+        }, ensure_ascii=False, allow_nan=False)
+    if len(content) > 25000 and name == "through_focus" and "samples" in data:
+        # Keep the whole focus sweep, including gaps in the samples.
+        keys = ["dz_mm", "ttl_mm", "rms_um", "T", "S", "arrived", "launched", "error"]
+        visible = {k: v for k, v in data.items() if k != "samples"}
+        visible.update(columns=keys, samples=[[r.get(k) for k in keys] for r in data["samples"]])
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if len(content) > 25000 and "seidel" in data:
         visible.pop("surfaces")
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
@@ -867,6 +946,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
     def result(answer, *, incomplete=False):
         return {
             "answer": answer, "mode": options.mode, "guidance": guidance, "incomplete": incomplete,
+            "model_requests": used,
             "actions": actions, "timeline": timeline, "steps": steps, "clarifications": clarifications,
             "candidate": current.model_dump() if current != lens or candidate_plan else None,
             "candidate_plan": candidate_plan,
@@ -968,6 +1048,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     if name not in available:
                         raise ValueError(f"本轮无法使用工具 {name}。")
                     active_plan = plan or working_plan
+                    if name == "analyze" and args.get("frequency") and "include_mtf_curves" not in args:
+                        args["include_mtf_curves"] = True
+                        raw = json.dumps(args, ensure_ascii=False)
                     if name == "optimization_targets":
                         if active_plan and "plan" not in args:
                             args["plan"] = active_plan.model_dump()
@@ -1055,13 +1138,15 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         answer = jobs.ask_user(prompt.model_dump())
                         if answer is None:
                             deferred.extend(take_guidance())
-                            if not deferred:
-                                steer(take_guidance(final=True))
-                                return result("等待回答已超时，本轮已停止。\n\n" + prompt.question, incomplete=True)
-                            raise ValueError("用户已调整要求，原问题已撤回。")
-                        data = {"question": prompt.question, "answer": answer}
-                        clarifications.append(data)
-                        jobs.publish(clarifications=clarifications.copy())
+                            if deferred:
+                                raise ValueError("用户已调整要求，原问题已撤回。")
+                            steer(take_guidance(final=True))
+                            data = {"question": prompt.question, "timed_out": True,
+                                    "error": "等待回答已超时，本轮已停止。"}
+                        else:
+                            data = {"question": prompt.question, "answer": answer}
+                            clarifications.append(data)
+                            jobs.publish(clarifications=clarifications.copy())
                     elif name == "memory":
                         if continuing and memory_changed:
                             raise ValueError("记忆已变化，请按当前记忆重新核对条目编号。")
@@ -1107,6 +1192,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                                  "exit_code": data.get("exit_code"), "timed_out": data.get("timed_out"),
                                  "input_revision": source_revision, "output_revision": revision})
                 jobs.publish(timeline=timeline.copy(), active_tool=None, console="")
+                if name == "ask_user" and data.get("timed_out"):
+                    return result(data["error"] + "\n\n" + data["question"], incomplete=True)
                 if not continuing:
                     messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
             if answer is not None and not continuing:

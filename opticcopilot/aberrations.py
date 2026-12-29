@@ -489,6 +489,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
         row = {"dz_mm": float(dz)}
         try:
             shifted = Lens.model_validate(data)
+            row["ttl_mm"] = sum(s.gap for s in shifted.surfaces)
             result = trace(shifted, spec.rings, frequency=spec.frequency, grid=spec.grid)
             field = result[0]["fields"][lens.fields.index(spec.field_deg)]
             row.update(rms_um=field["rms_um"], arrived=field["arrived"],

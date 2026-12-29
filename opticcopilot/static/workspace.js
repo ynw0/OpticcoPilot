@@ -181,9 +181,9 @@ async function copyWorkbenchText(value, label="复制文本") {
     box.focus();box.select();
   }
 }
+const hiddenInputKeys=new Set(["apikey","accesstoken","refreshtoken","token","authorization","password","secret","clientsecret","accesskey","privatekey","credentials","credential","headers","modelkey","xmodelkey","xapikey","apisecret","secretkey"]);
 function historyToolArgs(args) {
-  const hidden=new Set(["apikey","accesstoken","refreshtoken","token","authorization","password","secret","clientsecret","accesskey","privatekey","credentials","credential","headers","modelkey","xmodelkey","xapikey","apisecret","secretkey"]);
-  return JSON.stringify(args,(key,value)=>hidden.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value,2);
+  return JSON.stringify(args,(key,value)=>hiddenInputKeys.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value,2);
 }
 function showHistoricalInput(item,time) {
   const panel=info("历史输入 · "+item.name+" · "+time);
@@ -1380,6 +1380,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
     submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null,terminal:false};
   if(name==="agent")Object.assign(detail,{question:detail.redact(submitted.task),session,
     modelTarget:$("model").textContent+" · "+(preferences.endpoint?new URL(preferences.endpoint).origin:"服务端配置")});
+  const run=name==="agent"?beginRunLog(detail,submitted,!!resumeKey):null;
   jobDetails.unshift(detail);selectedJobKey=String(detail.key);latestJobDetail=detail;
   refreshProjectJobs();
   let job;
@@ -1388,6 +1389,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   }catch(err){
     detail.clientError="提交失败："+jobText(err.message,secret);
     detail.terminal=true;detail.endedAt=performance.now();
+    finishRunLog(run,detail);
     pruneJobDetails();refreshProjectJobs();
     throw Error(detail.clientError);
   }
@@ -1404,6 +1406,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   detail.settle=()=>{
     if(detail.destinationSettled)return;
     detail.destinationSettled=true;
+    finishRunLog(run,detail);
     try{destination?.settled?.(detail);}catch(error){
       detail.clientError=[detail.clientError,"窗口状态更新失败："+jobText(error.message,secret)].filter(Boolean).join("；");
     }

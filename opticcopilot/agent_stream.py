@@ -3,6 +3,8 @@
 import json
 import re
 
+import httpx
+
 from .jobs import check_cancelled, publish
 
 _THINK = re.compile(r"<(think|thinking|reasoning)\b[^>]*>.*?(?:</\1\s*>|$)", re.IGNORECASE | re.DOTALL)
@@ -30,6 +32,23 @@ def _message(response):
 
 
 def completion(client, url, payload, stream):
+    try:
+        return _completion(client, url, payload, stream)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        hint = {
+            401: "身份验证失败，请检查本页模型密钥及服务配置。",
+            403: "访问被拒绝，请核对模型和接口权限。",
+            429: "触发限流或额度限制，请检查服务配额。",
+        }.get(code, "服务未接受本次请求。")
+        raise httpx.HTTPError(f"模型服务 HTTP {code} · {hint}") from exc
+    except httpx.TimeoutException as exc:
+        raise httpx.HTTPError("模型请求超时，请检查连接和模型响应时间。") from exc
+    except httpx.RequestError as exc:
+        raise httpx.HTTPError(f"模型通信失败（{type(exc).__name__}），请检查服务地址和网络。") from exc
+
+
+def _completion(client, url, payload, stream):
     if not stream:
         response = client.post(url, json=payload)
         response.raise_for_status()

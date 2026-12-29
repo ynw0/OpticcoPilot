@@ -19,7 +19,29 @@ class Model(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         msg = request["messages"][-1]
         reply = {"role": "assistant", "content": "已核对工程约束。"}
-        if msg["role"] == "user" and FACT in msg["content"]:
+        if msg["role"] == "user" and msg["content"].startswith("模拟失败"):
+            self.send_error(401)
+            return
+        if msg["role"] == "user" and msg["content"].startswith("核对并导出日志"):
+            reply["tool_calls"] = [
+                {
+                    "id": "trace",
+                    "type": "function",
+                    "function": {
+                        "name": "analyze",
+                        "arguments": '{"frequency":50,"rings":4,"grid":64}',
+                    },
+                },
+                {
+                    "id": "bad",
+                    "type": "function",
+                    "function": {
+                        "name": "through_focus",
+                        "arguments": '{"defocus_mm":0.1}',
+                    },
+                },
+            ]
+        elif msg["role"] == "user" and FACT in msg["content"]:
             args = {
                 "action": "add",
                 "target": "project",
@@ -183,9 +205,46 @@ def exercise(page, url, server, snap):
         snap(kind)
     page.keyboard.press("Escape")
     page.locator("#analysis button[title=关闭]").click()
+    page.locator("#toggleAgent").click()
+    page.locator("#args").fill("核对并导出日志")
+    page.locator("#launch").click()
+    expect(page.get_by_text("查看并导出运行日志", exact=True)).to_be_visible(
+        timeout=20000
+    )
+    page.locator("#args").fill("模拟失败 password=redact-me")
+    page.locator("#launch").click()
+    expect(page.locator("#chat .agentInterruption")).to_contain_text(
+        "401", timeout=15000
+    )
+
+    def export_log():
+        calls = len(server.seen)
+        page.locator("#agentMore").click()
+        page.locator("#exportRunLog").click()
+        with page.expect_download() as downloaded:
+            page.get_by_role("button", name="下载运行日志 JSON").click()
+        raw = Path(downloaded.value.path()).read_text()
+        assert "redact-me" not in raw and "task_id" not in raw
+        assert "http://127.0.0.1" not in raw and len(server.seen) == calls
+        page.locator("#closeInfo").click()
+        return json.loads(raw)
+
+    log = export_log()
+    assert log["format"] == "opticcopilot.run-log/1"
+    assert len(log["sessions"]) == 2
+    success, failed = log["sessions"][0]["runs"]
+    assert failed["status"] == "failed" and "401" in failed["error"]
+    assert len(success["input"]["lens"]["surfaces"]) == 11
+    trace, bad = success["result"]["actions"]
+    assert trace["arguments"]["frequency"] == 50
+    assert trace["result"]["lines"][0]["fields"][0]["mtf"]["S"]["modulation"]
+    assert "defocus_mm" in bad["result"]["error"]
+    assert log["sessions"][1]["runs"][0]["result"]["actions"][0]["name"] == "memory"
+    page.locator("#toggleAgent").click()
     page.locator("#newProjectTab").click()
     page.locator("#toggleAgent").click()
     assert FACT not in context()
+    assert export_log()["sessions"][0]["runs"] == []
     # A project can allow suggestions without automatically making them durable.
     page.locator("#agentConfig").click()
     info = page.locator("#infoContent")

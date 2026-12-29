@@ -398,6 +398,9 @@ ruff format --check opticcopilot tests
 - [x] 统一设计对话入口，支持思考等级、自动折叠的公开过程摘要和 Markdown 回答。（agent.py · run_agent，agent_stream.py · completion，static/agent-panel.js · refreshAgentLive，static/collaboration.js · logTurn。Chromium 联调本地模拟模型流，验证等级传参、分块隐藏字段过滤、工具与回答折叠、表格渲染和跨工程切换）
 - [x] 提高工作台文字对比度与对话可读性，浮窗和对话框支持四边四角缩放。（static/desktop.js · setupResize，static/style.css、workspace.css。tests/agent_smoke.py 在 Chromium 逐边逐角拖动助手窗和设置框，核对尺寸与对边位置，另验证 1280 × 720 矮屏对话）
 - [x] 修复服务冷启动时澄光优化与 ZOS-API 导出并发加载 Optiland 导致的首次请求失败。（api.py · lifespan。复现首次并发请求导入 IdealMaterial 失败，冷启动后并发运行 tests/agent_smoke.py --double-gauss 和 tests/workbench_smoke.py 均通过）
+- [x] 按指定起始面约束到像面的几何距离，独立评价逐谱线近轴焦面偏差，接入需求、工作台和共用评价入口，核对带保护窗时两种距离及调焦后的总长。（design.py · _operand_values、aberrations.py · through_focus，test_agent_optical_diagnostics.py 用无限远与 500 mm 物距的球面单片和双谱线平窗对照近轴矩阵，距离误差 ≤ 1e−10 mm，workbench_smoke.py 核对双高斯评价表）
+- [x] 澄光保留长像差结果的真实峰值和缺测，标明软目标偏差、候选归属与未确认验收条件，区分鉴权、请求超时和等待用户超时，保留未答问题并隐藏服务地址，核对模型实际收到的工具内容。（agent.py · tool_content、run_agent，agent_stream.py · completion，configurations.js · operandReport。test_agent_optical_diagnostics.py 复查长结果、缺测、未答问题和请求中断，history_analysis_smoke.py 模拟 401，未联调外部模型）
+- [x] 在工作台本地导出当前工程会话、可见过程、实际工具参数与结果、任务错误和处方快照，保留指定频率分析的 MTF 采样曲线，标明留存边界，隔离其他工程和授权信息。（run-log.js · exportRunLog、imaging.py · trace。history_analysis_smoke.py 在 Chromium 核对双高斯实际 T/S 曲线、异常与多工程隔离。仅本页保留明细，旧对话不能补回未存的工具结果）
 - [x] 澄光主动识别可复用的偏好、纠正与工程决定，按库设置及用户原文保存，检查版本冲突并支持撤销。（agent_memory.py · memory_proposal，agent-panel.js · memoryCard，模拟模型及 Chromium 验证原话、权限、跨会话带入、撤销与工程隔离）
 - [x] 在工程会话中按需整理历史对话记忆，限定用户原话、来源轮次与目标记忆库。（api.py · /api/agent/memory，agent_memory.py · review_history，模拟模型验证消息范围、工具隔离和旧会话修改须确认，双高斯浏览器回归通过）
 - [x] 分析结果展示实际极值与工况、曲线读数和逐图查看，支持跨工作区拖动及整屏查看。（analysis-view.js · resultHighlights / setupGraphViewer，desktop.js · fitWindow，Chromium 实算双高斯 MTF 和离焦，核对放大 140% 前后的相同 MTF 采样、最小 RMS 与离焦位置、整屏还原、宽窄布局、点列矩阵和 OPD 双图）

@@ -228,6 +228,7 @@ def trace(
     with_distortion=False,
     extra_frequencies=(),
     with_chief=False,
+    include_mtf_curves=False,
 ):
     lens = shared_aperture(lens)
     result = []
@@ -334,7 +335,7 @@ def trace(
                             {"frequency": freq, "value": sample_curve(x, y, freq)}
                             for freq in extra_frequencies
                         ]
-                    if detail:
+                    if detail or include_mtf_curves:
                         item.update(frequency=x.tolist(), modulation=y.tolist())
                     row["mtf"][label] = item
         output = dict(wavelength_nm=wave, epd_mm=epd, **first_order(lens, line), fields=fields)

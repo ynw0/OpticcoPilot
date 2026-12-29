@@ -217,8 +217,8 @@ class FieldRmsLimit(Model):
 
 MAX_OPERANDS = 80
 THICKNESS_METRICS = {"MINTH", "MINEDGE"}
-FACE_METRICS = {"EDGE", "GAP", "MINGAP", "BOREGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
-SIZE_METRICS = {"TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "BOREGAP", "SPACER"} | THICKNESS_METRICS
+FACE_METRICS = {"IMGDIST", "EDGE", "GAP", "MINGAP", "BOREGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
+SIZE_METRICS = {"IMGDIST", "TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "BOREGAP", "SPACER"} | THICKNESS_METRICS
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
                "OPL": ("opl_mm", None), "AOI": ("incidence_deg", None)}
@@ -226,7 +226,7 @@ TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 VIGNETTING_METRICS = {"VCX", "VCY", "VDX", "VDY", "VIGN"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 OPERAND_UNITS = {
-    **dict.fromkeys((*SIZE_METRICS, "EFL", "BFL", "EPD", "CHIEF", "CHRD", "YNIP",
+    **dict.fromkeys((*SIZE_METRICS, "EFL", "BFL", "FOCUS_OFFSET", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
     **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
@@ -265,7 +265,7 @@ class Operand(BoreFields):
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
-        "EPD", "EFL", "BFL", "FNO", "TTL", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER", "BOREGAP",
+        "EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "TTL", "IMGDIST", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER", "BOREGAP",
         "CURV", "CONIC", "WFE", "STREHL", "MECS", "MECT", "MECA", "FOUC",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -350,7 +350,7 @@ class Operand(BoreFields):
             raise ValueError("仅 MINEDGE 和 SPACER 可以指定内半径。")
         if self.metric in FACE_METRICS | SIZE_METRICS and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in FACE_METRICS | SIZE_METRICS | {"EPD", "EFL", "BFL", "FNO", "YNIP"} and self.field_deg is not None:
+        if self.metric in FACE_METRICS | SIZE_METRICS | {"EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"} and self.field_deg is not None:
             raise ValueError("结构和近轴量不指定视场。")
         if self.hard and not self.weight:
             raise ValueError("零权重仅监视，不能设为硬约束。")
@@ -424,8 +424,10 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                 sample = combined[angle, freq]
                 yield f"多色 / {display(angle)}° / {display(freq)} lp/mm", sample[key[-1]][0]
         return
-    if key == "TTL":
-        yield "首面至像面", sum(s.gap for s in lens.surfaces)
+    if key in ("TTL", "IMGDIST"):
+        start = operand.surface or 1
+        label = "首面至像面" if key == "TTL" else f"S{start} 顶点至像面"
+        yield label, sum(s.gap for s in lens.surfaces[start - 1:])
         return
     if key in FACE_METRICS:
         i = operand.surface
@@ -452,6 +454,14 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
             continue
         if key == "EPD":
             yield f"{display(wave)} nm", line["epd_mm"]
+            continue
+        if key == "FOCUS_OFFSET":
+            from .model import ParaxialFocus
+            from .optical_solves import solve_image
+
+            rule = ParaxialFocus(kind="paraxial_focus", surface=len(lens.surfaces), wavelength_nm=wave)
+            gap = solve_image(lens, rule).gap
+            yield f"{display(wave)} nm / 近轴像面相对当前像面", gap - lens.surfaces[-1].gap
             continue
         if key in ("EFL", "BFL", "FNO"):
             value = line["bfl_mm"] if key == "BFL" else line["efl_mm"]
@@ -1002,6 +1012,7 @@ def summary(lens, limits, rings=None, *, observation=None, grid=128, report=Fals
                            efl_target=local.efl_mm, efl_tolerance=local.efl_tolerance_mm))
     weights = [r["weight"] for r in states]
     return dict(base, configurations=states,
+                soft_residual_count=sum(r["soft_residual_count"] for r in states),
                 merit=float(np.average([r["merit"] for r in states], weights=weights)),
                 weighted_rms_um=math.sqrt(np.average([r["weighted_rms_um"]**2 for r in states], weights=weights)),
                 rms_um=math.sqrt(np.mean([r["rms_um"]**2 for r in states])),
@@ -1023,6 +1034,7 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
         "rings": rings,
         "requirements": limits.model_dump(exclude={"configurations", "operands", "verification_rings"}, exclude_none=True),
         "violations": assess(values, limits, operands),
+        "soft_residual_count": sum(not r["hard"] and r["residual"] != 0 for r in operands),
         "operands": operands,
         "merit": (sum(row["contribution"] for row in operands)
                   if limits.operands else weighted),

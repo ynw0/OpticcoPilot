@@ -19,7 +19,7 @@ class MeritWizard(WizardSettings):
 
 _METRICS = {
     **{name: name for name in (
-        "EFL", "BFL", "TTL", "EPD", "FNO", "RMS", "R80", "GEO", "WFE", "MTFT", "MTFS",
+        "EFL", "BFL", "IMGDIST", "FOCUS_OFFSET", "TTL", "EPD", "FNO", "RMS", "R80", "GEO", "WFE", "MTFT", "MTFS",
         "MECS", "MECT", "MECA", "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
     )},
     "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",
@@ -55,6 +55,8 @@ def _criteria(lens, row):
             raise ValueError("请把文字工况填入结构、面号、场角、波长或频率列，核对后清空文字工况。")
     if metric in MTF_METRICS and not selector["frequency_lp_mm"]:
         raise ValueError("请为此 MTF 行指定频率 lp/mm。")
+    if metric == "IMGDIST" and not selector["surface"]:
+        raise ValueError("请确认量至像面的机械距离从哪一面顶点起算。")
     if metric in ("GAP", "EDGE", "MINGAP", "MINTH", "MINEDGE", "SPACER") and not selector["surface"]:
         raise ValueError("请指定间隔或边厚的起始面号。")
     target, upper = row["value"], row["upper"]

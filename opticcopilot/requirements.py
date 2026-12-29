@@ -11,6 +11,8 @@ from .model import Model
 Metric = Literal[
     "EFL",
     "BFL",
+    "IMGDIST",
+    "FOCUS_OFFSET",
     "TTL",
     "EPD",
     "FNO",
@@ -66,6 +68,8 @@ _UNITS = {
         (
             "EFL",
             "BFL",
+            "IMGDIST",
+            "FOCUS_OFFSET",
             "TTL",
             "EPD",
             "object_distance",

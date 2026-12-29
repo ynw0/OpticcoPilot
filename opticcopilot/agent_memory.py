@@ -121,6 +121,7 @@ def review_history(client, url, model, options, turns):
     }
     payload = {
         "model": model,
+        **options.output_limit(),
         "messages": [
             {
                 "role": "system",

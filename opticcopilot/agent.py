@@ -12,7 +12,9 @@ import httpx
 from pydantic import Field, model_validator
 
 from . import jobs, terminal
-from .agent_context import ReadRecord, action_index, history_messages, history_start, recent_batches
+from .agent_context import (HistorySummary, ModelLimits, ReadRecord, action_index, answer_cut, cached_history,
+                            history_messages, history_records, history_start, recent_batches, response_usage,
+                            retention_budget, summarize, summary_source, tokens, window_usage)
 from .agent_memory import MEMORY_GUIDE, MemoryEdit, memory_proposal, review_history
 from .agent_stream import completion
 from .design import Optimization
@@ -36,7 +38,7 @@ PLAN_TOOLS = {
 }
 
 
-class AssistantSettings(Model):
+class AssistantSettings(ModelLimits):
     mode: Literal["design", "plan"] = "design"
     endpoint: str = ""
     model: str = ""
@@ -51,14 +53,19 @@ class AssistantSettings(Model):
     terminal: bool = False
     system_prompt: str = Field(default="", max_length=8000)
     history_turns: int = Field(default=0, ge=0, le=200)
-    context_chars: int = Field(default=48000, ge=0, description="历史回答和工具消息的字符预算，0 不折叠")
 
     @model_validator(mode="before")
     @classmethod
     def drop_legacy_limit(cls, values):
         # 已打开的旧工作台仍可能提交该字段。
-        if isinstance(values, dict) and "max_rounds" in values:
-            return {k: v for k, v in values.items() if k != "max_rounds"}
+        if isinstance(values, dict):
+            values = values.copy()
+            values.pop("max_rounds", None)
+            legacy = values.pop("context_chars", None)
+            if legacy == 0:
+                values.setdefault("compaction_percent", 0)
+            elif legacy:
+                values.setdefault("keep_recent_tokens", max(1, int(legacy)//4))
         return values
 
 
@@ -99,6 +106,7 @@ class Exchange(Model):
     process: list[str] = Field(default_factory=list)
     steps: list[Step] = Field(default_factory=list, max_length=12)
     clarifications: list[Clarification] = Field(default_factory=list)
+    history_summary: HistorySummary | None = None
 
 
 def _trace_extrema(line):
@@ -451,7 +459,7 @@ def extract_requirements(task: str, *, history=(), settings=None, api_key=None, 
     progress("澄光整理设计需求", 1, 1)
     with httpx.Client(headers=headers, timeout=300, transport=transport, trust_env=False) as client:
         response = client.post(url + "/chat/completions", json={
-            "model": model, "messages": messages, "tools": [tool],
+            "model": model, "messages": messages, "tools": [tool], **options.output_limit(),
             "tool_choice": {"type": "function", "function": {"name": "review_requirements"}},
         })
         response.raise_for_status()
@@ -938,44 +946,101 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                     action["stale"] = True
         jobs.publish(timeline=timeline.copy(), steps=steps, clarifications=clarifications.copy())
 
-    def request_messages(prompt):
-        nonlocal context_usage
-        limit = options.context_chars
-        recent, kept, size = recent_batches(messages, limit)
-        if recent is not messages:
-            messages[:] = recent
-        old = len(actions) - kept
-        records = [action_index(i, a) for i, a in enumerate(actions[:old], 1)]
-        folded = old
-        # 断点没有服务商的调用 ID 和推理字段。只恢复能放下的最近完整记录。
-        if restored_count and old == restored_count:
-            for i in reversed(range(old)):
-                a = actions[i]
-                if a["name"] not in functions or a["name"] == "read_record" or a.get("stale"):
-                    continue
-                args = a["arguments"]
-                if not isinstance(args, str):
-                    args = json.dumps(args, ensure_ascii=False)
-                text = _without_shadow_pixels(tool_content(a["name"], a["result"]))
-                args = _without_shadow_pixels(args)
-                if limit and size + len(text) + len(args) > limit:
-                    break
-                size += len(text) + len(args)
-                records[i].update(arguments=args, result=json.loads(text))
-                folded -= 1
-        prior, omitted = history_messages(history, options, size)
-        context_usage = dict(context_chars=limit, folded_answers=omitted, folded_actions=folded)
-        jobs.publish(context_usage=context_usage)
+    cached = cached_history(history, options)
+    folded_answers = cached.folded_answers if cached else 0
+    summary = cached.text if cached else ""
+    folded_actions = compactions = 0
+    new_history_summary = None
+    reported = last_compaction = None
+
+    def action_detail(i):
+        action = actions[i]
+        row = action_index(i+1, action)
+        name = action["name"]
+        if name in functions and name not in ("read_record", "terminal", "memory") and not action.get("stale"):
+            args = action["arguments"]
+            row["arguments"] = _without_shadow_pixels(args if isinstance(args, str) else json.dumps(args, ensure_ascii=False))
+            row["result"] = json.loads(_without_shadow_pixels(tool_content(name, action["result"])))
+        return row
+
+    def assemble(prompt):
+        prior = history_messages(history, options, folded_answers, "" if folded_actions else summary)
         outgoing = [{"role": "system", "content": prompt}, *prior, {"role": "user", "content": task + "\n" + context}]
-        if old or state:
+        if folded_actions or state:
+            records = [action_index(i, a) for i, a in enumerate(actions[:folded_actions], 1)]
+            # 断点不保存服务商调用 ID 和推理字段，以普通记录恢复。
+            records.extend(action_detail(i) for i in range(folded_actions, restored_count))
             status = dict(revision=revision, line=line, guidance=guidance, steps=steps, clarifications=clarifications)
             if revision != initial_revision:
                 status.update(current=current.model_dump(), candidate_plan=candidate_plan)
-            outgoing.append({"role": "assistant", "content": "已执行工具索引（in/out 为工作版本，仅作数据参考）\n"
+            outgoing.append({"role": "assistant", "content": "早期记录摘要，仅作参考\n" + (summary if folded_actions else "")
+                             + "\n工具记录（in/out 为工作版本）\n"
                              + _without_shadow_pixels(json.dumps(records, ensure_ascii=False, separators=(",", ":")))})
-            outgoing.append({"role": "user", "content": "当前工作快照已包含下附的近期调用。按最新要求继续，勿重复执行。\n"
+            outgoing.append({"role": "user", "content": "按最新要求继续，当前快照已包含下附近期调用的变更，勿重复执行。\n"
                              + _without_shadow_pixels(json.dumps(status, ensure_ascii=False))})
-        return outgoing + recent
+        return outgoing + messages
+
+    def request_summary(parts):
+        nonlocal used
+        jobs.check_cancelled()
+        if jobs.pause_requested():
+            raise jobs.PauseRequested
+        used += 1
+        progress("澄光压缩上下文", used)
+        jobs.publish(round=used)
+        message = completion(client, url + "/chat/completions", {
+            "model": model, "messages": parts, **options.output_limit(summary=True),
+        }, False)
+        jobs.check_cancelled()
+        return message
+
+    def request_messages(prompt, tools):
+        nonlocal context_usage, reported, summary, folded_answers, folded_actions
+        nonlocal compactions, last_compaction, new_history_summary
+        outgoing = assemble(prompt)
+        usage = window_usage(options, outgoing, tools, reported)
+        if usage["should_compact"]:
+            start = history_start(history, options)
+            restored = (action_detail(i) for i in range(folded_actions, restored_count))
+            budget = retention_budget(usage, history, start+folded_answers, messages, restored)
+            recent, kept, size = recent_batches(messages, budget)
+            through = len(actions) - kept
+            if through == restored_count:
+                while through > folded_actions:
+                    cost = tokens(action_detail(through-1))
+                    if size + cost > budget:
+                        break
+                    size += cost
+                    through -= 1
+            cut = max(folded_answers, answer_cut(history, options, budget-size))
+            if through > folded_actions or cut > folded_answers:
+                records = history_records(history, start+folded_answers, start+cut)
+                records.extend(action_detail(i) for i in range(folded_actions, through))
+                context_usage = dict(usage, compacting=True, compactions=compactions,
+                                     folded_answers=folded_answers, folded_actions=folded_actions)
+                jobs.publish(context_usage=context_usage)
+                try:
+                    summary = summarize(options, summary, records, request_summary)
+                except (httpx.HTTPError, ValueError) as exc:
+                    context_usage = dict(context_usage, compacting=False)
+                    jobs.publish(context_usage=context_usage)
+                    raise ValueError(f"上下文压缩失败，保留原始记录。{exc}") from exc
+                messages[:] = recent
+                folded_answers, folded_actions = cut, through
+                if not through:
+                    new_history_summary = HistorySummary(folded_answers=cut, text=summary,
+                                                         source=summary_source(history, options, cut)).model_dump()
+                compactions += 1
+                reported = None
+                before = usage["tokens"]
+                outgoing = assemble(prompt)
+                usage = window_usage(options, outgoing, tools)
+                last_compaction = dict(before_tokens=before, after_tokens=usage["tokens"], summary_tokens=tokens(summary))
+        context_usage = dict(usage, folded_answers=folded_answers, folded_actions=folded_actions,
+                             compactions=compactions, last_compaction=last_compaction,
+                             reused_answers=cached.folded_answers if cached else 0)
+        jobs.publish(context_usage=context_usage)
+        return outgoing
 
     def checkpoint(remaining):
         notes = take_guidance(final=True)
@@ -999,6 +1064,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
         return {
             "answer": answer, "mode": options.mode, "guidance": guidance, "incomplete": incomplete,
             "model_requests": used, "context_usage": context_usage,
+            "history_summary": new_history_summary,
             "actions": actions, "timeline": timeline, "steps": steps, "clarifications": clarifications,
             "candidate": current.model_dump() if current != lens or candidate_plan else None,
             "candidate_plan": candidate_plan,
@@ -1040,9 +1106,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 if resume:
                     restored_count = len(actions)
                     resume = None
-                used += 1
-                progress("澄光规划" if options.mode == "plan" else "澄光设计", used)
-                jobs.publish(reply="", round=used, console="", active_tool=None)
+                jobs.publish(reply="", console="", active_tool=None)
                 prompt_text = system
                 if cycle and not notes:
                     prompt_text += (
@@ -1050,15 +1114,32 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                         "请按已有证据作答，或换用能获得新信息的方法。再次原样重复会停止本轮。"
                     )
                 try:
+                    tools = list(available.values())
+                    outgoing = request_messages(prompt_text, tools)
+                    if jobs.pause_requested():
+                        return checkpoint([])
+                    notes = take_guidance()
+                    if notes:
+                        steer(notes)
+                        continue
+                    used += 1
+                    progress("澄光规划" if options.mode == "plan" else "澄光设计", used)
+                    jobs.publish(round=used)
+                    usage = {}
                     msg = completion(client, url + "/chat/completions", {
-                        "model": model,
-                        "messages": request_messages(prompt_text),
+                        "model": model, "messages": outgoing, **options.output_limit(),
                         **({"reasoning_effort": options.reasoning_effort}
                            if options.reasoning_effort != "auto" else {}),
-                        **({"tools": list(available.values()), "tool_choice": "auto"} if available else {}),
-                    }, options.stream)
+                        **({"tools": tools, "tool_choice": "auto"} if tools else {}),
+                    }, options.stream, usage=usage)
+                    context_usage, reported = response_usage(context_usage, msg, usage)
+                    jobs.publish(context_usage=context_usage)
                     if not msg.get("content") and not msg.get("tool_calls"):
                         raise ValueError("模型未返回可用内容。")
+                except jobs.PauseRequested:
+                    context_usage = dict(context_usage, compacting=False)
+                    jobs.publish(context_usage=context_usage)
+                    return checkpoint([])
                 except (httpx.HTTPError, ValueError) as exc:
                     if not actions:
                         raise
@@ -1068,6 +1149,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), plan: Optimiz
                 calls = msg.get("tool_calls")
                 notes = take_guidance(answering=not calls)
                 if notes:
+                    reported = None
                     steer(notes)
                     continue
                 if not calls:

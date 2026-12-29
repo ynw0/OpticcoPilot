@@ -5,7 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
-  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, context_chars:48000,
+  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={
@@ -56,6 +56,18 @@ function handleWorkbenchShortcut(e){
   e.preventDefault();
   button.click();
 }
+function modelKeyForLimits(endpoint,model){
+  return JSON.stringify([endpoint.trim().replace(/\/+$/,""),model.trim()||serverModel]);
+}
+function limitsFor(key){
+  const limits={context_window:131072,max_output_tokens:8192,compaction_percent:80,
+    summary_tokens:2048,keep_recent_tokens:0,output_parameter:"max_tokens"};
+  if(preferences.context_chars!=null&&!Object.keys(preferences.modelLimits).length){
+    if(preferences.context_chars===0)limits.compaction_percent=0;
+    else limits.keep_recent_tokens=Math.ceil(preferences.context_chars/4);
+  }
+  return {...limits,...preferences.modelLimits[key]};
+}
 function assistantOptions(memory=preferences.memory,project=projectMemory) {
   const {endpoint,model,instructions,disabled_tools,useMemory} = preferences;
 
@@ -70,11 +82,12 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
   if(active.length+project_notes.length>40 || active.concat(project_notes).reduce((n,m)=>n+m.length,0)>12000)
     throw Error("本次启用的全局与项目记忆合计超过 40 条或 12000 字，请减少启用项。");
   const mode=$("agentMode").value;
-  return {endpoint,mode,model:mode==="plan" && preferences.planModel ? preferences.planModel : model,instructions,disabled_tools,memory:active,
+  const selected=mode==="plan" && preferences.planModel ? preferences.planModel : model;
+  return {endpoint,mode,model:selected,instructions,disabled_tools,memory:active,
     auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
     reasoning_effort:$("reasoningEffort").value,stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
-    history_turns:preferences.history_turns,context_chars:preferences.context_chars};
+    history_turns:preferences.history_turns,...limitsFor(modelKeyForLimits(endpoint,selected))};
 }
 function agentBusy(yes) {
   document.body.classList.toggle("thinking",yes);
@@ -255,6 +268,37 @@ function settingsBackupPanel(form,error) {
   });
 }
 
+function modelLimitFields(label,values){
+  const group=document.createElement("fieldset"),hint=document.createElement("small");
+  group.className="modelLimits";
+  group.append(reportElement("legend",label));
+  const fields={};
+  for(const [key,title,min] of [["context_window","上下文长度",1],["max_output_tokens","最大输出长度",1],
+    ["compaction_percent","自动压缩阈值 (%)",0],["summary_tokens","摘要长度上限",1],["keep_recent_tokens","保留近期原文",0]]){
+    const wrap=reportElement("label",title),field=document.createElement("input");
+    field.type="number";field.min=min;field.required=true;field.value=values[key];
+    if(key==="compaction_percent")field.max=100;
+    field.oninput=()=>{values[key]=field.valueAsNumber;update();};
+    fields[key]=field;wrap.append(field);group.append(wrap);
+  }
+  const wrap=reportElement("label","输出参数"),param=document.createElement("select");
+  for(const key of ["max_tokens","max_completion_tokens"])param.add(new Option(key,key));
+  param.value=values.output_parameter;
+  param.onchange=()=>{values.output_parameter=param.value;};
+  wrap.append(param);group.append(wrap,hint);
+  function update(){
+    const {context_window:window,max_output_tokens:out,compaction_percent:pct,summary_tokens:summary,keep_recent_tokens:recent}=values;
+    const trigger=Math.min(window-out,Math.max(1,Math.floor(window*pct/100)));
+    const error=out>=window?"最大输出必须小于上下文长度":"";
+    fields.max_output_tokens.setCustomValidity(error);
+    const keep=recent||Math.floor(window/10);
+    hint.textContent=error||(!Object.values(values).every(v=>!Number.isNaN(v))?"请填写完整长度":!pct?"自动压缩已关闭":
+      "达到 "+trigger.toLocaleString()+" tokens 时压缩 · 保留约 "+(keep<trigger?keep:Math.floor(trigger/2)).toLocaleString()+
+      " · 摘要最多 "+Math.min(out,summary).toLocaleString());
+  }
+  update();
+  return group;
+}
 async function settingsDialog(page,initial="") {
   const panel=info("系统设置");
   panel.className="panel settings";
@@ -282,8 +326,21 @@ async function settingsDialog(page,initial="") {
     f.planModel.value=p.planModel;
     f.model.placeholder=serverModel || "填写服务端模型 ID";
     f.secret.value=modelKey;
-    f.endpoint.oninput=()=>{ f.secret.value=""; };
-    form.append(control("使用服务端配置",()=>{ f.endpoint.value=f.model.value=f.planModel.value=f.secret.value=""; }));
+    const editors=document.createElement("div"),drafts={};
+    let keys=[];
+    function showLimits(){
+      keys=[modelKeyForLimits(f.endpoint.value,f.model.value)];
+      const plan=f.planModel.value.trim(),planKey=modelKeyForLimits(f.endpoint.value,plan);
+      if(plan&&keys[0]!==planKey)keys.push(planKey);
+      editors.replaceChildren(...keys.map((key,i)=>modelLimitFields(
+        (i?"规划模型":"设计模型")+" · "+(JSON.parse(key)[1]||"服务端默认"),drafts[key]??=limitsFor(key))));
+    }
+    f.endpoint.oninput=()=>{ f.secret.value="";showLimits(); };
+    f.model.oninput=f.planModel.oninput=showLimits;
+    form.append(control("使用服务端配置",()=>{
+      f.endpoint.value=f.model.value=f.planModel.value=f.secret.value="";showLimits();
+    }),reportElement("p","长度单位为 token，按服务商公布的窗口填写。自动压缩阈值填 0 关闭，近期原文填 0 自动保留约 10%。压缩会额外调用当前模型。"),editors);
+    showLimits();
     save=()=>{
       const endpoint=f.endpoint.value.trim().replace(/\/+$/,""),model=f.model.value.trim();
       if (endpoint) {
@@ -292,7 +349,9 @@ async function settingsDialog(page,initial="") {
           throw Error("请输入不含账户、密钥或查询参数的 HTTP(S) 地址。");
         if (!model) throw Error("请输入模型名称。");
       } else if (f.secret.value) throw Error("输入页面密钥时请同时指定服务地址。");
-      storePreferences({endpoint,model,planModel:f.planModel.value.trim()});
+      const modelLimits={...p.modelLimits};
+      for(const key of keys)modelLimits[key]=drafts[key];
+      storePreferences({endpoint,model,planModel:f.planModel.value.trim(),modelLimits,context_chars:undefined});
       modelKey=endpoint ? f.secret.value.trim() : "";
     };
     $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});
@@ -300,17 +359,16 @@ async function settingsDialog(page,initial="") {
     form.innerHTML='<label class="inline"><input type="checkbox" name="stream">流式回复（OpenAI 兼容 SSE）</label>'+
       '<p>工具调用不限总轮数。同一组调用连续重复三遍，参数和结果都没有变化时自动停止。运行中可追加要求、暂停或停止。</p>'+
       '<label>携带最近几轮对话（0 为全部，保留完整会话记录）<input type="number" name="history_turns" min="0" max="200" required></label>'+
-      '<label>历史回答与工具消息的字符预算（0 不折叠）<input type="number" name="context_chars" min="0" required></label>'+
-      '<p>优先保留最近的完整工具批次。用户原话、澄清问答、镜头和方案单独保留。可在「本轮上下文」核对折叠内容。</p>'+
+      '<p>上下文长度与自动压缩在「模型」页设置。澄光会保留用户原话、澄清问答、镜头和方案。</p>'+
       '<label>系统提示词 · 补充工作规范<textarea name="system_prompt" rows="8" maxlength="8000" placeholder="例如，评估变焦系统时，逐位置列出最弱视场的 T/S 值和采样条件。"></textarea></label>'+
       '<p>补充内容附在内置光学规则后。可从澄光「本轮上下文」查看合并后的提示词和工具权限。</p>'+
       '<label class="inline"><input type="checkbox" name="terminal">允许澄光在设计模式申请终端命令</label>'+
       '<p>仅服务端已配置且未锁定手工方案时可用。每条命令单独确认。批准后，输出会发给当前模型。终端拥有服务进程的本机权限，工作目录不构成隔离。</p>';
     const f=form.elements;
     for(const key of ["stream","terminal"]) f[key].checked=p[key];
-    for(const key of ["history_turns","context_chars","system_prompt"]) f[key].value=p[key];
+    for(const key of ["history_turns","system_prompt"]) f[key].value=p[key];
     save=()=>storePreferences({stream:f.stream.checked,terminal:f.terminal.checked,system_prompt:f.system_prompt.value.trim(),
-      history_turns:f.history_turns.valueAsNumber,context_chars:f.context_chars.valueAsNumber});
+      history_turns:f.history_turns.valueAsNumber});
   } else if (page==="personal") {
     form.innerHTML='<label>主题色<select name="accent"><option value="blue">光谱蓝</option><option value="jade">孔雀青</option><option value="indigo">靛青</option></select></label>'+
       '<label>表格密度<select name="density"><option value="normal">标准</option><option value="compact">紧凑</option><option value="airy">宽松</option></select></label>'+

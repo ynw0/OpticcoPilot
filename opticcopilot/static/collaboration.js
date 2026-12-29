@@ -96,7 +96,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
   let processGroup;
   const timeline=response.timeline??[];
   const process=response.process??timeline.map(t=>t.text??toolLabel(t));
-  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications,process});
+  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications,process,
+    history_summary:response.history_summary});
   for (const [who, message] of [
     ["我", task],
     [(response.mode==="plan"?"澄光 · 规划":"澄光"), response.answer],
@@ -146,6 +147,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
     }else {
       actions.append(control("从这里分支",()=>forkChat(turn+1)));
       target.append(entry);
+      if(response.context_usage?.context_window)target.append(contextMeter(response.context_usage));
     }
   }
   if(response.incomplete||/导出.{0,12}日志|下载.{0,12}日志/.test(task))

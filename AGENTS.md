@@ -405,7 +405,8 @@ ruff format --check opticcopilot tests
 - [x] 澄光主动识别可复用的偏好、纠正与工程决定，按库设置及用户原文保存，检查版本冲突并支持撤销。（agent_memory.py · memory_proposal，agent-panel.js · memoryCard，模拟模型及 Chromium 验证原话、权限、跨会话带入、撤销与工程隔离）
 - [x] 在工程会话中按需整理历史对话记忆，限定用户原话、来源轮次与目标记忆库。（api.py · /api/agent/memory，agent_memory.py · review_history，模拟模型验证消息范围、工具隔离和旧会话修改须确认，双高斯浏览器回归通过）
 - [x] 分析结果展示实际极值与工况、曲线读数和逐图查看，支持跨工作区拖动及整屏查看。（analysis-view.js · resultHighlights / setupGraphViewer，desktop.js · fitWindow，Chromium 实算双高斯 MTF 和离焦，核对放大 140% 前后的相同 MTF 采样、最小 RMS 与离焦位置、整屏还原、宽窄布局、点列矩阵和 OPD 双图）
-- [x] 长对话按字符预算折叠历史回答和整批工具记录，保留硬约束、用户原话与确认问答、失败原因及候选版本。工作台显示实际携带的历史和折叠数，澄光按原编号回查授权内容，断点续算沿用同一规则。（agent_context.py · history_messages / recent_batches / action_index，agent.py · request_messages / _read_record，api.py · agent_context，static/agent-panel.js · previewAgent，未运行测试）
+- [x] 早期版本按字符预算折叠历史回答和整批工具记录（现已升级为下项的 token 预算），保留硬约束、用户原话与确认问答、失败原因及候选版本。工作台显示实际携带的历史和折叠数，澄光按原编号回查授权内容，断点续算沿用同一规则。（agent_context.py · history_messages / recent_batches / action_index，agent.py · request_messages / _read_record，api.py · agent_context，static/agent-panel.js · previewAgent，未运行测试）
+- [x] 按模型设置上下文窗口、最大输出、自动压缩阈值、摘要长度与近期保留量。结合用量回报和本地预估，在发送前及连续工具调用期间自动摘要，显示压缩前后用量并保留原文回查。按历史原文与设置复用会话摘要，工具摘要限本次运行。（agent_context.py · ModelLimits / window_usage / summarize / cached_history，agent.py · request_messages，agent_stream.py · completion，api.py · agent_context，static/settings.js · modelLimitFields，static/agent-panel.js · contextMeter，未运行测试）
 - [ ] 在现有 MCP 服务端和 JSON 分析插件之外，支持澄光连接外部 MCP 服务，发现工具、按服务授权和回传结果。
 - [ ] 在现有逐条命令审批基础上增加交互终端，保留目录与运行进程，支持补充输入、停止和退出，明确隔离范围。
 
@@ -413,7 +414,8 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
-- [ ] 核对澄光默认、自定义小预算和 0 关闭折叠时的上下文预览、过程和日志。检查多工具协议配对、候选和方案变化、约束与失败原因、追加及回答、跨批暂停恢复，核对回查分页、历史范围、禁用权限和实测图字节隔离。
+- [ ] 用支持用量回报和无回报的模型分别核对 JSON 与 SSE、两种输出参数、设计与规划模型切换、输出预留、阈值边界、超长分段和压缩失败。检查连续追问、分支及工程重开后的摘要复用，修改原文或缩小历史范围后不带入旧摘要。
+- [ ] 核对澄光默认、自定义小预算和 0 关闭自动压缩时的上下文预览、过程和日志。检查多工具协议配对、候选和方案变化、约束与失败原因、追加及回答、跨批暂停恢复，核对回查分页、历史范围、禁用权限和实测图字节隔离。
 - [ ] 按 README 核对双臂主光线光程零点、半波长偏置及换臂符号。用独立 OPD 采样比对子孔径实际瞳点与截光，检查顶点倾斜、出瞳轴比、指针和 CSV。复核旧预设、独立窗口和澄光锁定结构，与授权 OpticStudio 同条件对照。
 - [ ] 固定结构、光谱、视场、网格、去项和实测图配准，逐行对照 FOUC 与傅科分析的 RMS、重合点数，MECS、MECT 与各方向对比度图的 MTF，以及 MECA 与双向平均。核对工作台追加与取消、TSV、方案保存、澄光复算、优化候选和公差抽样，再与授权 OpticStudio 对照并记录误差。
 - [ ] 按 README 的同臂、半波、互补刀口、零频和剪切自相关条件复核 wave_optics。核对实测图上下方向、配准、缺失区、偏振限制、采样收敛、历史与 CSV，再用相同条件对照 OpticStudio，记录尺度、残差和误差来源。

@@ -11,7 +11,7 @@ from pydantic import Field, model_validator
 
 from . import checkpoints, jobs, terminal, zmx
 from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, run_agent
-from .agent_context import history_messages
+from .agent_context import answer_cut, cached_history, history_messages, history_start, retention_budget, window_usage
 from .agent_memory import MemorySource
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
@@ -331,9 +331,20 @@ def agent_context(body: Task):
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    history, folded = history_messages(body.history, options)
-    return {"system": system, "context": context, "history": history, "folded_answers": folded,
-            "tools": [v["function"] for v in available_tools(functions, body.lens).values()]}
+    cached = cached_history(body.history, options)
+    reused = cached.folded_answers if cached else 0
+    history = history_messages(body.history, options, reused, cached.text if cached else "")
+    tools = list(available_tools(functions, body.lens).values())
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": body.task + "\n" + context}]
+    usage = window_usage(options, messages, tools)
+    usage["reused_answers"] = reused
+    folded = reused
+    if usage["should_compact"]:
+        budget = retention_budget(usage, body.history, history_start(body.history, options)+reused)
+        folded = max(reused, answer_cut(body.history, options, budget))
+    return {"system": system, "context": context, "context_usage": usage,
+            "history": history_messages(body.history, options, folded) if folded > reused else history,
+            "folded_answers": folded, "tools": [v["function"] for v in tools]}
 
 
 @app.get("/api/terminal")
@@ -459,6 +470,9 @@ def preview_checkpoint(key: str, response: Response):
 def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None)):
     state = read_checkpoint(key)
     try:
+        # 旧断点的会话尚无可复用摘要。
+        for turn in state["source"]["history"]:
+            turn.setdefault("history_summary", None)
         if body.model_dump(mode="json", exclude={"settings"}) != state["source"]:
             raise ValueError("当前镜头、方案、需求或会话已变化，请在新标签中按原输入继续。")
         target = model_target(body.settings or AssistantSettings(), x_model_key)

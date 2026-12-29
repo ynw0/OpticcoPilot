@@ -122,7 +122,26 @@ function foldedLabel(usage){
   const parts=[];
   if(usage?.folded_answers)parts.push(usage.folded_answers+" 条历史回答");
   if(usage?.folded_actions)parts.push(usage.folded_actions+" 条工具记录");
-  return parts.length?" · 已折叠 "+parts.join("、"):"";
+  return parts.length?(usage.context_window?" · 已压缩 ":" · 已折叠 ")+parts.join("、"):"";
+}
+function contextMeter(usage){
+  const meter=document.createElement("details"),title=document.createElement("summary"),track=document.createElement("progress");
+  meter.className="contextMeter";
+  const fmt=n=>n.toLocaleString(),last=usage.last_compaction;
+  const source=({provider:"服务商回报",reported_plus_estimate:"回报加估算",estimate:"估算"})[usage.source];
+  track.max=usage.context_window;track.value=usage.tokens;track.setAttribute("aria-label","上下文占用");
+  title.append(track,(usage.compacting?"正在压缩":"上下文")+" "+usage.percent+"% · "+fmt(usage.tokens)+" / "+fmt(usage.context_window)+
+    " · "+source+(usage.compactions?" · 已压缩 "+usage.compactions+" 次":""));
+  meter.append(title);
+  const lines=["最大输出 "+fmt(usage.max_output_tokens)+" tokens",
+    usage.trigger_tokens?"触发线 "+fmt(usage.trigger_tokens)+" · 保留近期 "+fmt(usage.keep_recent_tokens)+" · 摘要上限 "+fmt(usage.summary_tokens):"自动压缩已关闭"];
+  if(usage.prompt_tokens)lines.unshift("服务商输入 "+fmt(usage.prompt_tokens)+(usage.completion_tokens!=null?" · 输出 "+fmt(usage.completion_tokens):""));
+  if(usage.reused_answers)lines.push("已复用 "+usage.reused_answers+" 条历史回答的摘要");
+  if(!usage.completion_tokens&&usage.tokens+usage.max_output_tokens>usage.context_window)
+    lines.push("预计输入与最大输出之和超过窗口。压缩后仍不足时，可减少历史轮数、工具或输出长度。");
+  if(last)lines.push("最近压缩 "+fmt(last.before_tokens)+" → 约 "+fmt(last.after_tokens)+" · 摘要约 "+fmt(last.summary_tokens)+" tokens");
+  for(const line of lines)meter.append(reportElement("div",line));
+  return meter;
 }
 function toolCard(action){
   const data=action.result,failed=data.error||data.timed_out||data.exit_code;
@@ -142,13 +161,18 @@ async function previewAgent(){
   const turns=settings.history_turns?body.history.slice(-settings.history_turns):body.history;
   const panel=info("澄光 · 本轮上下文");
   panel.append(bar($("model").textContent,settings.mode==="plan"?"只读规划":"设计",
-    turns.length+" / "+body.history.length+" 轮"+foldedLabel(preview),preview.tools.length+" 个工具",
-    control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
+    turns.length+" / "+body.history.length+" 轮",preview.tools.length+" 个工具",
+    control("模型设置",()=>settingsDialog("model")),control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
+  const meter=contextMeter(preview.context_usage);
+  meter.open=true;panel.append(meter);
+  const pending=preview.folded_answers-preview.context_usage.reused_answers;
+  if(pending)panel.append(reportElement("p","发送时预计再压缩 "+pending+" 条历史回答。预览仅估算压缩前用量。"));
+  else if(preview.context_usage.should_compact)panel.append(reportElement("p","已到触发线，当前没有可压缩的早期回答。可减少携带的对话或工具。"));
   panel.append(expandable("系统提示词",()=>preview.system),
     expandable("镜头、需求与启用记忆",()=>preview.context),
-    expandable("首轮实际携带的历史对话",()=>preview.history.map(m=>(m.role==="user"?"我":"澄光")+" · "+m.content).join("\n\n")),
+    expandable("首轮预计携带的历史对话",()=>preview.history.map(m=>(m.role==="user"?"我":"澄光")+" · "+m.content).join("\n\n")),
     expandable("当前输入",()=>task||"尚未输入"));
-  if(preview.folded_answers)panel.append(expandable("查看已折叠的回答原文",()=>
+  if(preview.folded_answers)panel.append(expandable("查看摘要对应的回答原文",()=>
     turns.slice(0,preview.folded_answers).map((t,i)=>"#"+(body.history.length-turns.length+i+1)+" "+t.task+"\n"+t.answer).join("\n\n")));
   const query=document.createElement("input"),list=document.createElement("div");
   query.placeholder="筛选本轮可用工具";query.type="search";
@@ -625,10 +649,15 @@ function refreshAgentLive(ownerJobs){
       process.append(reportElement("summary","思考过程"),document.createElement("div"),
         document.createElement("div"),reportElement("p",""));
       row.append(reportElement("p",d.question),bar(stage,pause,stop),process,
-        document.createElement("div"),document.createElement("div"),review,document.createElement("div"));
+        document.createElement("div"),document.createElement("div"),review,document.createElement("div"),document.createElement("div"));
       live.append(row);
     }
-    const [,head,process,answers,reply,review,question]=row.children,s=d.live??{};
+    const [,head,process,answers,reply,review,question,budget]=row.children,s=d.live??{};
+    if(s.context_usage?.context_window&&budget.dataset.usage!==JSON.stringify(s.context_usage)){
+      const meter=contextMeter(s.context_usage);
+      meter.open=budget.firstChild?.open??false;
+      budget.replaceChildren(meter);budget.dataset.usage=JSON.stringify(s.context_usage);
+    }
     const [title,plan,trace,activity]=process.children;
     const pause=head.children[1];
     pause.disabled=!jobCanCancel(d)||d.accepting===false||d.pauseRequested;
@@ -658,7 +687,7 @@ function refreshAgentLive(ownerJobs){
       process.dataset.phase=state;
     }
     title.textContent="思考过程 · "+(s.tool?"正在执行 "+s.tool:s.reply?"正在回答":events.length?"整理结果":"等待模型响应")+foldedLabel(s.context_usage);
-    activity.textContent=s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
+    activity.textContent=s.context_usage?.compacting?"正在整理较早的记录，保留原文供回查。":s.frame?[s.frame.stage,metricText(s.frame)].filter(Boolean).join(" · "):
       s.tool?jobProgressText(d):!events.length?"已发送本轮问题和上下文，等待公开摘要或工具调用。":"";
     if(row.lastReply!==value){
       row.lastReply=value;

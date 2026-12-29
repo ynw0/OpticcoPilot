@@ -32,7 +32,7 @@ from .zos_lde import LdeSelection
 
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
-    "ask_user", "update_plan", "read_record", "requirements_validate", "glass_catalog", "solve_report", "zemax_library", "glasses",
+    "ask_user", "update_plan", "read_record", "requirements_validate", "glass_catalog", "match_glasses", "solve_report", "zemax_library", "glasses",
     "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
     "field_survey", "footprint", "through_focus", "zernike", "standard_spot", "spot_matrix",
     "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
@@ -349,6 +349,10 @@ def _brief(data):
                       after_constraints=data["after"]["constraints_status"],
                       changed_surfaces=len(data["differences"]["surfaces"]),
                       differences=data["differences"]["surfaces"][:8])
+    if "reference_indices" in data and "failure_examples" in data:
+        report.update({k: v for k, v in data.items() if k not in ("rows", "failure_examples")})
+        report["rows"] = data["rows"][:10]
+        report["failure_examples"] = data["failure_examples"][:2]
     if "settings" in data and data.get("operation") in ("catalogs", "browse", "compare", "diagram"):
         report.update(operation=data["operation"], settings=data["settings"])
         if "rows" in data:

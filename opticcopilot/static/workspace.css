@@ -379,3 +379,20 @@ select[aria-label="镜筒剖面"]{max-width:65%}
   .glassActions{display:grid;grid-template-columns:1fr auto auto}
   #glassPreview{grid-column:1/-1;grid-row:1}
 }
+
+#workspaceInfo:not(.resized):has(.glassReview){width:min(930px,95vw)}
+#infoContent.glassReview{display:flex;flex-direction:column;gap:12px;white-space:normal}
+.glassReviewBody{overflow:auto;min-height:0;padding-right:6px}
+#glassBaseline{font-weight:600}
+#matchCatalog{max-width:100%;flex:1 1 220px}
+#matchLimit{width:5em}
+#matchResults:not(:empty){margin:12px 0}
+#matchResults small{display:block;margin-top:4px}
+.glassMatchScroll{max-height:30dvh;overflow:auto;margin:10px 0}
+#matchResults table.glassMatchList{margin:0}
+.glassMatchList th{position:sticky;top:0}
+.glassMatchList td:nth-child(2){cursor:pointer;text-align:left;color:var(--blue)}
+.glassMatchList tr:has(:checked){background:var(--pale);box-shadow:inset 3px 0 var(--blue)}
+#trialCodes{display:block;width:100%;margin:6px 0;resize:vertical}
+#trialConstraints input:not([type=checkbox]){max-width:11em}
+#trialError:empty{display:none}

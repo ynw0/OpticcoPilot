@@ -96,17 +96,118 @@ function tuneSurface() {
   key.onchange();
 }
 
-function replaceGlass() {
-  const current = read(), surface = selected+1;
+function renderGlassMatches(container, data, onSelect) {
+  const {rows, wavelengths_nm:waves, weights, reference_indices:reference}=data;
+  container.replaceChildren(reportElement("p",
+    "可比较 "+data.matches+" 项，列出 "+rows.length+" 项。AGF 标记不参与替换 "+data.excluded+
+    " 项，无法计算 "+data.unavailable+" 项。"));
+  if (data.failure_examples.length || Object.keys(data.conflicts).length) {
+    const reasons=document.createElement("details");
+    reasons.append(reportElement("summary","查看目录冲突和不可用原因（最多 10 条示例）"));
+    for (const message of Object.values(data.conflicts)) reasons.append(reportElement("p",message));
+    for (const item of data.failure_examples) reasons.append(reportElement("p",item.code+" · "+item.reason));
+    container.append(reasons);
+  }
+  if (!rows.length) return;
+  const mono=waves.length===1;
+  const list=reportTable(mono ? ["复核","完整牌号","Δn","折射率"] :
+    ["复核","完整牌号","加权 Δn RMS","最大 |Δn|","逐色差值"],
+    rows.map(r=>mono ? ["",r.code,r.delta_n[0].toExponential(4),fmt(r.indices[0],8)] :
+      ["",r.code,r.delta_n_rms.toExponential(4),r.max_abs_delta_n.toExponential(4),""]));
+  const lines=document.createElement("div");
+  function inspect(row) {
+    lines.replaceChildren(reportElement("strong",row.code+" · 相对原介质"),
+      reportTable(["波长 nm","权重","原折射率","候选折射率","Δn"],
+        waves.map((w,i)=>[w,weights[i],fmt(reference[i],8),fmt(row.indices[i],8),row.delta_n[i].toExponential(5)])));
+  }
+  rows.forEach((row,i)=>{
+    const tr=list.tBodies[0].rows[i], check=document.createElement("input");
+    check.type="checkbox";
+    check.value=row.code;
+    check.setAttribute("aria-label","复核 "+row.code);
+    check.onchange=()=>onSelect(row.code,check.checked);
+    tr.cells[0].append(check);
+    tr.cells[1].onclick=()=>check.click();
+    if (!mono) tr.cells[4].append(control("查看",()=>inspect(row)));
+  });
+  list.className="glassMatchList";
+  const scroll=document.createElement("div");
+  scroll.className="glassMatchScroll";
+  scroll.append(list);
+  container.append(reportElement("small",mono ?
+    "原折射率 "+fmt(reference[0],8)+"，按 |Δn| 从小到大排列。单谱线无法判断色散。" : data.note),scroll,lines);
+  if (!mono) inspect(rows[0]);
+}
+
+function replaceGlass({code="",catalog="",find=false}={}) {
+  const current=read(), surface=selected+1;
   if (ruleFor(current,surface,"n")) throw Error("材料由拾取控制，请替换源面的玻璃。");
   if (surface >= current.surfaces.length) throw Error("请选择镜片的入射面。");
-  const saved = savedPlans.get("optimize"), optimization = saved ? JSON.parse(saved) : null;
-  const limits = handLimits(), original = current.surfaces[surface-1].n;
-  const panel = info("第 " + surface + " 面 · 玻璃替换优化");
-  const input = document.createElement("textarea");
-  input.placeholder = "schott:N-BK7\nschott:N-BAK4";
-  input.rows = 6;
-  const materials = () => [...new Set(input.value.trim().split(/[\s,，]+/).filter(Boolean))];
+  if (!isLensCoaxial(current) || current.surfaces.some(isMirrorSurface))
+    throw Error("整镜玻璃替换复核当前仅支持同轴纯透射镜头。");
+  const saved=savedPlans.get("optimize"), optimization=saved ? JSON.parse(saved) : null;
+  const limits=handLimits(), original=current.surfaces[surface-1].n;
+  const panel=info("第 "+surface+" 面 · 玻璃替换复核");
+  panel.classList.add("glassReview");
+  panel.append($("glassReviewTemplate").content.cloneNode(true));
+  const input=$("trialCodes"), execute=$("runTrial"), count=$("trialCount"), error=$("trialError");
+  const source=$("matchCatalog"), limit=$("matchLimit"), search=$("findSimilarGlass"), results=$("matchResults");
+  const env=current.environment;
+  $("glassBaseline").textContent="原介质 "+(typeof original==="string" ? original : "n = "+original)+
+    "　·　"+current.wavelengths.join(" / ")+" nm　·　"+
+    (env ? env.temperature_c+" °C，"+env.pressure_atm+" atm" : "目录参考温度");
+  $("cancelTrial").onclick=()=>$("workspaceInfo").close();
+  input.value=code;
+  // AGF catalog filenames may contain spaces.
+  const materials=()=>[...new Set(input.value.match(/agf:[^:,，\r\n]+:[^\s,，]+|[^\s,，]+/g) ?? [])];
+  function syncSelection() {
+    const codes=materials();
+    for (const el of results.querySelectorAll("input[type=checkbox]")) el.checked=codes.includes(el.value);
+    count.textContent="待复核 "+codes.length+" 项 · 原处方保留至采用候选";
+    execute.disabled=!codes.length || codes.length>50;
+    error.textContent=codes.length>50 ? "每次最多复核 50 种玻璃。" : "";
+  }
+  function selectMatch(code,checked) {
+    const codes=new Set(materials());
+    if (checked) codes.add(code);
+    else codes.delete(code);
+    input.value=[...codes].join("\n");
+    syncSelection();
+    syncOffers();
+  }
+  input.oninput=syncSelection;
+  source.onchange=limit.oninput=()=>results.replaceChildren();
+  search.onclick=async()=>{
+    if (!limit.reportValidity()) return;
+    const args={surface,catalog:source.value||null,limit:limit.valueAsNumber};
+    source.disabled=limit.disabled=search.disabled=true;
+    results.replaceChildren("正在按当前工作谱线计算目录折射率…");
+    try {
+      const data=await request("tool/match_glasses",{lens:current,args});
+      if (!results.isConnected || !$("workspaceInfo").open) return;
+      archive({name:"match_glasses",lens:current,args,result:data});
+      renderGlassMatches(results,data,selectMatch);
+      syncSelection();
+    } catch (e) {
+      results.replaceChildren(reportElement("p",e.message));
+    } finally {
+      source.disabled=limit.disabled=search.disabled=false;
+    }
+  };
+  limit.required=true;
+  const air=isAirMedium(original);
+  $("matchFilters").hidden=air;
+  if (air) {
+    input.placeholder="当前为空气间隔，可粘贴待试换的完整牌号，每行一个";
+  } else {
+    source.disabled=search.disabled=true;
+    request("tool/glass_catalog",{args:{operation:"catalogs"}}).then(data=>{
+      glassCatalogOptions(source,data.catalogs);
+      source.value=catalog;
+      source.disabled=search.disabled=false;
+      if (find && search.isConnected && $("workspaceInfo").open) search.click();
+    }).catch(e=>{results.textContent=e.message;});
+  }
   const reopt = document.createElement("input");
   reopt.type = "checkbox";
   reopt.checked = !!optimization;
@@ -114,10 +215,10 @@ function replaceGlass() {
   const reoptLabel = document.createElement("label");
   reoptLabel.append(reopt, " 对原材料及所有替换候选按已保存的优化变量、边界、预算和硬约束重新优化");
   const guidance = document.createElement("div");
-  guidance.className = "muted";
+  guidance.className = "hint";
   guidance.textContent = optimization
-    ? "同条件优化基准用于判定替换是否真正改善；未采用候选前保留原设计。"
-    : "未设置手工优化方案，当前仅替换并复算已有求解。请先在变量与评价函数中保留方案，再执行重优化。";
+    ? "不勾选时仅替换材料并重算已有求解。"
+    : "当前仅替换材料并重算已有求解。保存优化方案后可启用重优化。";
   const controls = document.createElement("div");
   controls.className = "bar";
   const field = (title, type="number") => {
@@ -126,7 +227,7 @@ function replaceGlass() {
     label.append(title+" ", el); controls.append(label); return el;
   };
   const catalogInput=field("允许目录（空白不限）","text");
-  catalogInput.placeholder="SCHOTT, OHARA";
+  catalogInput.placeholder="builtin-SCHOTT, schott";
   const ndMin=field("nd 下限"),ndMax=field("nd 上限"),
         vdMin=field("Vd 下限"),vdMax=field("Vd 上限"),
         tempMin=field("温区起点 °C"),tempMax=field("温区终点 °C"),
@@ -157,17 +258,13 @@ function replaceGlass() {
     }
   }
   input.addEventListener("change",syncOffers);
-  const update=document.createElement("button");update.textContent="刷新采购表";
-  update.onclick=syncOffers;
+  $("trialMode").append(reoptLabel,guidance);
+  $("trialConstraints").append(controls,table);
   syncOffers();
-  const execute=document.createElement("button");
-  execute.textContent="逐项替换并复核";
-  execute.className="primary";
-  panel.append("输入候选厂商与牌号，以换行或逗号分隔。材料约束使用真实目录数据和以下用户提供的采购记录，未知信息不视为符合硬约束。",input,reoptLabel,guidance,controls,update,table,execute);
-  execute.onclick=()=>guard(async()=>{
+  syncSelection();
+  function trialArgs() {
     syncOffers();
     const codes=materials();
-    if(!codes.length) throw Error("请提供至少一个候选材料牌号。");
     const optional=el=>{
       if(el.value==="") return undefined;
       if(!Number.isFinite(el.valueAsNumber)) throw Error("材料约束中存在无效数值。");
@@ -190,7 +287,12 @@ function replaceGlass() {
       temperature_range_c:tempMin.value===""?undefined:[optional(tempMin),optional(tempMax)],
       max_abs_mean_dn_dt_per_k:optional(thermal)
     };
-    const args={materials:codes,surface,material_constraints,...(reopt.checked?{optimization}:{limits})};
+    return {materials:codes,surface,material_constraints,...(reopt.checked?{optimization}:{limits})};
+  }
+  execute.onclick=()=>guard(async()=>{
+    let args;
+    try { args=trialArgs(); }
+    catch (e) { error.textContent=e.message; return; }
     $("workspaceInfo").close();
     await run("substitute",args);
   });

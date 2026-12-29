@@ -55,7 +55,7 @@ from .requirements import RequirementsRecord, validate_requirements
 
 
 from .reporting import ReportSpec, VersionCompareSpec, professional_report, version_compare
-from .materials_catalog import GlassCatalog, glass_catalog
+from .materials_catalog import GlassCatalog, GlassMatch, glass_catalog, match_glasses
 
 
 class Analysis(Model):
@@ -148,6 +148,8 @@ TOOLS = {
     "merit_wizard": (MeritWizard, "将已确认的 record 与 plan 合并成评价表草案。保留现有行及变量，列出原文、工况、重复与冲突。"
                      "evaluate=true 按方案的复核环数复算草案，未映射条件须单独核对。"),
     "requirements_validate": (RequirementsRecord, "审阅结构化需求：换算明确单位、核对来源、报告缺失与同工况硬约束冲突；不代替光学计算或用户确认。"),
+    "match_glasses": (GlassMatch, "按当前面后介质、谱线权重和温压，在真实玻璃目录中找折射率相近的候选。"
+                      "返回完整牌号和逐色差值，不改处方。单谱线不能推断色散，整镜性能需再用 substitute 复核。"),
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "zemax_library": (LibraryQuery, "按名称搜索本机 ZemaxData 中的 ZMX 镜头数据，返回登记键。"),
@@ -322,6 +324,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return sample(params)
     if name == "glasses":
         return glasses(params)
+    if name == "match_glasses":
+        return match_glasses(lens, params)
     if name == "glass_catalog":
         return glass_catalog(params)
     if name == "merit":

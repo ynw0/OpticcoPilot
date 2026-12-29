@@ -285,14 +285,36 @@ function studyResult(name, data, entry=null) {
     return;
   }
   if (name === "substitute") {
-    title.textContent = "第 " + data.surface + " 面 · 玻璃替换" + (data.reoptimized ? "重优化" : "复核");
-    panel.append("原评价函数 " + fmt(data.before.merit,6) + " · " +
-      (data.reoptimized ? "原材料同条件重优化 " + fmt(data.reference.merit,6) + " · " : "") + data.before.rings+" 环复算");
-    const rows=data.samples;
-    analysisTable(["材料","替换后评价","最终逐色焦距 mm","最终加权 RMS μm","最终评价函数","评价次数","状态"],
-      rows.map(r=>[r.glass,fmt(r.fixed_merit,6),r.efl_mm?.map(n=>fmt(n,4)).join(" / ")??"—",
-        fmt(r.rms_um,4),fmt(r.merit,6),r.optimization?.evaluations??"—",
-        r.error||r.violations?.join("，")||"合格"]));
+    const rows=data.samples, ref=data.reference, original=data.reference_material;
+    const medium=typeof original.glass==="string" ? original.glass : "n = "+original.glass;
+    title.textContent=(historical ? "历史结果 · "+entry.lens.name+" · " : "")+
+      "第 "+data.surface+" 面 · 玻璃替换"+(data.reoptimized ? "重优化" : "复核");
+    panel.append(reportElement("p","原介质 "+medium+"　·　"+ref.rings+" 环复算　·　"+
+      (data.reoptimized ? "相对原材料同条件重优化结果" : "相对当前处方")));
+    const change=(value,base,digits)=>{
+      if (value==null) return "—";
+      const delta=value-base;
+      return (delta>0 ? "+" : "")+fmt(delta,digits);
+    };
+    const referenceIssues=[...original.violations,...ref.violations];
+    analysisTable(["材料","加权 RMS μm","ΔRMS μm","评价函数","Δ评价函数","复核结果"],[
+      ["原材料基准",fmt(ref.weighted_rms_um,4),"—",fmt(ref.merit,6),"—",
+        referenceIssues.join("，")||"满足已设约束"],
+      ...rows.map(r=>[r.glass,fmt(r.rms_um,4),change(r.rms_um,ref.weighted_rms_um,4),
+        fmt(r.merit,6),change(r.merit,ref.merit,6),r.error||r.violations?.join("，")||
+        (r.glass===data.selected_glass ? "待采用候选" : "满足已设约束")])
+    ]);
+    const focus=reportElement("details","");
+    focus.append(reportElement("summary",(ref.configurations ? "基准结构 · " : "")+
+      "逐色焦距 mm"+(data.reoptimized ? "与重优化前后对照" : "")));
+    const extra=data.reoptimized ? ["优化前评价","评价次数"] : [];
+    analysisTable(["材料",...ref.lines.map(line=>line.wavelength_nm+" nm"),...extra],[
+      ["原材料基准",...ref.lines.map(line=>fmt(line.efl_mm,4)),
+        ...(data.reoptimized ? [fmt(data.before.merit,6),data.reference_optimization.evaluations] : [])],
+      ...rows.map(r=>[r.glass,...ref.lines.map((_,i)=>fmt(r.efl_mm?.[i],4)),
+        ...(data.reoptimized ? [fmt(r.fixed_merit,6),r.optimization?.evaluations??"—"] : [])])
+    ],focus);
+    panel.append(focus);
     const sources=[["原材料",data.reference_material],...rows.filter(r=>r.material).map(r=>[r.glass,r.material])];
     analysisTable(["材料","目录","nd","Vd","各谱线 Δn/ΔT K⁻¹","供货","报价","采购来源","缺失或超限"],
       sources.filter(([,m])=>m).map(([label,m])=>[label,m.catalog??"—",fmt(m.nd,6),fmt(m.vd,3),
@@ -300,7 +322,6 @@ function studyResult(name, data, entry=null) {
         m.available==null?"未知":m.available?"可供货":"不可供货",
         m.unit_cost==null?"未知":m.unit_cost+" "+m.cost_basis,m.procurement_source??"—",
         [...m.violations,...m.missing].join("；")||"—"]));
-    if(data.reference_optimization) panel.append("原材料重优化评价 " + data.reference_optimization.evaluations + " 次。");
     if(data.improved) panel.append("最优合格候选："+data.selected_glass+" · "+
       (data.improvement_reason==="material_constraints"?"满足原材料不能确认或超出的材料限制":"相对原材料评价改善"));
     else panel.append("未找到相对同条件原材料改善且满足所有已设限制的替换候选。");

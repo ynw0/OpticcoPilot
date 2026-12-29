@@ -11,10 +11,10 @@ from typing import Literal
 
 import numpy as np
 import yaml
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from . import catalogs as agf
-from .model import Glass, Model, Positive
+from .model import Glass, Lens, Model, Positive, glass_indices
 from .zemax_data import decode, read
 
 D_LINE = 587.5618
@@ -38,6 +38,12 @@ class GlassCatalog(Model):
     temperature_c: float | None = Field(default=None, gt=-273.15)
     pressure_atm: float = Field(default=1.0, ge=0)
     thickness_mm: Positive = 10.0
+
+
+class GlassMatch(Model):
+    surface: int = Field(ge=1, description="原处方的面号，从 1 开始，比较该面后介质")
+    catalog: str | None = Field(default=None, description="glass_catalog 返回的目录 id，留空检索全部目录")
+    limit: int = Field(default=10, ge=1, le=50)
 
 
 def _number(value):
@@ -70,6 +76,11 @@ def agf_provenance(source):
     }
 
 
+def _excluded_from_substitution(nm):
+    exclude = _number(nm[5]) if len(nm) > 5 else None
+    return bool(exclude) if exclude in (0, 1) else None
+
+
 def _agf_meta(code):
     _, vendor, name = code.split(":")
     source = agf.catalogs([vendor]).get(vendor.casefold())
@@ -82,7 +93,6 @@ def _agf_meta(code):
     # https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v242/en/OpticStudio_User_Guide/OpticStudio_Help/topics/The_AGF_BGF_File_Formats.html
     nm, ed, od = record["NM"], record.get("ED", []), record.get("OD", [])
     status = _number(nm[6]) if len(nm) > 6 else None
-    exclude = _number(nm[5]) if len(nm) > 5 else None
     alpha = _number(ed[0]) if ed else None
     ignore = _number(ed[4]) if len(ed) > 4 else None
     cost = _number(od[0]) if od else None
@@ -91,7 +101,7 @@ def _agf_meta(code):
         "nd_catalog": _number(nm[3]) if len(nm) > 3 else None,
         "vd_catalog": _number(nm[4]) if len(nm) > 4 else None,
         "status": STATUS.get(status),
-        "excluded_from_substitution": bool(exclude) if exclude in (0, 1) else None,
+        "excluded_from_substitution": _excluded_from_substitution(nm),
         "cte_ppm_k": alpha,
         "ignore_expansion": bool(ignore) if ignore in (0, 1) else None,
         "relative_cost": cost if cost is not None and cost >= 0 else None,
@@ -289,39 +299,112 @@ def material_properties(
     return result
 
 
-def _inventory(include_codes=False, *, conflicts=None):
+def _catalog_records(conflicts):
+    """Resolve each AGF source once, including for full-catalog dispersion scans."""
     from optiland.materials import MaterialRegistry
 
     registry = MaterialRegistry.instance()
-    items = []
     for vendor in registry.list_catalogs("glass"):
-        codes = [f"{vendor}:{name}" for name in registry.list_materials(vendor)]
-        items.append(
-            {
-                "id": f"optiland:{vendor}",
-                "catalog": vendor,
-                "source": "Optiland",
-                "origin": "builtin",
-                "package_version": version("optiland"),
-                "count": len(codes),
-                **({"codes": codes} if include_codes else {}),
-            }
-        )
+        yield {
+            "id": f"optiland:{vendor}",
+            "catalog": vendor,
+            "source": "Optiland",
+            "origin": "builtin",
+            "package_version": version("optiland"),
+        }, dict.fromkeys(f"{vendor}:{name}" for name in registry.list_materials(vendor))
     for source in agf.catalogs(conflicts=conflicts).values():
-        meta = agf_provenance(source)
-        codes = [
-            f"agf:{agf.catalog_code(source)}:{r['NM'][0]}" for r in agf._records(source).values()
-        ]
-        items.append(
-            {
-                "id": f"agf:{agf.catalog_code(source)}",
-                **meta,
-                "count": len(codes),
-                **agf.catalog_validation(source),
-                **({"codes": codes} if include_codes else {}),
-            }
-        )
+        prefix = f"agf:{agf.catalog_code(source)}"
+        yield {
+            "id": prefix,
+            **agf_provenance(source),
+            **agf.catalog_validation(source),
+        }, {f"{prefix}:{r['NM'][0]}": r for r in agf._records(source).values()}
+
+
+def _inventory(include_codes=False, *, conflicts=None):
+    items = []
+    for meta, records in _catalog_records(conflicts):
+        item = dict(meta, count=len(records))
+        if include_codes:
+            item["codes"] = list(records)
+        items.append(item)
     return items
+
+
+def match_glasses(lens: Lens, spec: GlassMatch):
+    """Rank working-line index differences. Only substitute evaluates the lens."""
+    if spec.surface > len(lens.surfaces):
+        raise ValueError(f"S{spec.surface} 超出当前镜头的面号范围。")
+    surface = lens.surfaces[spec.surface - 1]
+    if surface.is_mirror or surface.is_coordinate_break:
+        raise ValueError(f"S{spec.surface} 不是透射面，请选择玻璃所在的入射面。")
+    waves = tuple(lens.wavelengths)
+    target = [surface.index(i) for i in range(len(waves))]
+    if all(n == 1 for n in target):
+        raise ValueError(f"S{spec.surface} 面后为空气，请选择有玻璃或数值折射率的面。")
+    weights = lens.wavelength_weights or [1.0] * len(waves)
+    weight_sum = sum(weights)
+    env = lens.environment
+    temperature = env.temperature_c if env else None
+    pressure = env.pressure_atm if env else 1.0
+    selected = spec.catalog.casefold() if spec.catalog else None
+    original = surface.n.casefold() if isinstance(surface.n, str) else None
+    conflicts, failures, ranked = {}, [], []
+    excluded = unavailable = 0
+    glass_code = TypeAdapter(Glass)
+    found = False
+    for meta, records in _catalog_records(conflicts):
+        if selected and meta["id"].casefold() != selected:
+            continue
+        found = True
+        for code, raw in records.items():
+            if code.casefold() == original:
+                continue
+            if raw is not None and _excluded_from_substitution(raw["NM"]):
+                excluded += 1
+                continue
+            try:
+                glass_code.validate_python(code)
+                if raw is None:
+                    indices = glass_indices(code, waves, temperature, pressure)
+                else:
+                    entry = agf._entry(raw, code)
+                    indices = agf._indices(entry, code, waves, temperature, pressure)
+            except (ValueError, ArithmeticError) as exc:
+                unavailable += 1
+                if len(failures) < 10:
+                    failures.append({"code": code, "reason": str(exc)})
+                continue
+            delta = [n - ref for n, ref in zip(indices, target, strict=True)]
+            rms = math.sqrt(
+                sum(w * d * d for w, d in zip(weights, delta, strict=True)) / weight_sum
+            )
+            ranked.append({
+                "code": code,
+                "indices": list(indices),
+                "delta_n": delta,
+                "delta_n_rms": rms,
+                "max_abs_delta_n": max(map(abs, delta)),
+            })
+    if selected and not found:
+        raise ValueError(conflicts.get(selected.removeprefix("agf:"), "未找到指定目录。"))
+    ranked.sort(key=lambda row: (row["delta_n_rms"], row["max_abs_delta_n"], row["code"]))
+    return {
+        "surface": spec.surface,
+        "catalog": spec.catalog,
+        "original": surface.n,
+        "wavelengths_nm": list(waves),
+        "weights": weights,
+        "environment": env.model_dump() if env else None,
+        "reference_indices": target,
+        "matches": len(ranked),
+        "rows": ranked[:spec.limit],
+        "excluded": excluded,
+        "unavailable": unavailable,
+        "failure_examples": failures,
+        "conflicts": conflicts,
+        "note": "按工作谱线加权 Δn RMS 排序。仅比较折射率，须另行复核整镜像质与约束。",
+    }
 
 
 def glass_catalog(spec: GlassCatalog):

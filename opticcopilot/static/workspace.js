@@ -594,6 +594,10 @@ async function applyGlassToSurface(surfaceIndex, input, code, button) {
   status("第 "+(surfaceIndex+1)+" 面已应用 "+code+"，可撤销");
 }
 
+function isAirMedium(n) {
+  return Array.isArray(n) ? n.every(value=>value===1) : n===1;
+}
+
 function chooseGlass() {
   const surfaceIndex=selected, target="第 "+(surfaceIndex+1)+" 面";
   const input=$("rows").rows[surfaceIndex]?.querySelector('[data-param="n"]');
@@ -605,8 +609,18 @@ function chooseGlass() {
   const search=$("glassSearch"), catalog=$("glassSource"), results=$("glassOptions");
   const count=$("glassCount"), preview=$("glassPreview"), apply=$("applyGlass");
   const error=$("glassError"), original=input.value.trim();
+  const air=isAirMedium(lens.surfaces[surfaceIndex].n);
   $("glassCurrent").textContent=original.includes(":") ? original :
-    !original ? "继承" : original==="1" ? "空气 (n = 1)" : "n = "+original;
+    !original ? "继承" : air ? "空气 (n = 1)" : "n = "+original;
+  const review=$("reviewGlass");
+  const canReview=isLensCoaxial(lens) && !lens.surfaces.some(isMirrorSurface) &&
+    surfaceIndex<lens.surfaces.length-1;
+  function reviewAction(code) {
+    review.hidden=!canReview || (!code && air);
+    review.textContent=code ? "试换此牌号…" : "找相近玻璃…";
+    review.title="打开整镜替换复核，保留当前处方";
+    review.onclick=()=>guard(()=>replaceGlass({code,catalog:catalog.value,find:!code}));
+  }
   apply.textContent="应用到"+target;
   $("cancelGlass").onclick=()=>$("workspaceInfo").close();
   apply.onclick=()=>guard(async()=>{
@@ -644,6 +658,7 @@ function chooseGlass() {
       error.textContent="";
       preview.textContent=row.code===original ? "已是当前介质" : "将改为 "+row.code;
       apply.disabled=row.code===original;
+      reviewAction(apply.disabled ? "" : row.code);
     };
     radio.onkeydown=e=>{if(e.key==="Enter") apply.click();};
     label.ondblclick=()=>{if(radio.checked) apply.click();};
@@ -678,6 +693,7 @@ function chooseGlass() {
     results.replaceChildren();
     error.textContent="";
     preview.textContent="请选择一行玻璃";
+    reviewAction("");
     apply.disabled=true;
     count.textContent="正在查询…";
     timer=setTimeout(load,delay);
@@ -1049,7 +1065,7 @@ function jobContext(target) {
 
 const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_study:"多方案比较",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
-  scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",wave_optics:"波前分析",engineering:"工程分析",substitute:"玻璃替换",
+  scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
 const jobStateLabels={pausing:"正在暂停",paused:"已暂停",queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};
 // 本页可持有多个真实服务端任务；数值引擎仍由服务端单工作线程串行调度。

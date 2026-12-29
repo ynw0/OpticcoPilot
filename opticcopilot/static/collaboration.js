@@ -226,23 +226,17 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
       if(action.name==="spawn_subagents"&&action.result.ranked){
         const subBox=document.createElement("div");
         subBox.className="subagentHistoryBlock";
-        const barEl=bar(
-          control("在画布查看子 Agent（"+action.result.completed+"/"+action.result.total+"）",()=>{
-            if(typeof openSubagentRunInCanvas==="function")openSubagentRunInCanvas(action.result);
-            else subagentStudyPanel(action.result);
-          }),
-          control("弹窗排行榜",()=>subagentStudyPanel(action.result))
-        );
-        subBox.append(barEl);
-        if(typeof subagentLiveGrid==="function"){
-          const items=(action.result.ranked??[]).map(r=>({
-            id:r.id,status:r.status,strategy:r.strategy,rounds:r.model_requests,elapsed_s:r.elapsed_s,
-            passed:r.verification?.passed_hard_constraints,merit:r.verification?.merit,
-            worst_rms_um:r.verification?.worst_rms_um,worst_mtf:r.verification?.worst_mtf,
-            goal:r.goal||r.summary||"",summary:r.summary,error:r.error,candidate_ref:r.candidate_ref,
-            verification:r.verification,rank:r.rank,delta_merit:r.delta_merit,delta_worst_rms_um:r.delta_worst_rms_um
-          }));
-          if(items.length)subBox.append(subagentLiveGrid(items,action.result));
+        const items=(action.result.ranked??[]).map(r=>({
+          id:r.id,status:r.status,strategy:r.strategy,rounds:r.model_requests,elapsed_s:r.elapsed_s,
+          passed:r.verification?.passed_hard_constraints,merit:r.verification?.merit,
+          worst_rms_um:r.verification?.worst_rms_um,worst_mtf:r.verification?.worst_mtf,
+          goal:r.goal||r.summary||"",summary:r.summary,error:r.error,candidate_ref:r.candidate_ref,
+          verification:r.verification,rank:r.rank,delta_merit:r.delta_merit,delta_worst_rms_um:r.delta_worst_rms_um
+        }));
+        if(items.length&&typeof subagentCollapsibleSection==="function"){
+          subBox.append(subagentCollapsibleSection(items,action.result,false));
+        }else{
+          subBox.append(control("查看子 Agent 并行排行榜（"+action.result.completed+"/"+action.result.total+"）",()=>subagentStudyPanel(action.result)));
         }
         target.append(subBox);
       }

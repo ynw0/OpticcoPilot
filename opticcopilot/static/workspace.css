@@ -820,3 +820,36 @@ body[data-motion=off] .liveStreamDot,
 body[data-motion=off] .subagentCard::before,
 body[data-motion=off] .subagentDot,
 body[data-motion=off] .sessionStateBadge.running{animation:none !important}
+
+.drawerAutoBtn{
+  flex:none;border:1px solid #cbdceb;background:#ffffff;color:#546e87;
+  font-size:11px;font-weight:600;padding:2px 6px;border-radius:5px;
+}
+.drawerAutoBtn.active{background:#ede9fe;border-color:#a78bfa;color:#5b21b6}
+.subagentSection{
+  border:1px solid #d5e2f0;border-radius:9px;background:#f8fbff;padding:5px 8px;margin:6px 0;
+}
+.subagentSection[data-active=true]{border-color:#c4b5fd;background:#faf8ff}
+.subagentSectionHead{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;cursor:pointer;list-style:none;
+  font-size:12.5px;font-weight:600;color:#1b3b5a;padding:2px 0;
+}
+.subagentSectionHead::-webkit-details-marker{display:none}
+.subagentSectionHead::before{content:"▸";font-size:11px;color:#5a7590;transition:transform .15s}
+.subagentSection[open]>.subagentSectionHead::before{transform:rotate(90deg)}
+.subagentSectionTitle{flex:1;min-width:120px}
+.subagentModePills{
+  display:inline-flex;background:#e8f0f8;border-radius:6px;padding:1.5px;gap:1px;
+}
+.subagentModePills button{
+  border:0 !important;background:transparent !important;color:#4f6982 !important;
+  font-size:11px !important;font-weight:600;padding:2px 6px !important;border-radius:5px !important;
+}
+.subagentModePills button.active{
+  background:#ffffff !important;color:#12447c !important;box-shadow:0 1px 2px #102a461a;
+}
+.subagentQuickBtn{
+  font-size:11.5px !important;padding:2px 7px !important;border:1px solid #cddded !important;
+  background:#ffffff !important;color:#285078 !important;border-radius:6px !important;
+}
+.subagentQuickBtn:hover{background:#e7f2ff !important;color:#0f4c9c !important}

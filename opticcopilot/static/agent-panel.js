@@ -742,7 +742,9 @@ function refreshAgentLive(ownerJobs){
     const top=active[0]?.live??{};
     const hasActiveSub=(top.subagents??[]).some(x=>["queued","running","verifying"].includes(x.status));
     $("assistant").dataset.agentState=hasActiveSub?"subagents":top.tool?"tool":top.reply?"streaming":"thinking";
+    syncDrawerAutoSubagent(hasActiveSub);
   }
+  if(!active.length)syncDrawerAutoSubagent(false);
   for(const el of [...live.children])if(!ids.includes(el.dataset.key))el.remove();
   for(const d of active.slice().reverse()){
     let row=live.querySelector('[data-key="'+d.key+'"]');
@@ -771,7 +773,7 @@ function refreshAgentLive(ownerJobs){
     if(subagentsBox.dataset.value!==subKey){
       subagentsBox.dataset.value=subKey;
       subagentsBox.replaceChildren();
-      if(s.subagents?.length)subagentsBox.append(subagentLiveGrid(s.subagents));
+      if(s.subagents?.length)subagentsBox.append(subagentCollapsibleSection(s.subagents,null,true));
     }
     if(s.context_usage?.context_window&&budget.dataset.usage!==JSON.stringify(s.context_usage)){
       const meter=contextMeter(s.context_usage);
@@ -1053,16 +1055,103 @@ function collectSessionSubagents(){
   return items;
 }
 
-function toggleAgentDrawer(force){
+let drawerAutoMode=(()=>{try{return localStorage.getItem("opticcopilot.drawerAuto")!=="0";}catch{return true;}})();
+let drawerAutoOpened=false, drawerManualDismissed=false;
+let subagentDisplayMode=(()=>{try{const v=localStorage.getItem("opticcopilot.subagentMode");return ["auto","open","collapsed"].includes(v)?v:"auto";}catch{return "auto";}})();
+
+function setSubagentDisplayMode(mode){
+  subagentDisplayMode=["auto","open","collapsed"].includes(mode)?mode:"auto";
+  try{localStorage.setItem("opticcopilot.subagentMode",subagentDisplayMode);}catch{}
+  for(const sec of document.querySelectorAll(".subagentSection")){
+    const hasActive=sec.dataset.active==="true";
+    sec.open=subagentDisplayMode==="open"?true:subagentDisplayMode==="collapsed"?false:hasActive;
+    for(const b of sec.querySelectorAll("[data-sub-mode]")){
+      b.classList.toggle("active",b.dataset.subMode===subagentDisplayMode);
+    }
+  }
+}
+
+function subagentCollapsibleSection(list,runData=null,isLive=false){
+  const activeCount=list.filter(x=>["queued","running","verifying"].includes(x.status)).length;
+  const doneCount=list.filter(x=>x.status==="done").length;
+  const passedCount=list.filter(x=>x.passed===true).length;
+  const hasActive=activeCount>0;
+  const details=document.createElement("details");
+  details.className="subagentSection";
+  details.dataset.active=String(hasActive);
+  details.open=subagentDisplayMode==="open"?true:subagentDisplayMode==="collapsed"?false:hasActive;
+
+  const summary=document.createElement("summary");
+  summary.className="subagentSectionHead";
+  const title=document.createElement("span");
+  title.className="subagentSectionTitle";
+  const best=list.find(x=>x.passed===true&&x.worst_rms_um!=null)||list.find(x=>x.worst_rms_um!=null);
+  const parts=[
+    "子 Agent ("+(hasActive?activeCount+"/"+list.length+" 运行中":doneCount+"/"+list.length+" 完成")+")",
+    passedCount?"通过 "+passedCount:null,
+    best?"最优 RMS "+Number(best.worst_rms_um).toPrecision(4)+" μm":null
+  ].filter(Boolean);
+  title.textContent=parts.join(" · ");
+
+  const modeGroup=document.createElement("span");
+  modeGroup.className="subagentModePills";
+  modeGroup.onclick=e=>e.stopPropagation();
+  for(const [m,lbl] of [["auto","自动"],["open","展开"],["collapsed","收起"]]){
+    const btn=document.createElement("button");
+    btn.type="button";
+    btn.dataset.subMode=m;
+    btn.textContent=lbl;
+    btn.className=subagentDisplayMode===m?"active":"";
+    btn.title=m==="auto"?"运行时自动展开，完成后自动收起":m==="open"?"始终展开子 Agent 卡片":"始终收起为摘要条";
+    btn.onclick=e=>{e.preventDefault();e.stopPropagation();setSubagentDisplayMode(m);};
+    modeGroup.append(btn);
+  }
+  summary.append(title,modeGroup);
+  if(runData){
+    const canvasBtn=control("画布",e=>{e.preventDefault();e.stopPropagation();openSubagentRunInCanvas(runData);});
+    canvasBtn.className="subagentQuickBtn";
+    const popBtn=control("排行",e=>{e.preventDefault();e.stopPropagation();subagentStudyPanel(runData);});
+    popBtn.className="subagentQuickBtn";
+    summary.append(canvasBtn,popBtn);
+  }
+  details.append(summary,subagentLiveGrid(list,runData));
+  return details;
+}
+
+function syncDrawerAutoSubagent(hasActiveSub){
+  const drawer=$("agentSessionsDrawer");
+  if(!drawer||!drawerAutoMode)return;
+  if(hasActiveSub){
+    if(drawer.hidden&&!drawerManualDismissed){
+      drawerAutoOpened=true;
+      toggleAgentDrawer(true,false);
+      switchAgentDrawerTab("subagents");
+    }else if(!drawer.hidden&&drawerAutoOpened){
+      switchAgentDrawerTab("subagents");
+    }
+  }else{
+    drawerManualDismissed=false;
+    if(drawerAutoOpened&&!drawer.hidden){
+      drawerAutoOpened=false;
+      toggleAgentDrawer(false,false);
+    }
+  }
+}
+
+function toggleAgentDrawer(force,manual=true){
   const drawer=$("agentSessionsDrawer"),btn=$("chatSessions"),aside=$("assistant");
   if(!drawer)return;
   const open=force!=null?!!force:drawer.hidden;
+  if(manual){
+    drawerAutoOpened=false;
+    drawerManualDismissed=!open;
+  }
   drawer.hidden=!open;
   aside.classList.toggle("drawerOpen",open);
   if(btn)btn.setAttribute("aria-expanded",String(open));
   if(open){
     refreshAgentDrawer();
-    if(agentDrawerTab==="sessions")$("drawerSessionSearch")?.focus();
+    if(agentDrawerTab==="sessions"&&manual)$("drawerSessionSearch")?.focus();
   }
 }
 
@@ -1373,7 +1462,19 @@ function setupAgentDrawerAndCanvas(){
     for(const b of drawer.querySelectorAll("[data-drawer-tab]")){
       b.onclick=()=>switchAgentDrawerTab(b.dataset.drawerTab);
     }
-    $("closeAgentDrawer").onclick=()=>toggleAgentDrawer(false);
+    $("closeAgentDrawer").onclick=()=>toggleAgentDrawer(false,true);
+    const autoBtn=$("drawerAutoToggle");
+    if(autoBtn){
+      autoBtn.setAttribute("aria-pressed",String(drawerAutoMode));
+      autoBtn.classList.toggle("active",drawerAutoMode);
+      autoBtn.onclick=()=>{
+        drawerAutoMode=!drawerAutoMode;
+        try{localStorage.setItem("opticcopilot.drawerAuto",drawerAutoMode?"1":"0");}catch{}
+        autoBtn.setAttribute("aria-pressed",String(drawerAutoMode));
+        autoBtn.classList.toggle("active",drawerAutoMode);
+        autoBtn.title=drawerAutoMode?"自动模式：子 Agent 运行时自动展开，完成后自动收起":"手动模式：仅手动展开或隐藏侧栏";
+      };
+    }
     $("drawerSessionSearch").oninput=()=>refreshAgentDrawer();
     $("drawerNewChat").onclick=()=>{switchChat();refreshAgentDrawer();};
   }

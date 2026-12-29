@@ -24,16 +24,17 @@ const chatViews=new WeakMap();
 function currentChatName(){
   return chatTitle||Array.from(conversation[0]?.task??"").slice(0,44).join("").trim()||"新对话";
 }
-function composeAgent(text){
+function composeAgent(text,files=[]){
   if(!chatModes.includes($("mode").value))selectMode("agent");
   const box=$("args");
   if(box.value.trim()&&box.value!==text&&!confirm("替换尚未发送的内容？"))return;
   box.value=text;$("chat").dataset.draft=text;box.focus();
+  if(files.length)attachAgain(files);
 }
 function switchChat(index=-1){
   const next=index<0?null:savedChats.splice(index,1)[0];
   const log=$("chat"),draft=$("args").value;
-  if(conversation.length||log.childElementCount||draft.trim()||jobDetails.some(d=>d.session===conversation&&jobPending(d))){
+  if(conversation.length||log.childElementCount||draft.trim()||draftFiles().length||jobDetails.some(d=>d.session===conversation&&jobPending(d))){
     savedChats.unshift({title:currentChatName(),history:conversation});
     chatViews.set(conversation,{nodes:[...log.childNodes],draft});
   }
@@ -47,7 +48,7 @@ function switchChat(index=-1){
       $("args").value=log.dataset.draft=view.draft;
     }else for(const turn of next.history)logTurn(turn.task,{...turn,actions:[]});
   }
-  refreshConversationExports();refreshChatSearch();refreshProjectState();refreshProjectJobs();
+  renderAttachments();refreshConversationExports();refreshChatSearch();refreshProjectState();refreshProjectJobs();
   scrollChatEnd();$("args").focus();
 }
 function chatDestination(tab,session){
@@ -65,7 +66,7 @@ function interruptedChat(tab,d){
   if(d.error)notice.append(reportElement("p",d.error));
   if(d.live?.clarifications?.length)notice.append(clarificationView(d.live.clarifications));
   if(d.live?.reply)notice.append(expandable("未完成的回复",()=>d.redact(d.live.reply)));
-  notice.append(control("取回提问",()=>composeAgent(d.question)));
+  notice.append(control("取回提问",()=>composeAgent(d.question,d.attachments)));
   if(Array.isArray(target))target.push(notice);else target.append(notice);
 }
 function deliverChatReply(tab,session,task,response,notes){
@@ -137,8 +138,8 @@ function contextMeter(usage){
     usage.trigger_tokens?"触发线 "+fmt(usage.trigger_tokens)+" · 保留近期 "+fmt(usage.keep_recent_tokens)+" · 摘要上限 "+fmt(usage.summary_tokens):"自动压缩已关闭"];
   if(usage.prompt_tokens)lines.unshift("服务商输入 "+fmt(usage.prompt_tokens)+(usage.completion_tokens!=null?" · 输出 "+fmt(usage.completion_tokens):""));
   if(usage.reused_answers)lines.push("已复用 "+usage.reused_answers+" 条历史回答的摘要");
-  if(!usage.completion_tokens&&usage.tokens+usage.max_output_tokens>usage.context_window)
-    lines.push("预计输入与最大输出之和超过窗口。压缩后仍不足时，可减少历史轮数、工具或输出长度。");
+  if(usage.available_output<usage.max_output_tokens)
+    lines.push("按输入余量可用输出约 "+fmt(usage.available_output)+" tokens");
   if(last)lines.push("最近压缩 "+fmt(last.before_tokens)+" → 约 "+fmt(last.after_tokens)+" · 摘要约 "+fmt(last.summary_tokens)+" tokens");
   for(const line of lines)meter.append(reportElement("div",line));
   return meter;
@@ -155,7 +156,7 @@ function toolCard(action){
   return card;
 }
 async function previewAgent(){
-  const task=$("args").value.trim(),body=agentRequest($("mode").value,task||"预览");
+  const task=agentTaskText($("args").value),body=agentRequest($("mode").value,task||"预览");
   const settings=assistantOptions();
   const preview=await request("agent/context",{...body,settings});
   const turns=settings.history_turns?body.history.slice(-settings.history_turns):body.history;
@@ -165,6 +166,7 @@ async function previewAgent(){
     control("模型设置",()=>settingsDialog("model")),control("智能体设置",()=>settingsDialog("agent")),control("工具权限",()=>settingsDialog("tools"))));
   const meter=contextMeter(preview.context_usage);
   meter.open=true;panel.append(meter);
+  for(const file of body.attachments)panel.append(expandable(fileSummary(file),()=>file.text||"图片随任务发送"));
   const pending=preview.folded_answers-preview.context_usage.reused_answers;
   if(pending)panel.append(reportElement("p","发送时预计再压缩 "+pending+" 条历史回答。预览仅估算压缩前用量。"));
   else if(preview.context_usage.should_compact)panel.append(reportElement("p","已到触发线，当前没有可压缩的早期回答。可减少携带的对话或工具。"));
@@ -328,13 +330,14 @@ function scrollChatEnd(){
 }
 function forkChat(count,draft=""){
   const priorMode=conversation[draft?count:count-1]?.mode;
+  const files=draft?conversation[count]?.attachments:[];
   const history=structuredClone(conversation.slice(0,count));
   const title=Array.from(currentChatName()).slice(0,90).join("")+" · 分支 "+(savedChats.length+1);
   switchChat();
   chatTitle=title;
   if(priorMode){$("agentMode").value=priorMode;applyPreferences();}
   for(const turn of history)logTurn(turn.task,{...turn,actions:[]});
-  composeAgent(draft);
+  composeAgent(draft,files);
   refreshConversationExports();refreshProjectState();scrollChatEnd();
   status("已从第 "+(draft?count+1:count)+" 轮分支，后续计算使用当前选择的设计。");
 }
@@ -513,7 +516,7 @@ async function resumeAgent(id,saved,newTab){
       line:source.line,requirements:source.requirements,optimize:source.plan??source.working_plan,
       lock_plan:!!source.plan,zoom},true);
   }else if(source.lens&&$("mode").value==="continue")mode="continue";
-  const body=newTab?source:agentRequest(mode,source.task);
+  const body=newTab?source:agentRequest(mode,source.task,source.attachments??[]);
   $("agentMode").value=saved.mode;applyPreferences();
   $("workspaceInfo").close();
   if($("mode").value!==mode)selectMode(mode);else showSide(true);
@@ -650,6 +653,7 @@ function refreshAgentLive(ownerJobs){
         document.createElement("div"),reportElement("p",""));
       row.append(reportElement("p",d.question),bar(stage,pause,stop),process,
         document.createElement("div"),document.createElement("div"),review,document.createElement("div"),document.createElement("div"));
+      for(const file of d.attachments??[])row.firstChild.append(attachmentButton(file));
       live.append(row);
     }
     const [,head,process,answers,reply,review,question,budget]=row.children,s=d.live??{};
@@ -760,11 +764,15 @@ async function terminalDialog(){
   $("workspaceInfo").addEventListener("close",()=>{key.value="";clearInterval(timer);},{once:true});
 }
 function setupAgentPanel(){
+  setupAgentFiles();
   $("candidateToggle").onclick=()=>expandCandidate($("candidateDetails").hidden);
   const layout=new ResizeObserver(fitLensPreview);
   layout.observe($("sheet"));layout.observe($("assistant"));
   new MutationObserver(fitLensPreview).observe($("assistant"),{attributes:true,attributeFilter:["style","hidden"]});
-  $("reasoningEffort").onchange=()=>storePreferences({reasoning_effort:$("reasoningEffort").value});
+  $("reasoningEffort").onchange=()=>{
+    const key=activeModelKey(),settings=preferences.modelThinking;
+    storePreferences({modelThinking:{...settings,[key]:{...settings[key],choice:$("reasoningEffort").value}}});
+  };
   $("agentSource").onclick=()=>{
     if(candidate)originalView.add(candidate);
     selectMode("agent");refreshProjectJobs();

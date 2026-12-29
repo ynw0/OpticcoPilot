@@ -12,7 +12,7 @@ function beginRunLog(detail,submitted,resumed){
     started_at:new Date(detail.startedEpoch).toISOString(),status:"pending",resumed,
     previous_turns:submitted.history?.length??0,model:$("model").textContent,
     mode:$("agentMode").value,reasoning_effort:$("reasoningEffort").value,
-    input:{task,lens,line,plan,working_plan,zoom,requirements}
+    input:{task,lens,line,plan,working_plan,zoom,requirements,attachments:submitted.attachments?.map(fileSummary)}
   };
   runs.push(run);
   return run;
@@ -44,6 +44,7 @@ function runLogSessions(){
 // Do not export service settings, reconnection capabilities or terminal I/O.
 // Tool arguments can be a serialized JSON value and need the same filtering.
 function logValue(key,value){
+  if(key==="attachments"&&value?.[0]?.images)return value.map(fileSummary);
   const normalized=key.toLowerCase().replace(/[-_]/g,"");
   if(hiddenInputKeys.has(normalized)||["taskid","jobid","checkpointid","resumekey","ticket","settings",
      "reasoningcontent","reasoning","systemprompt","console","authorization"].includes(normalized))return undefined;

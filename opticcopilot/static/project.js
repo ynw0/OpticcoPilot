@@ -254,6 +254,7 @@ function restoreProjectTabState(tab) {
   Object.assign(layoutMeasurement,state.layoutMeasurement);Object.assign(spaceInspection,state.spaceInspection);
   hiddenFields.clear();for(const field of state.hiddenFields)hiddenFields.add(field);
   applyProjectControls(state.controls);
+  renderAttachments();
   for(const el of state.incomplete)$(el.id).replaceWith(el);
   for(const [id,nodes] of Object.entries(state.nodes))$(id).replaceChildren(...nodes);
   // Dynamically created engineering labels have no IDs of their own; restore their visibility from this tab’s actual analysis type.

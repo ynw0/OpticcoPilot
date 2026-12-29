@@ -81,6 +81,7 @@ function clearChat(clearProject=false) {
     refreshRequirementsState();
   }
   conversation = [];chatTitle="";
+  renderAttachments();
   delete $("chat").dataset.draft;
   $("chat").replaceChildren();
   refreshConversationExports();
@@ -96,7 +97,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
   let processGroup;
   const timeline=response.timeline??[];
   const process=response.process??timeline.map(t=>t.text??toolLabel(t));
-  history.push({task,answer:response.answer,mode:response.mode??"design",steps,clarifications,process,
+  const attachments=response.attachments??[];
+  history.push({task,attachments,answer:response.answer,mode:response.mode??"design",steps,clarifications,process,
     history_summary:response.history_summary});
   for (const [who, message] of [
     ["我", task],
@@ -115,8 +117,9 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
     actions.append(control("项目记忆",()=>settingsDialog("projectMemory",message)));
     actions.append(pin,control("复制正文",()=>copyWorkbenchText(message,"复制"+who+"的消息")));
     if(who==="我"){
+      for(const file of attachments)entry.insertBefore(attachmentButton(file),actions);
       actions.append(control("编辑分支",()=>forkChat(turn,message)));
-      actions.append(control("再次提问",()=>composeAgent(message)));
+      actions.append(control("再次提问",()=>composeAgent(message,attachments)));
       target.append(entry);
       if(clarifications.length)target.append(clarificationView(clarifications));
       const calls=response.actions.filter(a=>a.result.error||!["ask_user","update_plan"].includes(a.name));
@@ -624,6 +627,7 @@ function setupAgentGuidance() {
     event.preventDefault();
     guard(async()=>{
       const box=$("args"),message=box.value.trim(),id=$("guideJob").value;
+      if(draftFiles().length)throw Error("追加要求只接收文字。请使用「另发」随新任务发送附件。");
       if(!message||!id)throw Error("请输入追加要求并选择任务。");
       if(message.length>2000)throw Error("追加要求最多 2000 字。");
       await request("jobs/"+id+"/guide",{message});
@@ -633,8 +637,8 @@ function setupAgentGuidance() {
   };
 }
 
-function agentRequest(mode, task) {
-  const body = { task, history: conversation.slice() };
+function agentRequest(mode, task, attachments=readyAttachments()) {
+  const body = { task, attachments, history: conversation.slice() };
   if (requirementsRecord?.confirmed) body.requirements = requirementsRecord;
   if (mode === "agent") {
     body.lens = read();
@@ -651,12 +655,16 @@ function agentRequest(mode, task) {
   else if(mode==="agent" && savedPlans.has("optimize")) body.working_plan=JSON.parse(savedPlans.get("optimize"));
   return body;
 }
+function agentTaskText(input){
+  return input.trim()||(draftFiles().length?"请阅读附件并概述与光学设计有关的内容。":"");
+}
 async function chat(mode,input) {
-  const task=input.trim();
+  const task=agentTaskText(input);
   if(!task)throw Error("请先输入设计或分析要求。");
   const body=agentRequest(mode,task);
   status("澄光正在处理…");
   await queueCalculation("agent", body, (response,notes)=>finishChat(mode,body,response,notes));
+  attachmentDrafts.delete(conversation);renderAttachments();
   $("args").value="";delete $("chat").dataset.draft;
   scrollChatEnd();
 }
@@ -664,7 +672,7 @@ function finishChat(mode, body, response, notes) {
   const task = body.task;
   record = { name: mode, ...body, result: response };
   $("download").disabled = false;
-  logTurn(task, response, notes,conversation,$("chat"),true);
+  logTurn(task, {...response,attachments:body.attachments}, notes,conversation,$("chat"),true);
   const editingChat=chatModes.includes($("mode").value);
 
   if (response.candidate) {
@@ -926,9 +934,13 @@ function setupRequirementsReview() {
     control("整理设计需求",()=>guard(async ()=>{
       const input = $("args").value.trim();
       const last=conversation.at(-1);
-      const task=input||(last&&[last.task,...last.clarifications.map(c=>c.answer)].join("\n"));
+      const draft=readyAttachments(),current=input||draft.length;
+      const attachments=current?draft:last?.attachments??[];
+      if(attachments.some(file=>file.images.length&&!file.text))
+        throw Error("需求表需要可引用的原文。请先让澄光转录图片，核对后粘贴文字。");
+      const task=input||(draft.length?"请整理附件中的光学设计要求。":last&&[last.task,...last.clarifications.map(c=>c.answer)].join("\n"));
       if (!task) throw Error("请先输入光学设计需求。");
-      const body = {task,history:input?conversation.slice():conversation.slice(0,-1)};
+      const body = {task,attachments,history:current?conversation.slice():conversation.slice(0,-1)};
       status("澄光正在整理需求…");
       return queueCalculation("requirements",body,response=>{
         requirementsRecord = response.record;

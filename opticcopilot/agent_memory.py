@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import Field, TypeAdapter
 
+from .agent_context import tokens
+from .agent_reasoning import reasoning_fields
 from .agent_stream import completion
 from .model import Model
 
@@ -121,7 +123,7 @@ def review_history(client, url, model, options, turns):
     }
     payload = {
         "model": model,
-        **options.output_limit(),
+        **reasoning_fields(options.reasoning_effort),
         "messages": [
             {
                 "role": "system",
@@ -143,8 +145,7 @@ def review_history(client, url, model, options, turns):
         ],
         "tool_choice": "auto",
     }
-    if options.reasoning_effort != "auto":
-        payload["reasoning_effort"] = options.reasoning_effort
+    payload.update(options.output_limit(used=tokens(payload)))
     reply = completion(client, url + "/chat/completions", payload, False)
     proposals = []
     calls = TypeAdapter(list[dict]).validate_python(reply.get("tool_calls") or [])

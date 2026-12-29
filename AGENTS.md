@@ -407,6 +407,9 @@ ruff format --check opticcopilot tests
 - [x] 分析结果展示实际极值与工况、曲线读数和逐图查看，支持跨工作区拖动及整屏查看。（analysis-view.js · resultHighlights / setupGraphViewer，desktop.js · fitWindow，Chromium 实算双高斯 MTF 和离焦，核对放大 140% 前后的相同 MTF 采样、最小 RMS 与离焦位置、整屏还原、宽窄布局、点列矩阵和 OPD 双图）
 - [x] 早期版本按字符预算折叠历史回答和整批工具记录（现已升级为下项的 token 预算），保留硬约束、用户原话与确认问答、失败原因及候选版本。工作台显示实际携带的历史和折叠数，澄光按原编号回查授权内容，断点续算沿用同一规则。（agent_context.py · history_messages / recent_batches / action_index，agent.py · request_messages / _read_record，api.py · agent_context，static/agent-panel.js · previewAgent，未运行测试）
 - [x] 按模型设置上下文窗口、最大输出、自动压缩阈值、摘要长度与近期保留量。结合用量回报和本地预估，在发送前及连续工具调用期间自动摘要，显示压缩前后用量并保留原文回查。按历史原文与设置复用会话摘要，工具摘要限本次运行。（agent_context.py · ModelLimits / window_usage / summarize / cached_history，agent.py · request_messages，agent_stream.py · completion，api.py · agent_context，static/settings.js · modelLimitFields，static/agent-panel.js · contextMeter，未运行测试）
+- [x] 澄光选择、粘贴和拖入文件，预览文字、图片、文档、PDF 和表格，接通多模态请求、历史压缩、工程和断点。（agent_files.py · parse_attachment / user_message，agent.py · run_agent / extract_requirements，static/agent-files.js · setupAgentFiles，static/collaboration.js · logTurn，未运行测试）
+- [x] 新模型默认窗口 1000000、最大输出 384000，按 MangaFlow 和 Pi 的预留空间计算自动摘要上限，保留手动设置。（agent_context.py · ModelLimits / window_usage，static/settings.js · modelLimitFields，未运行测试）
+- [x] 在模型设置按服务与模型主动探测思考档位，区分等级参数与显式开关，并用于真实对话请求。（agent_reasoning.py · probe_reasoning / reasoning_fields，api.py · probe_agent_model，static/settings.js · updateReasoningOptions，未运行测试）
 - [ ] 在现有 MCP 服务端和 JSON 分析插件之外，支持澄光连接外部 MCP 服务，发现工具、按服务授权和回传结果。
 - [ ] 在现有逐条命令审批基础上增加交互终端，保留目录与运行进程，支持补充输入、停止和退出，明确隔离范围。
 
@@ -414,6 +417,8 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 核对多附件粘贴、拖入、删除、文字预览、扫描与图文 PDF、Office 表格和工作簿起始行列。用真实视觉及纯文本模型核对多轮、仅文字、历史压缩回查、编辑分支、断点、工程重开和日志附件范围。
+- [ ] 复核百万窗口下默认 80 万触发线、16 万自动摘要上限、38.4 万输出与剩余空间。核对模型目录声明、无效档位校验、开关对照、限流、端点及规划模型切换，检查对话、需求、记忆和压缩请求的真实出站参数。
 - [ ] 用支持用量回报和无回报的模型分别核对 JSON 与 SSE、两种输出参数、设计与规划模型切换、输出预留、阈值边界、超长分段和压缩失败。检查连续追问、分支及工程重开后的摘要复用，修改原文或缩小历史范围后不带入旧摘要。
 - [ ] 核对澄光默认、自定义小预算和 0 关闭自动压缩时的上下文预览、过程和日志。检查多工具协议配对、候选和方案变化、约束与失败原因、追加及回答、跨批暂停恢复，核对回查分页、历史范围、禁用权限和实测图字节隔离。
 - [ ] 按 README 核对双臂主光线光程零点、半波长偏置及换臂符号。用独立 OPD 采样比对子孔径实际瞳点与截光，检查顶点倾斜、出瞳轴比、指针和 CSV。复核旧预设、独立窗口和澄光锁定结构，与授权 OpticStudio 同条件对照。

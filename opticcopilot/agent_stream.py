@@ -51,6 +51,8 @@ def completion(client, url, payload, stream, *, usage=None):
             413: "请求过大，请减少携带的历史或工具，并核对自动压缩设置。",
             429: "触发限流或额度限制，请检查服务配额。",
         }.get(code, "服务未接受本次请求。")
+        if code in (400, 415, 422) and any(isinstance(m.get("content"), list) for m in payload["messages"]):
+            hint += "本次包含图片，请核对模型的视觉输入支持。混合文档可在附件预览中选「仅发送文字」。"
         raise httpx.HTTPError(f"模型服务 HTTP {code} · {hint}") from exc
     except httpx.TimeoutException as exc:
         raise httpx.HTTPError("模型请求超时，请检查连接和模型响应时间。") from exc

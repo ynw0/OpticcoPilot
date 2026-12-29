@@ -183,7 +183,10 @@ async function copyWorkbenchText(value, label="复制文本") {
 }
 const hiddenInputKeys=new Set(["apikey","accesstoken","refreshtoken","token","authorization","password","secret","clientsecret","accesskey","privatekey","credentials","credential","headers","modelkey","xmodelkey","xapikey","apisecret","secretkey"]);
 function historyToolArgs(args) {
-  return JSON.stringify(args,(key,value)=>hiddenInputKeys.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value,2);
+  return JSON.stringify(args,(key,value)=>{
+    if(key==="attachments"&&value?.[0]?.images)return value.map(fileSummary);
+    return hiddenInputKeys.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value;
+  },2);
 }
 function showHistoricalInput(item,time) {
   const panel=info("历史输入 · "+item.name+" · "+time);
@@ -1378,7 +1381,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
   const input=JSON.stringify(JSON.parse(historyToolArgs(visibleInput)),(key,value)=>typeof value==="string"?jobText(value,secret):value,2);
   const detail={key:++jobSequence,name,owner,modelTask,input,redact:value=>jobText(value,secret),startedAt:performance.now(),startedEpoch:Date.now(),
     submittedAt:new Date().toLocaleString(),id:null,state:null,progress:null,observedAt:null,terminal:false};
-  if(name==="agent")Object.assign(detail,{question:detail.redact(submitted.task),session,
+  if(name==="agent")Object.assign(detail,{question:detail.redact(submitted.task),session,attachments:submitted.attachments,
     modelTarget:$("model").textContent+" · "+(preferences.endpoint?new URL(preferences.endpoint).origin:"服务端配置")});
   const run=name==="agent"?beginRunLog(detail,submitted,!!resumeKey):null;
   jobDetails.unshift(detail);selectedJobKey=String(detail.key);latestJobDetail=detail;
@@ -1418,7 +1421,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
     let entry=raw,applied=false;
     try{
       if(!detail.noApply&&name==="agent"&&ownerStillPresent()&&session!==conversation){
-        detail.replyOnly=deliverChatReply(projectTabs.get(projectId),session,submitted.task,result,notes);
+        detail.replyOnly=deliverChatReply(projectTabs.get(projectId),session,submitted.task,{...result,attachments:submitted.attachments},notes);
       }else if(!detail.noApply&&ownerActive()&&!replay){
         if(destination){
           if(destination.canApply?.()!==false){
@@ -1434,7 +1437,7 @@ async function queueCalculation(name, body, apply, replay=null, destination=null
             if(record&&record!==prior){record.job_owner=provenance;entry=record;}
             applied=true;
           }else if(name==="agent"&&session===conversation){
-            logTurn(submitted.task,result,notes);
+            logTurn(submitted.task,{...result,attachments:submitted.attachments},notes);
             detail.replyOnly=true;
           }
         }

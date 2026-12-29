@@ -5,7 +5,7 @@ let modelKey = "", serverModel = "";
 const preferences = {
   endpoint:"", model:"", planModel:"", instructions:"", disabled_tools:[], memory:[], useMemory:false, autoGlobal:false,
   accent:"blue", density:"normal", motion:true, plugins:[], shortcuts:{},
-  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},
+  analysisPresets:[], reasoning_effort:"auto", stream:true, terminal:false, system_prompt:"", history_turns:0, modelLimits:{},modelThinking:{},
   ...JSON.parse(localStorage.getItem("optic.preferences") || "{}")
 };
 const shortcutActions={
@@ -59,9 +59,22 @@ function handleWorkbenchShortcut(e){
 function modelKeyForLimits(endpoint,model){
   return JSON.stringify([endpoint.trim().replace(/\/+$/,""),model.trim()||serverModel]);
 }
+function activeModelKey(){
+  return modelKeyForLimits(preferences.endpoint,($("agentMode").value==="plan"&&preferences.planModel)||preferences.model);
+}
+function updateReasoningOptions(){
+  const model=preferences.modelThinking[activeModelKey()],field=$("reasoningEffort");
+  const labels={auto:"自动",none:"无",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高",max:"最高",ultra:"超高",on:"开",off:"关"};
+  const choices=["auto",...(model?.levels??["low","medium","high"])];
+  field.replaceChildren(...choices.map(level=>new Option("思考 · "+labels[level],level)));
+  const choice=model?.choice??preferences.reasoning_effort;
+  field.value=choices.includes(choice)?choice:"auto";
+  field.title=model?.source??"尚未探测，可在模型设置中探测思考等级";
+}
+const defaultModelLengths={context_window:1000000,max_output_tokens:384000,compaction_percent:80,
+  summary_tokens:0,keep_recent_tokens:0};
 function limitsFor(key){
-  const limits={context_window:131072,max_output_tokens:8192,compaction_percent:80,
-    summary_tokens:2048,keep_recent_tokens:0,output_parameter:"max_tokens"};
+  const limits={...defaultModelLengths,output_parameter:"max_tokens"};
   if(preferences.context_chars!=null&&!Object.keys(preferences.modelLimits).length){
     if(preferences.context_chars===0)limits.compaction_percent=0;
     else limits.keep_recent_tokens=Math.ceil(preferences.context_chars/4);
@@ -86,7 +99,8 @@ function assistantOptions(memory=preferences.memory,project=projectMemory) {
   return {endpoint,mode,model:selected,instructions,disabled_tools,memory:active,
     auto_memory:[...(useMemory&&preferences.autoGlobal?["global"]:[]),...(project.enabled&&project.auto?["project"]:[])],
     project_notes,memory_scopes:[...(useMemory?["global"]:[]),...(project.enabled?["project"]:[])],
-    reasoning_effort:$("reasoningEffort").value,stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
+    reasoning_effort:$("reasoningEffort").value,reasoning_mode:preferences.modelThinking[activeModelKey()]?.mode??"effort",
+    stream:preferences.stream,terminal:preferences.terminal,system_prompt:preferences.system_prompt,
     history_turns:preferences.history_turns,...limitsFor(modelKeyForLimits(endpoint,selected))};
 }
 function agentBusy(yes) {
@@ -95,7 +109,7 @@ function agentBusy(yes) {
 }
 function applyPreferences(defaultModel=serverModel) {
   serverModel=defaultModel;
-  $("reasoningEffort").value=["low","medium","high"].includes(preferences.reasoning_effort)?preferences.reasoning_effort:"auto";
+  updateReasoningOptions();
   document.body.dataset.accent=preferences.accent;
   document.body.dataset.density=preferences.density;
   document.body.classList.toggle("still",!preferences.motion);
@@ -274,7 +288,7 @@ function modelLimitFields(label,values){
   group.append(reportElement("legend",label));
   const fields={};
   for(const [key,title,min] of [["context_window","上下文长度",1],["max_output_tokens","最大输出长度",1],
-    ["compaction_percent","自动压缩阈值 (%)",0],["summary_tokens","摘要长度上限",1],["keep_recent_tokens","保留近期原文",0]]){
+    ["compaction_percent","自动压缩阈值 (%)",0],["summary_tokens","摘要上限（0 自动）",0],["keep_recent_tokens","保留近期原文",0]]){
     const wrap=reportElement("label",title),field=document.createElement("input");
     field.type="number";field.min=min;field.required=true;field.value=values[key];
     if(key==="compaction_percent")field.max=100;
@@ -288,13 +302,13 @@ function modelLimitFields(label,values){
   wrap.append(param);group.append(wrap,hint);
   function update(){
     const {context_window:window,max_output_tokens:out,compaction_percent:pct,summary_tokens:summary,keep_recent_tokens:recent}=values;
-    const trigger=Math.min(window-out,Math.max(1,Math.floor(window*pct/100)));
+    const trigger=Math.min(window-Math.min(16384,out),Math.max(1,Math.floor(window*pct/100)));
     const error=out>=window?"最大输出必须小于上下文长度":"";
     fields.max_output_tokens.setCustomValidity(error);
     const keep=recent||Math.floor(window/10);
     hint.textContent=error||(!Object.values(values).every(v=>!Number.isNaN(v))?"请填写完整长度":!pct?"自动压缩已关闭":
       "达到 "+trigger.toLocaleString()+" tokens 时压缩 · 保留约 "+(keep<trigger?keep:Math.floor(trigger/2)).toLocaleString()+
-      " · 摘要最多 "+Math.min(out,summary).toLocaleString());
+      " · 摘要最多 "+Math.min(out,summary||Math.max(1,Math.floor((window-trigger)*.8))).toLocaleString());
   }
   update();
   return group;
@@ -319,21 +333,48 @@ async function settingsDialog(page,initial="") {
       '<label>模型名称<input name="model" placeholder="填写服务端模型 ID"></label>'+
       '<label>规划模型<input name="planModel" placeholder="留空沿用设计模型"></label>'+
       '<label>API 密钥<input name="secret" type="password" autocomplete="off" placeholder="仅在当前页面有效"></label>'+
-      '<p>使用兼容 OpenAI 的基础地址。对话、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>';
+      '<p>使用兼容 OpenAI 的基础地址。对话、附件、设计数据和启用的记忆会发送至该地址。更换地址时需重新填写密钥。</p>';
     const f=form.elements;
     f.endpoint.value=p.endpoint;
     f.model.value=p.model;
     f.planModel.value=p.planModel;
     f.model.placeholder=serverModel || "填写服务端模型 ID";
     f.secret.value=modelKey;
-    const editors=document.createElement("div"),drafts={};
+    const editors=document.createElement("div"),drafts={},thinking={...p.modelThinking};
     let keys=[];
     function showLimits(){
       keys=[modelKeyForLimits(f.endpoint.value,f.model.value)];
       const plan=f.planModel.value.trim(),planKey=modelKeyForLimits(f.endpoint.value,plan);
       if(plan&&keys[0]!==planKey)keys.push(planKey);
-      editors.replaceChildren(...keys.map((key,i)=>modelLimitFields(
-        (i?"规划模型":"设计模型")+" · "+(JSON.parse(key)[1]||"服务端默认"),drafts[key]??=limitsFor(key))));
+      editors.replaceChildren(...keys.map((key,i)=>{
+        const [endpoint,name]=JSON.parse(key),model=i?plan:f.model.value.trim();
+        const group=modelLimitFields((i?"规划模型":"设计模型")+" · "+(name||"服务端默认"),drafts[key]??=limitsFor(key));
+        const note=reportElement("small","");
+        function describe(){
+          const current=thinking[key];
+          note.textContent=current?.source?[current.source,...current.levels].join(" · "):"仅发送短题，可能产生费用";
+        }
+        describe();
+        const probe=control("探测思考等级",async()=>{
+          if(!f.endpoint.reportValidity())return;
+          if(endpoint&&!model){note.textContent="请填写模型名称。";return;}
+          probe.disabled=true;note.textContent="正在核对服务目录与参数支持…";
+          try{
+            const found=await request("agent/probe",{endpoint,model,output_parameter:drafts[key].output_parameter},
+              endpoint&&f.secret.value.trim()?{"X-Model-Key":f.secret.value.trim()}:{});
+            if(!group.isConnected)return;
+            const choice=thinking[key]?.choice??p.reasoning_effort;
+            thinking[key]={...found,choice:found.levels.includes(choice)?choice:"auto"};
+            describe();note.textContent+=" · 保存后生效";
+          }catch(e){note.textContent=e.message;}
+          finally{probe.disabled=false;}
+        });
+        const reset=control("恢复默认长度",()=>{
+          Object.assign(drafts[key],defaultModelLengths);showLimits();
+        });
+        const row=bar(probe,reset,note);row.style.gridColumn="1/-1";group.append(row);
+        return group;
+      }));
     }
     f.endpoint.oninput=()=>{ f.secret.value="";showLimits(); };
     f.model.oninput=f.planModel.oninput=showLimits;
@@ -351,7 +392,7 @@ async function settingsDialog(page,initial="") {
       } else if (f.secret.value) throw Error("输入页面密钥时请同时指定服务地址。");
       const modelLimits={...p.modelLimits};
       for(const key of keys)modelLimits[key]=drafts[key];
-      storePreferences({endpoint,model,planModel:f.planModel.value.trim(),modelLimits,context_chars:undefined});
+      storePreferences({endpoint,model,planModel:f.planModel.value.trim(),modelLimits,modelThinking:thinking,context_chars:undefined});
       modelKey=endpoint ? f.secret.value.trim() : "";
     };
     $("workspaceInfo").addEventListener("close",()=>{f.secret.value="";},{once:true});

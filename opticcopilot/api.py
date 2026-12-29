@@ -10,8 +10,9 @@ from fastapi.responses import Response
 from pydantic import Field, model_validator
 
 from . import checkpoints, jobs, terminal, zmx
-from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, run_agent
+from .agent import AGENT_TOOLS, AssistantSettings, Exchange, available_tools, collect_memories, extract_requirements, model_target, prepare_agent, probe_model, run_agent
 from .agent_context import answer_cut, cached_history, history_messages, history_start, retention_budget, window_usage
+from .agent_files import Attachment, parse_attachment, user_message
 from .agent_memory import MemorySource
 from .archive_import import convert_archive, convert_selection
 from .catalogs import import_agf
@@ -46,6 +47,7 @@ class Task(Model):
     lens: Lens | None = None
     task: str = Field(pattern=r"\S")
     history: list[Exchange] = Field(default_factory=list)
+    attachments: list[Attachment] = Field(default_factory=list)
     plan: Optimization | None = None
     working_plan: Optimization | None = None
     zoom: ZoomSweep | None = None
@@ -320,6 +322,32 @@ def tool(name: str, body: Request):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/api/agent/attachment")
+def agent_attachment(filename: str, visual: bool = False, content: bytes = Body(media_type="application/octet-stream")):
+    from zipfile import BadZipFile
+
+    try:
+        from PIL.Image import DecompressionBombError
+        try:
+            return parse_attachment(filename, content, visual)
+        except (OSError, ValueError, RuntimeError, KeyError, BadZipFile, SyntaxError, DecompressionBombError) as exc:
+            raise HTTPException(422, f"无法读取 {filename}。{exc}") from exc
+    except ImportError as exc:
+        raise HTTPException(503, f"附件解析依赖未安装，请更新工作台依赖。缺少 {exc.name}") from exc
+
+
+@app.post("/api/agent/probe")
+def probe_agent_model(body: AssistantSettings, x_model_key: str | None = Header(None)):
+    import httpx
+
+    try:
+        return probe_model(body, x_model_key)
+    except httpx.RequestError as exc:
+        raise HTTPException(502, "无法连接模型服务或探测超时，已保留原设置。") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/agent/context")
 def agent_context(body: Task):
     """Preview the same prompt and initial permissions as the background agent."""
@@ -335,15 +363,19 @@ def agent_context(body: Task):
     reused = cached.folded_answers if cached else 0
     history = history_messages(body.history, options, reused, cached.text if cached else "")
     tools = list(available_tools(functions, body.lens).values())
-    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": body.task + "\n" + context}]
+    messages = [{"role": "system", "content": system}, *history, user_message(body.task + "\n" + context, body.attachments)]
     usage = window_usage(options, messages, tools)
     usage["reused_answers"] = reused
     folded = reused
     if usage["should_compact"]:
         budget = retention_budget(usage, body.history, history_start(body.history, options)+reused)
         folded = max(reused, answer_cut(body.history, options, budget))
-    return {"system": system, "context": context, "context_usage": usage,
-            "history": history_messages(body.history, options, folded) if folded > reused else history,
+    if folded > reused:
+        history = history_messages(body.history, options, folded)
+    for msg in history:
+        if isinstance(msg["content"], list):
+            msg["content"] = "\n".join(part.get("text", "[图片]") for part in msg["content"])
+    return {"system": system, "context": context, "context_usage": usage, "history": history,
             "folded_answers": folded, "tools": [v["function"] for v in tools]}
 
 
@@ -381,7 +413,7 @@ def agent(body: Task, x_model_key: str | None = Header(None)):
 
     try:
         return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
-                settings=body.settings, api_key=x_model_key, requirements=body.requirements)
+                settings=body.settings, api_key=x_model_key, requirements=body.requirements, attachments=body.attachments)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
@@ -410,7 +442,7 @@ def requirements_extract(body: Task, x_model_key: str | None = Header(None)):
     import httpx
 
     try:
-        return extract_requirements(body.task, history=body.history,
+        return extract_requirements(body.task, history=body.history, attachments=body.attachments,
                                     settings=body.settings, api_key=x_model_key)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -421,7 +453,7 @@ def requirements_extract(body: Task, x_model_key: str | None = Header(None)):
 def submit_agent(body, api_key, *, key=None, state=None):
     def calculate():
         result = run_agent(
-            body.lens, body.task, line=body.line, history=body.history, plan=body.plan,
+            body.lens, body.task, line=body.line, history=body.history, attachments=body.attachments, plan=body.plan,
             working_plan=body.working_plan, zoom=body.zoom, settings=body.settings,
             api_key=api_key, requirements=body.requirements, interactive=True, resume=state,
         )
@@ -471,7 +503,9 @@ def resume_agent(key: str, body: Task, x_model_key: str | None = Header(None)):
     state = read_checkpoint(key)
     try:
         # 旧断点的会话尚无可复用摘要。
+        state["source"].setdefault("attachments", [])
         for turn in state["source"]["history"]:
+            turn.setdefault("attachments", [])
             turn.setdefault("history_summary", None)
         if body.model_dump(mode="json", exclude={"settings"}) != state["source"]:
             raise ValueError("当前镜头、方案、需求或会话已变化，请在新标签中按原输入继续。")
@@ -510,7 +544,7 @@ def start_job(name: Literal["merit_wizard", "diagnose", "candidate_study", "opti
             return submit_agent(body, x_model_key)
         if name == "requirements" and isinstance(body, Task):
             return jobs.submit(lambda: extract_requirements(
-                body.task, history=body.history, settings=body.settings, api_key=x_model_key
+                body.task, history=body.history, attachments=body.attachments, settings=body.settings, api_key=x_model_key
             ))
         if name != "agent" and isinstance(body, Request) and body.lens is not None:
             return jobs.submit(lambda: execute(name, body.args, body.lens, detail=True))

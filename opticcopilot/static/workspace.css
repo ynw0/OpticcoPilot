@@ -280,6 +280,17 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #assistant .agentSend{gap:4px;flex-wrap:nowrap}
 #assistant .agentSend :is(#agentMode,#reasoningEffort){background:var(--wash);font-size:14px;padding:5px 3px;color:var(--navy);border:none;border-radius:5px}
 #assistant .agentSend #mentionSurface{font-size:17px;color:var(--blue);padding:2px 4px}
+#assistant .agentSend #attachFile{color:var(--blue);padding:3px 4px;line-height:1}
+#chatBlock[hidden]+.agentComposer :is(#attachFile,#attachmentTray){display:none}
+.agentComposer.fileDrop{outline:2px dashed var(--blue);background:var(--pale)}
+#attachmentTray:not([hidden]){display:flex;flex-wrap:wrap;gap:5px;grid-column:1/-1;max-height:108px;overflow:auto}
+.attachmentChip{display:flex;align-items:center;gap:2px;min-width:0;max-width:100%;padding:2px 5px;background:var(--wash);border:1px solid var(--line);border-radius:7px}
+.attachmentChip>span,.attachmentName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#assistant .attachmentChip button,#assistant #chat .attachmentName{border:0;background:transparent;padding:3px 5px}
+#assistant #chat .attachmentName{display:block;color:var(--blue);background:white;border-radius:6px;margin-top:5px}
+.attachmentName img{width:28px;height:26px;object-fit:contain;vertical-align:middle;margin-right:7px}
+.attachmentPreview img{display:block;max-width:100%;height:auto;margin:0 auto}
+.attachmentPreview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
 #assistant .agentSend #launch{min-width:54px;padding:4px 8px}
 #assistant .agentSend #agentSettings{min-width:0}
 #assistant #chat article button{font-size:14px}

@@ -70,6 +70,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "optimize",
             "scan",
             "candidate_study",
+            "asphere_study",
             "solve_report",
         }),
         guide=(
@@ -79,6 +80,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "3) optimize 支持 method=dls（有界阻尼最小二乘）、orthogonal（无导数正交下降）与 hammer（多起点扰动+DLS），优化停滞不能证明结构不可能；"
             "4) candidate_study 同条件并行比较 1–8 个额外起点，best_number 只在通过硬约束方案中排名，complete=false 时说明未完成项；"
             "5) solve_report 复核拾取/边厚/总长/焦面/曲率求解目标与残差，受控单元格不得独立优化或偏移。"
+            "6) asphere_study 比较各面单独增加偶次项的实算收益。先看原结构复核、约束及最差工况，区分拟合误差与优化后的矢高变化。"
         ),
     ),
     "materials": ToolsetSpec(

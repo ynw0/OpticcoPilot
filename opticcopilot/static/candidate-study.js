@@ -53,10 +53,86 @@ function candidateStudyDialog(){
   panel.append(error,bar(start,control("候选档案",()=>candidateArchiveDialog())));
 }
 
+function asphereStudyDialog(){
+  const lens=read(),plan=JSON.parse(savedPlans.get("optimize")??"{}");
+  const panel=info("非球面化收益 · "+lens.name),range=selectedSurfaceRange();
+  panel.classList.add("candidateStudy");
+  const order=document.createElement("select"),edge=document.createElement("input");
+  for(const n of [4,6,8,10])order.add(new Option("A"+n,n));
+  order.value="6";order.setAttribute("aria-label","最高阶数");
+  Object.assign(edge,{type:"number",step:"any",value:10,required:true});
+  edge.setAttribute("aria-label","各项边缘矢高变化幅度 μm");
+  const table=reportTable(["选择","面号","备注","面型","半径 mm","净半口径 mm","面后介质"],
+    lens.surfaces.map((s,i)=>["","S"+(i+1),s.comment,asphericKeys.some(k=>s[k])?"非球面":
+      s.conic?"圆锥面":s.radius==null?"平面":"球面",s.radius??"∞",s.clear,s.n]));
+  const checks=Array.from(table.tBodies[0].rows,(row,i)=>{
+    const check=document.createElement("input");
+    check.type="checkbox";check.setAttribute("aria-label","比较 S"+(i+1));
+    check.checked=range?i>=range.startRow&&i<=range.endRow:i===selected;
+    check.onchange=update;row.cells[0].append(check);
+    row.onclick=e=>{if(e.target!==check)check.click();};
+    return check;
+  });
+  const surfaces=()=>checks.flatMap((c,i)=>c.checked?[i+1]:[]);
+  const count=reportElement("strong",""),error=reportElement("p","");
+  error.className="error";
+  const run=control("逐面求解并复核",()=>guard(async()=>{
+    const body={lens,args:{plan,surfaces:surfaces(),max_order:+order.value,edge_um:edge.valueAsNumber}};
+    $("workspaceInfo").close();
+    await queueCalculation("asphere_study",body,result=>{
+      record={name:"asphere_study",...body,result};
+      $("download").disabled=false;
+      if(!$("workspaceInfo").open)candidateStudyPanel(result);
+      status("非球面化复核完成，已保存到计算记录。");
+    });
+  }));
+  run.className="primary";
+  function update(){
+    const n=surfaces().length;
+    count.textContent="原结构 + "+n+" 个单面方案";
+    error.textContent=$("lockPlan").checked?"优化方案已锁定，新增非球面变量前请先解除锁定。":
+      plan.variables?.some(v=>v.lower==null||v.upper==null)?"请先补齐公共优化变量的上下限。":
+      !n?"请勾选待比较的面。":!(edge.valueAsNumber>0)?"请输入大于零的矢高变化幅度。":"";
+    run.disabled=!!error.textContent;
+  }
+  const pick=flag=>{checks.forEach(c=>c.checked=flag);update();};
+  edge.oninput=update;update();
+  const wrap=document.createElement("div");wrap.className="opticalResults asphereSelection";wrap.append(table);
+  panel.append(reportElement("p","每个方案只转换一个面。保留基底圆锥，拟合 A4 到最高阶的偶次项。每项的范围按输入净半口径单独换算，总矢高变化可能更大。"),
+    bar("最高阶",order,"每项边缘变化 ±",edge,"μm"),
+    bar(control("全选",()=>pick(true)),control("清空",()=>pick(false)),count),wrap,
+    reportElement("p",(hasDesignVariables(plan)?"原结构也按公共变量独立优化。":"原结构固定复核，各方案只优化新增的偶次项。")+
+      "求解器 "+(plan.method??"least_squares")+" · 复核 "+(plan.limits?.verification_rings??12)+" 环"),
+    expandable("公共变量与约束",()=>JSON.stringify(plan,null,2)),error,
+    bar(run,control("编辑公共方案",()=>guard(()=>{$("workspaceInfo").close();openPlan("optimize");}))));
+}
+
 function studyProvenance(data,trial){
+  if(data.kind==="asphere_study"){
+    const reference=data.trials[0];
+    return {tool:data.kind,number:trial.number,origin:trial.origin,input_lens:reference.initial,
+      arguments:{plan:reference.initial_plan,surfaces:data.trials.slice(1).map(t=>t.surface),
+        max_order:data.max_order,edge_um:data.edge_um},
+      reference_score:data.scores[0],score:data.scores[trial.number-1],result:trial.result,
+      surface:trial.surface,terms:trial.terms,profile:trial.profile,fit:trial.fit};
+  }
   return {tool:"candidate_study",number:trial.number,origin:trial.origin,point:trial.point,
     overrides:trial.overrides,input_lens:trial.initial,arguments:trial.initial_plan,
     score:data.scores[trial.number-1],result:trial.result};
+}
+
+function asphereDetails(panel,trial){
+  const {fit,terms,profile}=trial;
+  panel.append(reportElement("h3","S"+trial.surface+" · 转换拟合与最终面型"),
+    reportElement("p","输入净半口径 "+fit.clear_mm+" mm。高阶项面积加权拟合 RMS "+fmt(fit.rms_um,6)+
+      " μm，最大绝对误差 "+fmt(fit.max_abs_um,6)+" μm，位于半径 "+fmt(fit.peak_radius_mm,5)+" mm。"));
+  opticalTable(panel,"S"+trial.surface+" 非球面系数",["系数","单位","原值","转换初值","复核值","相对初值边缘变化 μm"],
+    terms.map(t=>["A"+t.order,"mm^"+(1-t.order),t.original,t.fitted,t.optimized,t.edge_change_um]));
+  chart("相对输入面顶点矢高变化 · 半径 mm → Δz μm",profile.radius_mm,
+    [{name:"转换后",y:profile.conversion_um},{name:"优化后",y:profile.final_um}],panel);
+  panel.append(bar(control("矢高曲线 CSV",()=>saveTableCsv("S"+trial.surface+"-矢高变化",
+    ["半径 mm","转换后 Δz μm","优化后 Δz μm"],profile.radius_mm.map((h,i)=>[h,profile.conversion_um[i],profile.final_um[i]]))),
+    "共同净口径内 "+profile.radius_mm.length+" 个径向采样点，包含基底变化。"));
 }
 
 function studyCurves(panel,measured,initial=null){
@@ -114,7 +190,8 @@ function studyCurves(panel,measured,initial=null){
 }
 
 function candidateStudyPanel(data){
-  const panel=info("多方案比较 · "+data.rings+" 环复核"),detail=document.createElement("section");
+  const asphere=data.kind==="asphere_study",title=asphere?"非球面化收益":"多方案比较";
+  const panel=info(title+" · "+data.rings+" 环复核"),detail=document.createElement("section");
   panel.classList.add("candidateStudy");
   const names={pass:"通过",fail:"超限",error:"未完成"};
   const passed=data.scores.filter(s=>s.state==="pass");
@@ -124,10 +201,18 @@ function candidateStudyPanel(data){
     data.complete?"":"部分方案未完成"),
     reportElement("p",data.method?data.method+"　每方案 "+data.starts+" 个起点　每起点评价设置 "+data.max_evaluations+
       "　种子 "+data.seed+"　搜索 "+(data.search_rings??6)+" 环，复核 "+data.rings+" 环":"固定设计复核 · 未执行优化"));
-  const change=data.original_merit==null?"原始输入未能复核，无法判断改善":
+  const change=asphere?(data.scores[0].state==="error"?"原结构复核未完成，无法判断收益":
+    data.improved?data.scores[data.best_number-1].name+" 相对原结构改善":"未选出优于原结构的非球面方案"):
+    data.original_merit==null?"原始输入未能复核，无法判断改善":
     data.improved?"#"+data.best_number+" 相对原始输入改善":"未找到相对原始输入改善的通过方案";
   panel.append(reportElement("p",change+"。通过仅指满足本次设置的硬约束。"));
-  const table=reportTable(["序号","方案","排名","初始评价","复核评价","加权 RMS μm","最差 RMS μm","约束"],
+  if(asphere)panel.append(reportElement("p","最高 A"+data.max_order+"，每项边缘变化 ±"+data.edge_um+
+    " μm。差值为单面方案减去"+(data.reference_refined?"重优化后的原结构":"固定原结构")+"，负值表示降低。点面号查看系数和逐场对照。"));
+  const table=asphere?reportTable(["序号","方案","排名","复核评价","Δ评价","加权 RMS μm","ΔRMS μm",
+    "最差 RMS μm","拟合峰值 μm","最终 |Δz| 采样峰值 μm","约束"],
+    data.scores.map(s=>[s.number,s.name,s.rank,s.merit,s.delta_merit,s.weighted_rms_um,s.delta_rms_um,
+      s.worst_rms?.rms_um,s.fit?.max_abs_um,s.sampled_peak_um,names[s.state]])):
+    reportTable(["序号","方案","排名","初始评价","复核评价","加权 RMS μm","最差 RMS μm","约束"],
     data.scores.map(s=>[s.number,s.name,s.rank,s.initial_merit,s.merit,s.weighted_rms_um,s.worst_rms?.rms_um,names[s.state]]));
   const buttons=[];
   for(const s of data.scores){
@@ -136,34 +221,42 @@ function candidateStudyPanel(data){
     row.cells[1].replaceChildren(pick);row.dataset.state=s.state;
     buttons.push(pick);
   }
-  const archiveAll=control("收藏通过方案",archivePassingDesigns);
+  const archived=new Set();
+  const archiveAll=control("收藏通过方案",()=>archivePassingDesigns(passed));
   archiveAll.disabled=!passed.length;
   const note=reportElement("p","");
-  function archivePassingDesigns(){
-    if(candidateArchive.length+passed.length>30){
+  function archivePassingDesigns(selection){
+    const unsaved=selection.filter(s=>!archived.has(s.number));
+    if(candidateArchive.length+unsaved.length>30){
       note.textContent="收藏后将超过 30 项，请先整理候选档案。";return;
     }
-    for(const s of passed){
+    for(const s of unsaved){
       const trial=data.trials[s.number-1],r=trial.result;
-      storeCandidate(s.name,"多方案比较 · #"+s.number+" · 复核评价 "+s.merit,
+      storeCandidate(s.name,title+" · #"+s.number+" · 复核评价 "+s.merit,
         {lens:r.candidate,plan:r.candidate_plan,source:studyProvenance(data,trial)});
+      archived.add(s.number);
     }
-    archiveAll.disabled=true;
-    note.textContent="已收藏 "+passed.length+" 项，请保存工程。";refreshProjectState();
+    archiveAll.disabled=archived.size===passed.length;
+    note.textContent="已收藏 "+archived.size+" 项，请保存工程。";refreshProjectState();
+    return true;
   }
   function exportScores(){
-    saveTableCsv("多方案比较",["序号","方案","来源","排名","状态","初始评价","复核评价","加权 RMS μm",
+    const extra=asphere?["面号","最高阶","每项边缘范围 ±μm","拟合 RMS μm","拟合峰值 μm","峰值半径 mm",
+      "转换后加权 RMS μm","仅转换 ΔRMS μm","Δ评价","Δ加权 RMS μm","最终 |Δz| 采样峰值 μm"]:[];
+    saveTableCsv(title,["序号","方案","来源","排名","状态","初始评价","复核评价","加权 RMS μm",
       "最差 RMS μm","最差结构","最差 λ nm","最差视场 °","最小通光比例","最小入瞳 mm","最大入瞳 mm","最小焦距 mm","最大焦距 mm",
-      "搜索次数","无效搜索","额外复核次数","求解收敛","原因"],data.scores.map(s=>[
+      "搜索次数","无效搜索","额外复核次数","求解收敛","原因",...extra],data.scores.map(s=>[
       s.number,s.name,s.origin,s.rank,names[s.state],s.initial_merit,s.merit,s.weighted_rms_um,s.worst_rms?.rms_um,
       s.worst_rms?.configuration,s.worst_rms?.wavelength_nm,s.worst_rms?.field_deg,s.min_ray_fraction,
       s.epd_range_mm?.[0],s.epd_range_mm?.[1],s.efl_range_mm?.[0],s.efl_range_mm?.[1],
       s.evaluations,s.invalid,s.verification_evaluations,s.converged,
-      s.error??s.violations.join("、")]));
+      s.error??s.violations.join("、"),...(asphere?[s.surface,data.max_order,data.edge_um,s.fit?.rms_um,
+        s.fit?.max_abs_um,s.fit?.peak_radius_mm,s.converted_rms_um,s.conversion_delta_rms_um,s.delta_merit,s.delta_rms_um,s.sampled_peak_um]:[])]));
   }
-  panel.append(table,bar(archiveAll,control("比较表 CSV",exportScores),
-    control("完整记录 JSON",()=>download(data,"多方案比较")),control("候选档案",()=>candidateArchiveDialog())),note);
-  studyCurves(panel,data.trials.filter(t=>t.result).map(t=>({
+  const wrap=document.createElement("div");wrap.className="opticalResults";wrap.append(table);
+  panel.append(wrap,bar(archiveAll,control("比较表 CSV",exportScores),
+    control("完整记录 JSON",()=>download(data,title)),control("候选档案",()=>candidateArchiveDialog())),note);
+  if(!asphere)studyCurves(panel,data.trials.filter(t=>t.result).map(t=>({
     label:"#"+t.number+" "+t.name,report:t.result.after
   })));
   panel.append(detail);
@@ -186,12 +279,29 @@ function candidateStudyPanel(data){
     const actions=bar(control("导出方案 JSON",()=>download(t,"方案-"+number)));
     if(s.state==="pass"){
       const review=()=>reviewStoredCandidate("方案 #"+number,r.candidate,r.candidate_plan,studyProvenance(data,t));
-      actions.prepend(control("送入候选区",()=>guard(review)),control("与澄光继续设计",()=>guard(()=>{
+      const save=control("收藏此方案",()=>{if(archivePassingDesigns([s]))save.disabled=true;});
+      save.disabled=archived.has(s.number);
+      actions.prepend(control("送入候选区",()=>guard(review)),save,control("与澄光继续设计",()=>guard(()=>{
         if(!review())return;
         selectMode("continue");$("args").focus();
       })));
     }
     detail.append(actions);
+    if(asphere&&t.surface){
+      const base=data.trials[0].result;
+      const series=[];
+      if(base)series.push({label:"输入处方",report:base.before??base.after});
+      series.push({label:"转换未优化",report:r.before});
+      if(base?.before)series.push({label:"原结构重优化",report:base.after});
+      series.push({label:t.name+" 复核",report:r.after});
+      detail.append(reportTable(["加权 RMS μm","原结构",t.name,"差值"],[
+        ["仅转换面型",data.scores[0].input_rms_um,s.converted_rms_um,s.conversion_delta_rms_um],
+        ["最终复核",data.scores[0].weighted_rms_um,s.weighted_rms_um,s.delta_rms_um]
+      ]));
+      if(!s.changed)detail.append(reportElement("p","高阶系数与输入相同。"));
+      studyCurves(detail,series,w);
+      asphereDetails(detail,t);
+    }
     if(r.runs){
       detail.append(reportElement("p","求解器"+(r.converged?"已收敛":"未收敛")+"　搜索 "+r.evaluations+" 次 · 无效 "+
         r.invalid+" 次 · 额外复核 "+r.verification_evaluations+" 次"));

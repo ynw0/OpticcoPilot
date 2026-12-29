@@ -46,10 +46,10 @@ def _score(trial):
                 epd_range_mm=[min(pupils), max(pupils)], efl_range_mm=[min(focal_lengths), max(focal_lengths)])
 
 
-def _run_trial_worker(start_dict: dict, plan_dict: dict, refine: bool) -> dict:
+def _run_trial_worker(start_dict: dict, plan_dict: dict) -> dict:
     start = Lens.model_validate(start_dict)
     local = Optimization.model_validate(plan_dict)
-    if refine:
+    if local.variables or local.local_variables:
         outcome = optimize(start, local, record_trace=False)
         if outcome["candidate_plan"] is None:
             outcome["candidate_plan"] = plan_dict
@@ -58,10 +58,6 @@ def _run_trial_worker(start_dict: dict, plan_dict: dict, refine: bool) -> dict:
 
 
 def candidate_study(lens: Lens, spec: CandidateStudy):
-    from concurrent.futures import ThreadPoolExecutor
-
-    from . import compute_pool, jobs
-
     plan = spec.plan
     refine = bool(plan.variables or plan.local_variables)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
@@ -76,7 +72,6 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
             trials.append(dict(number=len(trials)+1, name=f"分层起点 {i}", origin="latin_hypercube",
                                point=point.tolist()))
 
-    prepared: list[tuple[dict, dict, dict]] = []
     for trial in trials:
         start, local = lens, plan
         try:
@@ -91,55 +86,10 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
             start_dump = start.model_dump(mode="json")
             local_dump = local.model_dump(mode="json")
             trial.update(initial=start_dump, initial_plan=local_dump)
-            prepared.append((trial, start_dump, local_dump))
         except (ValueError, ArithmeticError) as exc:
             trial["error"] = str(exc) or type(exc).__name__
 
-    use_pool = (
-        len(prepared) > 1
-        and not compute_pool.is_inprocess_mode()
-        and not jobs.is_worker_process()
-    )
-    if use_pool:
-        pool = compute_pool.get_pool()
-        cancel_check = jobs.bound_cancel_check()
-        bound_prog = jobs.bound_progress()
-        done_count = 0
-
-        def _dispatch(item):
-            nonlocal done_count
-            trial, start_dump, local_dump = item
-            try:
-                res = pool.run_callable(
-                    "opticcopilot.candidate_study:_run_trial_worker",
-                    start_dump,
-                    local_dump,
-                    refine,
-                    cancel_check=cancel_check,
-                )
-                trial["result"] = res
-            except (ValueError, ArithmeticError) as exc:
-                trial["error"] = str(exc) or type(exc).__name__
-            done_count += 1
-            bound_prog(f"多方案并行比较 · 已完成 {done_count}/{len(prepared)}", done_count, len(prepared))
-
-        with ThreadPoolExecutor(max_workers=min(len(prepared), pool.max_workers)) as ex:
-            futs = [ex.submit(_dispatch, item) for item in prepared]
-            for fut in futs:
-                fut.result()
-    else:
-        for trial, start_dump, local_dump in prepared:
-            progress(f"多方案比较 · {trial['name']}", trial["number"], len(trials))
-            try:
-                trial["result"] = _run_trial_worker(start_dump, local_dump, refine)
-            except (ValueError, ArithmeticError) as exc:
-                trial["error"] = str(exc) or type(exc).__name__
-
-    scores = [_score(t) for t in trials]
-    eligible = sorted((s for s in scores if s["state"] == "pass"), key=lambda s: s["merit"])
-    for i, score in enumerate(eligible):
-        score["rank"] = eligible[i-1]["rank"] if i and score["merit"] == eligible[i-1]["merit"] else i+1
-    best = eligible[0]["number"] if eligible else None
+    scores, best = evaluate_trials(trials, "多方案比较")
     reference = trials[0].get("result")
     before = reference.get("before", reference["after"]) if reference else None
     # 当前镜头也参加同预算求解。是否值得交给工程师审阅，另与未改动的输入比较。
@@ -155,3 +105,56 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
         winner = trials[best-1]["result"]
         result.update(candidate=winner["candidate"], candidate_plan=winner["candidate_plan"])
     return result
+
+
+def evaluate_trials(trials, label):
+    """Solve each prepared prescription with its own validated plan, ranking only verified results."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import compute_pool, jobs
+
+    prepared = [t for t in trials if "error" not in t]
+    use_pool = (
+        len(prepared) > 1
+        and not compute_pool.is_inprocess_mode()
+        and not jobs.is_worker_process()
+    )
+    if use_pool:
+        pool = compute_pool.get_pool()
+        cancel_check = jobs.bound_cancel_check()
+        bound_prog = jobs.bound_progress()
+        done_count = 0
+
+        def _dispatch(trial):
+            nonlocal done_count
+            try:
+                res = pool.run_callable(
+                    "opticcopilot.candidate_study:_run_trial_worker",
+                    trial["initial"],
+                    trial["initial_plan"],
+                    cancel_check=cancel_check,
+                )
+                trial["result"] = res
+            except (ValueError, ArithmeticError) as exc:
+                trial["error"] = str(exc) or type(exc).__name__
+            done_count += 1
+            bound_prog(f"{label} · 已完成 {done_count}/{len(prepared)}", done_count, len(prepared))
+
+        with ThreadPoolExecutor(max_workers=min(len(prepared), pool.max_workers)) as ex:
+            futs = [ex.submit(_dispatch, item) for item in prepared]
+            for fut in futs:
+                fut.result()
+    else:
+        for trial in prepared:
+            progress(f"{label} · {trial['name']}", trial["number"], len(trials))
+            try:
+                trial["result"] = _run_trial_worker(trial["initial"], trial["initial_plan"])
+            except (ValueError, ArithmeticError) as exc:
+                trial["error"] = str(exc) or type(exc).__name__
+
+    scores = [_score(t) for t in trials]
+    eligible = sorted((s for s in scores if s["state"] == "pass"), key=lambda s: s["merit"])
+    for i, score in enumerate(eligible):
+        score["rank"] = eligible[i-1]["rank"] if i and score["merit"] == eligible[i-1]["merit"] else i+1
+    best = eligible[0]["number"] if eligible else None
+    return scores, best

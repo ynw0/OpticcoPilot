@@ -581,7 +581,7 @@ def shutdown(*, force: bool = False) -> None:
 def _is_fanout_coordinator(name: str, args: dict[str, Any]) -> bool:
     """需要由主进程向多个计算槽并发扇出子任务的工具，不在单一子进程内串行执行。"""
     return (
-        name == "candidate_study"
+        name in ("candidate_study", "asphere_study")
         or (name == "substitute" and bool(args.get("optimization")))
         or (name == "optimize" and int(args.get("starts") or 1) > 1 and args.get("method", "dls") != "hammer")
     )

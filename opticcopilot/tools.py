@@ -23,6 +23,7 @@ from .aberrations import (
     single_ray,
     wavefront,
 )
+from .asphere_study import AsphereStudy, asphere_study
 from .candidate_study import CandidateStudy, candidate_study
 from .full_field import FullField, full_field
 from .design import (
@@ -254,6 +255,12 @@ TOOLS = {
         Empty,
         "用近轴矩阵、OS Optics 和 Optiland 复核当前镜头的有效焦距与后焦距。",
     ),
+    "asphere_study": (
+        AsphereStudy,
+        "逐面比较偶次非球面化。surfaces 为面号列表，max_order 取 4/6/8/10，edge_um 为每项相对拟合初值的边缘变化幅度。"
+        "省略 plan 时澄光沿用工作方案。分别求解原结构与每个单面方案，对照相同环数下的评价值与最差视场。"
+        "delta_merit、delta_rms_um 为方案减原结构。区分拟合误差、最终矢高变化及硬约束，未完成项不可推断。",
+    ),
     "candidate_study": (
         CandidateStudy,
         "多方案同条件比较。当前镜头也参加，generated 与 alternatives 合计 1–8 个额外起点。"
@@ -387,6 +394,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return ghosts(lens, detail=detail, **params.model_dump())
     if name == "compare":
         return {"checks": compare(lens)}
+    if name == "asphere_study":
+        return asphere_study(lens, params)
     if name == "candidate_study":
         from .model import require_coaxial, require_transmissive
 

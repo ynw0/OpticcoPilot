@@ -25,6 +25,9 @@ dialog pre{max-height:52vh;overflow:auto}
 .opticalResults td,.opticalResults th{white-space:nowrap;text-align:right}
 .opticalResults td:first-child,.opticalResults th:first-child{text-align:left}
 .opticalResults td:last-child{white-space:normal}
+.asphereSelection tbody tr{cursor:pointer}
+.asphereSelection tbody tr:has(:checked){background:#d9eefb}
+.candidateStudy .opticalResults button[aria-pressed=true]{background:#115f89;color:white}
 .candidateStudy td{font-variant-numeric:tabular-nums}
 .candidateStudy button[aria-pressed=true]{background:var(--blue);color:white}
 .candidateStudy tr[data-state=pass] td:last-child{color:#13745b}

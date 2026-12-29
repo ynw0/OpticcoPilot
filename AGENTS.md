@@ -219,7 +219,7 @@ ruff format --check opticcopilot tests
 - [x] 从固定几何玻璃替换扩展到替换后再优化，约束供应、色散、热特性及成本。（design.py · Substitution、GlassConstraints、substitute；原材料和各材料共用优化计划及硬约束，目录真实色散、温区平均热色散；供货和报价只采用用户填写的来源记录，未知不能满足硬约束；两项 API 回归及 Chromium）
 - [x] 从当前面及真实目录按工作谱线、权重和温压查找相近玻璃，查看逐色折射率差，勾选多种牌号送入整镜替换复核，也可从选玻璃直接带入单个牌号。复核表对照原材料基准和各候选的加权 RMS、评价函数与逐色焦距。（materials_catalog.py · match_glasses，tools.py、agent.py、static/workspace.js · chooseGlass、manual.js · replaceGlass、studies.js · studyResult，同轴纯透射整镜复核复用 substitute。按用户要求未运行测试或浏览器验证。）
 - [x] 玻璃替换按牌号逐结构、波长和视场对照原材料，定位最差 RMS 及最大增幅，支持导出逐工况 CSV。通过约束的备选可独立送审和收藏，保留实算镜头、重优化方案及对应基准。澄光、计算历史和候选档案可回看。（design.py · substitute、_substitution_fields，agent.py · _brief，static/studies.js · glassTrialPanel、candidate-study.js · studyCurves、collaboration.js · candidateArchiveSource。按用户要求未运行测试。待验证串行与并行重优化的逐场对照、候选送审及工程重开后的档案回看。）
-- [ ] 逐面比较非球面化收益，支持面型转换并报告拟合误差和像质变化。
+- [x] 逐面比较非球面化收益。对同轴纯透射处方逐面拟合 A4 至指定偶次阶，报告转换误差、实际系数和径向矢高变化，按公共变量复核原结构与各方案，支持逐工况比较、候选送审与收藏、CSV、澄光和 HTTP/MCP。（asphere_study.py · asphere_study，candidate_study.py · evaluate_trials，static/candidate-study.js · asphereStudyDialog、candidateStudyPanel。按用户要求未运行测试，待核对球面零误差、奇次及降阶拟合、拾取与结构增量、同条件复核、串并行排名、锁定权限与候选回看。）
 - [ ] 按设计指标生成初始结构，支持镜片拆分、合并、增删后的约束重建和复算。
 - [ ] 多目标优化输出 Pareto 候选，展示像质、尺寸、成本和良率的取舍。
 - [x] 可视化本地 optimize 过程。手动优化和澄光主任务按起点、试算与复核显示评价值、最差 RMS 工况和全部变量，保留失败原因，支持停止、逐步回放和 CSV。（design.py · _optimization_point、_solve、optimize，jobs.py · publish_raw_preview，static/optimization-trajectory.js、agent-panel.js、workspace.js，agent.py · tool_content、_read_record。按用户要求未运行测试。待验证串行与并行多起点、无效点、结构增量、取消与切换任务、入选点对应关系、历史回放和 CSV。）

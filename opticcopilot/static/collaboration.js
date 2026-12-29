@@ -211,6 +211,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel(action)));
       if(action.name==="candidate_study"&&action.result.scores)
         target.append(control("查看 "+action.result.scores.length+" 个方案的复核结果",()=>candidateStudyPanel(action.result)));
+      if(action.name==="asphere_study"&&action.result.scores)
+        target.append(control("非球面化收益 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
       if(action.name==="spawn_subagents"&&action.result.ranked)
         target.append(control("查看子 Agent 并行排行榜（"+action.result.completed+"/"+action.result.total+"）",()=>subagentStudyPanel(action.result)));
       const wizard=action.name==="optimization_targets";
@@ -303,7 +305,7 @@ function candidateArchiveSource(next,plan,item,time=null) {
       if(run)return structuredClone({tool:"optimize",time,input_lens:item.lens??null,arguments:item.args??null,result:run});
     }
     for(const action of [...(item.result?.actions??[])].reverse()){
-      if(action.name==="candidate_study"&&same(action.result?.candidate,action.result?.candidate_plan)){
+      if(["candidate_study","asphere_study"].includes(action.name)&&same(action.result?.candidate,action.result?.candidate_plan)){
         const data=action.result;
         return structuredClone({...studyProvenance(data,data.trials[data.best_number-1]),time,input_revision:action.input_revision});
       }
@@ -374,6 +376,12 @@ function candidateArchiveDialog(addCurrent=false) {
         box.append(control("查看保存的玻璃复核",()=>glassTrialPanel(entry.source)));
       if(entry.source?.tool==="optimize" && entry.source.result?.trajectory)
         box.append(control("回放优化轨迹",()=>optimizationTrajectory(entry.source.result)));
+      if(entry.source?.tool==="asphere_study" && entry.source.profile)
+        box.append(control("查看面型与拟合",()=>{
+          const panel=info(entry.name+" · 非球面化收益");
+          panel.classList.add("candidateStudy");
+          asphereDetails(panel,entry.source);
+        }));
       list.append(box);
     }
   };

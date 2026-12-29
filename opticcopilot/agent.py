@@ -245,10 +245,10 @@ def _brief(data):
             for row, run in zip(report["runs"], data["runs"], strict=True):
                 row.update(origin=run["origin"]["kind"], incumbent=run["incumbent"],
                            verified_merit=run["alternative"]["merit"] if run["alternative"] else None)
-    if data.get("kind") == "candidate_study":
+    if data.get("kind") in ("candidate_study", "asphere_study"):
         report.update({k: data[k] for k in (
             "kind", "complete", "best_number", "starts", "max_evaluations", "search_rings", "rings",
-            "original_merit", "adopted",
+            "original_merit", "adopted", "max_order", "edge_um", "reference_refined",
         ) if k in data})
         if "original_violations" in data:
             report["original_violations"] = data["original_violations"][:5]
@@ -683,6 +683,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         functions.pop("optimization_targets", None)
     if "optimize" not in functions:
         functions.pop("candidate_study", None)
+    if plan or not {"optimize", "propose"} <= functions.keys():
+        functions.pop("asphere_study", None)
     if "candidate_study" in functions:
         study = functions["candidate_study"]["function"]
         if "propose" not in functions:
@@ -1039,7 +1041,7 @@ def tool_content(name, data):
                        lines=[dict(wavelength_nm=r["wavelength_nm"], paraxial_shift_um=r["paraxial_shift_um"],
                                    edge_shift_um=r["shifts_um"][-1], missing_zones=r["shifts_um"].count(None))
                               for r in data["lines"]])
-    if name == "candidate_study" and "scores" in data:
+    if name in ("candidate_study", "asphere_study") and "scores" in data:
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
     if name == "substitute" and "reference_optimization" in data:
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
@@ -1116,7 +1118,7 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        full = "mcp" in result or name in ("full_field", "optimize")
+        full = "mcp" in result or name in ("full_field", "optimize", "asphere_study")
         text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
@@ -1159,7 +1161,7 @@ def _classify_outcome(actions, candidate, plan, requirements):
                 return "infeasible_with_evidence"
         except (ValueError, TypeError):
             return "infeasible_with_evidence"
-    search_tools = {"optimize", "substitute", "candidate_study", "spawn_subagents"}
+    search_tools = {"optimize", "substitute", "candidate_study", "asphere_study", "spawn_subagents"}
     ran_search = [a for a in actions if a.get("name") in search_tools]
     if ran_search:
         any_passed = any(
@@ -1595,7 +1597,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         if active_plan:
                             args["plan"] = active_plan.model_dump(mode="json")
                             raw = json.dumps(args, ensure_ascii=False)
-                    if name == "candidate_study":
+                    if name in ("candidate_study", "asphere_study"):
                         if plan and set(args) - {"generated"}:
                             raise ValueError("方案已锁定，只能指定 generated 数量。")
                         if "alternatives" in args and "propose" not in functions:
@@ -1742,7 +1744,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                                 raise ValueError("收到追加要求，撤回尚未执行的调用。")
                             if jobs.pause_requested():
                                 raise jobs.PauseRequested
-                        if current is not None and name in ("optimize", "candidate_study", "zos_optimize"):
+                        if current is not None and name in ("optimize", "candidate_study", "asphere_study", "zos_optimize"):
                             payload = args if name == "optimize" else args.get("plan", {})
                             proposed = Optimization.model_validate(payload)
                             if name != "candidate_study" or proposed.variables or proposed.local_variables:

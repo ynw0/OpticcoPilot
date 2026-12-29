@@ -210,7 +210,7 @@ function showHistoricalInput(item,time) {
 async function rerunHistoricalCalculation(item,time) {
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["merit_wizard","diagnose","candidate_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["merit_wizard","diagnose","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -430,6 +430,8 @@ function showRecords() {
         row.append(control("玻璃逐工况复核",()=>glassTrialPanel({...item,time})));
       if (item.name==="candidate_study")
         row.append(control("查看多方案比较",()=>candidateStudyPanel(item.result)));
+      if (item.name==="asphere_study")
+        row.append(control("非球面化收益",()=>candidateStudyPanel(item.result)));
       for(const action of item.result?.actions??[]){
         if(action.name==="wave_optics"&&action.result?.maps)
           row.append(control("波前分析 · v"+action.input_revision,()=>drawWaveOptics(info("澄光 · 波前分析"),action.result)));
@@ -449,6 +451,8 @@ function showRecords() {
           row.append(control("玻璃逐工况复核 · v"+action.input_revision,()=>glassTrialPanel({...action,time})));
         if(action.name==="candidate_study"&&action.result?.scores)
           row.append(control("多方案比较 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
+        if(action.name==="asphere_study"&&action.result?.scores)
+          row.append(control("非球面化收益 · v"+action.input_revision,()=>candidateStudyPanel(action.result)));
       }
       if (item.name==="candidate_comparison" && item.result?.format==="opticcopilot.candidate-comparison/1")
         row.append(control("查看多候选复算",()=>candidateComparisonPanel(item.result)));
@@ -1083,7 +1087,7 @@ function jobContext(target) {
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
-const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_study:"多方案比较",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
+const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",full_field:"全视场像差",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};

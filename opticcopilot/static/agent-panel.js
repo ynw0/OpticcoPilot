@@ -122,7 +122,8 @@ function toolLabel(step){
   }
   const label=({optimize:"优化",propose:"建立候选",analyze:"追迹分析",merit:"评价复核",diagnose:"像质诊断",
     search:"检索镜头",match_glasses:"查找相近玻璃",substitute:"玻璃替换复核",read_record:"回查记录",load_toolset:"加载工具包",spawn_subagents:"并行子 Agent 探索",
-    adopt_subagent_candidate:"升格分支候选",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较"})[step.name];
+    adopt_subagent_candidate:"升格分支候选",zos_optimize:"ZOS-API 优化",zos_lde:"ZOS-API 回读",candidate_study:"多方案比较",
+    asphere_study:"非球面化收益"})[step.name];
   return (step.number?"#"+step.number+" ":"")+(step.label??(label?label+" ("+step.name+")":step.name))+" · "+outcome+" · "+step.elapsed_s+" s";
 }
 function budgetSummaryElement(b){

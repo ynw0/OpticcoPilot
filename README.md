@@ -746,6 +746,22 @@ FFT PSF 与 FFT MTF 现显式传入 `num_rays=grid` 与 `grid_size=2*grid`（避
 
 `optimize` 的 `variable_order` 先列共享变量，再按结构和增量行顺序列独立变量。结构变量发生变化时，基准镜头可能完全相同。检查 `improved` 与复核结果，采用时一并保存 `candidate` 和 `candidate_plan`。工作台会在候选区列出增量与边界，支持导出、保留到工程以及继续对话。采用时同步更新优化方案，原有公差表独立保留，需要同步时使用 **公差 → 复制约束**。只导出基准镜头会丢失多重结构。
 
+### 逐面非球面化收益
+
+用于本地同轴纯透射镜头。每个方案从同一支输入镜头出发，只转换一个指定折射面，其他面的公共变量、工况、权重和硬约束沿用当前优化方案。
+
+1. 在镜头数据编辑器点选一面或框选多行，打开 **优化 → 非球面化收益**。勾选需要比较的面。可以在 **编辑公共方案** 中先保留调焦、曲率或间隔等变量及上下限。
+2. 选择最高阶 A4、A6、A8 或 A10。默认到 A6，每项在输入净半口径处相对拟合值允许变化 ±10 μm。这个数是可修改的搜索范围，各项叠加后的总矢高变化可能更大。
+3. 点击 **逐面求解并复核**。原结构有公共变量时也按相同求解器、起点数、随机种子及每起点评价设置独立优化。没有公共变量时原结构固定复核，单面方案只优化新增的偶次项。各方案使用相同的复核环数。
+4. 在比较表点面号查看转换前后的加权 RMS，再看最终复核值。Δ评价和 ΔRMS 按单面方案减原结构复核值计算。切换结构、波长、视场指标可查看局部变化。只有实际计算过畸变或 FFT MTF 时才显示相应指标。拟合峰值、系数和矢高曲线用于评估面型变化，加工能力仍需单独确认。
+5. 满足硬约束的方案可单独收藏或送入候选区，也可导出比较表、系数和矢高曲线 CSV。工程候选档案保留实际镜头、对应优化方案及转换记录。原始计算可从计算历史重新打开。
+
+**转换与误差定义**　保留输入面的基底半径与圆锥项，按归一化半径 ρ = r/h 对 A3 至 A10 的多项式矢高做圆盘面积加权拟合，h 为输入净半口径。目标只保留 A4 至指定阶次的偶次项。原多项式已可精确表示时直接保留系数。其余情况用 [NumPy 最小二乘](https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html) 求拟合初值。权重为 2ρ dρ，残差平方乘权重后最高 21 次，采用 [11 点 Gauss–Legendre 积分](https://numpy.org/doc/stable/reference/generated/numpy.polynomial.legendre.leggauss.html)。两端及导数在区间内的实根共同确定最大绝对拟合误差。
+
+第 k 阶系数单位为 mm^(1−k)，搜索半宽为 `edge_um / (1000 × h^k)`。拟合误差只度量高阶项的表示误差。另在输入、转换和最终面的共同净口径上取 129 个径向点，分别计算相对输入面顶点矢高的变化，包含求解规则和优化引起的基底变化。表中最终 |Δz| 为这些点的采样峰值。
+
+两侧在全部输入谱线上折射率相同的面不参与折射面比较。目标面高阶系数已有求解、被其他面拾取、已列为公共变量或带结构增量时，保留原设置并单列原因。仅通过硬约束的项目参与排名，原结构并列时优先保留。未能复核原结构时不推断收益。澄光在设计模式下可调用 `asphere_study`，省略 `plan` 时沿用工作方案。方案锁定、关闭优化或提交镜头权限时不提供此工具。改善方案只进入澄光工作副本，主镜头仍需手动采用。
+
 ### 多方案比较
 
 在 **优化 → 变量编辑** 保留变量边界和评价函数，再打开 **优化 → 多方案比较**。当前设计固定为第 1 项，另可生成或从候选档案勾选合计 1 至 8 个初始方案。生成时用 SciPy 拉丁超立方在共享变量与结构独立增量的边界内分层采样，按原有求解和拾取关系构建镜头。无效点保留错误，不重抽。方案没有变量时可勾选档案，仅按公共约束和方案中的复核环数评价。
@@ -1197,7 +1213,7 @@ with httpx.Client(base_url="http://127.0.0.1:8765/api/", timeout=120, trust_env=
 
 工作台用 `POST /api/plan/optimize` 或 `POST /api/plan/tolerance` 校验当前镜头、结构和参数，正文包含 `lens` 与 `args`。该接口不启动求解。
 
-长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`candidate_study`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。可并行的数值工具通过进程隔离计算池（`compute_pool.py`）在常驻 `spawn` 工作槽中并发执行，`zos_*` 与 `illuminate` 保持主进程串行独占。用 `GET /api/jobs/{id}` 读取进度、实时 `subagents` 状态与结果，`DELETE /api/jobs/{id}` 请求协作取消并在超时卡死时回收对应工作槽。队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
+长任务可用同一请求体调用 `POST /api/jobs/{name}`，适用于 `spot_matrix`、`zoom_sweep`、`candidate_study`、`asphere_study`、`optimize`、`tolerance`、`tolerance_replay`、`merit`、`scan`、`sensitivity`、`substitute`、`through_focus`、`engineering`、`agent`。可并行的数值工具通过进程隔离计算池（`compute_pool.py`）在常驻 `spawn` 工作槽中并发执行，`zos_*` 与 `illuminate` 保持主进程串行独占。用 `GET /api/jobs/{id}` 读取进度、实时 `subagents` 状态与结果，`DELETE /api/jobs/{id}` 请求协作取消并在超时卡死时回收对应工作槽。队列最多容纳 8 个未完成任务，完成记录保留在内存中，容量限制 32 项，每次提交清理超过 30 分钟的结果。计算期间若编辑器或任务条件改变，返回结果只进入记录。
 
 MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilot-mcp`，也可以用该环境的 Python 执行 `-m opticcopilot.mcp_server`，无需启动网页服务。
 
@@ -1218,6 +1234,7 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `zoom_sweep` | `lens`、`args` | 凸轮运动、像面补偿、加密扫描、外径和镜筒间隙、通光、RMS 与 FFT MTF |
 | `merit`、`scan`、`sensitivity` | `lens`、`args` | 评价函数、单变量扫描、逐项 ±σ 灵敏度 |
 | `substitute` | `lens`、`args` | 玻璃替换与求解复核。完成光学复核的 `samples[]` 通过 `field_comparison` 返回逐工况数据及最差 RMS、最大增幅。通过约束的行另有 `alternative.lens` 和 `alternative.candidate_plan`。顶层 `candidate` 仅在满足系统推荐条件时返回。 |
+| `asphere_study` | `lens`、`args` | [逐面非球面化收益](#逐面非球面化收益)，指定 `surfaces`、`max_order`、`edge_um` 和公共 `plan`。返回 `scores`、`trials` 与改善时的候选处方和方案 |
 | `candidate_study` | `lens`、`args` | [多方案比较](#多方案比较)，公共方案用 `plan`，额外起点用 `generated` 或 `alternatives` |
 | `optimize`、`tolerance`、`tolerance_replay` | `lens`、`args` | 优化候选、公差分析和指定样本复算 |
 | `ghosts` | `lens`、`args` | 按谱线计算当前镜头的二阶或四阶鬼像，`line` 从 0 开始 |

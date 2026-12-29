@@ -170,6 +170,7 @@ const ribbonTabs = [
       ],
       手动调优: [
         "联合调焦:focus:focus", "滑块调整:tune:tune",
+        "非球面化收益:graph:asphereStudy",
         "玻璃替换:glass:replaceGlass", "候选档案:page:candidateArchive"
       ],
       策略与搜索: [
@@ -700,6 +701,7 @@ function setupRibbon() {
   $("history").onclick = versionDialog;
   $("candidateArchive").onclick=()=>candidateArchiveDialog();
   $("candidateStudy").onclick=()=>guard(candidateStudyDialog);
+  $("asphereStudy").onclick=()=>guard(asphereStudyDialog);
   $("diagnoseDesign").onclick=()=>guard(diagnosisDialog);
   $("meritWizard").onclick=()=>guard(startMeritWizard);
   $("archiveCandidate").onclick=()=>candidateArchiveDialog(true);

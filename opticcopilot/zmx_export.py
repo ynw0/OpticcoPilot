@@ -158,7 +158,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                     else dict(surface_type="even_asphere", coefficients=[0, *s.asphere[1::2]]))
         kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
         row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
-                   DIAM=s.clear/scale, CLAP=RadialAperture(s.clear/scale), CONI=s.conic)
+                   DIAM=s.clear/scale, CONI=s.conic)
+        if s.clear_mode == "fixed":
+            row["CLAP"] = RadialAperture(s.clear/scale)
         for j, coefficient in enumerate(geom.get("coefficients", []), 1):
             power = 2*j if kind == "EVENASPH" else j
             row[f"PARM_{j}"] = coefficient * scale**(power-1)
@@ -208,7 +210,15 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             record = f'  CURV {args[0]} {face["radius"]} ""'
         elif key == "GLAS" and "n" in face:
             record = "  GLAS "+" ".join([args[0], face["n"], *args[3:]])
+        elif key == "DIAM" and 1 <= index <= len(lens.surfaces):
+            s = lens.surfaces[index-1]
+            flag = "0" if s.clear_mode == "auto" else "1"
+            record = f"  DIAM {args[0]} {flag}"
         lines.append(record)
+        if key == "DIAM" and 1 <= index <= len(lens.surfaces):
+            s = lens.surfaces[index-1]
+            if s.mech is not None:
+                lines.append(f"  MCSD {s.mech/scale:.16E} 1")
         if key == "DISZ" and "gap" in face:
             lines.append("  "+face["gap"])
         if key == "CONI" and "conic" in face:

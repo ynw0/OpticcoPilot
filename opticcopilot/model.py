@@ -93,6 +93,8 @@ class Surface(Model):
     n: Index | list[Index] | Glass | Literal["mirror"] | None = None
     _indices: tuple[float, ...] = PrivateAttr(default=())
     clear: Positive | None = None
+    mech: Positive | None = Field(default=None, description="机械半直径 mm；留空按所属镜片或胶合组各面最大净半口径自动推导")
+    clear_mode: Literal["fixed", "auto"] = Field(default="fixed", description="口径模式：fixed 为用户固定净半口径，auto 为自动口径")
     stop: bool = False
     conic: float = 0
 
@@ -531,6 +533,8 @@ class Lens(Model):
                     raise ValueError(f"第 {i+1} 面为坐标断点，不能设为光阑面。")
                 if s.clear is not None:
                     raise ValueError(f"第 {i+1} 面为坐标断点，无物理通光半径，请留空。")
+                if s.mech is not None:
+                    raise ValueError(f"第 {i+1} 面为坐标断点，无物理机械半直径，请留空。")
                 if s.coating != "ideal" or s.layers:
                     raise ValueError(f"第 {i+1} 面为坐标断点，不支持膜层设置。")
                 if s.coord_return == "none":
@@ -640,6 +644,8 @@ class Lens(Model):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
             if s.radius is not None and (1 + s.conic) * (s.clear / s.radius) ** 2 >= 1:
                 raise ValueError(f"第 {i + 1} 面在指定口径内无有效面型。")
+            if s.mech is not None and s.mech < s.clear - 1e-12:
+                raise ValueError(f"第 {i + 1} 面机械半直径 {s.mech:g} mm 小于净半口径 {s.clear:g} mm。")
         if any(self.surfaces[-1].index(i) != 1 for i in range(len(self.wavelengths))):
             raise ValueError("像方介质的折射率必须为 1。")
         if not coaxial:
@@ -885,3 +891,58 @@ def first_order(lens: Lens, line: int):
         raise ValueError("系统为无焦或接近无焦，无法给出有限焦距。")
     final_sign = propagation_signs(lens)[-1]
     return {"efl_mm": -final_sign / c, "bfl_mm": -final_sign * a / c, "abcd": [[a, b], [c, d]]}
+
+
+def optical_elements(lens: Lens, line: int = 0) -> list[dict]:
+    """将连续玻璃介质间隔归组为单片或胶合透镜元件，不跨越反射面与坐标断点。"""
+    surfaces = lens.surfaces
+    elements: list[dict] = []
+    i = 0
+    while i < len(surfaces):
+        s = surfaces[i]
+        if (
+            not s.is_coordinate_break
+            and not s.is_mirror
+            and s.index(line) > 1.0
+            and i + 1 < len(surfaces)
+            and not surfaces[i + 1].is_coordinate_break
+        ):
+            indices = [i, i + 1]
+            j = i + 1
+            while (
+                j < len(surfaces)
+                and not surfaces[j].is_coordinate_break
+                and not surfaces[j].is_mirror
+                and surfaces[j].index(line) > 1.0
+                and j + 1 < len(surfaces)
+                and not surfaces[j + 1].is_coordinate_break
+            ):
+                indices.append(j + 1)
+                j += 1
+            group = [surfaces[k] for k in indices]
+            clear_max = max(float(g.clear) for g in group if g.clear is not None)
+            explicit = [float(g.mech) for g in group if g.mech is not None]
+            mech_mm = max([clear_max, *explicit])
+            elements.append({
+                "index": len(elements) + 1,
+                "surfaces": [k + 1 for k in indices],
+                "clear_max_mm": clear_max,
+                "mech_mm": mech_mm,
+                "has_explicit_mech": bool(explicit),
+            })
+            i = j + 1
+        else:
+            i += 1
+    return elements
+
+
+def effective_mechanical_radii(lens: Lens, line: int = 0) -> list[float | None]:
+    """返回每面的有效机械半直径（mm）：元件内各面取所属元件 mech_mm，独立面取 mech 或 clear，坐标断点为 None。"""
+    radii: list[float | None] = [
+        None if s.is_coordinate_break else float(s.mech if s.mech is not None else s.clear)
+        for s in lens.surfaces
+    ]
+    for elem in optical_elements(lens, line):
+        for surf_no in elem["surfaces"]:
+            radii[surf_no - 1] = elem["mech_mm"]
+    return radii

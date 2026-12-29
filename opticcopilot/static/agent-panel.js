@@ -617,10 +617,10 @@ function metricText(point){
 function fillPreviewRows(design,baseline){
   const rows=document.createDocumentFragment();
   const text=value=>value==null?"∞":typeof value==="number"?String(+value.toPrecision(10)):String(value);
-  const edge=(index,title,dist)=>[index,title,"","∞",dist,"空气","—","—","—","—","—",...asphericKeys.map(()=>"")];
+  const edge=(index,title,dist)=>[index,title,"","∞",dist,"空气","—","—","—","—","—","—",...asphericKeys.map(()=>"")];
   function values(s,index){
     return [index+1,asphericKeys.some(k=>s[k])?"非球面":"标准",s.comment??"",s.radius,s.gap,s.n,s.clear,
-      s.conic??0,s.stop?"是":"",({ideal:"理想",fresnel:"裸面",film:"薄膜"})[s.coating??"ideal"],"—",
+      s.mech??"自动",s.conic??0,s.stop?"是":"",({ideal:"理想",fresnel:"裸面",film:"薄膜"})[s.coating??"ideal"],"—",
       ...asphericKeys.map(k=>s[k]??0)];
   }
   function append(cells,old){

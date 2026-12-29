@@ -67,7 +67,7 @@ def _parse(text):
                   "NSOH NSOA NSOP NSOPR NOBJ ZPLM PHAS".split())
     global_keys = set("MODE UNIT NAME FTYP ENPD FNUM OBNA FLOA GFAC GCAT XFLN YFLN XFLD "
                       "YFLD FWGN VDXN VDYN VCXN VCYN VANN PWAV ENVD RAIM MNUM".split())
-    surface_keys = set("COMM TYPE CURV DISZ GLAS STOP DIAM CONI COAT CLAP FLAP HIDE".split())
+    surface_keys = set("COMM TYPE CURV DISZ GLAS STOP DIAM MCSD CONI COAT CLAP FLAP HIDE".split())
     lines = text.splitlines()
     image_line = next((i for i in range(len(lines), 0, -1)
                        if lines[i-1].lstrip()[:5].upper().strip() == "SURF"), len(lines))
@@ -259,15 +259,25 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
     if len(row.get("HIDE", [])) >= 6 and _number(row["HIDE"], 5):
         raise ValueError("文件包含被忽略的面。")
     curvature = _number(row["CURV"])
-    clear = _number(row["DIAM"])
-    for key in ("CLAP","FLAP"):
+    diam_tokens = row["DIAM"]
+    clear = _number(diam_tokens)
+    has_aperture = False
+    for key in ("CLAP", "FLAP"):
         if key in row:
             if _number(row[key]) != 0:
                 raise ValueError("不支持环形遮拦。")
             clear = _number(row[key], 1)
+            has_aperture = True
+    clear_mode = "auto" if (len(diam_tokens) > 1 and _number(diam_tokens, 1) == 0 and not has_aperture) else "fixed"
+    clear_mm = clear * scale
     medium = _material(glass, sources)
     surface = dict(comment=" ".join(row.get("COMM", [])), radius=scale/curvature if curvature else None,
-                   gap=_number(row["DISZ"])*scale, stop="STOP" in row, clear=clear*scale, n=medium, conic=_number(row.get("CONI", [0])))
+                   gap=_number(row["DISZ"])*scale, stop="STOP" in row, clear=clear_mm, clear_mode=clear_mode,
+                   n=medium, conic=_number(row.get("CONI", [0])))
+    if "MCSD" in row:
+        mcsd = _number(row["MCSD"]) * scale
+        if mcsd > 0 and mcsd >= clear_mm - 1e-9:
+            surface["mech"] = max(mcsd, clear_mm)
     for record in row.get("parameters", []):
         v = _number(record, 1)
         if not v:

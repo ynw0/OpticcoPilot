@@ -651,10 +651,74 @@ function exportSnapshotBatch() {
     bar(control("全选",()=>selections.forEach(({check})=>check.checked=true)),
       control("取消全选",()=>selections.forEach(({check})=>check.checked=false)),exportButton),list);
 }
+function createAnalysisTextView() {
+  const wrap = document.createElement("div");
+  wrap.className = "analysisTextView";
+  wrap.hidden = true;
+  const copyBtn = control("复制文本", () => guard(() => copyPlainTextReport(pre.textContent)));
+  const exportBtn = control("导出 TXT", () => guard(() => exportPlainTextReport(pre.textContent, wrap.dataset.reportName || "分析报告")));
+  const meta = document.createElement("small");
+  const pre = document.createElement("pre");
+  pre.className = "analysisTextReport";
+  wrap.append(bar(copyBtn, exportBtn, meta), pre);
+  return { wrap, pre, meta, copyBtn, exportBtn };
+}
+function attachAnalysisTabs(win, textView, getEntry, getOptions) {
+  const tabs = document.createElement("div");
+  tabs.className = "analysisViewTabs";
+  tabs.setAttribute("role", "tablist");
+  tabs.setAttribute("aria-label", "分析结果视图");
+  const plotBtn = document.createElement("button");
+  plotBtn.type = "button";
+  plotBtn.setAttribute("role", "tab");
+  plotBtn.dataset.mode = "plot";
+  plotBtn.textContent = "绘图";
+  const textBtn = document.createElement("button");
+  textBtn.type = "button";
+  textBtn.setAttribute("role", "tab");
+  textBtn.dataset.mode = "text";
+  textBtn.textContent = "文本";
+  tabs.append(plotBtn, textBtn);
+  win.append(tabs);
+
+  const refresh = () => {
+    const entry = getEntry();
+    const opts = getOptions?.() ?? {};
+    const bodyText = entry ? formatAnalysisText(entry, opts) : "尚无计算结果，请先点击更新计算。";
+    const prefix = opts.staleReason ? `【过期结果（只读）· ${opts.staleReason}】\n\n` : "";
+    textView.pre.textContent = prefix + bodyText;
+    textView.meta.textContent = entry ? `${entry.lens?.name ?? ""} · ${textView.pre.textContent.split("\n").length} 行` : "";
+    textView.wrap.dataset.reportName = `${entry?.lens?.name ?? "分析"}-${opts.title || entry?.name || "文本"}`;
+    const empty = !entry;
+    if (textView.copyBtn) textView.copyBtn.disabled = empty;
+    if (textView.exportBtn) textView.exportBtn.disabled = empty;
+  };
+  const setMode = (mode) => {
+    const isText = mode === "text";
+    win.classList.toggle("textMode", isText);
+    textView.wrap.hidden = !isText;
+    plotBtn.classList.toggle("active", !isText);
+    plotBtn.setAttribute("aria-selected", String(!isText));
+    textBtn.classList.toggle("active", isText);
+    textBtn.setAttribute("aria-selected", String(isText));
+    if (isText) refresh();
+  };
+  plotBtn.onclick = () => setMode("plot");
+  textBtn.onclick = () => setMode("text");
+  setMode("plot");
+  win.refreshAnalysisText = refresh;
+  win.setAnalysisMode = setMode;
+  return { refresh, setMode };
+}
+function refreshPrimaryAnalysisText() {
+  $("analysis")?.refreshAnalysisText?.();
+}
+
 function keepAnalysis() {
   if (!activeAnalysis) throw Error("请先计算当前分析。");
   const source = $($("view").value === "quality" ? "standard":"diagnostic");
   const copy = source.cloneNode(true);
+  copy.classList.add("snapshotContent");
   const original = source.querySelectorAll("canvas");
   copy.querySelectorAll("canvas").forEach((c,i) => {
     const image = document.createElement("img");
@@ -674,6 +738,9 @@ function keepAnalysis() {
   win.dataset.plot = $("analysis").dataset.plot;
   const src = structuredClone(activeAnalysis);
   const analysisName = $("analysis").tab.textContent;
+  const viewSnap = $("view").value;
+  const lineSnap = +$("line").value || 0;
+  const mtfModeSnap = resolveMtfMode(src.result?.polychromatic_mtf, $("mtfSpectrum")?.value);
   win.snapshotRecord=src;
   win.snapshotAnalysis=analysisName;
   win.snapshotCreated=new Date().toISOString();
@@ -683,9 +750,14 @@ function keepAnalysis() {
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
   save.onclick = () => download(src,src.name);
-  win.append(save,snapshotDataTools(src),"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy);
+  const textView = createAnalysisTextView();
+  win.append(save,snapshotDataTools(src),"　"+src.lens.name+"　"+(energyViews.has(src.result.kind) ? src.result.wavelengths_nm.join(" / ")+" nm" : src.result.wavelength_nm ? src.result.wavelength_nm+" nm" : ""),snapshotConditions(src,analysisName),copy,textView.wrap);
   $("desktop").append(win);
   initWindow(win);
+  attachAnalysisTabs(win, textView, () => src, () => ({
+    view: viewSnap, plot: win.dataset.plot, line: lineSnap, mtfMode: mtfModeSnap,
+    title: analysisName, field: src.display_field,
+  }));
   openWindow(win.id,"快照 "+snapshotNumber+" · "+analysisName);
 }
 function openLayout(space) {
@@ -871,7 +943,16 @@ function renderIndependentResult(state,entry,display) {
     standard.querySelectorAll("[id]").forEach(el=>el.removeAttribute("id"));
     // The shared renderer repopulates the clone from this window's actual
     // analyze result; no copied bitmap or global line data are used.
-    drawQualityAnalysis(data,table,title,spot,mtf);
+    const polyData = entry.result.polychromatic_mtf ?? null;
+    drawQualityAnalysis(data,table,title,spot,mtf,polyData,state.mtfMode ?? null);
+    const specSelect = standard.querySelector(".mtfSpectrum");
+    if (specSelect) {
+      specSelect.onchange = () => {
+        state.mtfMode = specSelect.value;
+        drawQualityAnalysis(data,table,title,spot,mtf,polyData,state.mtfMode);
+        state.win.refreshAnalysisText?.();
+      };
+    }
     content.append(standard);
   }else{
     const data=state.view==="energy"?entry.result.lines[display.line]:entry.result;
@@ -881,6 +962,7 @@ function renderIndependentResult(state,entry,display) {
     });
   }
   state.body.replaceChildren(...content.childNodes);
+  state.win.refreshAnalysisText?.();
   const displayed=independentDisplayedRecord(state);
   const conditions=snapshotConditions(displayed,state.title);
   conditions.querySelector("summary").textContent="显示结果的实际计算条件";
@@ -908,7 +990,9 @@ function refreshIndependentState(win,current) {
     catch(error){state.renderFailed=true;state.error="显示失败："+error.message;state.body.replaceChildren(state.error);}
   }
   const stale=!!state.entry&&(!same||!display);
+  const wasStale=state.win.classList.contains("analysisOutdated");
   state.win.classList.toggle("analysisOutdated",stale);
+  if(stale!==wasStale&&state.win.classList.contains("textMode"))state.win.refreshAnalysisText?.();
   state.status.textContent=state.pending?"正在按本窗口的已提交输入更新…"+
       (stale?"　保留旧结果，镜头或参数已经改变。":""):
     !state.entry?"本窗口尚无计算结果；请设置参数并点击更新。":
@@ -1058,8 +1142,17 @@ function createIndependentAnalysis(spec,current=read()) {
   details.append(popFoot);
   const hiddenActions=bar(state.update,state.export,state.inspect,state.png,state.report);
   hiddenActions.hidden=true;
-  win.append(hiddenActions,details,state.status,state.message,state.conditions,state.body);
-  $("desktop").append(win);initWindow(win);openWindow(win.id,fullTitle);
+  const textView = createAnalysisTextView();
+  win.append(hiddenActions,details,state.status,state.message,state.conditions,state.body,textView.wrap);
+  $("desktop").append(win);initWindow(win);
+  attachAnalysisTabs(win, textView, () => state.entry ? independentDisplayedRecord(state) : null, () => ({
+    view: state.view, plot: win.dataset.plot,
+    line: state.displayed?.line ?? null, field: state.displayed?.field ?? null,
+    title: state.title,
+    mtfMode: resolveMtfMode(state.entry?.result?.polychromatic_mtf, state.mtfMode ?? null),
+    staleReason: win.classList.contains("analysisOutdated") ? "镜头或本窗口参数已改变" : null,
+  }));
+  openWindow(win.id,fullTitle);
   refreshIndependentChoices(state,current);refreshIndependentAnalyses();
   return win;
 }
@@ -1445,6 +1538,28 @@ function surfaceColumnDialog() {
 function setupDesktop() {
   for(const dialog of document.querySelectorAll("dialog"))setupResize(dialog);
   for (const w of $("desktop").children) initWindow(w);
+  $("copyAnalysisText").onclick = () => guard(() => copyPlainTextReport($("analysisTextPre").textContent));
+  $("exportAnalysisText").onclick = () => guard(() => exportPlainTextReport($("analysisTextPre").textContent, $("analysisTextView").dataset.reportName || "分析报告"));
+  attachAnalysisTabs(
+    $("analysis"),
+    {
+      wrap: $("analysisTextView"),
+      pre: $("analysisTextPre"),
+      meta: $("analysisTextMeta"),
+      copyBtn: $("copyAnalysisText"),
+      exportBtn: $("exportAnalysisText"),
+    },
+    () => activeAnalysis ?? staleLiveAnalysis?.record ?? null,
+    () => ({
+      view: $("view").value,
+      plot: $("analysis").dataset.plot,
+      line: +$("line").value || 0,
+      field: Number($("angle").value),
+      mtfMode: $("mtfSpectrum")?.value,
+      title: $("analysis").tab?.textContent || $("view").selectedOptions[0]?.text,
+      staleReason: staleLiveAnalysis ? ($("staleAnalysisReason")?.textContent || "结果已过期") : null,
+    }),
+  );
   setupGraphViewer();
   new ResizeObserver(()=>{
     for(const w of $("desktop").children)if(!w.hidden)fitWindow(w);
@@ -1564,7 +1679,7 @@ function edgeRows() {
     const block = $(id);
     block.replaceChildren();
     const tr = block.insertRow();
-    for (const val of [id === "objectRow" ? 0 : $("rows").rows.length+1,title,"","∞",dist,"空气","—","—","—","—","—",...asphericKeys.map(()=>"")])
+    for (const val of [id === "objectRow" ? 0 : $("rows").rows.length+1,title,"","∞",dist,"空气","—","—","—","—","—","—",...asphericKeys.map(()=>"")])
       tr.insertCell().textContent = val;
   }
 }
@@ -1661,6 +1776,7 @@ function pasteSurfaces(event) {
         const field=columns[j], value=raw.trim();
         if(ruleFor(data,start+i+1,field)) throw Error("粘贴区域包含受控参数 S"+(start+i+1)+"."+field+"，请先解除求解。");
         if (field==="radius" && ["","∞","inf","infinity"].includes(value.toLowerCase())) surface.radius=null;
+        else if (field==="mech" && ["","—","-","自动","auto"].includes(value.toLowerCase())) surface.mech=null;
         else if (field==="n" && value.includes(":")) surface.n=value;
         else if (field==="n" && /[,，]/.test(value)) surface.n=list(value);
         else {

@@ -216,7 +216,7 @@ def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立衍射参考球。")
-    psf = FFTPSF(system, field, "primary", num_rays=spec.grid)
+    psf = FFTPSF(system, field, "primary", num_rays=spec.grid, grid_size=spec.grid * 2)
     image = np.asarray(psf.psf)
     if not np.isfinite(image).all() or image.max() <= 0:
         raise ValueError("当前视场没有有效的衍射点扩散函数。")

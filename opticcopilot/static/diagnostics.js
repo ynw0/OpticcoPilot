@@ -484,12 +484,15 @@ function discardLiveAnalysisState() {
   staleLiveAnalysis=null;activeAnalysis=null;
   $("staleAnalysis").replaceChildren();$("staleAnalysis").hidden=true;
   $("analysisValidity").textContent="尚未计算";
+  refreshPrimaryAnalysisText?.();
 }
 function showStaleAnalysis(reason) {
   if(!staleLiveAnalysis)return false;
   $("analysisValidity").textContent="过期 · "+reason;
   $("staleAnalysisReason").textContent="过期结果（只读） · "+reason;
   $("staleAnalysis").hidden=false;$("standard").hidden=true;$("diagnostic").hidden=true;
+  $("analysis")?.setAnalysisMode?.("plot");
+  refreshPrimaryAnalysisText?.();
   return true;
 }
 function invalidateLiveAnalysis(reason,retain=true) {
@@ -539,6 +542,7 @@ function markLiveAnalysisCurrent(entry,historical=false) {
   $("standard").hidden=$("view").value!=="quality";
   $("diagnostic").hidden=$("view").value==="quality";
   $("analysisValidity").textContent=historical?"历史结果 · 原镜头与参数":"已计算 · "+(entry.lens?.name??entry.name);
+  refreshPrimaryAnalysisText?.();
 }
 function analysisConditionChanged(reason,automatic=false) {
   const preserved=invalidateLiveAnalysis(reason);

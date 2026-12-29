@@ -32,10 +32,11 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #lde td{padding:0;height:var(--row);color:#2d465a;white-space:nowrap}
 #lde tr>:first-child{position:sticky;left:0;min-width:44px;color:#557388;background:#edf3f8}
 #lde tr>th:first-child{z-index:2;background:#dde8f1}
-#lde tr>:nth-child(n+12){min-width:86px}
-#editor:not(.aspheric) #lde tr>:nth-child(n+12){display:none}
+#lde tr>:nth-child(n+13){min-width:86px}
+#editor:not(.aspheric) #lde tr>:nth-child(n+13){display:none}
 #lde tr>:nth-child(3){min-width:96px}
 #lde tr>:nth-child(6){min-width:135px}
+#lde input.autoClear{color:#0b6b62;font-style:italic}
 #lde input:not([type=radio]),#lde button{width:100%;min-width:55px;height:var(--row);background:none;color:inherit;border:none;border-radius:0;padding:3px 7px;text-align:center}
 #lde input:not([type=radio]){min-width:82px}
 #lde button:hover,#lde input:hover{box-shadow:inset 0 0 0 1px #a3cce8;background:#ffffffab}
@@ -92,6 +93,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #layout,#space{width:100%;display:block;touch-action:none;cursor:grab}
 #layout [data-surface]{stroke:#307a9c;stroke-width:1.5;cursor:pointer}
 #layout [data-surface].mirror{stroke:#1d3d52;stroke-width:2.6}
+#layout [data-surface].stopTicks{stroke:#4a3a22;stroke-width:2.2;cursor:pointer}
 #layout [data-surface].picked,#layout [data-surface]:hover{stroke:#cd721b;stroke-width:2.6}
 .metrics{justify-content:space-between;color:var(--dim);font-size:.9em}
 .metrics b{display:block;color:#24445e;font-weight:550}
@@ -232,8 +234,6 @@ dialog.resized .plan-content{flex:1;min-height:0}
   border-radius:6px;padding:10px 14px;max-width:min(480px,86vw);max-height:70vh;overflow:auto;
   font:15px/1.65 ui-monospace,monospace;white-space:pre-line;box-shadow:0 6px 16px #20384c30}
 .agentMemory small{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
-
-
 /* Zemax 风格窗口标题图标与语义色区分 */
 .windowTitle{gap:6px;padding-left:10px;border-bottom:1px solid #c9d9e6}
 .windowTitle .winIcon{display:inline-flex;align-items:center;flex:none}
@@ -290,3 +290,16 @@ dialog.resized .plan-content{flex:1;min-height:0}
 .resultHighlights>div:nth-child(4) strong{color:#5b35b5}
 .spotPlotImg{display:block;border-radius:6px;border:1px solid #d3e2ee;background:white;padding:4px}
 .windowBody.zoomManual{overflow:auto}
+
+.analysisTextView{display:flex;flex-direction:column;gap:8px;min-height:0}
+.analysisTextReport{margin:0;padding:12px 14px;background:#ffffff;border:1px solid var(--line);border-radius:4px;font:13.5px/1.5 ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono","Liberation Mono",monospace;white-space:pre;overflow:auto;color:#1b2c3b;tab-size:4;font-variant-numeric:tabular-nums}
+.analysisViewTabs{display:flex;align-items:stretch;flex:none;gap:2px;padding:3px 10px 0;background:#e4ebf1;border-top:1px solid var(--line)}
+.analysisViewTabs button{flex:none;padding:4px 18px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;background:transparent;color:#395368;font-size:.92em;line-height:1.4}
+.analysisViewTabs button:hover:not(.active){background:#eff4f8}
+.analysisViewTabs button.active{background:#ffffff;color:var(--blue);border-color:var(--line);font-weight:650;box-shadow:inset 0 2px var(--blue)}
+.floating.textMode .windowBody>:is(#standard,#diagnostic,.independentResult,.snapshotContent){display:none!important}
+.floating.textMode .windowBody>.analysisTextView{display:flex!important}
+.floating:not(.textMode) .windowBody>.analysisTextView{display:none!important}
+.qualityBody h2{flex-wrap:wrap;gap:6px 10px}
+.mtfSpectrumLabel{font-weight:400;font-size:.86em;color:var(--dim)}
+.mtfCondition{margin:2px 0 6px;font-size:.88em;color:var(--dim)}

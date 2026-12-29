@@ -94,7 +94,7 @@
         <section id="sheet">
           <h2><button id="expandTable" title="展开系统参数">›</button>镜头数据编辑器 <small id="count"></small>
             <div class="grow"></div><button id="add">＋ 插入面</button><button id="remove">− 删除面</button>
-            <button id="properties">面属性</button><button id="chooseGlass">选玻璃</button>
+            <button id="properties">面属性</button><button id="chooseGlass">选玻璃</button><button id="autoAperture" title="按真实光线范围计算净半口径与机械半直径">自动口径</button>
             <button id="run" class="primary">追迹</button>
           </h2>
           <div id="sheetTabs">
@@ -111,7 +111,7 @@
           <div id="surfaceGrid" class="scroll">
             <table id="lde">
               <thead><tr><th>#</th><th>面型</th><th>备注</th><th>曲率半径</th><th>轴向间隔</th><th>面后介质</th>
-                <th>通光半径</th><th>圆锥系数</th><th>光阑</th><th>膜层</th><th>变量</th>
+                <th>净半口径</th><th>机械半直径</th><th>圆锥系数</th><th>光阑</th><th>膜层</th><th>变量</th>
                 <th>A3</th><th>A4</th><th>A5</th><th>A6</th><th>A7</th><th>A8</th><th>A9</th><th>A10</th>
               </tr></thead><tbody id="previewRows" hidden></tbody><tbody id="objectRow"></tbody><tbody id="rows"></tbody><tbody id="imageRow"></tbody>
             </table>
@@ -273,14 +273,21 @@
           <div id="diagnostic" hidden></div>
           <div id="standard" class="qualityBody">
             <div id="qualityHighlights" class="resultHighlights"></div>
-            <h2>像质分析 <small id="mtftitle"></small></h2>
+            <h2>像质分析 <small id="mtftitle"></small>
+              <span class="grow"></span>
+              <label id="mtfSpectrumLabel" class="mtfSpectrumLabel">MTF 光谱 <select id="mtfSpectrum" class="mtfSpectrum">
+                <option value="poly">复色（全部波长）</option>
+                <option value="mono">单色（当前工作谱线）</option>
+              </select></label>
+            </h2>
+            <p class="hint mtfCondition" id="mtfCondition"></p>
             <div class="plots">
               <div>
                 <h3 title="正式多波长点列请使用「分析 → 标准点列图」">快速点列预览</h3>
                 <canvas width="1120" height="600" id="spots"></canvas>
               </div>
               <div>
-                <h3>FFT MTF · 实线 T / 虚线 S</h3>
+                <h3 id="mtfPlotTitle" class="mtfPlotTitle">FFT MTF · 实线 T / 虚线 S</h3>
                 <canvas width="1120" height="600" id="mtf" aria-label="FFT MTF · 空间频率 lp/mm"></canvas>
                 <div id="mtfLegend" class="legend"></div>
               </div>
@@ -293,12 +300,20 @@
                   <th>RMS 半径 μm</th>
                   <th>R80 μm</th>
                   <th>畸变 %</th>
-                  <th>MTF T</th>
-                  <th>MTF S</th>
+                  <th id="mtfColT" class="mtfColT">MTF T</th>
+                  <th id="mtfColS" class="mtfColS">MTF S</th>
                 </tr>
               </thead>
               <tbody id="quality"></tbody>
             </table>
+          </div>
+          <div id="analysisTextView" class="analysisTextView" hidden>
+            <div class="bar">
+              <button type="button" id="copyAnalysisText">复制文本</button>
+              <button type="button" id="exportAnalysisText">导出 TXT</button>
+              <small id="analysisTextMeta"></small>
+            </div>
+            <pre id="analysisTextPre" class="analysisTextReport"></pre>
           </div>
         </section>
       <section class="card side" id="assistant">
@@ -638,6 +653,7 @@
     <script src="/zernike.js"></script>
     <script src="/full-field.js"></script>
     <script src="/wave-optics.js"></script>
+    <script src="/text-report.js"></script>
     <script src="/diagnostics.js"></script>
     <script src="/studies.js"></script>
     <script src="/optimization-trajectory.js"></script>

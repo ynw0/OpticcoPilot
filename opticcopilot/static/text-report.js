@@ -1,0 +1,450 @@
+"use strict";
+
+// Zemax 风格等宽文本报告生成器：只读当前计算结果，不重新追迹或修改处方。
+function textDisplayWidth(str) {
+  let w = 0;
+  for (const ch of String(str ?? "")) {
+    w += ch.codePointAt(0) > 0x7f ? 2 : 1;
+  }
+  return w;
+}
+function textPadLeft(val, width) {
+  const s = String(val ?? "");
+  return " ".repeat(Math.max(0, width - textDisplayWidth(s))) + s;
+}
+function textPadRight(val, width) {
+  const s = String(val ?? "");
+  return s + " ".repeat(Math.max(0, width - textDisplayWidth(s)));
+}
+function textNum(val, digits = 6) {
+  return Number.isFinite(val) ? val.toFixed(digits) : "—";
+}
+function textTable(headers, rows, alignRight = null) {
+  const widths = headers.map((h, i) => {
+    let w = textDisplayWidth(h);
+    for (const row of rows) w = Math.max(w, textDisplayWidth(row[i] ?? ""));
+    return w;
+  });
+  const pad = (v, i) => (alignRight ? alignRight[i] : i > 0)
+    ? textPadLeft(v, widths[i])
+    : textPadRight(v, widths[i]);
+  const lines = [
+    headers.map((h, i) => pad(h, i)).join("   "),
+    widths.map(w => "-".repeat(Math.max(2, w))).join("   "),
+  ];
+  for (const row of rows) lines.push(row.map((v, i) => pad(v ?? "—", i)).join("   "));
+  return lines.join("\n");
+}
+function textPolLabel(code) {
+  return ({ ignore: "忽略偏振", unpolarized: "非偏振", x: "X 线偏振", y: "Y 线偏振" })[code] ?? (code || "—");
+}
+function textAimLabel(code) {
+  return ({ paraxial: "近轴瞄准", iterative: "实光线迭代", robust: "稳健瞄准" })[code] ?? (code || "—");
+}
+function textDate(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
+
+function formatAnalyzeText(entry, options = {}) {
+  const res = entry.result ?? {};
+  const linesData = res.lines ?? [];
+  const lensData = entry.lens ?? {};
+  const lineIdx = Math.max(0, Math.min(linesData.length - 1, options.line ?? entry.display_line ?? 0));
+  const L = linesData[lineIdx];
+  if (!L) return "无有效追迹结果。";
+  const poly = res.polychromatic_mtf;
+  const hasPoly = Boolean(poly?.fields?.length);
+  const mode = hasPoly && options.mtfMode !== "mono" ? "poly" : "mono";
+  const mtfFields = mode === "poly" ? poly.fields : L.fields;
+  const hasMtf = Boolean(mtfFields?.[0]?.mtf);
+  const rings = entry.args?.rings ?? "—";
+  const pGrid = (mode === "poly" ? poly.pupil_grid : L.pupil_grid) ?? entry.args?.grid ?? "—";
+  const fGrid = (mode === "poly" ? poly.fft_grid : L.fft_grid) ?? (Number.isFinite(pGrid) ? pGrid * 2 : "—");
+  const out = [];
+
+  if (options.view === "energy") {
+    out.push("几何包围能量");
+  } else if (!hasMtf) {
+    out.push("几何追迹与像质汇总");
+  } else {
+    out.push(mode === "poly" ? "复色光衍射 MTF" : "单色光衍射 MTF");
+  }
+  out.push("");
+  out.push(`镜头 : ${lensData.name || "未命名"}`);
+  out.push(`日期 : ${textDate(entry.analysis_window?.created)}`);
+  if (mode === "poly" && poly) {
+    const wsUm = poly.wavelengths_nm.map(w => w / 1000);
+    const wMin = Math.min(...wsUm).toFixed(4), wMax = Math.max(...wsUm).toFixed(4);
+    out.push(`波长 : ${wMin} 到 ${wMax} μm (${poly.wavelengths_nm.join(" / ")} nm，权重 ${poly.wavelength_weights.join(" / ")})`);
+  } else {
+    out.push(`波长 : ${(L.wavelength_nm / 1000).toFixed(4)} μm (${L.wavelength_nm} nm)`);
+  }
+  out.push(`采样 : 几何追迹 ${rings} 环` + (hasMtf ? `，瞳面 ${pGrid}×${pGrid}，FFT ${fGrid}×${fGrid}` : ""));
+  out.push(`偏振 : ${textPolLabel(poly?.polarization ?? lensData.polarization)}   光线瞄准 : ${textAimLabel(poly?.aiming ?? lensData.aiming)}`);
+  out.push("面   : 像面");
+  if (L.coaxial !== false && Number.isFinite(L.efl_mm)) {
+    out.push(`近轴 : EFL = ${textNum(L.efl_mm, 6)} mm   BFL = ${textNum(L.bfl_mm, 6)} mm   EPD = ${textNum(L.epd_mm, 6)} mm`);
+  } else if (Number.isFinite(L.epd_mm)) {
+    out.push(`口径 : EPD = ${textNum(L.epd_mm, 6)} mm（非同轴系统，无同轴近轴 EFL/BFL）`);
+  }
+  if (hasMtf) {
+    out.push("空间频率 : 周期/mm");
+    out.push("模值大小是相对于 1.0.");
+  }
+
+  out.push("");
+  const summaryRows = L.fields.map((f, j) => {
+    const mf = mtfFields[j];
+    const row = [
+      `${Number(f.field_deg).toFixed(2)}°`,
+      `${f.arrived}/${f.launched}`,
+      `${textNum(f.mean_intensity * 100, 2)}%`,
+      textNum(f.rms_um, 4),
+      textNum(f.ee80_um, 4),
+      textNum(f.distortion_pct, 4),
+    ];
+    if (hasMtf) row.push(textNum(mf?.mtf?.T?.value, 6), textNum(mf?.mtf?.S?.value, 6));
+    return row;
+  });
+  const summaryHeaders = ["视场", "通过/发射", "相对通量", "RMS μm", "R80 μm", "畸变 %"];
+  if (hasMtf) summaryHeaders.push(mode === "poly" ? "复色MTF T" : "MTF T", mode === "poly" ? "复色MTF S" : "MTF S");
+  out.push(textTable(summaryHeaders, summaryRows, summaryHeaders.map((_, i) => i > 0)));
+
+  if (options.view === "energy") {
+    const field = options.field ?? L.fields[0]?.field_deg;
+    const target = L.fields.find(f => f.field_deg === field) ?? L.fields[0];
+    if (target?.energy?.radius_um?.length) {
+      out.push("", `视场: ${Number(target.field_deg).toFixed(2)} (度)  包围能量采样 (${target.energy.radius_um.length} 点)`);
+      const step = Math.max(1, Math.floor(target.energy.radius_um.length / 100));
+      const erows = [];
+      for (let i = 0; i < target.energy.radius_um.length; i += step) {
+        erows.push([textNum(target.energy.radius_um[i], 4), textNum(target.energy.fraction[i] * 100, 3)]);
+      }
+      out.push(textTable(["半径 μm", "累积能量 %"], erows, [true, true]));
+    }
+    return out.join("\n");
+  }
+
+  if (hasMtf && options.plot !== "spots") {
+    for (const mf of mtfFields) {
+      out.push("", `视场: ${Number(mf.field_deg).toFixed(2)} (度)`);
+      if (mf.error) {
+        out.push(`  错误: ${mf.error}`);
+        continue;
+      }
+      const cT = mf.mtf?.T, cS = mf.mtf?.S;
+      if (cT?.range_lp_mm) {
+        out.push(`  有效截止频率: 子午 ${textNum(cT.range_lp_mm[1], 2)} lp/mm, 弧矢 ${textNum(cS?.range_lp_mm?.[1], 2)} lp/mm`);
+      }
+      const freqs = cT?.frequency?.length ? cT.frequency : (cS?.frequency ?? []);
+      if (!freqs.length) {
+        out.push(`  在 ${cT?.at_lp_mm ?? "—"} lp/mm : 子午 ${textNum(cT?.value, 6)}   弧矢 ${textNum(cS?.value, 6)}`);
+        continue;
+      }
+      const sFreqs = cS?.frequency ?? [], sMods = cS?.modulation ?? [];
+      const interp = (xs, ys, x) => {
+        if (!xs.length || x < xs[0] - 1e-9 || x > xs.at(-1) + 1e-9) return null;
+        let lo = 0, hi = xs.length - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (xs[mid] <= x) lo = mid; else hi = mid;
+        }
+        if (Math.abs(xs[lo] - x) < 1e-9) return ys[lo];
+        if (Math.abs(xs[hi] - x) < 1e-9) return ys[hi];
+        const t = (x - xs[lo]) / (xs[hi] - xs[lo]);
+        return ys[lo] * (1 - t) + ys[hi] * t;
+      };
+      const rows = freqs.map((freq, idx) => [
+        textNum(freq, 6),
+        textNum(cT?.modulation?.[idx], 6),
+        textNum(interp(sFreqs, sMods, freq), 6),
+      ]);
+      out.push(textTable(["空间频率", "子午", "弧矢"], rows, [true, true, true]));
+    }
+  }
+  return out.join("\n");
+}
+
+function formatStandardSpotText(entry) {
+  const d = entry.result ?? {};
+  const waves = d.wavelengths_nm ?? (d.wavelength_nm != null ? [d.wavelength_nm] : []);
+  const out = [
+    "标准点列图",
+    "",
+    `镜头 : ${entry.lens?.name || "未命名"}`,
+    `引擎 : ${d.engine || "Optiland"}`,
+    `波长 : ${waves.join(" / ")} nm`,
+    `参考 : ${d.reference === "chief_ray" ? "主光线 " + (d.reference_nm ?? d.wavelength_nm) + " nm" : "加权质心"}`,
+    `采样 : ${d.distribution || "—"} (${d.sampling ?? "—"})，每视场发射 ${d.launched_per_field ?? "—"} 条`,
+    "",
+    textTable(
+      ["视场 °", "综合RMS μm", "GEO μm", "到达/发射", "参考X mm", "参考Y mm", "备注"],
+      (d.fields ?? []).map(f => [
+        textNum(f.field_deg, 2), textNum(f.rms_um, 6), textNum(f.geo_um, 6),
+        `${f.arrived}/${f.launched}`, textNum(f.center_mm?.[0], 6), textNum(f.center_mm?.[1], 6), f.error ?? "",
+      ]),
+      [true, true, true, true, true, true, false],
+    ),
+    "",
+    "逐波长指标：",
+    textTable(
+      ["视场 °", "波长 nm", "权重", "RMS μm", "GEO μm", "到达/发射"],
+      (d.fields ?? []).flatMap(f => (f.wavelengths ?? []).map(w => [
+        textNum(f.field_deg, 2), textNum(w.wavelength_nm, 3), textNum(w.weight ?? 1, 3),
+        textNum(w.rms_um, 6), textNum(w.geo_um, 6), `${w.arrived}/${w.launched}`,
+      ])),
+      [true, true, true, true, true, true],
+    ),
+  ];
+  return out.join("\n");
+}
+
+function formatSingleRayText(entry) {
+  const d = entry.result ?? {};
+  const origin = d.opl_reference === "object_point" ? "物点" : "过全局原点垂直入射波前";
+  const out = [
+    "逐面实光线追迹数据",
+    "",
+    `镜头 : ${entry.lens?.name || "未命名"}`,
+    `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   光瞳 : (${d.px}, ${d.py})`,
+    `光程基准 : ${origin}`,
+    "",
+    textTable(
+      ["面", "局部X mm", "局部Y mm", "局部Z mm", "全局X mm", "全局Y mm", "全局Z mm", "入射角°", "面前n", "面后n", "分段OPL", "累计OPL", "状态"],
+      (d.path ?? []).map(v => [
+        v.surface === "image" ? "像面" : String(v.surface),
+        textNum(v.local_xyz_mm?.[0], 5), textNum(v.local_xyz_mm?.[1], 5), textNum(v.local_xyz_mm?.[2], 5),
+        textNum(v.xyz_mm?.[0], 5), textNum(v.xyz_mm?.[1], 5), textNum(v.xyz_mm?.[2], 5),
+        textNum(v.incidence_deg, 4), textNum(v.index_before, 6), textNum(v.index_after, 6),
+        textNum(v.segment_opl_mm, 6), textNum(v.opl_mm, 6), v.passed ? "通过" : "中止",
+      ]),
+      Array(13).fill(true).map((v, i) => i !== 0 && i !== 12),
+    ),
+  ];
+  return out.join("\n");
+}
+
+function formatAberrationsText(entry, view) {
+  const d = entry.result ?? {};
+  const out = [
+    view === "fans" ? "光线像差扇形图" : view === "field" ? "场曲与畸变" : "纵向像差",
+    "",
+    `镜头 : ${entry.lens?.name || "未命名"}`,
+    `波长 : ${d.wavelength_nm} nm`,
+    "",
+  ];
+  if (view === "field") {
+    const c = d.curvature ?? {};
+    out.push("场曲 (mm)：");
+    out.push(textTable(
+      ["半视场 °", "子午焦移 mm", "弧矢焦移 mm"],
+      (c.field_deg ?? []).map((a, i) => [textNum(a, 3), textNum(c.tangential_mm?.[i], 6), textNum(c.sagittal_mm?.[i], 6)]),
+      [true, true, true],
+    ));
+    if (d.distortion?.length) {
+      out.push("", `畸变 (${d.projection || "f-tan"})：`);
+      out.push(textTable(
+        ["半视场 °", "主光线像高 mm", "参考像高 mm", "畸变 %"],
+        d.distortion.map(v => [textNum(v.field_deg, 3), textNum(v.chief_mm, 6), textNum(v.ideal_mm, 6), textNum(v.percent, 6)]),
+        [true, true, true, true],
+      ));
+    }
+  } else if (view === "longitudinal") {
+    out.push(textTable(
+      ["归一化瞳带", "纵向球差 mm"],
+      (d.zones ?? []).map((z, i) => [textNum(z, 5), textNum(d.longitudinal_mm?.[i], 6)]),
+      [true, true],
+    ));
+  } else {
+    for (const fan of d.fans ?? []) {
+      out.push(`视场: ${Number(fan.field_deg).toFixed(2)} (度)`);
+      out.push(textTable(
+        ["归一化瞳坐标", "子午 ΔY μm", "弧矢 ΔX μm"],
+        (d.pupil ?? []).map((p, i) => [textNum(p, 5), textNum(fan.tangential_um?.[i], 5), textNum(fan.sagittal_um?.[i], 5)]),
+        [true, true, true],
+      ));
+      out.push("");
+    }
+  }
+  return out.join("\n");
+}
+
+function formatGenericText(obj, indent = 0) {
+  const pad = "  ".repeat(indent);
+  if (obj == null) return pad + "—";
+  if (typeof obj === "number") return pad + (Number.isInteger(obj) ? String(obj) : String(Number(obj.toPrecision(8))));
+  if (typeof obj !== "object") return pad + String(obj);
+  if (Array.isArray(obj)) {
+    if (!obj.length) return pad + "（空）";
+    if (obj.every(v => v == null || typeof v !== "object")) {
+      return pad + obj.map(v => typeof v === "number" && !Number.isInteger(v) ? Number(v.toPrecision(7)) : String(v ?? "—")).join(", ");
+    }
+    if (obj.every(v => v && typeof v === "object" && !Array.isArray(v))) {
+      const cols = [...new Set(obj.flatMap(Object.keys))].filter(k =>
+        obj.every(r => r[k] == null || typeof r[k] !== "object")
+      );
+      if (cols.length) {
+        return textTable(cols, obj.map(r => cols.map(k => {
+          const val = r[k];
+          return typeof val === "number" && !Number.isInteger(val) ? textNum(val, 6) : String(val ?? "—");
+        })));
+      }
+    }
+    if (obj.length > 25) {
+      return pad + `（数组，共 ${obj.length} 项；前 10 项）\n` + obj.slice(0, 10).map((v, i) => `${pad}[${i}] ${formatGenericText(v, 0)}`).join("\n");
+    }
+    return obj.map((v, i) => `${pad}[${i}] ${formatGenericText(v, 0)}`).join("\n");
+  }
+  const lines = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (v != null && typeof v === "object" && !Array.isArray(v)) {
+      lines.push(`${pad}${k}:`);
+      lines.push(formatGenericText(v, indent + 1));
+    } else if (Array.isArray(v) && v.some(x => x != null && typeof x === "object")) {
+      lines.push(`${pad}${k} (${v.length} 项):`);
+      lines.push(formatGenericText(v, indent + 1));
+    } else {
+      lines.push(`${pad}${k} : ${formatGenericText(v, 0)}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function formatAnalysisText(entry, options = {}) {
+  if (!entry || !entry.result) return "尚无计算结果，请先点击更新计算。";
+  const name = entry.name, view = options.view;
+  if (name === "analyze" || view === "quality" || view === "energy") {
+    return formatAnalyzeText(entry, options);
+  }
+  if (name === "standard_spot" || view === "standard_spot") return formatStandardSpotText(entry);
+  if (name === "single_ray" || view === "ray") return formatSingleRayText(entry);
+  if (name === "aberrations" || ["fans", "field", "longitudinal"].includes(view)) return formatAberrationsText(entry, view);
+  if (name === "through_focus" || view === "through_focus") {
+    const d = entry.result;
+    return [
+      "离焦 MTF 与 RMS",
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}`,
+      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   频率 : ${d.frequency} lp/mm`,
+      "",
+      textTable(
+        ["离焦 mm", "总长 mm", "通过/发射", "RMS μm", "MTF T", "MTF S", "备注"],
+        (d.samples ?? []).map(s => [
+          textNum(s.dz_mm, 5), textNum(s.ttl_mm, 6), `${s.arrived ?? "—"}/${s.launched ?? "—"}`,
+          textNum(s.rms_um, 4), textNum(s.T, 6), textNum(s.S, 6), s.error ?? "",
+        ]),
+        [true, true, true, true, true, true, false],
+      ),
+    ].join("\n");
+  }
+  if (name === "footprint" || view === "footprint") {
+    const d = entry.result;
+    return [
+      `镜面足迹 · 第 ${d.surface} 面`,
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}`,
+      `波长 : ${d.wavelength_nm} nm   净半口径 : ${textNum(d.clear_mm, 4)} mm`,
+      "",
+      textTable(
+        ["半视场 °", "通过/发射", "最大半径 mm", "径向余量 mm", "备注"],
+        (d.fields ?? []).map(f => [
+          textNum(f.field_deg, 2), `${f.passed}/${f.launched}`, textNum(f.radius_mm, 5), textNum(f.margin_mm, 5), f.error ?? "",
+        ]),
+        [true, true, true, true, false],
+      ),
+    ].join("\n");
+  }
+  if (name === "wavefront" || view === "opd") {
+    const d = entry.result;
+    const out = [
+      "波前光程差 (OPD)",
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}`,
+      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
+      `RMS : ${textNum(d.rms_waves, 6)} λ   PV : ${textNum(d.pv_waves, 6)} λ   通光 : ${d.arrived}/${d.launched}`,
+    ];
+    for (const [label, part] of [["子午 Py (Px=0)", d.sections?.tangential], ["弧矢 Px (Py=0)", d.sections?.sagittal]]) {
+      if (!part?.pupil?.length) continue;
+      out.push("", `${label} (到达/发射 ${part.arrived}/${part.launched}):`);
+      out.push(textTable(
+        ["归一化瞳坐标", "OPD λ"],
+        part.pupil.map((p, i) => [textNum(p, 5), textNum(part.opd_waves?.[i], 6)]),
+        [true, true],
+      ));
+    }
+    return out.join("\n");
+  }
+  if (name === "spot_matrix" || view === "spot_matrix") {
+    const d = entry.result;
+    return [
+      "全视场、多波长点列图矩阵",
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}   参考 : ${d.reference}   环数 : ${d.rings}`,
+      "",
+      textTable(
+        ["结构", "离焦 mm", "波长 nm", "视场 °", "质心RMS μm", "参考RMS μm", "ΔY μm", "到达/发射", "说明"],
+        (d.lines ?? []).flatMap(l => (l.fields ?? []).map(f => [
+          l.configuration ?? "基准", textNum(l.dz_mm, 4), textNum(l.wavelength_nm, 2), textNum(f.field_deg, 2),
+          textNum(f.rms_um, 4), textNum(f.reference_rms_um, 4), textNum(f.centroid_offset_um?.[1], 4),
+          `${f.arrived ?? "—"}/${f.launched ?? "—"}`, f.error ?? "",
+        ])),
+        [false, true, true, true, true, true, true, true, false],
+      ),
+    ].join("\n");
+  }
+  if (name === "diffraction" || view === "psf") {
+    const d = entry.result;
+    return [
+      "FFT PSF",
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}`,
+      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°`,
+      `采样 : 瞳面 ${d.pupil_grid}×${d.pupil_grid}，FFT ${d.fft_grid}×${d.fft_grid}`,
+      `通光 : ${d.pupil_arrived}/${d.pupil_launched}`,
+      `Strehl 比 : ${textNum(d.strehl, 6)}`,
+      `像素间距 : ${d.pixel_um?.map(v => textNum(v, 5)).join(" × ")} μm`,
+      `阵列尺寸 : ${d.shape?.join(" × ")}`,
+    ].join("\n");
+  }
+  if (name === "engineering" && entry.result?.kind === "seidel") {
+    const d = entry.result;
+    return [
+      "逐面赛德尔三级像差系数",
+      "",
+      `镜头 : ${entry.lens?.name || "未命名"}   波长 : ${d.wavelength_nm} nm   参考场 : ${d.field_deg}°`,
+      "",
+      textTable(
+        ["面", "S1", "S2", "S3", "S4", "S5"],
+        (d.surfaces ?? []).map(r => [String(r.surface), textNum(r.S1, 6), textNum(r.S2, 6), textNum(r.S3, 6), textNum(r.S4, 6), textNum(r.S5, 6)]),
+        [false, true, true, true, true, true],
+      ),
+    ].join("\n");
+  }
+  const header = [
+    `分析报告 · ${options.title || name || "结果"}`,
+    `镜头 : ${entry.lens?.name || "未命名"}`,
+    `日期 : ${textDate(entry.analysis_window?.created)}`,
+    "",
+  ];
+  return header.join("\n") + formatGenericText(entry.result);
+}
+
+function copyPlainTextReport(text) {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(() => status("已复制文本报告。"));
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+  status("已复制文本报告。");
+}
+
+function exportPlainTextReport(text, name) {
+  const filename = String(name || "分析报告").replace(/[\\/:*?"<>|]/g, "_") + ".txt";
+  saveBlob(new Blob(["\uFEFF" + text.replace(/\n/g, "\r\n")], { type: "text/plain;charset=utf-8" }), filename);
+}

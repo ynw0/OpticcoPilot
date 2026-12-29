@@ -1635,6 +1635,10 @@ function surfaceProperties() {
     <label>顶点曲率 1/mm <input name="curvature" type="number" step="any" required></label>
     <label>圆锥系数 <input name="conic" type="number" step="any" required></label>
   </div><div class="bar" id="coefficients"></div>
+  <div class="bar" id="aperturePanel">
+    <label>口径模式 <select name="clear_mode"><option value="fixed">固定净半口径 (fixed)</option><option value="auto">自动口径 (auto)</option></select></label>
+    <label>机械半直径 mm <input name="mech" type="number" min="0.000001" step="any" placeholder="留空按元件自动推导"></label>
+  </div>
   <div class="bar" id="coordTransform">
     <label>偏心 X mm <input name="decenter_x_mm" type="number" step="any" required></label>
     <label>偏心 Y mm <input name="decenter_y_mm" type="number" step="any" required></label>
@@ -1652,7 +1656,7 @@ function surfaceProperties() {
   <div id="layersPanel">按入射侧到基底的顺序输入。输入常数 n、k 或 COATING.DAT 膜材名。膜材名按波长查表，k 留为 0。
   <table><thead><tr><th>n 或膜材</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
   <button type="button" id="addLayer">添加膜层</button></div>
-  <p class="hint">普通面的偏心与倾斜仅作用于当前面；反射面将材料设为 mirror（当前仅支持理想反射），同轴奇数次反射后厚度为负；坐标断点会改变后续全部面的局部坐标系，返回目标面号 0 表示全局基准。切换面型并应用将清除不适用参数。</p>
+  <p class="hint">普通面的偏心与倾斜仅作用于当前面；反射面将材料设为 mirror（当前仅支持理想反射），同轴奇数次反射后厚度为负；坐标断点会改变后续全部面的局部坐标系，返回目标面号 0 表示全局基准。机械半直径留空时按所属单片或胶合组最大净半口径自动推导。切换面型并应用将清除不适用参数。</p>
   <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>`;
   panel.append(form);
   const f = form.elements;
@@ -1663,6 +1667,8 @@ function surfaceProperties() {
   f.is_mirror.checked = isMirrorSurface(s);
   f.curvature.value = s.radius == null ? 0 : 1/s.radius;
   f.conic.value = s.conic ?? 0;
+  f.clear_mode.value = s.clear_mode ?? "fixed";
+  f.mech.value = s.mech ?? "";
   f.decenter_x_mm.value = s.decenter_x_mm ?? 0;
   f.decenter_y_mm.value = s.decenter_y_mm ?? 0;
   f.tilt_x_deg.value = s.tilt_x_deg ?? 0;
@@ -1705,6 +1711,9 @@ function surfaceProperties() {
     f.is_mirror.disabled = isCB || !!ruleFor(current, selected + 1, "n");
     f.curvature.disabled = f.curvature.parentNode.hidden = isCB;
     f.conic.disabled = f.conic.parentNode.hidden = isCB;
+    $("aperturePanel").hidden = isCB;
+    f.clear_mode.disabled = isCB;
+    f.mech.disabled = isCB;
     for (const key of asphericKeys) {
       f[key].disabled = f[key].parentNode.hidden = isCB || f.kind.value === "standard" ||
         (f.kind.value === "even" && +key.slice(1)%2 === 1);
@@ -1759,6 +1768,8 @@ function surfaceProperties() {
       s.conic = 0;
       for (const key of asphericKeys) s[key] = 0;
       s.clear = null;
+      s.mech = null;
+      s.clear_mode = "fixed";
       s.stop = false;
       s.coating = "ideal";
       s.layers = [];
@@ -1767,6 +1778,8 @@ function surfaceProperties() {
       if (f.curvature.valueAsNumber !== (s.radius == null ? 0 : 1/s.radius))
         s.radius = f.curvature.valueAsNumber === 0 ? null : 1/f.curvature.valueAsNumber;
       s.conic = f.conic.valueAsNumber;
+      s.clear_mode = f.clear_mode.value;
+      s.mech = f.mech.value.trim() === "" ? null : f.mech.valueAsNumber;
       for (const key of asphericKeys) s[key] = f[key].disabled ? 0 : f[key].valueAsNumber;
       if (s.clear == null) s.clear = 10;
       if (isMirror) {
@@ -1795,5 +1808,87 @@ function surfaceProperties() {
     $("workspaceInfo").close();
     editor();
     resetResults();
+  };
+}
+
+function autoApertureDialog() {
+  const original = read();
+  const panel = info("自动计算净半口径与机械半直径");
+  const form = document.createElement("form");
+  form.innerHTML = `<p class="hint">按全视场、全波长实光线（含主轴四方位边缘光线）计算各面最大入射高度。光阑面与受求解控制的口径始终受保护。</p>
+  <div class="bar">
+    <label>计算范围 <select name="scope">
+      <option value="all_non_stop">全部非光阑面（并标记为自动口径）</option>
+      <option value="auto_only">仅已标为自动口径 (auto) 的面</option>
+    </select></label>
+    <label>瞳面环数 <input name="rings" type="number" min="3" max="64" step="1" value="12" required></label>
+  </div>
+  <div class="bar">
+    <label>净半口径余量 % <input name="clear_margin_pct" type="number" min="0" max="50" step="any" value="0" required></label>
+    <label>净半口径附加 mm <input name="clear_margin_mm" type="number" min="0" max="50" step="any" value="0" required></label>
+    <label>机械半直径附加 mm <input name="mech_margin_mm" type="number" min="0" max="50" step="any" value="0.5" required></label>
+    <label class="check"><input name="update_mech" type="checkbox" checked> 同步更新元件机械半直径</label>
+  </div>
+  <div class="bar">
+    <button type="submit">预览计算</button>
+    <button type="button" id="applyAutoAperture" class="primary" disabled>应用到镜头数据</button>
+  </div>
+  <p role="alert" class="error"></p>
+  <div id="autoAperturePreview"></div>`;
+  panel.append(form);
+  const f = form.elements, error = form.querySelector(".error");
+  const preview = form.querySelector("#autoAperturePreview"), applyBtn = form.querySelector("#applyAutoAperture");
+  let pendingLens = null;
+  form.oninput = () => { pendingLens = null; applyBtn.disabled = true; };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    error.textContent = "";
+    preview.replaceChildren();
+    pendingLens = null;
+    applyBtn.disabled = true;
+    form.inert = true;
+    try {
+      const args = {
+        scope: f.scope.value,
+        rings: f.rings.valueAsNumber,
+        clear_margin_pct: f.clear_margin_pct.valueAsNumber,
+        clear_margin_mm: f.clear_margin_mm.valueAsNumber,
+        mech_margin_mm: f.mech_margin_mm.valueAsNumber,
+        update_mech: f.update_mech.checked,
+      };
+      const data = await request("tool/auto_apertures", { lens: original, args });
+      pendingLens = data.lens;
+      applyBtn.disabled = false;
+      analysisTable(
+        ["面", "模式", "最大光线半径 mm", "原净半口径 mm", "新净半口径 mm", "原有效机械 mm", "新有效机械 mm", "说明"],
+        data.rows.map(r => [
+          r.surface + (r.stop ? " (光阑)" : ""),
+          r.surface_type === "coordinate_break" ? "CB" : r.clear_mode,
+          fmt(r.ray_max_mm, 4),
+          fmt(r.old_clear_mm, 4),
+          fmt(r.new_clear_mm, 4),
+          fmt(r.old_effective_mech_mm, 4),
+          fmt(r.effective_mech_mm, 4),
+          r.note,
+        ]),
+        preview,
+      );
+      if (data.elements?.length) {
+        preview.append(reportElement("p", "元件分组：" + data.elements.map(el =>
+          `元件 ${el.index} (S${el.surfaces.join("/S")} · 机械半直径 ${fmt(el.mech_mm, 3)} mm)`
+        ).join("；")));
+      }
+    } catch (err) {
+      error.textContent = err.message;
+    } finally { form.inert = false; }
+  };
+  applyBtn.onclick = () => {
+    if (!pendingLens) return;
+    remember(original);
+    lens = pendingLens;
+    $("workspaceInfo").close();
+    editor();
+    resetResults();
+    status("已应用自动口径与机械半直径，请重新追迹。");
   };
 }

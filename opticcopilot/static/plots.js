@@ -1,4 +1,64 @@
 "use strict";
+function layoutElements(L) {
+  if (Array.isArray(L.elements)) return L.elements;
+  const surfs = lens.surfaces, elems = [];
+  let i = 0;
+  while (i < surfs.length) {
+    const s = surfs[i];
+    if (
+      s.surface_type !== "coordinate_break" &&
+      !isMirrorSurface(s) &&
+      L.indices?.[i] > 1 &&
+      i + 1 < surfs.length &&
+      surfs[i + 1].surface_type !== "coordinate_break"
+    ) {
+      const indices = [i, i + 1];
+      let j = i + 1;
+      while (
+        j < surfs.length &&
+        surfs[j].surface_type !== "coordinate_break" &&
+        !isMirrorSurface(surfs[j]) &&
+        L.indices?.[j] > 1 &&
+        j + 1 < surfs.length &&
+        surfs[j + 1].surface_type !== "coordinate_break"
+      ) {
+        indices.push(j + 1);
+        j++;
+      }
+      const clearMax = Math.max(...indices.map(k => surfs[k].clear ?? 0));
+      const explicit = indices.map(k => surfs[k].mech).filter(v => Number.isFinite(v));
+      elems.push({
+        index: elems.length + 1,
+        surfaces: indices.map(k => k + 1),
+        clear_max_mm: clearMax,
+        mech_mm: Math.max(clearMax, ...explicit),
+        has_explicit_mech: explicit.length > 0,
+      });
+      i = j + 1;
+    } else i++;
+  }
+  return elems;
+}
+function effectiveMechArray(L, elems) {
+  if (Array.isArray(L.effective_mech_mm) && L.effective_mech_mm.length === lens.surfaces.length)
+    return L.effective_mech_mm;
+  const out = lens.surfaces.map(s => s.surface_type === "coordinate_break" ? null : (s.mech ?? s.clear));
+  for (const el of elems) for (const sn of el.surfaces) out[sn - 1] = el.mech_mm;
+  return out;
+}
+function extendedSurfaceContour(L, j, contour, mechR) {
+  const s = lens.surfaces[j];
+  if (!contour?.length || !Number.isFinite(mechR) || !(mechR > (s.clear ?? 0) + 1e-6)) return contour;
+  const delta = mechR - s.clear;
+  const frame = L.frames?.[j];
+  if (frame && L.coaxial === false && frame.axes?.y) {
+    const [az, ay] = [frame.axes.y[2], frame.axes.y[1]];
+    const p0 = contour[0], p1 = contour.at(-1);
+    return [[p0[0] - az * delta, p0[1] - ay * delta], ...contour, [p1[0] + az * delta, p1[1] + ay * delta]];
+  }
+  const p0 = contour[0], p1 = contour.at(-1);
+  return [[p0[0], -mechR], ...contour, [p1[0], mechR]];
+}
 function render() {
   const i = +$("line").value || 0,
     L = lines[i];
@@ -16,9 +76,15 @@ function render() {
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")
     .join("");
   const contours = L.profiles_mm;
+  const elems = layoutElements(L);
+  const mechRadii = effectiveMechArray(L, elems);
+  const elemMember = new Set(elems.flatMap(e => e.surfaces));
+  const extContours = contours.map((c, j) =>
+    elemMember.has(j + 1) ? extendedSurfaceContour(L, j, c, mechRadii[j]) : c
+  );
   if (!$("space").hidden) drawSpace();
   const all = [
-    ...contours.flat(),
+    ...extContours.flat(),
     ...(L.image_profile_mm ?? []),
     ...fs.flatMap((f) => f.paths.flat()),
     [total, 0],
@@ -27,26 +93,60 @@ function render() {
     h = Math.max(1e-6, ...all.map((p) => Math.abs(p[1]))),
     max = Math.max(...all.map((p) => p[0]));
   const span = Math.max(1e-6, max - min);
-  const sc = Math.min(650 / span, 294 / h / 2),
+  const sc = Math.min(640 / span, 276 / h / 2),
     X = (v) => 360 + (v - (max + min) / 2) * sc,
     Y = (v) => 170 - v * sc;
   Object.assign(viewport, {sc, originZ:X(0), originY:Y(0)});
   const poly = (ps) => ps.map(([x, y]) => X(x) + "," + Y(y)).join(" ");
   let svg = '<path d="M10 170H710" stroke="#a1b4bf" stroke-dasharray="5 4"/>';
+  // 先绘制实体镜片/胶合组的机械边台与柱面轮廓，保证折射面与胶合面清晰连续。
+  for (const el of elems) {
+    const ss = el.surfaces;
+    for (let k = 0; k < ss.length - 1; k++) {
+      const j = ss[k] - 1, s = lens.surfaces[j];
+      if (!isMirrorSurface(s) && L.indices[j] > 1 && extContours[j]?.length && extContours[j + 1]?.length) {
+        svg +=
+          '<polygon fill="#267f9c" fill-opacity=".20" stroke="#2c6a87" stroke-width="1.3" points="' +
+          poly([...extContours[j], ...extContours[j + 1].slice().reverse()]) +
+          '"/>';
+      }
+    }
+  }
   lens.surfaces.forEach((s, j) => {
     if (!contours[j]?.length) return;
     const mirror = isMirrorSurface(s);
-    if (!mirror && L.indices[j] > 1 && contours[j + 1]?.length)
-      svg +=
-        '<polygon fill="#267f9c" fill-opacity=".27" stroke="#649cb4" points="' +
-        poly([...contours[j], ...contours[j + 1].slice().reverse()]) +
-        '"/>';
-    svg += '<polyline data-surface="' + j + '"' + (mirror ? ' class="mirror"' : '') + ' fill="none" points="' + poly(contours[j]) + '"><title>面 ' + (j+1) + (mirror ? ' (反射面)' : '') + '</title></polyline>';
-    if (s.stop) {
+    const mechR = mechRadii[j];
+    const titleText = "面 " + (j + 1) + (mirror ? " (反射面)" : "") +
+      " · 净半口径 " + fmt(s.clear, 3) + " mm" +
+      (Number.isFinite(mechR) ? " · 机械半直径 " + fmt(mechR, 3) + " mm" : "");
+    if (s.stop && !mirror) {
+      // Zemax 风格光阑外侧刻度标记，不横穿遮挡光束。
       const p0 = contours[j][0], p1 = contours[j].at(-1);
+      const frame = L.frames?.[j];
+      let dy = 1, dz = 0, nz = 1, ny = 0;
+      if (frame && L.coaxial === false && frame.axes?.y && frame.axes?.z) {
+        [dz, dy] = [frame.axes.y[2], frame.axes.y[1]];
+        [nz, ny] = [frame.axes.z[2], frame.axes.z[1]];
+      }
+      const tick = 11 / sc, cap = 3.5 / sc;
+      const t0 = [p0[0] - dz * tick, p0[1] - dy * tick];
+      const t1 = [p1[0] + dz * tick, p1[1] + dy * tick];
+      const c0a = [p0[0] - nz * cap, p0[1] - ny * cap], c0b = [p0[0] + nz * cap, p0[1] + ny * cap];
+      const c1a = [p1[0] - nz * cap, p1[1] - ny * cap], c1b = [p1[0] + nz * cap, p1[1] + ny * cap];
       svg +=
-        '<circle cx="' + X(p0[0]) + '" cy="' + Y(p0[1]) + '" r="3.5" fill="#925d17"/>' +
-        '<circle cx="' + X(p1[0]) + '" cy="' + Y(p1[1]) + '" r="3.5" fill="#925d17"/>';
+        '<g data-surface="' + j + '" class="stopTicks"><title>' + titleText + '（光阑）</title>' +
+        '<path fill="none" d="M' + X(p0[0]) + ' ' + Y(p0[1]) + 'L' + X(t0[0]) + ' ' + Y(t0[1]) +
+        'M' + X(c0a[0]) + ' ' + Y(c0a[1]) + 'L' + X(c0b[0]) + ' ' + Y(c0b[1]) +
+        'M' + X(p1[0]) + ' ' + Y(p1[1]) + 'L' + X(t1[0]) + ' ' + Y(t1[1]) +
+        'M' + X(c1a[0]) + ' ' + Y(c1a[1]) + 'L' + X(c1b[0]) + ' ' + Y(c1b[1]) + '"/></g>';
+    } else {
+      svg += '<polyline data-surface="' + j + '"' + (mirror ? ' class="mirror"' : '') + ' fill="none" points="' + poly(contours[j]) + '"><title>' + titleText + '</title></polyline>';
+      if (s.stop && mirror) {
+        const p0 = contours[j][0], p1 = contours[j].at(-1);
+        svg +=
+          '<circle cx="' + X(p0[0]) + '" cy="' + Y(p0[1]) + '" r="3.5" fill="#925d17"/>' +
+          '<circle cx="' + X(p1[0]) + '" cy="' + Y(p1[1]) + '" r="3.5" fill="#925d17"/>';
+      }
     }
   });
   fs.forEach((f, j) => {
@@ -57,7 +157,7 @@ function render() {
         poly(p) +
         '" pointer-events="none" fill="none" stroke="' +
         palette(j) +
-        '" stroke-width="1.2" opacity=".8"/>';
+        '" stroke-width="1.2" opacity=".82"/>';
     }
   });
   const imageLine = L.image_profile_mm?.length
@@ -82,11 +182,48 @@ function render() {
   }));
   drawQualityAnalysis(L);
 }
-function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("spots"),mtf=$("mtf")) {
-  const fs=L.fields, hasMtf=Boolean(fs[0]?.mtf);
+function resolveMtfMode(polyData, requestedMode = null) {
+  const hasPoly = Boolean(polyData?.fields?.length);
+  if (!hasPoly) return "mono";
+  if (requestedMode === "mono" || requestedMode === "poly") return requestedMode;
+  return $("mtfSpectrum")?.value === "mono" ? "mono" : "poly";
+}
+function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("spots"),mtf=$("mtf"),polyData=polyMtf,requestedMode=null) {
+  const fs=L.fields, hasPoly=Boolean(polyData?.fields?.length);
+  const mode=resolveMtfMode(polyData, requestedMode);
+  const mtfFields=mode==="poly"?polyData.fields:fs;
+  const hasMtf=Boolean(mtfFields?.[0]?.mtf);
+  const root=table.closest(".qualityBody");
+  const specSelect=root?.querySelector(".mtfSpectrum");
+  const specLabel=root?.querySelector(".mtfSpectrumLabel");
+  if(specLabel) specLabel.hidden=!hasPoly;
+  if(specSelect && hasPoly) specSelect.value=mode;
+  const plotTitle=root?.querySelector(".mtfPlotTitle");
+  if(plotTitle) plotTitle.textContent=(mode==="poly"?"复色光衍射 FFT MTF":"单色光衍射 FFT MTF")+" · 实线 T / 虚线 S";
+  const colT=root?.querySelector(".mtfColT"), colS=root?.querySelector(".mtfColS");
+  if(colT) colT.textContent=mode==="poly"?"复色 MTF T":"MTF T";
+  if(colS) colS.textContent=mode==="poly"?"复色 MTF S":"MTF S";
+  const cond=root?.querySelector(".mtfCondition");
+  if(cond){
+    if(hasMtf){
+      const src=mode==="poly"?polyData:L;
+      const pGrid=src.pupil_grid, fGrid=src.fft_grid;
+      const wavesText=mode==="poly"
+        ? polyData.wavelengths_nm.map(w=>(w/1000).toFixed(4)).join(" / ")+" μm（权重 "+polyData.wavelength_weights.join(" / ")+"）"
+        : (L.wavelength_nm/1000).toFixed(4)+" μm（"+L.wavelength_nm+" nm）";
+      const polText=({ignore:"忽略偏振",unpolarized:"非偏振",x:"X 线偏振",y:"Y 线偏振"})[polyData?.polarization??lens?.polarization??"ignore"]??(polyData?.polarization??"");
+      const aimText=({paraxial:"近轴瞄准",iterative:"实光线迭代",robust:"稳健瞄准"})[polyData?.aiming??lens?.aiming??"paraxial"]??"";
+      cond.textContent=(mode==="poly"?"复色非相干叠加":"单色衍射")+" · 波长 "+wavesText+
+        (pGrid?" · 瞳面 "+pGrid+"×"+pGrid+" / FFT "+fGrid+"×"+fGrid:"")+
+        (polText?" · "+polText:"")+(aimText?" · "+aimText:"");
+    } else cond.textContent="";
+  }
   table.replaceChildren();
-  title.textContent = hasMtf ? fs[0].mtf.T.at_lp_mm + " lp/mm" : "非同轴 · 未计算同轴 MTF";
+  title.textContent = hasMtf
+    ? (mode==="poly"?"复色 · ":"单色 "+L.wavelength_nm+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
+    : "非同轴 · 未计算同轴 MTF";
   fs.forEach((f, j) => {
+    const mf = mtfFields[j];
     const tr = table.insertRow();
     for (const v of [
       f.field_deg + "°",
@@ -95,15 +232,15 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       fmt(f.rms_um, 2),
       fmt(f.ee80_um, 2),
       fmt(f.distortion_pct, 4),
-      fmt(f.mtf?.T?.value),
-      fmt(f.mtf?.S?.value),
+      fmt(mf?.mtf?.T?.value),
+      fmt(mf?.mtf?.S?.value),
     ])
       tr.insertCell().textContent = v;
     tr.cells[0].style.color = palette(j);
   });
   // Compare like quantities only. Missing samples have no bar.
-  for(const [column,get] of [[3,f=>f.rms_um],[4,f=>f.ee80_um],[6,f=>f.mtf?.T?.value],[7,f=>f.mtf?.S?.value]]){
-    const values=fs.map(get);
+  for(const [column,get] of [[3,f=>f.rms_um],[4,f=>f.ee80_um],[6,(f,j)=>mtfFields[j]?.mtf?.T?.value],[7,(f,j)=>mtfFields[j]?.mtf?.S?.value]]){
+    const values=fs.map((f,j)=>get(f,j));
     const max=column>=6?1:Math.max(0,...values.filter(Number.isFinite));
     values.forEach((value,i)=>{
       if(!Number.isFinite(value)||!max)return;
@@ -113,19 +250,18 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       cell.title=column>=6?"MTF · 0 至 1":"本列最大值 "+fmt(max,2)+" μm";
     });
   }
-  const root=table.closest(".qualityBody");
-  root.querySelector(".resultHighlights").replaceChildren(...resultHighlights("quality",L).childNodes);
+  root.querySelector(".resultHighlights").replaceChildren(...resultHighlights("quality",L,undefined,mtfFields,mode).childNodes);
   root.querySelector(".plots .legend").replaceChildren(...fs.map((f,i)=>{
     const tag=reportElement("span","● "+f.field_deg+"°");tag.style.color=palette(i);return tag;
   }));
   if (hasMtf) {
-    const frequency=fs[0].mtf.T.at_lp_mm;
+    const frequency=mtfFields[0].mtf.T.at_lp_mm;
     root.querySelector(".plots .legend").append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
   }
-  plots(fs,spots,mtf);
-  registerMtf(mtf,fs);
+  plots(fs,spots,mtf,mtfFields);
+  registerMtf(mtf,mtfFields);
 }
-function plots(fs,spots=$("spots"),mtf=$("mtf")) {
+function plots(fs,spots=$("spots"),mtf=$("mtf"),mtfFields=fs) {
   const a = spots.getContext("2d"),
     b = mtf.getContext("2d");
   for (const c of [a, b]) {
@@ -150,12 +286,12 @@ function plots(fs,spots=$("spots"),mtf=$("mtf")) {
   });
   a.fillStyle = "#536b81";
   a.fillText("±" + fmt(r, 1) + " μm", 280, 288);
-  if (!fs[0]?.mtf) {
+  if (!mtfFields?.[0]?.mtf) {
     b.textAlign = "center";
     b.fillText("含偏心、倾斜或坐标断点，暂不计算同轴 FFT MTF", 280, 150);
     return;
   }
-  const {max,frequency}=mtfAxis(fs);
+  const {max,frequency}=mtfAxis(mtfFields);
   const X=x=>52+474*x/max, Y=y=>252-232*y;
   b.font="17px sans-serif";
   for (let i = 0; i <= 4; i++) {
@@ -176,11 +312,13 @@ function plots(fs,spots=$("spots"),mtf=$("mtf")) {
   b.strokeStyle="#5e758b";
   b.setLineDash([3,3]);
   b.beginPath();b.moveTo(X(frequency),20);b.lineTo(X(frequency),252);b.stroke();
-  fs.forEach((f, j) => {
+  mtfFields.forEach((f, j) => {
+    if (!f?.mtf) return;
     for (const key of ["T", "S"]) {
       const curve = f.mtf[key];
+      if (!curve?.frequency?.length) continue;
       b.strokeStyle = palette(j);
-      b.lineWidth = 3;
+      b.lineWidth = 2.6;
       b.setLineDash(key === "T" ? [] : [9, 7]);
       b.beginPath();
       curve.frequency.forEach((x, i) =>

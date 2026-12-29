@@ -5,6 +5,7 @@ const palette = (i) => colors[i % colors.length],
   fmt = (n, d = 3) => (n == null ? "—" : n.toFixed(d));
 let lens,
   lines = [],
+  polyMtf = null,
   selected = 0,
   candidate,
   record,
@@ -93,6 +94,7 @@ async function request(path, body, extraHeaders={}) {
 function resetResults() {
   const retained=invalidateLiveAnalysis("镜头或系统参数已更改");
   lines = [];
+  polyMtf = null;
   if ($("analysis").tab) { if(!retained)closeWindow($("analysis")); closeWindow($("optics")); }
   activeAnalysis = null;
   hiddenFields.clear();
@@ -113,9 +115,11 @@ function resetResults() {
     "qualityHighlights",
     "mtfLegend",
     "mtftitle",
+    "mtfCondition",
     "log",
   ])
     $(id).replaceChildren();
+  if ($("analysisTextPre")) $("analysisTextPre").textContent = "";
   for (const id of ["spots", "mtf"])
     $(id).getContext("2d").clearRect(0, 0, 560, 300);
   refreshSystem();
@@ -134,8 +138,33 @@ function refreshSystem() {
   if (!$("sheetBody").hidden && !$("sheetBody").contains(document.activeElement))
     switchSheet($("sheetTabs").querySelector(".active").dataset.sheet);
 }
-const keys = ["radius", "gap", "n", "clear", "conic"];
+const keys = ["radius", "gap", "n", "clear", "mech", "conic"];
 const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
+function derivedElementMech(design) {
+  const surfs = design?.surfaces ?? [];
+  const out = surfs.map(s => s.surface_type === "coordinate_break" ? null : (s.mech ?? s.clear));
+  const isGlass = s => {
+    if (!s || s.surface_type === "coordinate_break" || isMirrorSurface(s)) return false;
+    if (typeof s.n === "number") return s.n > 1;
+    if (Array.isArray(s.n)) return s.n.some(v => v > 1);
+    return typeof s.n === "string" && s.n.includes(":");
+  };
+  let i = 0;
+  while (i < surfs.length) {
+    if (isGlass(surfs[i]) && i + 1 < surfs.length && surfs[i + 1].surface_type !== "coordinate_break") {
+      const idx = [i, i + 1];
+      let j = i + 1;
+      while (j < surfs.length && isGlass(surfs[j]) && j + 1 < surfs.length && surfs[j + 1].surface_type !== "coordinate_break") {
+        idx.push(j + 1); j++;
+      }
+      const maxC = Math.max(...idx.map(k => surfs[k].clear ?? 0));
+      const maxM = Math.max(maxC, ...idx.map(k => surfs[k].mech ?? 0));
+      for (const k of idx) out[k] = maxM;
+      i = j + 1;
+    } else i++;
+  }
+  return out;
+}
 $("advanced").onchange = () => {
   $("editor").classList.toggle("aspheric", $("advanced").checked);
   clearSurfaceRange();
@@ -151,6 +180,7 @@ function surfaceCoordFields(s = {}) {
     tilt_order: s.tilt_order ?? "decenter_then_tilt",
     coord_return: s.coord_return ?? "none",
     return_surface: s.return_surface ?? null,
+    clear_mode: s.clear_mode ?? "fixed",
   };
 }
 function isMirrorSurface(s) {
@@ -201,6 +231,7 @@ function editor() {
   $("rows").solves=structuredClone(lens.solves??[]);
   clearSurfaceRange();
   $("rows").replaceChildren();
+  const autoMech = derivedElementMech(lens);
   lens.surfaces.forEach((s, i) => {
     const tr = $("rows").insertRow();
     const isCB = s.surface_type === "coordinate_break";
@@ -229,6 +260,11 @@ function editor() {
       el.size = 1;
       if (key === "radius") el.placeholder = isCB ? "—" : "∞";
       if (key === "n" && isCB) el.placeholder = "继承";
+      if (key === "mech") el.placeholder = isCB ? "—" : (Number.isFinite(autoMech[i]) ? "自动 " + fmt(autoMech[i], 3) : "自动");
+      if (key === "clear" && !isCB && (s.clear_mode ?? "fixed") === "auto") {
+        el.classList.add("autoClear");
+        el.title = "自动口径 · 可在「自动口径」或「面属性」切换";
+      }
       el.setAttribute(
         "aria-label",
         "第" +
@@ -238,7 +274,8 @@ function editor() {
             radius: "半径",
             gap: "厚度",
             n: "折射率",
-            clear: "通光半径",
+            clear: "净半口径",
+            mech: "机械半直径",
             conic: "圆锥系数",
             stop: "光阑",
           }[key] ?? key.toUpperCase()),
@@ -320,9 +357,9 @@ function read() {
   if([...$("system").querySelectorAll('input[type="number"]')].some(input=>input.validity.badInput))
     throw Error("镜头或采样数值尚未填写完整。");
   const surfaces = Array.from($("rows").rows, (tr) => {
-    let vals = Array.from(tr.querySelectorAll("[data-param]"));
+    const byParam = Object.fromEntries(Array.from(tr.querySelectorAll("[data-param]"), (el) => [el.dataset.param, el]));
     const isCB = tr.film.surface_type === "coordinate_break";
-    const material = vals[2].value.trim();
+    const material = byParam.n.value.trim();
     const n = material === "" && isCB ? null :
       material.toLowerCase() === "mirror" ? "mirror" :
       material.includes(":") ? material : (() => {
@@ -336,24 +373,29 @@ function read() {
         layers: [],
         comment: tr.querySelector(".comment").value,
         radius: null,
-        gap: Number(vals[1].value),
+        gap: Number(byParam.gap.value),
         n,
         ...Object.fromEntries(asphericKeys.map((key) => [key, 0])),
         clear: null,
+        mech: null,
+        clear_mode: "fixed",
         conic: 0,
         stop: false,
       };
     }
+    const mechText = byParam.mech?.value.trim() ?? "";
     return {
       ...tr.film,
-      comment:tr.querySelector(".comment").value,
-      radius: vals[0].value.trim() === "" ? null : Number(vals[0].value),
-      gap: Number(vals[1].value),
+      comment: tr.querySelector(".comment").value,
+      radius: byParam.radius.value.trim() === "" ? null : Number(byParam.radius.value),
+      gap: Number(byParam.gap.value),
       n,
-      ...Object.fromEntries(asphericKeys.map((key, i) => [key, Number(vals[6+i].value)])),
-      clear: Number(vals[3].value),
-      conic: Number(vals[4].value),
-      stop: vals[5].checked,
+      ...Object.fromEntries(asphericKeys.map((key) => [key, Number(byParam[key].value)])),
+      clear: Number(byParam.clear.value),
+      mech: mechText === "" ? null : Number(mechText),
+      clear_mode: tr.film.clear_mode ?? "fixed",
+      conic: Number(byParam.conic.value),
+      stop: byParam.stop.checked,
     };
   });
   const result = {
@@ -584,6 +626,7 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
 function finishRun(name, body, r) {
   if (name === "analyze") {
     lines = r.lines;
+    polyMtf = r.polychromatic_mtf ?? null;
     if (!$("analysis").hidden && $("analysis").dataset.plot !== "mtf" && $("analysis").dataset.plot !== "spots")
       openWindow("analysis","点列图与 FFT MTF");
     if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
@@ -604,10 +647,19 @@ $("args").oninput = () => {
     $("chat").dataset.draft = $("args").value;
   savePlanDraft();
 };
+$("mtfSpectrum").onchange = () => {
+  const L = lines[+$("line").value || 0];
+  if (!L) return;
+  drawQualityAnalysis(L);
+  refreshPrimaryAnalysisText();
+};
 $("line").onchange = () =>
   guard(async () => {
     render();
-    if(activeAnalysis?.name==="analyze"&&$("view").value==="quality")activeAnalysis.display_line=Number($("line").value);
+    if(activeAnalysis?.name==="analyze"&&$("view").value==="quality"){
+      activeAnalysis.display_line=Number($("line").value);
+      refreshPrimaryAnalysisText();
+    }
     if (!$("analysis").hidden && $("view").value !== "quality") {
       const kept=invalidateLiveAnalysis("工作谱线已改变");
       if($("analysisUpdatePolicy").value==="existing")await showAnalysis();
@@ -759,6 +811,7 @@ $("apertureType").onchange = () => {
   if (!$("epd").disabled) $("epd").focus();
 };
 $("properties").onclick = () => guard(surfaceProperties);
+$("autoAperture").onclick = () => guard(autoApertureDialog);
 projectFiles();
 setupRequirementsReview();
 setupAgentGuidance();

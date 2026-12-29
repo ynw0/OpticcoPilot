@@ -104,18 +104,21 @@ function drawSpace() {
       for (const p of ray) samplePoints.push(p);
     }
   }
+  const elems = layoutElements(line);
+  const mechRadii = effectiveMechArray(line, elems);
+  const elemMember = new Set(elems.flatMap(e => e.surfaces));
   line.profiles_mm.forEach((profile, index) => {
     const s = lens.surfaces[index];
     if (!profile?.length || s.surface_type === "coordinate_break") return;
+    const mechR = elemMember.has(index + 1) ? (mechRadii[index] ?? s.clear) : s.clear;
     const frame = line.frames?.[index];
     if (frame && line.coaxial === false) {
       const edgeZ = localSag(s, s.clear);
-      for (const [lx, ly] of [[s.clear,0],[-s.clear,0],[0,s.clear],[0,-s.clear]])
+      for (const [lx, ly] of [[mechR,0],[-mechR,0],[0,mechR],[0,-mechR]])
         samplePoints.push(toGlobal(frame, [lx, ly, edgeZ]));
     } else {
-      for (const [z, h] of [profile[0], profile.at(-1)]) {
-        const r = Math.abs(h);
-        samplePoints.push([-r, -r, z], [r, r, z]);
+      for (const [z] of [profile[0], profile.at(-1)]) {
+        samplePoints.push([-mechR, -mechR, z], [mechR, mechR, z]);
       }
     }
   });
@@ -165,10 +168,15 @@ function drawSpace() {
     const stop = s.stop;
     const mirror = isMirrorSurface(s);
     const frame = line.frames?.[index];
+    const mechR = elemMember.has(index + 1) ? (mechRadii[index] ?? s.clear) : s.clear;
+    const hasBevel = Number.isFinite(mechR) && mechR > s.clear + 1e-6;
     const wire = mirror ? "#2f4e639e" : "#3b87b68f";
     const cutEdge = mirror ? "#1d3d52" : "#42677e";
     const rim = stop ? "#efb166" : mirror ? "#1d3d52" : "#267c9f";
     const rimWidth = stop ? 5 : mirror ? 3.2 : 2;
+    const edgePoint = (r, a, z) => frame && line.coaxial === false
+      ? toGlobal(frame, [Math.cos(a) * r, Math.sin(a) * r, z])
+      : [Math.cos(a) * r, Math.sin(a) * r, z];
     if (frame && line.coaxial === false) {
       const hs = Array.from({length: 41}, (_, k) => s.clear * (cut === "full" ? (-1 + 2*k/40) : (k/40)));
       const count = cut === "full" ? 8 : cut === "half" ? 8 : 12;
@@ -179,12 +187,18 @@ function drawSpace() {
           boundary ? cutEdge : wire, boundary ? 2.8 : 1);
       }
       const edgeZ = localSag(s, s.clear);
-      path(Array.from({length: 97}, (_, k) => {
-        const a = range[0] + (range[1] - range[0]) * k / 96;
-        return toGlobal(frame, [Math.cos(a) * s.clear, Math.sin(a) * s.clear, edgeZ]);
-      }), rim, rimWidth);
+      path(Array.from({length: 97}, (_, k) => edgePoint(s.clear, range[0] + (range[1] - range[0]) * k / 96, edgeZ)), rim, rimWidth);
+      if (hasBevel) {
+        path(Array.from({length: 97}, (_, k) => edgePoint(mechR, range[0] + (range[1] - range[0]) * k / 96, edgeZ)), "#35657d", 1.8);
+        const spokeCount = cut === "full" ? 8 : 4;
+        for (let j = 0; j <= (cut === "full" ? spokeCount - 1 : spokeCount); j++) {
+          const a = cut === "full" ? 2 * Math.PI * j / spokeCount : range[0] + (range[1] - range[0]) * j / spokeCount;
+          path([edgePoint(s.clear, a, edgeZ), edgePoint(mechR, a, edgeZ)], "#35657d8c", 1.2);
+        }
+      }
       return;
     }
+    const edgeZ = profile.at(-1)[0];
     if(cut==="full"){
       for (let j = 0; j < 8; j++) {
         const a = Math.PI * j / 8;
@@ -198,8 +212,37 @@ function drawSpace() {
         path(half.map(([z,h])=>[h*Math.cos(a),h*Math.sin(a),z]), boundary ? cutEdge : wire, boundary ? 2.8 : 1);
       }
     }
-    path(ring(...profile.at(-1)), rim, rimWidth);
+    path(ring(edgeZ, profile.at(-1)[1]), rim, rimWidth);
+    if (hasBevel) {
+      path(ring(edgeZ, mechR), "#35657d", 1.8);
+      const spokeCount = cut === "full" ? 8 : 4;
+      for (let j = 0; j <= (cut === "full" ? spokeCount - 1 : spokeCount); j++) {
+        const a = cut === "full" ? 2 * Math.PI * j / spokeCount : range[0] + (range[1] - range[0]) * j / spokeCount;
+        path([edgePoint(s.clear, a, edgeZ), edgePoint(mechR, a, edgeZ)], "#35657d8c", 1.2);
+      }
+    }
   });
+  // 绘制镜片与胶合组的外机械柱面线框
+  for (const el of elems) {
+    const firstIdx = el.surfaces[0] - 1, lastIdx = el.surfaces.at(-1) - 1;
+    const mechR = el.mech_mm;
+    const pFirst = line.profiles_mm[firstIdx], pLast = line.profiles_mm[lastIdx];
+    if (!pFirst?.length || !pLast?.length) continue;
+    const sFirst = lens.surfaces[firstIdx], sLast = lens.surfaces[lastIdx];
+    const fFirst = line.frames?.[firstIdx], fLast = line.frames?.[lastIdx];
+    const barrelAngles = cut === "full"
+      ? Array.from({length: 8}, (_, k) => 2 * Math.PI * k / 8)
+      : [range[0], (range[0] + range[1]) / 2, range[1]];
+    for (const a of barrelAngles) {
+      const p0 = fFirst && line.coaxial === false
+        ? toGlobal(fFirst, [Math.cos(a) * mechR, Math.sin(a) * mechR, localSag(sFirst, sFirst.clear)])
+        : [Math.cos(a) * mechR, Math.sin(a) * mechR, pFirst.at(-1)[0]];
+      const p1 = fLast && line.coaxial === false
+        ? toGlobal(fLast, [Math.cos(a) * mechR, Math.sin(a) * mechR, localSag(sLast, sLast.clear)])
+        : [Math.cos(a) * mechR, Math.sin(a) * mechR, pLast.at(-1)[0]];
+      path([p0, p1], "#35657d90", 1.4);
+    }
+  }
   for (const [i, field] of line.fields.entries()) {
     if (hiddenFields.has(i)) continue;
     for (const [rayIndex,ray] of field.rays_xyz_mm.entries()){
@@ -243,6 +286,10 @@ function layoutSvgSnapshot() {
     el.setAttribute("stroke",style.stroke);
     el.setAttribute("stroke-width",style.strokeWidth.replace(/px$/,""));
     el.removeAttribute("class");
+    for(const child of el.querySelectorAll("path,polyline")){
+      child.setAttribute("stroke",style.stroke);
+      child.setAttribute("stroke-width",style.strokeWidth.replace(/px$/,""));
+    }
   }
   // 使用与光路容器一致的底色，透明区也能在独立图片中清楚阅读。
   const background=document.createElementNS(ns,"rect");

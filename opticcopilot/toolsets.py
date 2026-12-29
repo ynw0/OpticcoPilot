@@ -109,6 +109,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "aberrations",
             "field_survey",
             "footprint",
+            "auto_apertures",
             "through_focus",
             "single_ray",
             "compare",
@@ -118,7 +119,8 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "1) standard_spot 复用 Optiland 原生多色点列图，支持 compare_os=true 同瞳对照，导出逐点坐标设 include_points=true；"
             "2) spot_matrix 覆盖多结构×离焦×波长×视场，横向色移建议选 common_centroid 查看 ΔY；"
             "3) aberrations 给子午/弧矢光扇(μm)、场曲/纵像差(mm)与畸变(%)；through_focus 实际移像面查离焦 RMS 与 T/S MTF；"
-            "4) single_ray 支持偏心/倾斜/坐标断点，输出局部与全局交点、法线、方向余弦与累计光程；compare 用三引擎复核 EFL/BFL。"
+            "4) auto_apertures 按全视场全波长实光线自动计算净半口径与元件机械半直径（保护光阑与求解面，不修改当前镜头）；"
+            "5) single_ray 支持偏心/倾斜/坐标断点，输出局部与全局交点、法线、方向余弦与累计光程；compare 用三引擎复核 EFL/BFL。"
         ),
     ),
     "wavefront_diffraction": ToolsetSpec(

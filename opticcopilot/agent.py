@@ -67,7 +67,7 @@ from .zos_lde import LdeSelection
 PLAN_TOOLS = {
     "ask_user", "update_plan", "read_record", "load_toolset", "requirements_validate", "glass_catalog", "match_glasses", "solve_report", "zemax_library", "glasses",
     "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
-    "field_survey", "footprint", "through_focus", "zernike", "full_field", "standard_spot", "spot_matrix",
+    "field_survey", "footprint", "auto_apertures", "through_focus", "zernike", "full_field", "standard_spot", "spot_matrix",
     "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
     "illuminate", "search", "inspect_lens", "reference",
 }

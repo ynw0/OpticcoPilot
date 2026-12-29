@@ -38,7 +38,7 @@ def native_samples(lens, line, field, diffraction, rings, grid):
     chief = system.trace_generic(0, fy, 0.0, 0.0, wave)
     center = np.array([chief.x[0], chief.y[0]]) * 1000
     if diffraction:
-        psf = FFTPSF(system, (0, fy), "primary", num_rays=grid)
+        psf = FFTPSF(system, (0, fy), "primary", num_rays=grid, grid_size=grid * 2)
         image = np.asarray(psf.psf)
         x, _ = psf.cross_section(axis="x", through="center")
         y, _ = psf.cross_section(axis="y", through="center")

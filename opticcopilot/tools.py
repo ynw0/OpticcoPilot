@@ -41,7 +41,7 @@ from .engines import (
 )
 from .illumination import Illumination, illuminate
 from .merit_wizard import MeritWizard, merit_wizard
-from .imaging import trace
+from .imaging import AutoAperture, analyze_lens, compute_apertures, trace
 from .spot_analysis import StandardSpot, standard_spot
 from .zoom import ZoomSweep, zoom_sweep
 from .zos_lde import ZosLde, review_lde
@@ -242,9 +242,13 @@ TOOLS = {
         GhostSpec,
         "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
     ),
+    "auto_apertures": (
+        AutoAperture,
+        "按全视场全波长实光线最大高度及安全余量自动计算各面净半口径与镜片机械半直径，区分用户固定口径（fixed）与自动口径（auto），并保护光阑与受求解控制的口径。",
+    ),
     "analyze": (
         Analysis,
-        "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统（含同轴反射与折反射）指定频率时计算 T/S 两方向的单色 FFT MTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点的折叠/离轴系统仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
+        "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统（含同轴反射与折反射）指定频率时以完整瞳面网格（num_rays=grid、FFT=2×grid）计算 T/S 单色 FFT MTF，多波长时同步复用 PSF 返回全视场复色光衍射 MTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点的折叠/离轴系统仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
     ),
     "compare": (
         Empty,
@@ -375,8 +379,10 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return single_ray(lens, params)
     if name == "diffraction":
         return diffraction(lens, params, detail)
+    if name == "auto_apertures":
+        return compute_apertures(lens, params)
     if name == "analyze":
-        return {"lines": trace(lens, detail=detail, **params.model_dump())}
+        return analyze_lens(lens, detail=detail, **params.model_dump())
     if name == "ghosts":
         return ghosts(lens, detail=detail, **params.model_dump())
     if name == "compare":

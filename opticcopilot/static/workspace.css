@@ -159,9 +159,28 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .budgetBar{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.84em;color:var(--dim);margin:4px 0 8px;font-variant-numeric:tabular-nums}
 .toolsetBadge,.stopBadge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:.82em;background:var(--pale);color:var(--navy);margin-right:4px}
 .stopBadge[data-kind=warning]{background:#fff3dc;color:#8c4b0f}
-.toolList{max-height:46vh;overflow:auto;margin:8px 0}
-.toolList label{display:flex;align-items:flex-start;gap:5px;border-bottom:1px solid #e6eef4;padding:9px}
-.toolList input{flex:none;margin-top:3px}
+.toolStatusRow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap}
+.toolStatusRow output{font-size:.86em;color:var(--dim);font-variant-numeric:tabular-nums}
+.toolToolbar{display:flex;align-items:center;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.toolSearch{flex:1 1 200px;min-width:160px}
+.toolPackFilter{flex:0 1 210px;max-width:220px}
+.toolList{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+.toolGroup{border:1px solid #dce6f0;border-radius:8px;background:#fafcfe;overflow:hidden}
+.toolGroup>summary{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f2f6fb;cursor:pointer;list-style:none;border-bottom:1px solid transparent}
+.toolGroup[open]>summary{border-bottom-color:#e2ebf4}
+.toolGroup>summary::-webkit-details-marker{display:none}
+.toolGroup>summary::after{content:"▾";margin-left:4px;color:var(--dim);font-size:.85em;transition:transform .12s}
+.toolGroup:not([open])>summary::after{transform:rotate(-90deg)}
+.toolGroupTitle{font-weight:600;color:#1d3850;font-size:.93em}
+.toolGroupCount{margin-left:auto;font-size:.8em;color:#4a6782;background:#e5eff9;padding:1px 8px;border-radius:10px;font-variant-numeric:tabular-nums}
+.toolGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;padding:8px}
+.toolItem{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid #e3ecf4;border-radius:6px;background:white;cursor:pointer;transition:border-color .12s,background .12s}
+.toolItem:hover{border-color:#a5c7e4;background:#f6fbff}
+.toolItem.off{opacity:.58;background:#f8fafc}
+.toolItem input{flex:none;margin-top:2px}
+.toolItemBody{display:flex;flex-direction:column;gap:2px;min-width:0}
+.toolItemName{font:600 .88em/1.3 ui-monospace,Consolas,monospace;color:#14385c;word-break:break-word}
+.toolItemDesc{font-size:.83em;line-height:1.4;color:#516b82;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .version{border-top:1px solid var(--line);padding-top:12px;margin-top:10px}
 .version td{max-width:270px;text-align:left;white-space:pre-wrap}
 @media(max-width:650px){.settings form>label{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}dialog .panel{padding:10px}}
@@ -476,11 +495,11 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #workspaceInfo:not(.resized):has(.settingsLayout){width:min(940px,95vw)}
 #infoContent.settingsLayout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:0;padding:0;white-space:normal;overflow:hidden;min-height:460px}
 .settingsNav{display:flex;flex-direction:column;gap:3px;padding:12px 8px;background:#f1f6fb;border-right:1px solid var(--line);overflow:auto}
-.settingsNav button{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid transparent;background:transparent;
-  padding:7px 10px;border-radius:6px;color:#2e4a62;font-size:.93em}
+.settingsNav button{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid transparent!important;background:transparent!important;
+  padding:7px 10px;border-radius:6px;color:#2e4a62;font-size:.93em;box-shadow:none}
 .settingsNav button svg{width:19px;height:19px;flex:none}
-.settingsNav button:hover{background:#e2eef8;color:#0b5694}
-.settingsNav button.active{background:white;border-color:#b2cee6;color:var(--blue);font-weight:650;box-shadow:0 1px 4px #16344f12}
+.settingsNav button:hover:not(.active){background:#e4effa!important;color:#0b5694}
+.settingsNav button.active{background:white!important;border-color:#c6dbee!important;color:var(--blue);font-weight:650;box-shadow:0 1px 3px #16344f12}
 .settingsMain{padding:14px 18px;overflow:auto;min-width:0}
 .settingsMain form{border-top:none;margin:0;padding-top:0}
 @media(max-width:650px){

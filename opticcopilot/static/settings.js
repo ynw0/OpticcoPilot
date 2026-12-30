@@ -718,7 +718,6 @@ async function settingsDialog(page,initial="") {
     save=await mcpSettings(form,error);
     if(!save)return;
   } else if (page==="tools") {
-    form.append(reportElement("small","勾选允许澄光调用的内置工具（外部工具见 MCP 服务）。"));
     const [tools,meta]=await Promise.all([
       request("tools?agent=true").catch(e=>{error.textContent=e.message;}),
       request("toolsets").catch(()=>null),
@@ -728,32 +727,104 @@ async function settingsDialog(page,initial="") {
     for(const [name,pack] of Object.entries(meta?.toolsets??{}))packTitles[name]=pack.title;
     const list=document.createElement("div"), search=document.createElement("input"),
       packFilter=document.createElement("select"), count=document.createElement("output");
-    list.className="toolList";search.placeholder="按工具名称、工具包或中文说明搜索";
-    packFilter.add(new Option("全部工具包",""));
-    for(const [k,title] of Object.entries(packTitles))packFilter.add(new Option(title+" ("+k+")",k));
-    const entries=[];
+    list.className="toolList";
+    search.className="toolSearch";
+    search.placeholder="搜索工具名称或功能";
+    packFilter.className="toolPackFilter";
+    packFilter.add(new Option("全部分类",""));
+    for(const [k,title] of Object.entries(packTitles))packFilter.add(new Option(title,k));
+    const toolbar=document.createElement("div");
+    toolbar.className="toolToolbar";
+    const statusRow=document.createElement("div");
+    statusRow.className="toolStatusRow";
+    statusRow.append(reportElement("small","勾选允许澄光调用的内置工具（外部工具见 MCP 服务）"),count);
+    const entries=[], groups=new Map();
+    const shortDesc=raw=>{
+      const s=String(raw??"").trim();
+      const idx=s.search(/[。！？；]/);
+      return idx>0?s.slice(0,idx+1):s;
+    };
+    function getGroup(toolset,packTitle){
+      if(groups.has(toolset))return groups.get(toolset);
+      const details=document.createElement("details");
+      details.className="toolGroup";
+      details.open=true;
+      const summary=document.createElement("summary");
+      const groupBox=document.createElement("input");
+      groupBox.type="checkbox";
+      groupBox.title="全选或取消本组";
+      const titleEl=reportElement("span",packTitle);
+      titleEl.className="toolGroupTitle";
+      const groupCount=reportElement("span","");
+      groupCount.className="toolGroupCount";
+      summary.append(groupBox,titleEl,groupCount);
+      const grid=document.createElement("div");
+      grid.className="toolGrid";
+      details.append(summary,grid);
+      list.append(details);
+      const g={toolset,details,groupBox,groupCount,grid,items:[]};
+      groupBox.onclick=e=>{
+        e.stopPropagation();
+        const visibleItems=g.items.filter(it=>!it.label.hidden);
+        for(const it of visibleItems)it.box.checked=groupBox.checked;
+        draw();
+      };
+      groups.set(toolset,g);
+      return g;
+    }
+    for (const [name,schema] of Object.entries(tools)) {
+      const box=document.createElement("input"), label=document.createElement("label");
+      const toolset=schema.toolset||"core", packTitle=packTitles[toolset]||toolset;
+      const fullDesc=String(schema.description??"").trim();
+      box.type="checkbox"; box.value=name; box.checked=!p.disabled_tools.includes(name);
+      label.className="toolItem";
+      if(fullDesc)label.title=fullDesc;
+      const body=document.createElement("span");
+      body.className="toolItemBody";
+      const nameEl=reportElement("strong",name);
+      nameEl.className="toolItemName";
+      const descEl=reportElement("span",shortDesc(fullDesc));
+      descEl.className="toolItemDesc";
+      body.append(nameEl,descEl);
+      label.append(box,body);
+      const g=getGroup(toolset,packTitle);
+      g.grid.append(label);
+      const text=name+" "+toolset+" "+packTitle+" "+fullDesc;
+      const entry={box,label,text,toolset};
+      g.items.push(entry);
+      entries.push(entry);
+      box.onchange=draw;
+    }
     function matching(){
       const q=search.value.trim().toLocaleLowerCase(), pk=packFilter.value;
       return entries.filter(e=>(!pk||e.toolset===pk)&&e.text.toLocaleLowerCase().includes(q));
     }
     function draw(){
       const visible=new Set(matching());
-      for(const e of entries)e.label.hidden=!visible.has(e);
-      count.textContent="已启用 "+entries.filter(e=>e.box.checked).length+" / "+entries.length+
-        " · 匹配 "+visible.size+" · 匹配已启用 "+[...visible].filter(e=>e.box.checked).length;
+      for(const e of entries){
+        e.label.hidden=!visible.has(e);
+        e.label.classList.toggle("off",!e.box.checked);
+      }
+      for(const g of groups.values()){
+        const vis=g.items.filter(it=>visible.has(it));
+        g.details.hidden=!vis.length;
+        const on=vis.filter(it=>it.box.checked).length;
+        g.groupCount.textContent=on+" / "+vis.length;
+        g.groupBox.checked=vis.length>0&&on===vis.length;
+        g.groupBox.indeterminate=on>0&&on<vis.length;
+      }
+      const totalOn=entries.filter(e=>e.box.checked).length;
+      const filtering=Boolean(search.value.trim()||packFilter.value);
+      count.textContent=filtering
+        ?`已启用 ${totalOn} / ${entries.length} · 当前显示 ${visible.size} 项`
+        :`已启用 ${totalOn} / ${entries.length}`;
     }
     function toggle(on){for(const e of matching())e.box.checked=on;draw();}
-    form.append(bar(search,packFilter,control("清除",()=>{search.value="";packFilter.value="";draw();}),
-      control("启用匹配项",()=>toggle(true)),control("关闭匹配项",()=>toggle(false)),count),list);
-    for (const [name,schema] of Object.entries(tools)) {
-      const box=document.createElement("input"), label=document.createElement("label");
-      const toolset=schema.toolset||"core", packTitle=packTitles[toolset]||toolset;
-      box.type="checkbox"; box.value=name; box.checked=!p.disabled_tools.includes(name);
-      const badge=reportElement("span",packTitle);badge.className="toolsetBadge";
-      const text=name+" "+toolset+" "+packTitle+"　"+(schema.description??"");
-      label.append(box,badge," "+name+"　"+(schema.description??""));list.append(label);
-      entries.push({box,label,text,toolset});box.onchange=draw;
-    }
+    toolbar.append(search,packFilter,
+      control("启用匹配项",()=>toggle(true)),
+      control("关闭匹配项",()=>toggle(false)),
+      control("清除",()=>{search.value="";packFilter.value="";draw();}));
+    form.append(statusRow,toolbar,list);
     search.oninput=packFilter.onchange=draw;draw();
     save=()=>storePreferences({disabled_tools:entries.filter(e=>!e.box.checked).map(e=>e.box.value)});
   } else return pluginPanel(form,error);

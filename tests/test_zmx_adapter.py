@@ -1,3 +1,4 @@
+import math
 """ZMX 工作台转换，以厂家牌号和解析常数为基准。"""
 
 from base64 import b64decode
@@ -75,7 +76,8 @@ def test_constant_agf_and_absolute_film_thickness(local):
     assert set(files["attachments"]) == {"OPCINDEX.AGF", "OPCFILM.DAT"}
     result = convert_archive(b64decode(files["zip"]), "zip")
     design = Lens.model_validate(result["candidate"])
-    assert design.fields == pytest.approx([0, 4])
+    assert design.field_type == "object_height"
+    assert design.fields == pytest.approx([0, 400 * math.tan(math.radians(4))])
     assert design.field_weights == [1, 4] and design.wavelength_weights == [2, 3]
     assert design.surfaces[0].a4 == 1e-7 and design.surfaces[1].a3 == 1e-6
     assert [design.surfaces[0].index(i) for i in range(2)] == pytest.approx([1.5, 1.5])
@@ -141,7 +143,8 @@ def test_native_configuration_columns_and_thermal_glass(local):
         lens = Lens.model_validate(project["lens"])
         assert report["active_configuration"] == 2
         assert lens.epd == 8 and lens.object_distance_mm == 200
-        assert lens.fields[1] == pytest.approx(5.7105931375)
+        assert lens.field_type == "object_height"
+        assert lens.fields[1] == pytest.approx(20.0)
         assert lens.surfaces[0].radius == 50 and lens.surfaces[0].gap == 4
         assert lens.surfaces[0].a4 == pytest.approx(1e-7)
         # SCHOTT N-BK7，d 线 nd = 1.51680，20 °C 正好为玻璃参考温度。

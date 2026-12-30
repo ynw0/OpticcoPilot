@@ -1098,7 +1098,7 @@ def test_mfe_axis_focus_against_bounded_analytic_shift(name):
             _, m, n = image["incoming_lmn"]
             heights.append(image["xyz_mm"][1])
             slopes.append(m / n)
-    shift = -math.sumprod(heights, slopes) / math.sumprod(slopes, slopes)
+    shift = -sum(h * s for h, s in zip(heights, slopes)) / sum(s * s for s in slopes)
     target = gap + max(-8, min(8, shift))
     plan = {
         "method": "dls",

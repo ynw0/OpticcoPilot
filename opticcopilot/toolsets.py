@@ -115,6 +115,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "field_survey",
             "footprint",
             "auto_apertures",
+            "convert_fields",
             "through_focus",
             "single_ray",
             "compare",
@@ -139,6 +140,11 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "diffraction",
             "wave_optics",
             "engineering",
+            "polarization_ray",
+            "polarization_pupil_map",
+            "polarization_transmission",
+            "image_simulation",
+            "fiber_coupling",
         }),
         guide=(
             "波前与衍射指南："
@@ -157,7 +163,9 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
         summary="单项灵敏度、蒙特卡洛与协方差相关公差抽样、单件装调复算、凸轮变焦行程与镜筒干涉检查",
         tools=frozenset({
             "tolerance",
+            "tolerance_wizard",
             "sensitivity",
+            "inverse_sensitivity",
             "tolerance_replay",
             "zoom_sweep",
         }),
@@ -201,6 +209,9 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "professional_report",
             "version_compare",
             "requirements_validate",
+            "element_drawing",
+            "sag_table",
+            "export_dxf",
         }),
         guide=(
             "设计库、独立场景与报告指南："

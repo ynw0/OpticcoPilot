@@ -401,7 +401,7 @@ def test_llm_client_four_protocols_streaming_multimodal_and_schema():
         lines = [
             "event: response.output_text.delta\n" + f"data: {json.dumps({'type': 'response.output_text.delta', 'delta': '响应文本'})}\n\n",
             "event: response.output_item.added\n" + f"data: {json.dumps({'type': 'response.output_item.added', 'output_index': 0, 'item': {'type': 'function_call', 'call_id': 'fc_1', 'name': 'analyze', 'arguments': ''}})}\n\n",
-            "event: response.function_call_arguments.delta\n" + f"data: {json.dumps({'type': 'response.function_call_arguments.delta', 'output_index': 0, 'delta': '{\"rings\":10}'})}\n\n",
+            "event: response.function_call_arguments.delta\n" + f"data: {json.dumps({'type': 'response.function_call_arguments.delta', 'output_index': 0, 'delta': json.dumps({'rings': 10}, separators=(',', ':'))})}\n\n",
             "event: response.completed\n" + f"data: {json.dumps({'type': 'response.completed', 'response': {'status': 'completed', 'usage': {'input_tokens': 80, 'output_tokens': 20, 'total_tokens': 100}}})}\n\n",
         ]
         return httpx.Response(200, text="".join(lines), headers={"content-type": "text/event-stream"})
@@ -1056,7 +1056,9 @@ def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(m
         return wrapped
 
     def spy_preview(frame, *, job=None):
-        preview_frames.append(frame)
+        cur = job if job is not None else jobs._current.get()
+        if (cur and cur.get("active_tool") == "spawn_subagents") or frame.get("method") is not None:
+            preview_frames.append(frame)
         return orig_raw_preview(frame, job=job)
 
     monkeypatch.setattr(jobs, "bound_publish", spy_bound_publish)

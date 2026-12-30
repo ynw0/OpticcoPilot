@@ -478,7 +478,7 @@ def trace_path(system, lens, spec):
                     obj_pt = _values([a[0, 0] for a in positions])
                     if None in obj_pt:
                         raise ValueError("有限物距物点坐标无效。")
-                    step = math.sumprod(incoming, [coords[k] - obj_pt[k] for k in range(3)]) / in_norm
+                    step = float(np.dot(incoming, [coords[k] - obj_pt[k] for k in range(3)])) / in_norm
                     if step <= 0:
                         raise ValueError("有限物距首面入射光线没有正向传播分量。")
                     segment = step

@@ -93,7 +93,7 @@ def candidate_study(lens: Lens, spec: CandidateStudy):
     reference = trials[0].get("result")
     before = reference.get("before", reference["after"]) if reference else None
     # 当前镜头也参加同预算求解。是否值得交给工程师审阅，另与未改动的输入比较。
-    improved = bool(best and before and (before["violations"] or eligible[0]["merit"] < before["merit"]))
+    improved = bool(best and before and (before["violations"] or scores[best - 1]["merit"] < before["merit"]))
     result = dict(kind="candidate_study", trials=trials, scores=scores, best_number=best,
                   improved=improved, complete=all("error" not in t for t in trials),
                   method=plan.method if refine else None, seed=plan.seed, starts=plan.starts if refine else None,

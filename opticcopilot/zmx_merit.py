@@ -27,7 +27,7 @@ def _factor(metric, scale):
 def _fields(lens):
     # 物高视场归一化时，物距在分子分母中约去。
     heights = ([math.tan(math.radians(a)) for a in lens.fields]
-               if lens.object_distance_mm is not None else lens.fields)
+               if lens.field_type == "angle" and lens.object_distance_mm is not None else lens.fields)
     return [y/(heights[-1] or 1) for y in heights]
 
 

@@ -438,7 +438,7 @@ def test_validation_and_coaxial_guards_reject_non_coaxial():
         Lens.model_validate(d)
 
     # Non-coaxial with workingFNO
-    with pytest.raises(ValueError, match="孔径"):
+    with pytest.raises(ValueError, match="工作 F/#"):
         Lens.model_validate(
             {
                 "name": "bad-fno",
@@ -486,8 +486,9 @@ def test_validation_and_coaxial_guards_reject_non_coaxial():
         spot_matrix(tilted, SpotMatrix(), False)
     with pytest.raises(ValueError, match="同轴"):
         field_survey(tilted, FieldSurvey())
-    with pytest.raises(ValueError, match="同轴"):
-        footprint(tilted, Footprint(surface=2), False)
+    # footprint 已支持偏轴与坐标断点，验证可正常返回结果。
+    fp = footprint(tilted, Footprint(surface=2), False)
+    assert fp["fields"]
     with pytest.raises(ValueError, match="同轴"):
         through_focus(tilted, FocusSeries())
     with pytest.raises(ValueError, match="同轴"):

@@ -79,7 +79,7 @@ def test_project_merit_and_unit_round_trip():
         assert ops[0].target == 50
         assert ops[1].relation == ">=" and ops[1].target == 5
         assert ops[2].target == pytest.approx(-0.025)
-        assert ops[5].surface is None and ops[5].field_deg == pytest.approx(math.degrees(math.atan(1/20)))
+        assert ops[5].surface is None and ops[5].field_deg == pytest.approx(10.0)
         assert ops[9].wavelength_nm == ops[10].wavelength_nm == 550
         original = summary(Lens.model_validate(project["lens"]), plan.limits)
         rows = original["operands"]

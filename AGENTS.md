@@ -481,6 +481,7 @@ ruff format --check opticcopilot tests
 - [x] 重构设置弹窗「工具权限」页面并修复侧栏按钮样式冲突：改为按工具包分组折叠卡片与双列紧凑网格，支持整组全选/半选，每项仅展示工具名与首句简述（悬停看完整说明），搜索框与分类筛选栏不再挤压截断，并隔离左侧导航按钮与全局按钮边框规则。（static/settings.js、static/workspace.css；已通过 `node --check`，未运行测试，待浏览器刷新核对显示与保存）
 - [x] 补齐澄光只读规划模式与新工具返回整理：将 11 个只读分析工具（偏振三项、像面模拟、单模光纤耦合、ISO 工程图、矢高表、2D DXF、二维视场换算、逆灵敏度、变焦行程）纳入 `PLAN_TOOLS`，并在 `tool_content` 中剥离 `svg`/`pdf_b64`/`dxf_text`/`dxf_b64`/`source_png_b64`/`simulated_png_b64`/`csv`/`samples` 等大体积载荷以免撑爆模型上下文。（agent.py · PLAN_TOOLS / tool_content；已通过模块导入与 `tool_content` 剥离校验，按规范未运行 pytest）
 - [x] 修复 ZOS-API `ILensDataEditor.GetIndex` 调用参数缺失导致的 `numberOfWavelengths does not match indexAtWavelength` 报错：在 `zos_runner.py` 中按 `.NET` 三参数签名预分配 `System.Array[System.Double](count)` 传入 `lde.GetIndex(surface, count, buf)`，并兼容原地写入与元组返回。（zos_runner.py · _read_surface_indices，tests/test_zos_compare.py；按规范未运行 pytest，待 Windows 本机 OpticStudio 实测复核）
+- [x] 加深全站字体对比度：将主正文、次级文字（`--dim`）、表单标签、占位提示、镜头数据表、功能区菜单、设置与工具权限卡片及助手侧栏的浅灰文字统一加深至高对比深色系。（static/style.css、static/workspace.css、static/workbench.css；按规范未运行测试，待浏览器刷新核对观感）
 
 ### 待验证事项
 

@@ -171,16 +171,16 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .toolGroup>summary::-webkit-details-marker{display:none}
 .toolGroup>summary::after{content:"▾";margin-left:4px;color:var(--dim);font-size:.85em;transition:transform .12s}
 .toolGroup:not([open])>summary::after{transform:rotate(-90deg)}
-.toolGroupTitle{font-weight:600;color:#1d3850;font-size:.93em}
-.toolGroupCount{margin-left:auto;font-size:.8em;color:#4a6782;background:#e5eff9;padding:1px 8px;border-radius:10px;font-variant-numeric:tabular-nums}
+.toolGroupTitle{font-weight:650;color:#0f172a;font-size:.94em}
+.toolGroupCount{margin-left:auto;font-size:.82em;color:#1e3a5f;background:#dfecf8;padding:1px 8px;border-radius:10px;font-weight:600;font-variant-numeric:tabular-nums}
 .toolGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px;padding:8px}
 .toolItem{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid #e3ecf4;border-radius:6px;background:white;cursor:pointer;transition:border-color .12s,background .12s}
 .toolItem:hover{border-color:#a5c7e4;background:#f6fbff}
-.toolItem.off{opacity:.58;background:#f8fafc}
+.toolItem.off{opacity:.72;background:#f4f7fa}
 .toolItem input{flex:none;margin-top:2px}
 .toolItemBody{display:flex;flex-direction:column;gap:2px;min-width:0}
-.toolItemName{font:600 .88em/1.3 ui-monospace,Consolas,monospace;color:#14385c;word-break:break-word}
-.toolItemDesc{font-size:.83em;line-height:1.4;color:#516b82;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.toolItemName{font:600 .9em/1.35 ui-monospace,Consolas,monospace;color:#0f172a;word-break:break-word}
+.toolItemDesc{font-size:.85em;line-height:1.45;color:#263646;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .version{border-top:1px solid var(--line);padding-top:12px;margin-top:10px}
 .version td{max-width:270px;text-align:left;white-space:pre-wrap}
 @media(max-width:650px){.settings form>label{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}dialog .panel{padding:10px}}
@@ -496,7 +496,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #infoContent.settingsLayout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:0;padding:0;white-space:normal;overflow:hidden;min-height:460px}
 .settingsNav{display:flex;flex-direction:column;gap:3px;padding:12px 8px;background:#f1f6fb;border-right:1px solid var(--line);overflow:auto}
 .settingsNav button{display:flex;align-items:center;gap:8px;text-align:left;border:1px solid transparent!important;background:transparent!important;
-  padding:7px 10px;border-radius:6px;color:#2e4a62;font-size:.93em;box-shadow:none}
+  padding:7px 10px;border-radius:6px;color:#1e293b;font-size:.93em;box-shadow:none}
 .settingsNav button svg{width:19px;height:19px;flex:none}
 .settingsNav button:hover:not(.active){background:#e4effa!important;color:#0b5694}
 .settingsNav button.active{background:white!important;border-color:#c6dbee!important;color:var(--blue);font-weight:650;box-shadow:0 1px 3px #16344f12}
@@ -561,7 +561,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .tbEmerald{background:#059669}.tbSlate{background:#475569}.tbOrange{background:#ea580c}
 .tbText{display:grid;min-width:0;line-height:1.25}
 .tbText b{font-size:13px;font-weight:600;color:#14304a}
-.tbText small{font-size:11.5px;color:#647d94;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbText small{font-size:11.5px;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* 澄光三栏工作区：会话侧栏 + 对话列 + 分栏画布 */
 .assistantWorkspace{
@@ -604,7 +604,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .agentDrawerTools{display:flex;gap:5px;margin-bottom:7px}
 .agentDrawerTools input{flex:1;min-width:0;font-size:12.5px;padding:5px 8px;border-radius:7px}
 .agentDrawerTools button{flex:none;padding:4px 9px;border-radius:7px;font-weight:700}
-.agentDrawerSubHint{font-size:11.5px;color:#607890;margin:0 2px 7px;line-height:1.4}
+.agentDrawerSubHint{font-size:11.5px;color:#334155;margin:0 2px 7px;line-height:1.4}
 .drawerList{display:flex;flex-direction:column;gap:6px;overflow-y:auto;flex:1;min-height:0;padding-right:2px}
 .drawerList>p{font-size:12px;color:#698198;text-align:center;padding:18px 8px;line-height:1.5}
 
@@ -625,7 +625,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 }
 .sessionStateBadge.current{background:#dbeafe;color:#1d4ed8}
 .sessionStateBadge.running{background:#dcfce7;color:#15803d;animation:agentPulseOpacity 1.5s ease-in-out infinite}
-.sessionCardMeta{display:block;font-size:11.5px;color:#647d94;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sessionCardMeta{display:block;font-size:11.5px;color:#334155;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sessionCardOps{display:flex;gap:4px;margin-top:5px}
 .sessionCardOps button{font-size:11px;padding:2px 6px;border:1px solid #dbe7f2;background:#f7fafd;color:#42607c;border-radius:5px}
 .sessionCardOps button:hover{background:#e7f1fd;color:#174c8a;border-color:#9fc0eb}
@@ -679,7 +679,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 .canvasMetaBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}
 .canvasKpiGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:7px;margin-bottom:10px}
 .canvasKpi{background:#f5f9fd;border:1px solid #dbe7f3;border-radius:8px;padding:7px 9px}
-.canvasKpi small{display:block;font-size:11px;color:#627b94}
+.canvasKpi small{display:block;font-size:11px;color:#334155}
 .canvasKpi strong{display:block;font-size:13.5px;color:#123250;margin-top:2px;font-variant-numeric:tabular-nums}
 .canvasKpi.ok{background:#ecfdf5;border-color:#a7f3d0}.canvasKpi.ok strong{color:#047857}
 .canvasKpi.warn{background:#fffbeb;border-color:#fde68a}.canvasKpi.warn strong{color:#b45309}
@@ -924,8 +924,8 @@ dialog[data-tone=settings] h2{background:linear-gradient(95deg,#edf3f9 0%,#f8faf
 dialog[data-tone=project]{--dlg-accent:#475569}
 
 dialog .panel,.plan-content{padding:14px 18px;background:#ffffff}
-dialog p{margin:6px 0;font-size:.93em;line-height:1.55;color:#4a657e}
-dialog small{color:#567089;line-height:1.45}
+dialog p{margin:6px 0;font-size:.93em;line-height:1.55;color:#1e293b}
+dialog small{color:#334155;line-height:1.45}
 dialog h3{
   font-size:.96em;color:#143554;margin:14px 0 6px;padding-bottom:4px;
   border-bottom:1px solid #e5eef6;display:flex;align-items:center;gap:6px;

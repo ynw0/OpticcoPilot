@@ -29,8 +29,8 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #surfaceGrid{padding-top:0}
 #lde{margin-top:10px}
 #lde th{position:sticky;top:0;z-index:1;padding:6px 8px}
-#lde td{padding:0;height:var(--row);color:#2d465a;white-space:nowrap}
-#lde tr>:first-child{position:sticky;left:0;min-width:44px;color:#557388;background:#edf3f8}
+#lde td{padding:0;height:var(--row);color:#0f172a;white-space:nowrap}
+#lde tr>:first-child{position:sticky;left:0;min-width:44px;color:#1e293b;background:#edf3f8}
 #lde tr>th:first-child{z-index:2;background:#dde8f1}
 #lde tr>:nth-child(n+13){min-width:86px}
 #editor:not(.aspheric) #lde tr>:nth-child(n+13){display:none}
@@ -52,8 +52,8 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 #lde td[data-glass]:not(:has(input:focus))::after{content:attr(data-glass);position:absolute;inset:0 30px 0 0;line-height:var(--row);overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 #lde button.pickGlass{width:30px;min-width:0;padding:5px;color:var(--blue);vertical-align:middle}
 #lde .pickGlass svg{display:block;width:19px;height:19px;pointer-events:none}
-#lde :is(#objectRow,#imageRow) td{color:#657f95;background:#f7fafc}
-#selection{color:#547086;min-width:200px;overflow-wrap:anywhere}
+#lde :is(#objectRow,#imageRow) td{color:#334155;background:#f7fafc}
+#selection{color:#1e293b;min-width:200px;overflow-wrap:anywhere}
 .rowTools{gap:14px;font-size:.93em;padding:4px 6px}
 .rowTools button{color:var(--blue);background:none;border:1px solid transparent}
 #sheetBody table{margin-bottom:12px;max-width:1000px}
@@ -82,7 +82,7 @@ main{position:relative;flex:1;min-height:0;margin:10px 12px}
 .front .windowTitle{background:#d4e5f2}
 .windowTitle strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .windowTitle .snapshotName{flex:1;min-width:0;width:0;user-select:text;cursor:text;font:inherit}
-.windowTitle > button{background:none;border:none;border-radius:0;height:34px;width:36px;font-size:18px;color:#597388;padding:0}
+.windowTitle > button{background:none;border:none;border-radius:0;height:34px;width:36px;font-size:18px;color:#1e293b;padding:0}
 .windowTitle > button[title="关闭"]:hover{background:#c54c46;color:white}
 .windowMenu{position:fixed;inset:auto;margin:0;padding:4px;width:max-content;min-width:145px;border:1px solid #a5bbcd;border-radius:4px;background:white;box-shadow:0 6px 20px #1a354524;cursor:default}
 .windowMenu button{width:100%;text-align:left;white-space:nowrap}
@@ -313,7 +313,7 @@ dialog.resized .plan-content{flex:1;min-height:0}
 .independentAnalysis .error:empty{display:none}
 
 /* 紧凑元数据条与多彩 KPI 卡片 */
-.analysisMetaBar{font-size:.86em;color:#3d5a72;background:#f3f8fc;border:1px solid #d5e4f0;border-left:3px solid var(--c-analysis);
+.analysisMetaBar{font-size:.86em;color:#1e293b;background:#f3f8fc;border:1px solid #d5e4f0;border-left:3px solid var(--c-analysis);
   border-radius:5px;padding:5px 10px;margin:4px 0 10px;line-height:1.45}
 .resultHighlights>div:nth-child(3){background:linear-gradient(110deg,#fef7ec,#fffdf9);border-color:#ebd6b4}
 .resultHighlights>div:nth-child(3) strong{color:#a85d0a}

@@ -2,11 +2,11 @@
 @import url("/workspace.css");
 :root {
   font: 15px/1.5 "Inter","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
-  color:#1b3145;
-  --navy:#172c42;
+  color:#0f172a;
+  --navy:#0f172a;
   --line:#cbd7e2;
   --border:#b3c5d6;
-  --dim:#496278;
+  --dim:#2c3e50;
   --wash:#f3f6fa;
   --paper:#fff;
   --blue:#0b66b2;
@@ -34,7 +34,7 @@ body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;b
 button,select,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:4px;background:white;min-width:0;padding:4px 9px}
 input,textarea,select{padding:4px 7px;accent-color:var(--blue)}
 input[type=checkbox],input[type=radio]{width:15px;height:15px;vertical-align:middle;margin:0 4px 2px 0}
-input::placeholder,textarea::placeholder{color:#5e788e}
+input::placeholder,textarea::placeholder{color:#475569}
 button,summary,select{cursor:pointer}
 button{white-space:nowrap;line-height:1.45;transition:background .12s,border-color .12s,color .12s}
 button:disabled{opacity:.45;cursor:default}
@@ -42,7 +42,7 @@ button:hover:not(:disabled),button.active{background:var(--pale);color:var(--blu
 button.primary{background:var(--blue);color:white;border-color:var(--blue)}
 button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--blue),black 14%);color:white}
 :focus-visible{outline:2px solid var(--blue);outline-offset:-1px}
-label{color:#3c5870}
+label{color:#1e293b}
 h2,h3,p,figure,pre{margin:0}
 h2{font-weight:650;font-size:1.1em}
 h3{font-weight:600;font-size:.98em;margin:.65em 0}
@@ -58,7 +58,7 @@ pre,textarea,#log,#chat,article{white-space:pre-wrap;overflow-wrap:anywhere;word
 pre{font:13.5px/1.6 ui-monospace,Consolas,monospace}
 table{width:100%;border-collapse:separate;border-spacing:0;border-top:1px solid var(--line);border-left:1px solid var(--line);text-align:center}
 th,td{padding:5px 8px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
-th{background:#dde8f2;color:#2c4a62;font-weight:600;white-space:nowrap}
+th{background:#dde8f2;color:#0f172a;font-weight:600;white-space:nowrap}
 tbody tr:nth-child(even){background:#f6f9fc}
 tbody tr:hover{background:#ebf5fd}
 
@@ -83,7 +83,7 @@ header .btnSettings:hover:not(:disabled){background:#ffffff28;border-color:#7dd3
 /* Zemax 风格多彩功能区 */
 #commands{background:white;box-shadow:0 1px 3px #162e4512;z-index:2}
 #tabs{display:flex;align-items:center;border-bottom:1px solid var(--line);padding:0 12px;gap:3px;background:#f4f7fb;overflow-x:auto}
-#tabs button{padding:6px clamp(11px,1.35vw,24px);border:none;background:none;border-radius:4px 4px 0 0;font-size:1em;color:#334e66;font-weight:500}
+#tabs button{padding:6px clamp(11px,1.35vw,24px);border:none;background:none;border-radius:4px 4px 0 0;font-size:1em;color:#1e293b;font-weight:550}
 #tabs button:hover{background:#e7eff7}
 #tabs button.active{background:white;font-weight:650;box-shadow:inset 0 -3px var(--tab-accent,var(--blue));color:var(--tab-accent,var(--blue))}
 #tabs button[data-tone=setup]{--tab-accent:var(--c-setup)}
@@ -101,7 +101,7 @@ header .btnSettings:hover:not(:disabled){background:#ffffff28;border-color:#7dd3
 .ribbonPage section{display:flex;position:relative;border-right:1px solid #dce5ee;padding:0 clamp(6px,.7vw,14px) 18px;gap:2px}
 .ribbonPage section:first-child{padding-left:0}
 .ribbonPage section:last-child{border-right:none}
-.ribbonPage section small{position:absolute;bottom:0;width:100%;left:0;text-align:center;color:#5a748a;font-size:.78rem;letter-spacing:.4px}
+.ribbonPage section small{position:absolute;bottom:0;width:100%;left:0;text-align:center;color:#334155;font-size:.78rem;letter-spacing:.4px}
 .ribbonPage button{border:1px solid transparent;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;padding:3px clamp(7px,.65vw,13px);min-width:clamp(62px,4.8vw,88px);background:transparent;border-radius:5px;font-size:.9em}
 .ribbonPage svg{width:29px;height:29px;flex:none}
 .ribbonPage button:hover:not(:disabled),.ribbonPage button.open{border-color:#b8d4ea;background:#edf6fd;color:#103a5c}
@@ -113,7 +113,7 @@ header .btnSettings:hover:not(:disabled){background:#ffffff28;border-color:#7dd3
 .ribbonSubmenu:not(:popover-open){display:none}
 .ribbonSubmenu:popover-open{display:grid;gap:2px}
 .ribbonSubItem{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:1px solid transparent;
-  background:transparent;padding:6px 10px;border-radius:5px;color:#1c364d;font-size:.93em}
+  background:transparent;padding:6px 10px;border-radius:5px;color:#0f172a;font-size:.93em}
 .ribbonSubItem svg{width:22px;height:22px;flex:none}
 .ribbonSubItem:hover:not(:disabled){background:#ebf5fd;border-color:#b7d5ec;color:#0b5694}
 .ribbonSubSep{border:none;border-top:1px solid #dce5ee;margin:4px 6px}
@@ -135,7 +135,7 @@ header .btnSettings:hover:not(:disabled){background:#ffffff28;border-color:#7dd3
 .still .orb::before,.still .orb::after,.still .orb i{animation:none}
 @media(prefers-reduced-motion:reduce){.orb::before,.orb::after,.orb i{animation:none!important}}
 
-footer{justify-content:space-between;color:#4d6980;gap:20px;background:#f4f7fb;border-top:1px solid var(--line);padding:4px 14px;font-size:.88em;white-space:nowrap}
+footer{justify-content:space-between;color:#2c3e50;gap:20px;background:#f4f7fb;border-top:1px solid var(--line);padding:4px 14px;font-size:.88em;white-space:nowrap}
 .indicator{width:9px;height:9px;border-radius:50%;background:#16a34a;margin-right:-12px;flex:none;box-shadow:0 0 0 2px #bbf7d0}
 .failed .indicator{background:#dc2626;box-shadow:0 0 0 2px #fecaca}
 #activity,#jobStatus{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

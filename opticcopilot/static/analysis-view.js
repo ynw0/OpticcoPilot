@@ -174,7 +174,7 @@ function zBtn(label, title, cls, onClick) {
   return b;
 }
 
-const zemaxViews=new Set(["quality","standard_spot","ray","fans","psf","opd","zernike","through_focus","fft_sections","huygens","huygens_mtf"]);
+const zemaxViews=new Set(["quality","standard_spot","ray","polarization_ray","fans","psf","opd","zernike","through_focus","fft_sections","huygens","huygens_mtf"]);
 function setupAnalysisViewport(win) {
   const body = win.querySelector(".windowBody");
   if (!body || win.querySelector(".zemaxToolbar")) return;
@@ -491,6 +491,37 @@ function zemaxFieldLabel(comp){
   if(comp.fields_deg)return comp.fields_deg.join(" / ")+"°";
   return comp.field_deg==null?"":opticalFieldLabel(comp);
 }
+function rayConditions(ray){
+  const parts=[opticalFieldLabel(ray),ray.wavelength_nm+" nm","P("+ray.px+", "+ray.py+")"];
+  if(ray.input_state)parts.push("入射 "+textPolLabel(ray.input_state));
+  const j=ray.input_jones;
+  if(ray.input_state==="custom"&&j)parts.push("Jx "+fmt(j.jx,5)+" ∠ "+j.x_phase_deg+"°","Jy "+fmt(j.jy,5)+" ∠ "+j.y_phase_deg+"°");
+  return parts.join(" · ");
+}
+function rayCsvConditions(ray){
+  const labels=["波长 nm","场号","视场 X","视场 Y","视场单位","Hx","Hy","Px","Py"];
+  const values=[ray.wavelength_nm,ray.field_number,ray.field_x,ray.field_deg,ray.field_unit??"°",ray.hx,ray.hy,ray.px,ray.py];
+  if(ray.input_state){
+    const j=ray.input_state==="unpolarized"?null:ray.input_jones;
+    labels.push("入射偏振","Jx","Jy","X 相位 °","Y 相位 °");
+    values.push(ray.input_state,j?.jx,j?.jy,j?.x_phase_deg,j?.y_phase_deg);
+  }
+  return {labels,values};
+}
+function zemaxRayLines(ray){
+  const lines=[rayConditions(ray)];
+  if(ray.hx!=null)lines.push("Hx "+textNum(ray.hx,8)+"   Hy "+textNum(ray.hy,8));
+  if(!ray.arrived){
+    lines.push((ray.failed_state?ray.failed_state+" 分量":"光线")+"未到达像面 · 错误码 "+ray.error+" · 渐晕码 "+ray.vignette);
+    return lines;
+  }
+  if(ray.xy_mm)lines.push("像面 X / Y   "+ray.xy_mm.map(v=>textNum(v,8)).join(" / ")+" mm");
+  if(ray.stokes){
+    lines.push("透射强度 "+textNum(ray.intensity,8)+(ray.components?" · H / V 等功率合成":""),
+      "Stokes (S0, S1, S2, S3)   "+ray.stokes.map(v=>textNum(v,7)).join("   "));
+  }
+  return lines;
+}
 function zemaxHuygensConditions(comp){
   const s=comp.native_analysis.huygens_mtf.settings;
   return [zemaxFieldLabel(comp),
@@ -672,14 +703,19 @@ function renderEngineComparison(comp, host=null) {
     scroll.append(table);
     card.append(scroll, reportElement("small","ΔRMS = Zemax − Optiland。"));
     if (comp.mtf_note) card.append(reportElement("p","FFT MTF 未完成，"+comp.mtf_note));
-  } else if (comp.single_ray) {
-    const sr = comp.single_ray;
-    const xy = sr.xy_mm ? "(" + fmt(sr.xy_mm[0], 5) + ", " + fmt(sr.xy_mm[1], 5) + ") mm" : "未到达像面";
-    card.append(reportElement("p", "Zemax 实光线像面交点：" + xy + " · 错误码 " + sr.error + " · 渐晕 " + sr.vignette));
-  } else if (comp.polarization_ray) {
-    const pr = comp.polarization_ray;
-    const st = pr.stokes ? pr.stokes.map(v => fmt(v, 5)).join(", ") : "—";
-    card.append(reportElement("p", "Zemax 偏振追迹：透射强度 " + fmt(pr.intensity, 6) + " · Stokes (" + st + ") · 错误码 " + pr.error + " · 渐晕 " + pr.vignette));
+  } else if (comp.single_ray || comp.polarization_ray) {
+    const ray=comp.single_ray??comp.polarization_ray;
+    for(const line of zemaxRayLines(ray))card.append(reportElement("p",line));
+    card.append(control("导出 Zemax 光线 CSV",()=>{
+      const {labels,values}=rayCsvConditions(ray);
+      labels.push("像面 X mm","像面 Y mm","错误码","渐晕码");
+      values.push(ray.xy_mm?.[0],ray.xy_mm?.[1],ray.error,ray.vignette);
+      if(comp.polarization_ray){
+        labels.push("透射强度","S0","S1","S2","S3","失败分量");
+        values.push(ray.intensity,...(ray.stokes??[null,null,null,null]),ray.failed_state);
+      }
+      saveTableCsv("Zemax 光线",labels,[values]);
+    }));
   }
   if (host) host.append(card);
   return card;

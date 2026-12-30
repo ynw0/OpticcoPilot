@@ -321,8 +321,12 @@ def _brief(data):
         path = data["path"]
         report.update(arrived=data["arrived"], px=data["px"], py=data["py"],
                       opl_reference=data["opl_reference"], last_surface=path[-1],
-                      max_incidence=max((r for r in path if r["passed"]),
+                      max_incidence=max((r for r in path if r["passed"] and r["incidence_deg"] is not None),
                                         key=lambda r: r["incidence_deg"], default=None))
+    elif "input_stokes" in data and data.get("path"):
+        report.update(arrived=data["arrived"], px=data["px"], py=data["py"],
+                      input_state=data["input_state"], input_stokes=data["input_stokes"],
+                      last_surface=data["path"][-1], summary=data["summary"])
     if "extent_um" in data and "lines" in data:
         cells = [dict(f, configuration=l["configuration"], dz_mm=l["dz_mm"], wavelength_nm=l["wavelength_nm"])
                  for l in data["lines"] for f in l["fields"]]
@@ -779,7 +783,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
-        "单场 PSF、MTF 与离焦分析按 field_number 从 1 选场。二维场的本地 MTF 沿像面 Y(T)、X(S)，未旋转到局部子午方向。"
+        "单光线、偏振单光线、标准点列、PSF、MTF 与离焦分析按 field_number 从 1 选场。二维场的本地 MTF 沿像面 Y(T)、X(S)，未旋转到局部子午方向。"
         "柱面与环曲面用 surface_type=toroidal，radius 为 Y 基圆半径，radius_x 为 X 旋转半径，null 表示无穷大。"
         "仅用 Y 向 a2 至 a14 偶次项。engineering 的 surface 返回 XZ 与 YZ 截面。用 single_ray 查看交点残差。"
         "查同轴透射镜组基点用 engineering(kind=cardinal_points)，首末面 first_surface、last_surface 从 1 开始，line 从 0 开始。"

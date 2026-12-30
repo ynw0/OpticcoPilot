@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .apertures import aperture_map, loss_reasons
 from .cone import trace_bundle
@@ -54,9 +54,16 @@ class Diffraction(Model):
 
 class SingleRay(Model):
     line: int = Field(default=0, ge=0)
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始。省略时按唯一的 field_deg 选择")
     field_deg: float = Field(default=0, description="场点 Y，单位与镜头视场表相同")
     px: float = Field(default=0, ge=-1, le=1)
     py: float = Field(default=0, ge=-1, le=1)
+
+    @model_validator(mode="after")
+    def check_pupil(self):
+        if math.hypot(self.px, self.py) > 1:
+            raise ValueError("光瞳坐标超出单位圆。")
+        return self
 
 
 class Wavefront(Model):
@@ -348,15 +355,14 @@ def _incidence(surface, x, y, incoming):
 
 
 def single_ray(lens: Lens, spec: SingleRay):
-    if spec.px**2 + spec.py**2 > 1:
-        raise ValueError("光瞳坐标超出单位圆。")
     return trace_path(_system(lens, spec.line), lens, spec)
 
 
 def trace_path(system, lens, spec):
     from optiland.paraxial_path import UnsupportedParaxialGeometryError
 
-    hx, hy = _field(system, lens, spec.field_deg)
+    field_index = lens.field_index(spec.field_deg, spec.field_number)
+    hx, hy = normalized_field_xy(system, field_index)
     try:
         system.trace_generic(hx, hy, spec.px, spec.py, system.primary_wavelength)
     except UnsupportedParaxialGeometryError as exc:
@@ -514,8 +520,8 @@ def trace_path(system, lens, spec):
             break
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
-        "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0], "field_unit": lens.field_unit,
-        "field_deg": spec.field_deg, "px": spec.px, "py": spec.py,
+        **lens.field_info(field_index),
+        "hx": float(hx), "hy": float(hy), "px": spec.px, "py": spec.py,
         "coaxial": lens.is_coaxial,
         "has_mirrors": lens.has_mirrors,
         "opl_reference": "object_point" if distance is not None else "first_vertex_wavefront",

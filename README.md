@@ -354,8 +354,10 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 面型定义参考 OpticStudio 19.4 帮助第 259 页 Toroidal。矢高、迭代求交和法线沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ToroidalGeometry` 与 `NewtonRaphsonGeometry`。同轴面间净距在第一象限以 65 个半径、33 个方位取样，再用 SciPy 细化局部极小值。窄小干涉区仍可能漏检。
 - 同轴透射系统的追迹摘要和镜头表「系统摘要」分列 XZ、YZ 焦距和入瞳。`analyze` 每条谱线的 `paraxial_axes.x/y` 给出方向近轴量，外层 `epd_mm` 为 Y 向值。光阑前有柱面或环曲面时，近轴瞄准按两个入瞳的位置和直径发射。迭代和稳健瞄准仍由 Optiland 解实际光阑交点。旋转对称畸变不适用。
 
-**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
+**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。单光线、逐面偏振、标准点列、FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
 
+- `single_ray` 和 `polarization_ray` 使用 `field_number`、`line` 和单位圆内的 `px`、`py`。例如 `{"field_number":2,"line":0,"px":0.5,"py":0}` 追迹第 2 场、第 1 条谱线。逐面偏振窗口初始沿用系统偏振，系统设为忽略时默认 H。可单独选择无偏振、线偏振、圆偏振或自定义 Jones 振幅与相位（°）。自定义振幅按单位入射功率归一化。
+- 无偏振光没有单一 Jones 矢量，偏振光线、光瞳图和透过率结果中的 `input_jones` 为 `null`。Zemax 原生偏振光瞳图需要明确的 Jones 入射态。
 - `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。
 - 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。分析窗口的 Zemax 点列支持二维场，独立逐光线对照和 OS Optics 同瞳复算仍限一维角度场。
 
@@ -1339,7 +1341,8 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | 工具 | MCP 参数 | 功能 |
 | --- | --- | --- |
 | `analyze`、`compare` | `lens`、`args` | 追迹、单色 MTF、核对近轴结果。`compare` 的 `args` 填 `{}` |
-| `aberrations`、`single_ray` | `lens`、`args` | 光扇、纵向像差、场曲、畸变，或逐面实光线数据。谱线编号 `line` 从 0 开始 |
+| `aberrations` | `lens`、`args` | 光扇、纵向像差、场曲与畸变 |
+| `single_ray`、`polarization_ray` | `lens`、`args` | 逐面实光线数据或偏振追迹。`field_number` 从 1 开始，`line` 从 0 开始。偏振态由 `input_state` 指定 |
 | `wave_optics` | `lens`、`args` | 单色干涉图、傅科刀口与实测配准、对比度损失图及计算条件 |
 | `diffraction`、`wavefront` | `lens`、`args` | 指定 `line`、`field_deg` 获取 PSF 和 Strehl 比或波前统计量。HTTP 结果另含图像或瞳面样点 |
 | `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、四种 Zernike 制式的单场拟合与视场曲线 |
@@ -1483,7 +1486,8 @@ API：`POST /api/zar?extension=zar` 原始字节；ZIP 使用 `extension=zip`；
 - **FFT MTF**　选择复色或单色、视场、采样和频率上限。Optiland 结果可设置读数频率和瞳面环数。Zemax 使用原生 FFT MTF，可设置衍射极限、偏振、虚线和工程主波长。工程主波长用于处方导出及核对，独立于分析谱线。
 - **惠更斯 MTF**　Optiland 0.7.0 使用 `HuygensPSF` 逐色积分，Zemax 通过 ZOSPy 2.2.0 调用 `HuygensMTF`，要求有焦像空间和 cycles/mm。两侧共用视场、谱线、频率上限和指定的像面间距（μm，0 由各引擎自动选择）。瞳面和像面网格各自设置。读数、文本和 CSV 保留各引擎的实际频点。
 - **RMS 随视场**　用 Optiland 在指定 ±X 或 ±Y 方向追迹。0 点使用系统视场，2 至 100 点等间隔扫描归一化视场。光斑 RMS 以几何质心或主光线为参考，单位 μm。波前 RMS 沿用主光线参考球 OPD，可去除倾斜和活塞，单位 λ。选择全部波长时逐谱线绘制，不合成多色 RMS。无有效光线的采样点留空并记录原因。
-- **其他 Zemax 结果**　单光线显示像面交点、错误码和渐晕码。支持波前图、单场 Zernike 标准系数、FFT PSF、光线扇、离焦 FFT MTF，以及 FFT 截面和惠更斯分析对应的原生 PSF。两侧算法、采样和输出量可能不同，未直接相减。各窗口按实际可用的计算项显示设置，尚未覆盖 OpticStudio 的全部选项。
+- **单光线**　按系统场号和瞳点检查像面交点、错误码与渐晕码。偏振窗口向 [SingleRayNormPolFull](https://github.com/ansys/DevRelDocs/blob/a93cb20cca675983dbf08a46d55cd585eb277ac1/docs/zemax/opticstudio-zosapi/versions/2026.R1.SP00/reference/interface_z_o_s_a_p_i_1_1_tools_1_1_ray_trace_1_1_i_batch_ray_trace.md#function-singleraynormpolfull) 传入窗口选定的 Jones 态。用像面出射方向构造横向基，将返回的三维复电场投影到该基，以原生强度为 S0。无偏振光按 H、V 的 Stokes 等权平均。Optiland 显示逐面数据，Zemax 显示像面结果。两侧的偏振参考轴、理想界面与实际膜系需分别核对。
+- **其他 Zemax 结果**　支持波前图、单场 Zernike 标准系数、FFT PSF、光线扇、离焦 FFT MTF，以及 FFT 截面和惠更斯分析对应的原生 PSF。两侧算法、采样和输出量可能不同，未直接相减。各窗口按实际可用的计算项显示设置，尚未覆盖 OpticStudio 的全部选项。
 - **连接与处方**　连接测试确认实例和许可。独立实例打开临时 ZMX 及随附 AGF、DAT，仍需 OpticStudio 能解析所用目录。交互扩展只读当前工程，在计算前后分别回读。分析窗口在下方逐光线复核范围基础上增加偶次和奇次非球面的面型、参数以及膜层名称核对。同名膜系的 DAT 内容仍需另行确认。处方不符或超出可核对范围时交互扩展会说明原因。独立实例可单列未核对的可导出处方结果，此时不显示 ΔRMS。若 ZOSPy 已返回数值但读取说明信息失败，界面标明缺失的元数据，保留本次原生结果。
 
 ### 逐光线复核与离线包

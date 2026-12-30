@@ -165,6 +165,10 @@ ruff format --check opticcopilot tests
 - [x] 标准点列图按场号选取二维单场或全部系统场点，图、表、文本、CSV 和历史记录保留场号与坐标。（spot_analysis.py · StandardSpot.field_indices / standard_spot、static/desktop.js / diagnostics.js / plots.js / text-report.js / workspace.js，未运行测试）
 - [x] Zemax 点列按完整视场表的径向或矩形归一化发射，按场号、谱线配对，发射数或到达数不同时标明原因并留空差值。（zos_engine.py · _zemax_field_coords / _zemax_batch_spots / _attach_deltas、static/analysis-view.js · drawZemaxSpots，未运行测试，未在授权 Windows 联调）
 - [ ] 核对标准点列的单场与全场。同 Y 不同 X、角度与高度场、非首参考色下，按相同六角或方格采样比较落点及 RMS，核对旧会话和 CSV。在授权 OpticStudio 对照径向及矩形归一化、零跨度轴、主光线和加权质心，确认不同到达数不输出 ΔRMS。
+- [x] 实光线和偏振单光线按场号追迹同 Y 不同 X 的场点，窗口、文本、CSV 与记录保留实际视场、谱线、瞳点和入射态。（aberrations.py · SingleRay / trace_path，polarization.py · polarization_ray_trace，static/desktop.js / diagnostics.js / text-report.js / workspace.js，agent.py · _brief，未运行测试）
+- [x] ZOS-API 单光线按整表换算 Hx、Hy。偏振追迹使用 SingleRayNormPolFull，同瞳几何追迹提供渐晕码，无偏振光按正交态等功率合成。（zos_engine.py · _zemax_single_ray，zos_runner.py · trace_polarized_ray，polarization.py · transverse_stokes，static/analysis-view.js，未运行测试，未在授权 Windows 联调）
+- [x] 无偏振入射的光线、光瞳图与透过率保留空 Jones 参数，Zemax 原生偏振光瞳图明确提示需要指定入射态。（polarization.py · resolve_input_state / jones_parameters，zos_engine.py · _run_zemax_for_tool，未运行测试）
+- [ ] 核对二维单光线。旋转对称透射镜头选 X 正负对称、Y 相同的场点与镜像瞳点，像面 X 应反号而 Y 和光程一致。检查修改坐标、旧会话、截光中止与 CSV。理想轴上光线 H/V 的 S1 应为 +1/−1，无偏振出射 Stokes 为 (1,0,0,0)，绝对误差目标 1e-10。在授权 OpticStudio 上按同一场号、谱线、瞳点、参考基和实际膜系核对像面交点、渐晕、强度及正交态合成。
 - [ ] 扩展单场操作数和其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
 
@@ -213,7 +217,7 @@ ruff format --check opticcopilot tests
 - [ ] 增加倾斜高斯束及光束文件读写，保留坐标、波长、束腰、复场和功率单位。
 - [x] 由 Optiland 复瞳与高斯基模计算接收和系统效率。工作台设置 MFD 或 NA，扫描 X/Y 偏心、X/Y 倾斜和离焦，导出 CSV。（image_fiber.py、static/diagnostics.js / desktop.js，未运行测试）
 - [ ] 按模式或接收锥计算多模光纤耦合，明确采用的模型及适用范围。
-- [x] 实现逐面三维偏振光线追迹，复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、二向衰减、相位延迟、累计 Stokes 矢量、DOP、2×2 Jones 与 4×4 Mueller 矩阵，并接通工作台、CSV 导出与 ZOS-API `CreateNormPol` 对照。（polarization.py · polarization_ray_trace / jones_to_mueller、tools.py、api.py、zos_runner.py · trace_polarized_ray、zos_engine.py、static/index.html / diagnostics.js / analysis-view.js / workspace.js，未运行测试）
+- [x] 实现逐面三维偏振光线追迹，复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、二向衰减、相位延迟、累计 Stokes 矢量、DOP、2×2 Jones 与 4×4 Mueller 矩阵，并接通工作台、CSV 导出与 ZOS-API 像面偏振结果。（polarization.py · polarization_ray_trace / jones_to_mueller、tools.py、api.py、zos_runner.py · trace_polarized_ray、zos_engine.py、static/index.html / diagnostics.js / analysis-view.js / workspace.js，未运行测试）
 - [ ] 扩展全瞳偏振相位像差图与偏振透射光扇。
 - [ ] 支持双折射介质中的普通光与非普通光传播，记录相位差和能量分配。
 - [ ] 支持膜层厚度与材料联合优化、多角度光谱目标及膜厚公差。角度和波长扫描已有 s/p 反射与透射相位及相对延迟输出（engineering.py · coating_data）。

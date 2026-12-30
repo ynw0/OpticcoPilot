@@ -48,20 +48,6 @@ class EngineOptions(Model):
     normalize: bool = False
 
 
-def _field_y(lens, angle):
-    # 与 export_zmx 的 angle / object_height 场点定义一致。
-    if lens.has_2d_fields or lens.field_type != "angle":
-        raise ValueError("该逐光线分析需要一维角度视场。二维或高度场请使用原生 PSF、MTF 窗口。")
-    if angle not in lens.fields:
-        raise ValueError("所选视场不在镜头场点表中。")
-    maximum = lens.fields[-1]
-    if not maximum:
-        return 0.
-    if lens.object_distance_mm is not None:
-        return float(np.tan(np.radians(angle)) / np.tan(np.radians(maximum)))
-    return angle / maximum
-
-
 def _zemax_field_coords(system, lens):
     """BatchRayTrace 的 Hx、Hy 以当前 OpticStudio 整张视场表归一化。"""
     fields = system.SystemData.Fields
@@ -82,6 +68,44 @@ def _zemax_field_coords(system, lens):
     else:
         raise ValueError(f"不支持的 OpticStudio 视场归一化方式 {mode}。")
     return np.divide(xy, scale, out=np.zeros_like(xy), where=scale != 0).tolist()
+
+
+def _zemax_single_ray(system, lens, spec):
+    from .polarization import _INPUT_JONES, PolarizationRay, jones_parameters, resolve_input_state, transverse_stokes
+
+    index = lens.field_index(spec.field_deg, spec.field_number)
+    hx, hy = _zemax_field_coords(system, lens)[index]
+    wave = spec.line + 1
+    # 偏振接口不返回渐晕码，先用同场、同色、同瞳点的几何光线检查通光。
+    ray = zos_runner.trace_rays(system, [(spec.px, spec.py)], hx, hy, wave)[0]
+    result = {
+        **lens.field_info(index), "wavelength_nm": lens.wavelengths[spec.line],
+        "hx": hx, "hy": hy, "px": spec.px, "py": spec.py,
+        "arrived": "xy" in ray, "xy_mm": ray.get("xy"),
+        "error": ray["error"], "vignette": ray["vignette"],
+    }
+    if not isinstance(spec, PolarizationRay):
+        return result
+
+    result["input_state"] = spec.input_state
+    _, _, jones = resolve_input_state(spec)
+    result["input_jones"] = jones_parameters(jones)
+    if not result["arrived"]:
+        return result
+    # 无偏振光由等功率的两个正交态非相干叠加，不能平均复振幅。
+    states = {spec.input_state: jones} if jones is not None else {k: _INPUT_JONES[k] for k in ("H", "V")}
+    components = {}
+    for state, amplitudes in states.items():
+        pol = zos_runner.trace_polarized_ray(system, hx, hy, spec.px, spec.py, *amplitudes, wave)
+        if not pol["arrived"]:
+            return {**result, **pol, "failed_state": state, "xy_mm": None}
+        electric = np.array([complex(*pol[k]) for k in ("ex", "ey", "ez")])
+        pol["stokes"] = transverse_stokes(pol["lmn"], electric, pol["intensity"]).tolist()
+        components[state] = pol
+    if len(states) == 1:
+        return {**result, **components[spec.input_state]}
+    stokes = np.mean([p["stokes"] for p in components.values()], axis=0).tolist()
+    return {**result, "intensity": stokes[0], "stokes": stokes, "components": components}
 
 
 def _zemax_batch_spots(system, lens, spec, line_idx):
@@ -150,6 +174,9 @@ def _verify_prescription(system, ref, stage):
 def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: EngineOptions) -> dict:
     mode = settings["zos_mode"]
     instance = settings["zos_instance"] if mode == "extension" else None
+    if name == "polarization_ray":
+        # 与本地几何路径一致。入射态逐光线传给 SingleRayNormPolFull，不依赖工程的默认 Jones 态。
+        lens = lens.model_copy(update={"polarization": "ignore"})
     line = getattr(spec, "line", 0)
     if line is None:
         line = getattr(spec, "reference_line", 0)
@@ -208,42 +235,17 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                         maximum_frequency=options.maximum_frequency, use_dashes=options.use_dashes,
                         use_polarization=options.use_polarization, show_diffraction_limit=options.show_diffraction_limit,
                     )["fft_mtf"]
-            elif name == "single_ray":
-                if spec.px**2 + spec.py**2 > 1:
-                    raise ValueError("光瞳坐标超出单位圆。")
-                hy = _field_y(lens, spec.field_deg)
-                ray = zos_runner.trace_rays(system, [(spec.px, spec.py)], 0.0, hy, line + 1)[0]
-                payload["single_ray"] = {
-                    "field_deg": spec.field_deg,
-                    "wavelength_nm": lens.wavelengths[line],
-                    "px": spec.px,
-                    "py": spec.py,
-                    "arrived": "xy" in ray,
-                    "xy_mm": ray.get("xy"),
-                    "error": ray["error"],
-                    "vignette": ray["vignette"],
-                }
-            elif name == "polarization_ray":
-                from .polarization import resolve_input_state
-
-                if spec.px**2 + spec.py**2 > 1:
-                    raise ValueError("光瞳坐标超出单位圆。")
-                hy = _field_y(lens, spec.field_deg)
-                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
-                pol = zos_runner.trace_polarized_ray(system, 0.0, hy, spec.px, spec.py, jx, jy, px_deg, py_deg, line + 1)
-                payload["polarization_ray"] = {
-                    "field_deg": spec.field_deg,
-                    "wavelength_nm": lens.wavelengths[line],
-                    "px": spec.px,
-                    "py": spec.py,
-                    "input_state": spec.input_state,
-                    **pol,
-                }
+            elif name in ("single_ray", "polarization_ray"):
+                payload[name] = _zemax_single_ray(system, lens, spec)
+                payload["args"] = spec.model_dump(mode="json", exclude_unset=True)
             elif name == "polarization_pupil_map":
                 from .polarization import resolve_input_state
 
                 index = lens.field_index(spec.field_deg)
-                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
+                _, _, jones = resolve_input_state(spec)
+                if jones is None:
+                    raise ValueError("Zemax 偏振光瞳图需要指定 Jones 态，无法用单一光瞳图表示无偏振入射。")
+                jx, jy, px_deg, py_deg = jones
                 selected = NativeSettings(
                     operation="pupil_map",
                     field=index + 1,
@@ -257,7 +259,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
             elif name == "polarization_transmission":
                 from .polarization import resolve_input_state
 
-                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
+                _, _, jones = resolve_input_state(spec)
                 selected = NativeSettings(
                     operation="transmission",
                     field=1,
@@ -265,8 +267,9 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     grid=options.grid,
                 )
                 payload["wavelength_nm"] = None if spec.line is None else lens.wavelengths[spec.line]
-                extra = {"unpolarized": spec.input_state == "unpolarized"}
-                if spec.input_state != "unpolarized":
+                extra = {"unpolarized": jones is None}
+                if jones is not None:
+                    jx, jy, px_deg, py_deg = jones
                     extra.update(jx=jx, jy=jy, x_phase=px_deg, y_phase=py_deg)
                 payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
             else:

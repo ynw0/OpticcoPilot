@@ -15,15 +15,14 @@ from .model import Lens, Model, surface_frames
 
 PolarizationInput = Literal["unpolarized", "H", "V", "L45", "L-45", "RCP", "LCP", "custom"]
 
-_PAULI = (
-    np.array([[1.0, 0.0], [0.0, 1.0]], dtype=complex),
-    np.array([[1.0, 0.0], [0.0, -1.0]], dtype=complex),
-    np.array([[0.0, 1.0], [1.0, 0.0]], dtype=complex),
-    np.array([[0.0, -1.0j], [1.0j, 0.0]], dtype=complex),
-)
+_PAULI = np.array([
+    [[1, 0], [0, 1]],
+    [[1, 0], [0, -1]],
+    [[0, 1], [1, 0]],
+    [[0, -1j], [1j, 0]],
+], dtype=complex)
 
 _INPUT_JONES: dict[str, tuple[float, float, float, float]] = {
-    "unpolarized": (1.0, 0.0, 0.0, 0.0),
     "H": (1.0, 0.0, 0.0, 0.0),
     "V": (0.0, 1.0, 0.0, 0.0),
     "L45": (math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0),
@@ -44,11 +43,8 @@ class PolarizationStateSpec(Model):
     y_phase_deg: float = Field(default=0.0, description="custom 入射 Ey 相位 °（对齐 Zemax Y-Phase）")
 
 
-class PolarizationRay(PolarizationStateSpec):
-    line: int = Field(default=0, ge=0)
-    field_deg: float = 0.0
-    px: float = Field(default=0.0, ge=-1, le=1)
-    py: float = Field(default=0.0, ge=-1, le=1)
+class PolarizationRay(PolarizationStateSpec, SingleRay):
+    """在同一条几何实光线上传播窗口指定的入射偏振态。"""
 
 
 class PolarizationPupilMap(PolarizationStateSpec):
@@ -72,10 +68,10 @@ class PolarizationTransmission(PolarizationStateSpec):
     )
 
 
-def resolve_input_state(spec: PolarizationStateSpec) -> tuple[np.ndarray, np.ndarray | None, tuple[float, float, float, float]]:
-    """返回 (input_stokes[4], input_jones[2] or None, (jx, jy, x_phase_deg, y_phase_deg))。"""
+def resolve_input_state(spec: PolarizationStateSpec) -> tuple[np.ndarray, np.ndarray | None, tuple[float, float, float, float] | None]:
+    """返回入射 Stokes、Jones 矢量和振幅相位。无偏振光没有单一 Jones 态。"""
     if spec.input_state == "unpolarized":
-        return np.array([1.0, 0.0, 0.0, 0.0], dtype=float), None, (1.0, 0.0, 0.0, 0.0)
+        return np.array([1.0, 0.0, 0.0, 0.0]), None, None
     if spec.input_state == "custom":
         jx, jy, px_deg, py_deg = float(spec.jx), float(spec.jy), float(spec.x_phase_deg), float(spec.y_phase_deg)
         norm = math.hypot(jx, jy)
@@ -87,11 +83,29 @@ def resolve_input_state(spec: PolarizationStateSpec) -> tuple[np.ndarray, np.nda
     ex = jx * complex(math.cos(math.radians(px_deg)), math.sin(math.radians(px_deg)))
     ey = jy * complex(math.cos(math.radians(py_deg)), math.sin(math.radians(py_deg)))
     e_vec = np.array([ex, ey], dtype=complex)
-    s0 = float(abs(ex) ** 2 + abs(ey) ** 2)
-    s1 = float(abs(ex) ** 2 - abs(ey) ** 2)
-    s2 = float(2.0 * (ex * ey.conjugate()).real)
-    s3 = float(2.0 * (ex.conjugate() * ey).imag)
-    return np.array([s0, s1, s2, s3], dtype=float), e_vec, (jx, jy, px_deg, py_deg)
+    return _stokes(e_vec), e_vec, (jx, jy, px_deg, py_deg)
+
+
+def jones_parameters(values):
+    if values is None:
+        return None
+    jx, jy, x_phase_deg, y_phase_deg = values
+    return dict(jx=jx, jy=jy, x_phase_deg=x_phase_deg, y_phase_deg=y_phase_deg)
+
+
+def _stokes(e: np.ndarray) -> np.ndarray:
+    return (e.conj() @ _PAULI @ e).real
+
+
+def transverse_stokes(lmn, electric_field, intensity):
+    """将像面三维电场投影到出射光线的横向基，以原生追迹强度作为 S0。"""
+    if intensity == 0:
+        return np.zeros(4)
+    basis = np.stack(_transverse_basis(np.asarray(lmn)))
+    stokes = _stokes(basis @ electric_field)
+    if stokes[0] <= 0:
+        raise ValueError("偏振光线的出射强度非零，但横向电场为零。")
+    return stokes * (intensity / stokes[0])
 
 
 def jones_to_mueller(jones: np.ndarray) -> np.ndarray:
@@ -343,13 +357,9 @@ def _trace_polarization_batch(
 
 def polarization_ray_trace(lens: Lens, spec: PolarizationRay) -> dict:
     """沿单条实光线逐面计算 s/p 振幅相位、二向衰减、相位延迟、Stokes 与 Mueller 矩阵。"""
-    if spec.line >= len(lens.wavelengths):
-        raise ValueError("所选谱线超出波长表。")
-    if spec.px**2 + spec.py**2 > 1.0 + 1e-12:
-        raise ValueError("光瞳坐标超出单位圆。")
-
     s_in, e_in, jones_tuple = resolve_input_state(spec)
-    ray = single_ray(lens, SingleRay(line=spec.line, field_deg=spec.field_deg, px=spec.px, py=spec.py))
+    # 逐面 Jones 传播使用本次入射态，几何路径不再叠加系统默认偏振。
+    ray = single_ray(lens.model_copy(update={"polarization": "ignore"}), spec)
 
     p_total = np.eye(3, dtype=complex)
     q_total = np.eye(3, dtype=float)
@@ -490,17 +500,11 @@ def polarization_ray_trace(lens: Lens, spec: PolarizationRay) -> dict:
 
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
-        "field_deg": spec.field_deg,
-        "px": spec.px,
-        "py": spec.py,
+        **lens.field_info(ray["field_number"] - 1),
+        "hx": ray["hx"], "hy": ray["hy"], "px": spec.px, "py": spec.py,
         "input_state": spec.input_state,
         "input_stokes": [float(v) for v in s_in],
-        "input_jones": {
-            "jx": jones_tuple[0],
-            "jy": jones_tuple[1],
-            "x_phase_deg": jones_tuple[2],
-            "y_phase_deg": jones_tuple[3],
-        },
+        "input_jones": jones_parameters(jones_tuple),
         "arrived": bool(ray["arrived"]),
         "path": rows,
         "summary": summary_out,
@@ -571,12 +575,7 @@ def polarization_pupil_map(lens: Lens, spec: PolarizationPupilMap) -> dict:
         "grid": spec.grid,
         "input_state": spec.input_state,
         "input_stokes": [float(v) for v in s_in],
-        "input_jones": {
-            "jx": jones_tuple[0],
-            "jy": jones_tuple[1],
-            "x_phase_deg": jones_tuple[2],
-            "y_phase_deg": jones_tuple[3],
-        },
+        "input_jones": jones_parameters(jones_tuple),
         "launched": len(px_list),
         "arrived": len(samples),
         "summary": {
@@ -721,11 +720,6 @@ def polarization_transmission(lens: Lens, spec: PolarizationTransmission) -> dic
         "points": len(axis_values),
         "rings": spec.rings if spec.axis == "field" else None,
         "input_state": spec.input_state,
-        "input_jones": {
-            "jx": jones_tuple[0],
-            "jy": jones_tuple[1],
-            "x_phase_deg": jones_tuple[2],
-            "y_phase_deg": jones_tuple[3],
-        },
+        "input_jones": jones_parameters(jones_tuple),
         "curves": curves,
     }

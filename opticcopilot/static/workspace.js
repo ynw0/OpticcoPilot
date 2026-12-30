@@ -201,6 +201,9 @@ function historyToolArgs(args) {
     return hiddenInputKeys.has(key.toLowerCase().replace(/[-_]/g,""))?"[已隐藏]":value;
   },2);
 }
+function historyFieldLabels(lens){
+  return Array.isArray(lens?.fields)?lens.fields.map((_,i)=>systemFieldLabel(lens,i)).join(" / "):"未记录";
+}
 function showHistoricalInput(item,time) {
   const panel=info("历史输入 · "+item.name+" · "+time);
   const lens=item.lens, args=item.args;
@@ -211,7 +214,7 @@ function showHistoricalInput(item,time) {
   analysisTable(["输入条件","历史记录"],[
     ["镜头名称",lens?.name??"独立任务 / 未记录"],
     ["工具",item.name],["波长 nm",values(lens?.wavelengths)],
-    ["视场 °",values(lens?.fields)],["采样",sampling.join("；")||"未记录"],
+    ["视场",historyFieldLabels(lens)],["采样",sampling.join("；")||"未记录"],
   ],panel);
   if(args!=null){
     const text=historyToolArgs(args),pre=document.createElement("pre");
@@ -313,6 +316,11 @@ function drawArchivedCalculation(item,target) {
     else if(item.name==="wave_optics"&&data.maps)drawWaveOptics(graph,data);
     else if(item.name==="zernike"&&data.convention)drawZernike(graph,data);
     else if(item.name==="full_field"&&data.points)drawFullField(graph,data);
+    else if(["single_ray","polarization_ray"].includes(item.name)&&data.path?.length){
+      const rayPanel=document.createElement("div");
+      graph.append(rayPanel);
+      drawDiagnostic(item.name==="single_ray"?"ray":"polarization_ray",data,item.args,{target:rayPanel,lens:item.lens});
+    }
     else if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
       drawStandardSpot(data,graph);
     else if(item.name==="spot_matrix"&&Number.isFinite(data.extent_um)&&data.extent_um>0&&
@@ -350,7 +358,7 @@ function showOfflineCalculation(entry) {
     (entry.imported_from!==entry.source?" · 记录来源 "+entry.imported_from:"")+"。只查看文件内容，不复算、不采用候选。");
   analysisTable(["记录","值"],[["工具",item.name],["原镜头",item.lens?.name??"独立任务 / 未记录"],
     ["谱线 nm",Array.isArray(item.lens?.wavelengths)?item.lens.wavelengths.join(" / "):"未记录"],
-    ["视场 °",Array.isArray(item.lens?.fields)?item.lens.fields.join(" / "):"未记录"]],panel);
+    ["视场",historyFieldLabels(item.lens)]],panel);
   drawArchivedCalculation(item,panel);
   const title=document.createElement("h3");title.textContent="原始数据浏览";
   panel.append(title);archivedResultBrowser(item,panel);
@@ -505,11 +513,14 @@ function showRecords() {
         const p=info("历史 Zernike · "+item.lens.name+" · "+time);
         p.append(control("返回记录",showRecords));drawZernike(p,item.result);
       }));
-      if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
-        const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
-        p.append(control("返回记录",showRecords));
-        drawArchivedCalculation(item,p);
-      }));
+      if (["standard_spot","single_ray","polarization_ray"].includes(item.name)){
+        const title={standard_spot:"标准点列图",single_ray:"逐面光线",polarization_ray:"逐面偏振"}[item.name];
+        row.append(control("查看"+title,()=>{
+          const p=info("历史"+title+" · "+item.lens.name+" · "+time);
+          p.append(control("返回记录",showRecords));
+          drawArchivedCalculation(item,p);
+        }));
+      }
       if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
         const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);
         matrix.append(control("返回记录",showRecords));

@@ -359,6 +359,7 @@ function compareWindows() {
 function snapshotConditions(record, analysisName) {
   const a = record.args ?? {}, r = record.result ?? {}, l = record.lens ?? {};
   const zos=r.engine_comparison;
+  const ray=zos?.single_ray??zos?.polarization_ray;
   const entries = values => [...new Set(values.filter(v=>v!=null))];
   const asList = v => Array.isArray(v)?v:v==null?[]:[v];
   const fields = entries([
@@ -372,8 +373,8 @@ function snapshotConditions(record, analysisName) {
     ...asList(r.lines).map(line=>line?.wavelength_nm),
   ]);
   if(zos?.status==="ok"&&r.source==="zemax"){
-    fields.push(...entries([zos.field_deg,...asList(zos.fields_deg),...(zos.rows??[]).map(row=>row.field_deg)]));
-    waves.push(...entries([zos.wavelength_nm,...asList(zos.wavelengths_nm),...(zos.rows??[]).map(row=>row.wavelength_nm)]));
+    fields.push(...entries([ray?.field_deg,zos.field_deg,...asList(zos.fields_deg),...(zos.rows??[]).map(row=>row.field_deg)]));
+    waves.push(...entries([ray?.wavelength_nm,zos.wavelength_nm,...asList(zos.wavelengths_nm),...(zos.rows??[]).map(row=>row.wavelength_nm)]));
     if(zos.fft_mtf||zos.native_analysis?.ray_fan){
       if(!fields.length)fields.push(...(zos.options?.field_deg==null?l.fields:[zos.options.field_deg]));
       if(!waves.length)waves.push(...(zos.options?.wavelength==null?l.wavelengths:[l.wavelengths[zos.options.wavelength]]));
@@ -385,7 +386,7 @@ function snapshotConditions(record, analysisName) {
     waves.push(l.wavelengths[a.line]);
   const show = v=>v==null||v===""?"未记录":typeof v==="object"?JSON.stringify(v):String(v);
   const withUnit=(values,unit)=>values.length?values.join(" / ")+" "+unit:"未记录";
-  const fieldRows=r.source==="zemax"?(zos.field_points??zos.rows??[zos]):
+  const fieldRows=r.source==="zemax"?(zos.field_points??zos.rows??[ray??zos]):
     record.name==="standard_spot"?asList(r.fields):r.field_number!=null?[r]:asList(r.lines?.[0]?.fields??r.samples);
   const numbered=entries(fieldRows.filter(f=>f?.field_number!=null).map(opticalFieldLabel));
   const displayedNumber=record.analysis_window?.display?.mtfFieldNumber;
@@ -397,6 +398,8 @@ function snapshotConditions(record, analysisName) {
     ["pupil_spokes","入瞳方位数"],["pupil_tolerance","归一化半径容差"],
     ["pupil_refinements","入瞳加密级数"],["pupil_area_tolerance","通光面积比容差"],
     ...Object.entries(waveInputs).map(([key,[,label]])=>[key,label]),
+    ["px","Px"],["py","Py"],["input_state","入射偏振"],["jx","Jx"],["jy","Jy"],
+    ["x_phase_deg","X 相位 °"],["y_phase_deg","Y 相位 °"],
     ["beam_a","测量臂"],["beam_b","参考臂"],["calibration_radius","标定弦半径"],
     ["basis","Zernike 制式"],["terms","拟合项数"],["obscuration","遮拦比 ε"],["scan","扫描方向"],
     ...(record.name==="full_field"?fullFieldControls.map(id=>[id,analysisPresetLabel(id)]):[]),
@@ -863,6 +866,8 @@ function independentParameterLabel(key,view) {
   if(view==="cardinal_points"&&key==="last_surface")return "末面";
   if(view==="full_field"&&key==="field_deg")return "网格中心场";
   const labels={
+    px:"归一化瞳坐标 Px",py:"归一化瞳坐标 Py",input_state:"入射偏振",
+    jx:"Jx 振幅",jy:"Jy 振幅",x_phase_deg:"X 相位 °",y_phase_deg:"Y 相位 °",
     beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
     surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",
     selected_configuration:"结构名（空白为所有已选结构）",
@@ -903,6 +908,7 @@ function legacyFieldNumber(y,fields) {
   return index>=0&&fields.lastIndexOf(Number(y))===index?index+1:"Y="+y;
 }
 const analysisChoices={
+  input_state:{unpolarized:"无偏振",H:"水平 H",V:"垂直 V",L45:"线偏振 +45°","L-45":"线偏振 −45°",RCP:"右旋 RCP",LCP:"左旋 LCP",custom:"自定义 Jones"},
   zos_grid:{32:32,64:64,128:128,256:256,512:512},image_grid:{32:32,64:64,128:128,256:256,512:512},
   mtfMode:{poly:"复色（全部波长）",mono:"单色（所选波长）"},
   rms_data:{spot:"光斑半径 μm",wavefront:"波前 RMS λ"},
@@ -942,7 +948,10 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     readValue=()=>key==="target"?input.value:Number(input.value);
   }else if(analysisChoices[key]){
     input=document.createElement("select");
-    for(const [id,title] of Object.entries(analysisChoices[key]))input.add(new Option(title,id));
+    for(const [id,title] of Object.entries(analysisChoices[key])){
+      if(id==="custom"&&state.view!=="polarization_ray")continue;
+      input.add(new Option(title,id));
+    }
     input.value=value;
     readValue=()=>input.value;
   }else if(key==="defocus_mm"){
@@ -993,6 +1002,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
         if(!source||!source.matches("input[type=number]"))input.step="any";
         input.required=true;
         if(["surface","first_surface","last_surface"].includes(key)){input.min=1;input.step=1;}
+        if(["px","py"].includes(key))input.step="any";
         if(["frequency","maximum_frequency","image_delta","scaleMax"].includes(key)){input.min=0;input.step="any";}
         if(key==="points"){
           const survey=state.view==="field_survey";
@@ -1038,7 +1048,7 @@ function independentDisplay(state) {
   };
 }
 function independentRequest(state) {
-  const display=independentDisplay(state),args=independentArgs(state,state.view==="huygens_mtf"),engine=activeComputeEngine(state.win);
+  const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray"].includes(state.view)),engine=activeComputeEngine(state.win);
   const engine_options={plot:state.win.dataset.plot};
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
@@ -1286,6 +1296,9 @@ function setupWindowSettings(state,details,spec){
     const show=(key,enabled)=>{if(controls[key])controls[key].parentElement.hidden=!enabled;};
     for(const key of state.zosKeys)show(key,engine!=="native");
     if(fields.primary_line)show("primary_line",engine!=="native"&&fields.primary_line.options.length>1);
+    if(state.view==="polarization_ray"){
+      for(const key of ["jx","jy","x_phase_deg","y_phase_deg"])show(key,fields.input_state.value==="custom");
+    }
     if(state.view==="huygens")for(const key of ["huygens_pupil","huygens_image","huygens_pitch_um"])show(key,engine!=="zemax");
     if(state.view==="huygens_mtf"){
       show("line",!fields.huygens_all.checked);
@@ -1405,7 +1418,8 @@ function createIndependentAnalysis(spec,current=read()) {
     const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));
     state.syncZernike=setupIndependentZernike(fields);
   }else{
-    const params=view==="interferogram"?{...pupilDefaults,...args}:args;
+    const params=view==="interferogram"?{...pupilDefaults,...args}:
+      view==="polarization_ray"?{jx:1,jy:0,x_phase_deg:0,y_phase_deg:0,...args}:args;
     for(const [key,value] of Object.entries(params)){
       if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
         if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
@@ -1484,7 +1498,7 @@ function createIndependentAnalysis(spec,current=read()) {
 function captureIndependentSession(win) {
   const state=win.independentAnalysis;
   let args,display;
-  try {args=structuredClone(independentArgs(state));display=independentDisplay(state);}
+  try {args=structuredClone(independentArgs(state,state.view==="polarization_ray"));display=independentDisplay(state);}
   catch(error){throw Error(state.title+" 的参数未完成："+error.message+"。请完成设置或仅导出工程。");}
   const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
   const settings=state.snapshot();

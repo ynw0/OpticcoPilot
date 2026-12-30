@@ -39,7 +39,7 @@ function textTable(headers, rows, alignRight = null) {
   return lines.join("\n");
 }
 function textPolLabel(code) {
-  return ({ ignore: "忽略偏振", unpolarized: "非偏振", x: "X 线偏振", y: "Y 线偏振" })[code] ?? (code || "—");
+  return ({ ignore: "忽略偏振", unpolarized: "无偏振", x: "X 线偏振", y: "Y 线偏振",L45:"L+45",custom:"自定义 Jones" })[code] ?? (code || "—");
 }
 function textAimLabel(code) {
   return ({ paraxial: "近轴瞄准", iterative: "实光线迭代", robust: "稳健瞄准" })[code] ?? (code || "—");
@@ -227,6 +227,21 @@ function formatSingleRayText(entry) {
   return out.join("\n");
 }
 
+function formatPolarizationRayText(entry){
+  const d=entry.result,s=d.summary;
+  const lines=["逐面偏振追迹 · "+entry.lens.name,rayConditions(d),"",
+    textTable(["面","膜系","入射角 °","Ts","Tp","延迟 °","S0","S1","S2","S3","DOP","累计透射率"],
+      d.path.map(v=>[v.surface==="image"?"像面":v.surface,v.coating,textNum(v.incidence_deg,4),
+        textNum(v.Ts),textNum(v.Tp),textNum(v.retardance_deg,4),
+        ...[0,1,2,3].map(i=>textNum(v.stokes?.[i])),textNum(v.dop),v.passed?textNum(v.transmittance):v.error??"中止"]))];
+  if(s){
+    lines.push("","无偏振透射率 "+textNum(s.unpolarized_transmittance)+"   总二向衰减 "+textNum(s.total_diattenuation)+
+      "   总相位延迟 "+textNum(s.total_retardance_deg)+"°","","累计 Mueller 矩阵",
+      ...s.mueller_4x4.map(row=>row.map(v=>textPadLeft(textNum(v,8),12)).join("  ")));
+  }
+  return lines.join("\n");
+}
+
 function formatAberrationsText(entry, view) {
   const d = entry.result ?? {};
   const out = [
@@ -319,7 +334,7 @@ function formatAnalysisText(entry, options = {}) {
   const lines=["Zemax · "+(comp.opticstudio??"OpticStudio")+" · "+(entry.lens?.name??"")];
   if(comp.message)lines.push(comp.message);
   if(comp.readback_note)lines.push(comp.readback_note);
-  if(comp.single_ray)lines.push(formatGenericText(comp.single_ray));
+  if(comp.single_ray||comp.polarization_ray)lines.push(...zemaxRayLines(comp.single_ray??comp.polarization_ray));
   if(comp.rows?.length)lines.push(textTable(["视场","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
     comp.rows.map((r,i)=>[opticalFieldLabel(r),textWave(r.wavelength_nm),r.arrived,r.launched,textNum(r.rms_um),
       textNum(r.geo_um),comp.comparison_rows?.[i]?.reason??textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
@@ -343,6 +358,7 @@ function formatOptilandText(entry, options = {}) {
   }
   if (name === "standard_spot" || view === "standard_spot") return formatStandardSpotText(entry);
   if (name === "single_ray" || view === "ray") return formatSingleRayText(entry);
+  if (name === "polarization_ray" || view === "polarization_ray") return formatPolarizationRayText(entry);
   if (name === "aberrations" || ["fans", "field", "longitudinal"].includes(view)) return formatAberrationsText(entry, view);
   if (name === "through_focus" || view === "through_focus") {
     const d = entry.result;

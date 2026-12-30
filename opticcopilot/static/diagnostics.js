@@ -201,12 +201,13 @@ function renderDiagnostic(view,data,args,display,panel){
             ? v.surface + " (反射面)"
             : v.surface;
     const signLabel = (v) => (v.propagation_sign == null ? "—" : v.propagation_sign > 0 ? "+1" : "-1");
-    panel.append(bar(`${data.wavelength_nm} nm · ${opticalFieldLabel(data)} · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
+    panel.append(bar(rayConditions(data)+" · 光程起点为"+origin));
     panel.append("含全局/局部交点、法线与方向余弦；入射角相对法线，轴夹角相对 +Z 轴，光程带符号。");
     panel.append(bar(control("导出逐面光线 CSV",()=>{
       const stopped=data.path.find(v=>v.passed===false)?.surface;
+      const {labels,values}=rayCsvConditions(data);
       saveTableCsv("逐面光线",[
-        "波长 nm","视场 °","Px","Py","光程参考","中止面","面","面型",
+        ...labels,"光程参考","中止面","面","面型",
         "全局 X mm","全局 Y mm","全局 Z mm","局部 X mm","局部 Y mm","局部 Z mm",
         "全局法线 Nx","全局法线 Ny","全局法线 Nz","局部法线 Nx","局部法线 Ny","局部法线 Nz",
         "全局入射 L","全局入射 M","全局入射 N","局部入射 L","局部入射 M","局部入射 N",
@@ -214,7 +215,7 @@ function renderDiagnostic(view,data,args,display,panel){
         "入射角 °","入射轴夹角 °","面前 n","面后 n","传播方向",
         "分段光程 mm","累计光程 mm","相对强度","状态","错误原因","环曲面矢高残差 mm",
       ],data.path.map(v=>[
-        data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,v.surface_type??"standard",
+        ...values,data.opl_reference,stopped,v.surface,v.surface_type??"standard",
         ...[0,1,2].map(k=>v.xyz_mm?.[k]),...[0,1,2].map(k=>v.local_xyz_mm?.[k]),
         ...[0,1,2].map(k=>v.normal?.[k]),...[0,1,2].map(k=>v.local_normal?.[k]),
         ...[0,1,2].map(k=>v.incoming_lmn?.[k]),...[0,1,2].map(k=>v.local_incoming_lmn?.[k]),
@@ -265,7 +266,7 @@ function renderDiagnostic(view,data,args,display,panel){
     }
   } else if (view === "polarization_ray") {
     const s = data.summary;
-    panel.append(bar(`${data.wavelength_nm} nm · ${opticalFieldLabel(data)} · P(${data.px}, ${data.py}) · 入射态 ${data.input_state} · 到达 ${data.arrived ? "是" : "否"}`));
+    panel.append(bar(rayConditions(data)+(data.arrived?" · 到达像面":" · 光线中止")));
     if (s) {
       panel.append(bar(
         `总透射率 ${fmt(s.transmittance * 100, 3)}%`,
@@ -276,10 +277,11 @@ function renderDiagnostic(view,data,args,display,panel){
       ));
     }
     panel.append(bar(control("导出逐面偏振 CSV", () => {
+      const {labels,values}=rayCsvConditions(data);
       saveTableCsv("逐面偏振追迹", [
-        "面","面型","膜系","入射角 °","|ts|","|tp|","φs °","φp °","Ts","Tp","二向衰减 D","相位延迟 δ °","S0","S1","S2","S3","DOP","累计透射率","状态",
+        ...labels,"面","面型","膜系","入射角 °","|ts|","|tp|","φs °","φp °","Ts","Tp","二向衰减 D","相位延迟 δ °","S0","S1","S2","S3","DOP","累计透射率","状态",
       ], data.path.map(v => [
-        v.surface, v.surface_type, v.coating, v.incidence_deg, v.ts_amp, v.tp_amp, v.ts_phase_deg, v.tp_phase_deg,
+        ...values,v.surface, v.surface_type, v.coating, v.incidence_deg, v.ts_amp, v.tp_amp, v.ts_phase_deg, v.tp_phase_deg,
         v.Ts, v.Tp, v.diattenuation, v.retardance_deg,
         ...(v.stokes ?? [null, null, null, null]), v.dop, v.transmittance, v.passed ? "通过" : (v.error ?? "中止"),
       ]));
@@ -949,8 +951,12 @@ function qualityArgs(design, useWindowSampling=true, plot="both") {
     return {...sampled,with_distortion:false};
   return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
 }
-const numberedFieldViews=new Set(["psf","fft_sections","through_focus","huygens","huygens_mtf",
+const numberedFieldViews=new Set(["ray","polarization_ray","psf","fft_sections","through_focus","huygens","huygens_mtf",
   "huygens_focus_mtf","poly_mtf","geometric_mtf","poly_focus_mtf","geometric_focus_mtf","mtf3d"]);
+function initialPolarization(fallback){
+  const state=$("polarization").value;
+  return state==="ignore"?fallback:state==="L+45"?"L45":state;
+}
 function analysisRequest(view,plot) {
   const name=analysisToolName(view);
   if(view==="quality")return {name,args:qualityArgs(read(),true,plot),line:+$("line").value};
@@ -985,27 +991,21 @@ function analysisRequest(view,plot) {
   } else if (view === "footprint") {
     Object.assign(args, {surface: +$("footSurface").value, rings: $("rings").valueAsNumber});
   } else if (view === "ray" || view === "polarization_ray") {
-    Object.assign(args, {
-      field_deg: angle,
-      px: $("px").valueAsNumber,
-      py: $("py").valueAsNumber,
-      ...(view === "polarization_ray" ? { input_state: $("polarization")?.value === "unpolarized" ? "unpolarized" : "H" } : {}),
-    });
+    Object.assign(args, {px:$("px").valueAsNumber,py:$("py").valueAsNumber});
+    if(view==="polarization_ray")args.input_state=initialPolarization("H");
   } else if (view === "polarization_pupil_map") {
-    const polVal = $("polarization")?.value;
     Object.assign(args, {
       field_deg: angle,
       grid: 11,
-      input_state: polVal === "unpolarized" ? "unpolarized" : (["H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "H"),
+      input_state: initialPolarization("H"),
     });
   } else if (view === "polarization_transmission") {
     delete args.line;
-    const polVal = $("polarization")?.value;
     Object.assign(args, {
       axis: "field",
       points: 21,
       rings: Math.min(8, Math.max(2, Math.round(($("rings").valueAsNumber || 4) / 2))),
-      input_state: ["unpolarized","H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "unpolarized",
+      input_state: initialPolarization("unpolarized"),
     });
   } else if (view === "image_simulation") {
     Object.assign(args, {

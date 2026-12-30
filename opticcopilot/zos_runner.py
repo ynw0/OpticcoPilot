@@ -219,41 +219,31 @@ def trace_rays(system, pupil, hx, hy, wavelength):
 
 
 def trace_polarized_ray(system, hx, hy, px, py, jx, jy, x_phase_deg, y_phase_deg, wavelength):
-    """调用 OpticStudio ZOS-API BatchRayTrace.CreateNormPol 执行偏振光线追迹并返回像面电场、强度与 Stokes。"""
+    """SingleRayNormPolFull 返回像面方向、三维复电场和强度。渐晕码由几何追迹取得。"""
     import zospy as zp
 
     tool = system.Tools.OpenBatchRayTrace()
+    if tool is None:
+        raise RuntimeError("OpticStudio 无法打开偏振光线追迹工具。")
     try:
-        image_surface = system.LDE.NumberOfSurfaces - 1
-        ray_type = zp.constants.Tools.RayTrace.RaysType.Real
-        opd_mode = zp.constants.Tools.RayTrace.OPDMode.None_
-        data = tool.CreateNormPol(1, ray_type, float(jx), float(jy), float(x_phase_deg), float(y_phase_deg), image_surface)
-        data.ClearData()
-        data.AddRay(int(wavelength), float(hx), float(hy), float(px), float(py), opd_mode)
-        tool.RunAndWaitForCompletion()
-        data.StartReadingResults()
-        ok, ray_num, err, vig, exr, exi, eyr, eyi, ezr, ezi, intensity = data.ReadNextResult()
-        if not ok:
-            raise RuntimeError("ZOS-API 偏振光线追迹未返回有效记录。")
-        ex = complex(float(exr), float(exi))
-        ey = complex(float(eyr), float(eyi))
-        ez = complex(float(ezr), float(ezi))
-        s0 = float(abs(ex) ** 2 + abs(ey) ** 2)
-        s1 = float(abs(ex) ** 2 - abs(ey) ** 2)
-        s2 = float(2.0 * (ex * ey.conjugate()).real)
-        s3 = float(2.0 * (ex.conjugate() * ey).imag)
-        return {
-            "arrived": int(err) == 0 and int(vig) == 0,
-            "error": int(err),
-            "vignette": int(vig),
-            "intensity": float(intensity),
-            "ex": [float(ex.real), float(ex.imag)],
-            "ey": [float(ey.real), float(ey.imag)],
-            "ez": [float(ez.real), float(ez.imag)],
-            "stokes": [s0, s1, s2, s3],
-        }
+        # 按 Jones 振幅和相位发射，不另指定逐光线的 Ex/Ey/Ez 复分量。
+        result = tool.SingleRayNormPolFull(
+            zp.constants.Tools.RayTrace.RaysType.Real,
+            abs(jx), abs(jy), x_phase_deg + (180 if jx < 0 else 0), y_phase_deg + (180 if jy < 0 else 0),
+            system.LDE.NumberOfSurfaces - 1, wavelength, hx, hy, px, py,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        )
     finally:
         tool.Close()
+    ok, err, x, y, _, l, m, n, exr, exi, eyr, eyi, ezr, ezi, intensity = result
+    if err:
+        return {"arrived": False, "error": int(err)}
+    if not ok or not all(math.isfinite(v) for v in result[2:]) or intensity < 0:
+        raise RuntimeError("ZOS-API 偏振光线追迹未返回有效的像面数据。")
+    return {
+        "arrived": True, "error": 0, "xy_mm": [x, y], "lmn": [l, m, n],
+        "intensity": intensity, "ex": [exr, exi], "ey": [eyr, eyi], "ez": [ezr, ezi],
+    }
 
 
 def spot_stats(points):

@@ -144,7 +144,7 @@ def _apply_auto_apertures(lens: Lens, margin_pct: float = 5.0, rings: int = 8) -
                 update_mech=True,
             ),
         )
-        cand = report.get("candidate")
+        cand = report.get("lens") or report.get("candidate")
         if cand:
             return Lens.model_validate(cand)
     except Exception:

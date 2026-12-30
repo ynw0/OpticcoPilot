@@ -151,7 +151,7 @@ const ribbonTabs = [
         ]},
         { label: "物理光学", glyph: "psf", items: [
           "FFT PSF:psf:/psf", "干涉图:wave:/interferogram",
-          "傅科刀口阴影:psf:/foucault", "对比度损失图:graph:/contrast_loss"
+          "傅科刀口阴影:psf:/foucault", "对比度损失图:graph:/contrast_loss", "像面模拟:psf:/image_simulation", "光纤耦合:wave:/fiber_coupling"
         ]},
         { label: "目录与预设", glyph: "search", items: [
           "全部分析目录:search:analysisList", "常用分析收藏:spot:favoriteAnalysisList",

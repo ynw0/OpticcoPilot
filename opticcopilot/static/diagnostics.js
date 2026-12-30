@@ -451,6 +451,113 @@ function renderDiagnostic(view,data,args,display,panel){
         ];
       }),
     );
+  } else if (view === "image_simulation") {
+    const s = data.summary || {};
+    panel.append(bar(
+      `靶标 ${data.target} · ${data.color ? "彩色 RGB" : "单色"}（${(data.wavelengths_nm || []).map(w => fmt(w, 1)).join(" / ")} nm）`,
+      `像面 ${fmt(data.sensor_width_mm, 3)}×${fmt(data.sensor_height_mm, 3)} mm · 像元 ${fmt(data.pixel_pitch_um, 2)} μm`,
+    ));
+    panel.append(bar(
+      `最大畸变 ${fmt(s.max_distortion_pct, 3)}%`,
+      `边角相对照度 ${fmt(s.corner_illumination_pct, 2)}%`,
+      `中心/边缘 Strehl ${fmt(s.center_strehl, 3)} / ${fmt(s.edge_strehl, 3)}`,
+      `对比度保持 ${fmt((s.contrast_retention ?? 0) * 100, 1)}%`,
+    ));
+    panel.append(bar(control("下载模拟像面 PNG", () => {
+      const a = document.createElement("a");
+      a.href = data.simulated_png_b64;
+      a.download = "image_simulation.png";
+      a.click();
+    })));
+    const gridWrap = document.createElement("div");
+    gridWrap.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:8px 0;";
+    for (const [title, srcUrl] of [["理想物面靶标", data.source_png_b64], ["光学模拟像面（畸变 + 照度 + 空变 PSF）", data.simulated_png_b64]]) {
+      const fig = document.createElement("figure");
+      const img = document.createElement("img");
+      img.src = srcUrl;
+      img.alt = title;
+      img.style.cssText = "width:100%;max-width:340px;border:1px solid #cbd5e1;border-radius:4px;image-rendering:auto;";
+      fig.append(reportElement("figcaption", title), img);
+      gridWrap.append(fig);
+    }
+    panel.append(gridWrap);
+    if (Array.isArray(data.psf_zones) && data.psf_zones.length) {
+      drawTable(
+        ["视场 °", "相对视场", "Strehl", "PSF FWHM μm", "畸变 %", "相对照度 %"],
+        data.psf_zones.map(z => [
+          fmt(z.field_deg, 2), fmt(z.relative_field, 2), fmt(z.strehl, 4),
+          fmt(z.fwhm_um, 2), fmt(z.distortion_pct, 3), fmt(z.relative_illumination_pct, 2),
+        ]),
+      );
+    }
+  } else if (view === "fiber_coupling") {
+    const s = data.summary || {};
+    panel.append(bar(
+      `${data.wavelength_nm} nm · ${data.field_deg}° · F/${fmt(data.working_fno, 2)} · MFD ${fmt(data.mfd_um, 3)} μm（NA ${fmt(data.fiber_na, 4)}）`,
+      `Strehl ${fmt(data.strehl, 4)}`,
+    ));
+    panel.append(bar(
+      `接收耦合效率 ${fmt((s.receiver_efficiency ?? 0) * 100, 2)}%`,
+      `系统总效率 ${fmt((s.system_efficiency ?? 0) * 100, 2)}%`,
+      `插入损耗 ${s.insertion_loss_db == null ? "—" : fmt(s.insertion_loss_db, 3) + " dB"}`,
+      `1 dB 容差：Δx ±${fmt(s.tolerance_1db_decenter_x_um, 2)} μm · θx ±${fmt(s.tolerance_1db_tilt_x_deg, 2)}° · Δz ±${fmt(s.tolerance_1db_defocus_um, 2)} μm`,
+    ));
+    panel.append(bar(control("导出失调扫描 CSV", () => {
+      const out = [];
+      for (const [axis, unit] of [["decenter_x_um", "μm"], ["decenter_y_um", "μm"], ["tilt_x_deg", "°"], ["defocus_um", "μm"]]) {
+        for (const pt of (data.scans?.[axis] || [])) {
+          out.push([axis, unit, pt.offset, pt.receiver_efficiency, pt.system_efficiency]);
+        }
+      }
+      saveTableCsv("单模光纤耦合失调扫描", ["扫描轴", "单位", "偏移量", "接收效率", "系统效率"], out);
+    })));
+    const canvas = document.createElement("canvas");
+    canvas.width = 720; canvas.height = 250;
+    canvas.className = "psf";
+    const ctx = canvas.getContext("2d");
+    const panels = [
+      { title: "横向偏心 Δx / Δy (μm)", curves: [
+        { pts: data.scans?.decenter_x_um || [], color: "#2563eb", dash: [] },
+        { pts: data.scans?.decenter_y_um || [], color: "#16a34a", dash: [5, 3] },
+      ]},
+      { title: "角度倾斜 θx (°)", curves: [{ pts: data.scans?.tilt_x_deg || [], color: "#dc2626", dash: [] }] },
+      { title: "轴向离焦 Δz (μm)", curves: [{ pts: data.scans?.defocus_um || [], color: "#9333ea", dash: [] }] },
+    ];
+    panels.forEach((cfg, idx) => {
+      const ox = idx * 240, padL = 42, padR = 14, padT = 28, padB = 34;
+      const W = 240 - padL - padR, H = 250 - padT - padB;
+      const xs = cfg.curves.flatMap(c => c.pts.map(p => p.offset));
+      const xMin = xs.length ? Math.min(...xs) : -1, xMax = xs.length ? Math.max(...xs) : 1;
+      const sx = x => ox + padL + ((xMax > xMin ? (x - xMin) / (xMax - xMin) : 0.5) * W);
+      const sy = y => padT + H - Math.max(0, Math.min(1, y)) * H;
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+      for (const yv of [0, 0.25, 0.5, 0.75, 1]) {
+        const yp = sy(yv);
+        ctx.beginPath(); ctx.moveTo(ox + padL, yp); ctx.lineTo(ox + padL + W, yp); ctx.stroke();
+        if (idx === 0) {
+          ctx.fillStyle = "#475569"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+          ctx.fillText(Math.round(yv * 100) + "%", ox + padL - 5, yp + 4);
+        }
+      }
+      ctx.strokeStyle = "#64748b"; ctx.strokeRect(ox + padL, padT, W, H);
+      for (const c of cfg.curves) {
+        ctx.strokeStyle = c.color; ctx.lineWidth = 2; ctx.setLineDash(c.dash);
+        ctx.beginPath();
+        c.pts.forEach((p, i) => {
+          const px = sx(p.offset), py = sy(p.system_efficiency);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#1e293b"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(cfg.title, ox + padL + W / 2, 16);
+      ctx.fillStyle = "#475569"; ctx.font = "11px sans-serif";
+      ctx.fillText(`${fmt(xMin, 1)} .. ${fmt(xMax, 1)}`, ox + padL + W / 2, 240);
+    });
+    const fig = document.createElement("figure");
+    fig.append(reportElement("figcaption", "单模光纤失调灵敏度曲线（系统耦合效率）"), canvas);
+    panel.append(fig);
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
     canvas.width = 520;canvas.height = 570;
@@ -713,7 +820,7 @@ function analysisOptions() {
     $("standard").hidden = view !== "quality";
     $("diagnostic").hidden = view === "quality";
   }
-  $("angle").hidden = !["ray", "polarization_ray", "polarization_pupil_map", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
+  $("angle").hidden = !["ray", "polarization_ray", "polarization_pupil_map", "fiber_coupling", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
   $("cutLabel").hidden = view!=="opd";
   showZernikeOptions(view);
   for(const id of fullFieldControls)$(id).parentElement.hidden=view!=="full_field";
@@ -754,6 +861,8 @@ function analysisToolName(view) {
   if(view==="polarization_ray")return "polarization_ray";
   if(view==="polarization_pupil_map")return "polarization_pupil_map";
   if(view==="polarization_transmission")return "polarization_transmission";
+  if(view==="image_simulation")return "image_simulation";
+  if(view==="fiber_coupling")return "fiber_coupling";
   if(view==="psf")return "diffraction";
   if(view==="opd")return "wavefront";
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
@@ -818,6 +927,22 @@ function analysisRequest(view) {
       points: 21,
       rings: Math.min(8, Math.max(2, Math.round(($("rings").valueAsNumber || 4) / 2))),
       input_state: ["unpolarized","H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "unpolarized",
+    });
+  } else if (view === "image_simulation") {
+    delete args.line;
+    Object.assign(args, {
+      target: "usaf_bars",
+      image_size_px: 256,
+      psf_grid: 64,
+      psf_zones: 3,
+      include_distortion: true,
+      include_illumination: true,
+      include_psf: true,
+    });
+  } else if (view === "fiber_coupling") {
+    Object.assign(args, {
+      field_deg: angle,
+      grid: Math.min(256, Math.max(64, Number($("grid").value) || 128)),
     });
   } else if (view === "psf") {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });

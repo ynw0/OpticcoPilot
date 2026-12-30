@@ -11,11 +11,13 @@ from .cone import cone_marginals, trace_bundle
 from .model import (
     Lens,
     Model,
+    cardinal_axis,
     effective_mechanical_radii,
     first_order,
     optical_elements,
     propagation_signs,
     require_coaxial,
+    require_transmissive,
     surface_frames,
 )
 
@@ -212,6 +214,38 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
         o.updater.set_polarization(create_polarization(lens.polarization))
     o.ray_tracer.set_aiming(lens.aiming)
     return o
+
+
+def cardinal_points(lens: Lens, line: int, first: int, last: int):
+    """同轴透射面段的两主截面。仅修改此处私有模型的近轴半径。"""
+    require_coaxial(lens, "光学基点", allow_toroidal=True)
+    require_transmissive(lens, "光学基点")
+    if not 1 <= first <= last <= len(lens.surfaces):
+        raise ValueError(f"请按面序选择首面和末面，范围 S1 至 S{len(lens.surfaces)}。")
+    group = lens.surfaces[first-1:last]
+    n_in = lens.surfaces[first-2].index(line) if first > 1 else 1.0
+    n_out = group[-1].index(line)
+    system = optic(lens, line)
+
+    def section(axis):
+        try:
+            matrix = system.paraxial.ray_transfer_matrix(first, last)
+            return cardinal_axis(group, line, axis, n_in, n_out, matrix)
+        except ValueError as exc:
+            raise ValueError(f"S{first}–S{last}，{lens.wavelengths[line]:g} nm，{exc}") from exc
+
+    # optic() 已把 Y 向二次项计入顶点曲率。XZ 只取旋转半径。
+    y = section("y")
+    toroids = [(i, s) for i, s in enumerate(group, first) if s.is_toroidal]
+    for i, surface in toroids:
+        system.surfaces[i].geometry.paraxial_radius = surface.radius_x or np.inf
+    x = section("x") if toroids else y
+    return dict(first_surface=first, last_surface=last, n_in=n_in, n_out=n_out,
+                axes={"x": x, "y": y}, length_mm=sum(s.gap for s in group[:-1]),
+                bfl_y_minus_x_mm=None if x["afocal"] or y["afocal"] else y["bfl_mm"] - x["bfl_mm"],
+                engine="Optiland · ray_transfer_matrix",
+                note=f"近轴基点 · 物方从 S{first} 顶点量起，像方从 S{last} 顶点量起，沿 +Z 为正。"
+                     "焦面按平行光定义。无焦或近无焦方向不列有限基点。")
 
 
 def normalized_field(system, angle):
@@ -574,8 +608,19 @@ def trace(
             output["fft_grid"] = grid * 2
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
-        if lens.has_toroid:
-            output["paraxial_note"] = "包含柱面或环曲面。入瞳按引擎的发射基准取值，不报告单一焦距、F/# 或 ABCD。"
+        if lens.has_toroid and coaxial and not lens.has_mirrors:
+            try:
+                points = cardinal_points(lens, line, 1, len(lens.surfaces))
+            except ValueError as exc:
+                output["paraxial_note"] = f"方向基点未通过核对，{exc}"
+            else:
+                output["paraxial_axes"] = {
+                    axis: {k: data[k] for k in ("efl_mm", "bfl_mm", "power_dpt", "abcd", "afocal")}
+                    for axis, data in points["axes"].items()
+                }
+                output["paraxial_note"] = "XZ、YZ 分别计算近轴焦距。入瞳按 Y 向发射基准取值，未单独求解 X 向入瞳。"
+        elif lens.has_toroid and coaxial:
+            output["paraxial_note"] = "柱面或环曲面含反射光路，未计算方向基点。"
         if not coaxial or lens.has_mirrors or mesh:
             output["frames"] = [f.to_dict() for f in frames]
         if detail:

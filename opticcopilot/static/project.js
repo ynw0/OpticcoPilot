@@ -698,6 +698,7 @@ function projectFiles() {
   $("exportCsv").onclick = () =>
     guard(() => {
       if (!lines.length) throw Error("请先运行追迹与分析。");
+      const directional=lines.some(line=>line.paraxial_axes);
       const data = [
         [
           "波长 nm",
@@ -712,6 +713,7 @@ function projectFiles() {
           "MTF T",
           "MTF S",
           "RMS X μm", "RMS Y μm",
+          ...(directional?["XZ 有效焦距 mm","XZ 后焦距 mm","YZ 有效焦距 mm","YZ 后焦距 mm"]:[]),
         ],
       ];
       for (const line of lines) {
@@ -729,6 +731,8 @@ function projectFiles() {
             f.mtf?.T.value,
             f.mtf?.S.value,
             f.rms_x_um, f.rms_y_um,
+            ...(directional?[line.paraxial_axes?.x.efl_mm,line.paraxial_axes?.x.bfl_mm,
+              line.paraxial_axes?.y.efl_mm,line.paraxial_axes?.y.bfl_mm]:[]),
           ]);
         }
       }

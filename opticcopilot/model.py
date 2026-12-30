@@ -1049,13 +1049,17 @@ def transfer_matrix(lens: Lens, line: int):
     return _matrix(lens.surfaces, line)
 
 
-def _matrix(surfaces, line, *, to_next=False):
-    a, b, c, d, n, direction = 1.0, 0.0, 0.0, 1.0, 1.0, 1
+def _matrix(surfaces, line, *, to_next=False, initial_index=1.0, axis="y"):
+    """光线坐标为 (h, n·u)。子面段从首面前的实际介质开始。"""
+    a, b, c, d, n, direction = 1.0, 0.0, 0.0, 1.0, initial_index, 1
     for i, s in enumerate(surfaces):
         if s.is_mirror:
             direction = -direction
         m = direction * s.index(line)
-        power = (m - n) / s.radius if s.radius else 0.0
+        radius = s.radius_x if s.is_toroidal and axis == "x" else s.radius
+        power = (m - n) / radius if radius else 0.0
+        if s.is_toroidal and axis == "y":
+            power += (m - n) * 2 * s.a2
         c, d = c - power * a, d - power * b
         if to_next or i + 1 < len(surfaces):
             a, b = a + s.gap * c / m, b + s.gap * d / m
@@ -1069,6 +1073,34 @@ def first_order(lens: Lens, line: int):
         raise ValueError("系统为无焦或接近无焦，无法给出有限焦距。")
     final_sign = propagation_signs(lens)[-1]
     return {"efl_mm": -final_sign / c, "bfl_mm": -final_sign * a / c, "abcd": [[a, b], [c, d]]}
+
+
+def cardinal_axis(surfaces, line, axis, n_in, n_out, matrix):
+    """以首末面顶点为原点，物方、像方的正方向均沿 +Z。"""
+    # Optiland ray_transfer_matrix 用 (h, u)，本地矩阵用 (h, n·u)。
+    (a, b), (c, d) = np.asarray(matrix, dtype=float).tolist()
+    b, c, d = b / n_in, c * n_out, d * n_out / n_in
+    local = _matrix(surfaces, line, initial_index=n_in, axis=axis)
+    if not all(math.isfinite(v) and math.isclose(v, ref, rel_tol=1e-10, abs_tol=1e-12)
+               for v, ref in zip((a, b, c, d), local, strict=True)):
+        raise ValueError(f"{axis.upper()}Z 的 Optiland 与本地近轴矩阵不一致。")
+    afocal = max(abs(c), abs(local[2])) < 1e-14
+    if not afocal and not math.isclose(c, local[2], rel_tol=1e-8):
+        raise ValueError(f"{axis.upper()}Z 的光焦度相对误差过大，不能可靠地反求焦距。")
+    result = dict(abcd=[[a, b], [c, d]], local_abcd=[list(local[:2]), list(local[2:])],
+                  power_dpt=-1000 * c, afocal=afocal)
+    if afocal:
+        return dict(result, efl_mm=None, object_efl_mm=None, bfl_mm=None, planes=None)
+
+    # T(z'/n') M T(-z/n) 的对角元分别为横向放大率 m、1/m。
+    # 节点定义为角放大率 +1，故两侧介质不同时 m = n/n'。
+    def conjugates(m):
+        return dict(object_mm=n_in * (d - 1/m) / c, image_mm=n_out * (m - a) / c)
+
+    focal = dict(object_mm=n_in * d / c, image_mm=-n_out * a / c)
+    planes = dict(focal=focal, principal=conjugates(1), anti_principal=conjugates(-1),
+                  nodal=conjugates(n_in/n_out), anti_nodal=conjugates(-n_in/n_out))
+    return dict(result, efl_mm=-n_out/c, object_efl_mm=n_in/c, bfl_mm=focal["image_mm"], planes=planes)
 
 
 def optical_elements(lens: Lens, line: int = 0) -> list[dict]:

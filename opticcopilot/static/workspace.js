@@ -317,6 +317,8 @@ function drawArchivedCalculation(item,target) {
       drawFieldMap(graph,data);
     else if(item.name==="engineering"&&data.kind==="vignetting"&&Number.isFinite(data.epd_mm)&&data.epd_mm>0&&Array.isArray(data.fields)&&data.fields.length)
       drawPupilBoundary(graph,data);
+    else if(item.name==="engineering"&&data.kind==="cardinal_points")
+      drawDiagnostic(data.kind,data,item.args,{target:graph,lens:item.lens});
     else if(item.name==="engineering"&&data.kind==="object_cone")
       drawCone(graph,data);
     else if(item.name==="footprint"&&data.fields)
@@ -503,6 +505,12 @@ function showRecords() {
         p.append(control("返回记录",showRecords));
         surveyPlots("footprint",item.result,item.args,p);
       }));
+      if (item.name==="engineering" && item.result.kind==="cardinal_points")
+        row.append(control("查看光学基点",()=>{
+          const p=info("历史光学基点 · "+item.lens.name+" · "+time);
+          p.append(control("返回记录",showRecords),resultHighlights("cardinal_points",item.result));
+          drawEngineering(item.result,p);
+        }));
       if (item.name==="engineering" && item.result.kind==="vignetting")
         row.append(control("查看有效入瞳",()=>{
           const p=info("历史有效入瞳 · "+item.lens.name+" · "+time);

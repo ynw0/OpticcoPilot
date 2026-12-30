@@ -131,7 +131,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
     "wavefront_diffraction": ToolsetSpec(
         name="wavefront_diffraction",
         title="波前、衍射、Zernike 与工程分析",
-        summary="OPD 截面、四种 Zernike 制式、二维全视场像差、FFT PSF/Strehl、干涉/傅科/对比度损失、惠更斯 MTF、多色圈入能量与自适应有效入瞳",
+        summary="镜组 XZ/YZ 光学基点、OPD 截面、四种 Zernike 制式、二维全视场像差、FFT PSF/Strehl、干涉/傅科/对比度损失、惠更斯 MTF、多色圈入能量与自适应有效入瞳",
         tools=frozenset({
             "wavefront",
             "zernike",
@@ -146,6 +146,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "2) full_field 逐场追迹实光线 OPD 联合拟合 Standard Zernike，报告离焦、像散与彗差幅值和方向、失效点与残差，不以赛德尔近似替代实光线波前；"
             "3) wave_optics 为单色标量分析：interferogram 默认各臂主光线零相位，include_opl=true 需说明起点与偏置，max_step_waves>0.5 先提 grid；foucault 刀口遮挡侧；contrast_loss 相对同振幅零相位；"
             "4) engineering 按 kind 选择 seidel/yni/axial_color/vignetting/field_map/wave_rms_spectrum/wave_rms_focus/wave_rms_map/poly_focus_mtf/geometric_focus_mtf/mtf3d/huygens_focus_mtf/huygens_field_mtf/diffraction_energy/geometric_energy。"
+            "cardinal_points 按 first_surface、last_surface 和 line 查同轴透射面段两方向焦距、主面和节点。"
             "vignetting 加密 converged=false 时不可判达标或全遮挡，VIGN 不能代替透过通量；YNI 仅作近轴冷反射指标。"
         ),
     ),

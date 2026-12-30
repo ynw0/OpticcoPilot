@@ -351,7 +351,15 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 「分析 → 点列与光线 → 矢高与曲率截面」可查看所选面的 XZ、YZ 截面和 CSV，也可调用 `engineering` 并传入 `{"kind":"surface","surface":2}` 查看第 2 面。两截面各取 161 点。XZ 曲率为 1/Rx，YZ 曲率按 z″/(1+z′²)³ᐟ² 解析求得，顶点为 1/Ry + 2A₂。平直基底的倒半径为 0。
 - 几何追迹可用 `analyze` 和 `{"rings":16}`，不指定频率和畸变。分方向 RMS 以通过孔径的光线加权质心为基准，单位 µm，满足 RMS² = RMSx² + RMSy²。逐面光线表中，交点残差为局部面型矢高减去实际交点 Z，单位 mm。
 - 面型定义参考 OpticStudio 19.4 帮助第 259 页 Toroidal。矢高、迭代求交和法线沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ToroidalGeometry` 与 `NewtonRaphsonGeometry`。同轴面间净距在第一象限以 65 个半径、33 个方位取样，再用 SciPy 细化局部极小值。窄小干涉区仍可能漏检。
-- 瞄准使用引擎的 Y 向近轴基准，未独立求解 X 向入瞳。含环曲面的镜头暂不输出单一焦距、ABCD、轴对称 FFT MTF 或畸变，暂不支持像方及工作 F/# 孔径与轴对称优化。数值精度和 OpticStudio 对照尚待验证。
+- 同轴透射系统的追迹摘要和镜头表「系统摘要」分列 XZ、YZ 焦距和后焦距。`analyze` 的每条谱线通过 `paraxial_axes.x` 和 `paraxial_axes.y` 给出方向近轴量，单一焦距与矩阵字段留空。入瞳仍按 Y 向近轴基准瞄准，未独立求解 X 向入瞳。暂不支持轴对称 FFT MTF、畸变、像方及工作 F/# 孔径与轴对称优化。
+
+**光学基点 · XZ / YZ**
+
+在 **分析 → 点列与光线 → 光学基点** 选择谱线和首末面。默认计算整镜，镜头表跨行选区会带入面段。右击单元格可直接计算当前面或包含它的选区。主窗口末面填 0 表示跟随最后光学面。基点表和矩阵核对表可分别导出 CSV。澄光、HTTP 和 MCP 共用 `engineering`，指定 `kind="cardinal_points"`、`line`（从 0 开始）、`first_surface` 和 `last_surface`（从 1 开始，含两端，省略时取整镜）。
+
+- 范围与参考面遵循 OpticStudio [Cardinal Points](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v252/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Cardinal_Points_reports_group_the_analyze_tab_sequential.html)。仅支持同轴纯透射处方。物方基点从首面顶点量起，像方基点从末面顶点量起，沿 +Z 为正，单位 mm。有效焦距从对应主面量起。两向后焦距之差是平行入射光的近轴焦面间隔，实光线最佳焦面需另行分析。
+- 复用 Optiland 0.7.0 的 `ray_transfer_matrix(first, last)`。对柱面与环曲面分别用 XZ、YZ 顶点曲率。将光线坐标从高度与斜率转换成高度与约化斜率，对照本地逐面矩阵。ABCD 各项要求相对误差不超过 1e-10 或绝对误差不超过 1e-12，B 用 mm、C 用 mm⁻¹。两边 |C| 都小于 1e-14 mm⁻¹ 时，该方向记作无焦或近无焦，保留矩阵，有限焦距与基点留空。其余情况还要求 C 相对误差不超过 1e-8。核对失败时保留几何追迹并给出原因。
+- 取首面前、末面后实际折射率 n、n′。光焦度为 −1000C D，物方与像方有效焦距分别为 n/C、−n′/C。主面和反主面对应横向放大率 +1、−1，节点和反节点对应角放大率 +1、−1，换算为横向放大率 +n/n′、−n/n′。入射和出射介质相同时，节点与主面重合。
 
 **表面与偏振** 提供径向矢高、斜率、子午曲率、Jones 光瞳及薄膜角度和光谱扫描。膜系使用相干传输矩阵，报告 s、p 两个方向的反射率、透射率、吸收率、相位、相位差和透射二向衰减。选中理想透射面时，膜系工具单独报告对应裸界面。前向散射在选定面折射后，按给定概率与随机种子在局部切平面抽取高斯斜率并继续逐面追迹。它限于近轴入瞳瞄准和忽略偏振的理想透射系统，丢弃后向光线，独立于相干波前和优化计算。
 

@@ -19,7 +19,15 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
   }
   const fieldName=f=>f.field_deg+"°";
   const current=[data.wavelength_nm!=null?data.wavelength_nm+" nm":"",data.field_deg!=null?fieldName(data):""].filter(Boolean).join(" · ");
-  if(["quality","standard_spot","spot_matrix"].includes(view)){
+  if(view==="cardinal_points"){
+    const {x,y}=data.axes;
+    for(const [name,axis] of [["XZ",x],["YZ",y]]){
+      item(name+" · 像方有效焦距",axis.afocal?"无焦或近无焦":show(axis.efl_mm)+" mm",
+        "光焦度 "+show(axis.power_dpt)+" D"+(axis.afocal?"":" · 后焦距 "+show(axis.bfl_mm)+" mm"));
+    }
+    if(data.bfl_y_minus_x_mm!=null)
+      item("像方焦面间隔 · YZ − XZ",show(data.bfl_y_minus_x_mm)+" mm",current+" · 平行光近轴焦面");
+  }else if(["quality","standard_spot","spot_matrix"].includes(view)){
     const rows=view==="spot_matrix"?data.lines.flatMap(l=>l.fields.map(f=>({...f,source:l}))):data.fields;
     const condition=f=>[fieldName(f),f.source?f.source.wavelength_nm+" nm":data.wavelength_nm!=null?data.wavelength_nm+" nm":"",
       f.source?.configuration,f.source?.dz_mm!=null?"Δz "+f.source.dz_mm+" mm":""].filter(Boolean).join(" · ");
@@ -29,8 +37,14 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
       if(mRows.every(f=>f?.mtf)){
         const mtfs=mRows.flatMap(f=>["T","S"].map(key=>({f,key,...f.mtf[key]})));
         statistic(mtfMode==="poly"?"最低复色 FFT MTF":"最低 FFT MTF","",mtfs,m=>m.value,m=>fieldName(m.f)+" · "+m.key+" · "+m.at_lp_mm+" lp/mm",true);
+      }else if(data.paraxial_axes){
+        const {x,y}=data.paraxial_axes;
+        const f=a=>a.afocal?"无焦或近无焦":show(a.efl_mm)+" mm";
+        item("有效焦距 · XZ / YZ",f(x)+" / "+f(y),current+" · 同轴近轴");
+      }else if(rows[0]?.rms_x_um!=null){
+        item("方向焦距","—",data.paraxial_note);
       }else{
-        item("同轴 FFT MTF","—","含偏心/倾斜/坐标断点");
+        item("同轴 FFT MTF","—",data.paraxial_note??"未指定频率");
       }
     }else if(view==="standard_spot")statistic("最大 GEO 半径","μm",rows,f=>f.geo_um,condition);
     else statistic("最大参考 RMS","μm",rows,f=>f.reference_rms_um,condition);

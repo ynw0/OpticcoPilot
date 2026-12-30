@@ -66,11 +66,18 @@ function render() {
   const fs = L.fields,
     imageZ = L.frames?.at(-1)?.origin_mm?.[2],
     total = Number.isFinite(imageZ) ? imageZ : lens.surfaces.reduce((n, s) => n + s.gap, 0);
-  $("stats").innerHTML = [
+  const focal=L.paraxial_axes?["x","y"].flatMap(key=>{
+    const axis=L.paraxial_axes[key],plane=key.toUpperCase()+"Z";
+    return [[plane+" 焦距 mm",axis.afocal?"无焦或近无焦":fmt(axis.efl_mm)],
+            [plane+" 后焦 mm",fmt(axis.bfl_mm)]];
+  }):[
     ["有效焦距", fmt(L.efl_mm)],
     ["后焦距", fmt(L.bfl_mm)],
     ["名义 F/#", L.efl_mm == null ? "—" : fmt(Math.abs(L.efl_mm) / L.epd_mm, 2)],
-    ["入瞳 mm", fmt(L.epd_mm)],
+  ];
+  $("stats").innerHTML = [
+    ...focal,
+    [L.paraxial_axes?"Y 向入瞳 mm":"入瞳 mm", fmt(L.epd_mm)],
     [L.coaxial === false || L.has_mirrors ? "像面 Z" : "总长", fmt(total, 2)],
   ]
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")

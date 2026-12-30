@@ -768,13 +768,19 @@ function openLayout(space) {
   if (lines.length) render();
   else guard(() => run());
 }
-function openAnalysis(view, plot="both") {
+function openAnalysis(view, plot="both", segment=null) {
   if (busy) return;
   if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal")){
     status("柱面与环曲面暂不支持本地 FFT MTF。请用几何追迹查看 X、Y 方向 RMS。",true);
     return;
   }
   invalidateLiveAnalysis("分析入口已切换");
+  if(view==="cardinal_points"){
+    const pick=selectedSurfaceRange();
+    const range=segment??(pick&&pick.startRow!==pick.endRow?pick:null);
+    $("first_surface").value=range ? range.startRow+1 : 1;
+    $("last_surface").value=range ? range.endRow+1 : 0;
+  }
   if(view==="surface" && lens?.surfaces[selected] && lens.surfaces[selected].surface_type!=="coordinate_break"){
     updateSelectors(lens);
     $("footSurface").value=String(selected+1);
@@ -803,6 +809,7 @@ const independentParameterControls={
   px:"px",py:"py",energy_reference:"energy_reference"
 };
 function independentParameterLabel(key,view) {
+  if(view==="cardinal_points"&&key==="last_surface")return "末面";
   if(view==="full_field"&&key==="field_deg")return "网格中心场";
   const labels={
     beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
@@ -884,7 +891,7 @@ function addIndependentParameter(state,key,value) {
         input.type="number";
         if(!source||!source.matches("input[type=number]"))input.step="any";
         input.required=true;
-        if(key==="surface"){input.min=1;input.step=1;}
+        if(["surface","first_surface","last_surface"].includes(key)){input.min=1;input.step=1;}
         if(key==="frequency"&&state.view==="contrast_loss")input.step="any";
       }
       input.value=String(value);
@@ -1461,6 +1468,12 @@ function parameterContextMenu(input,index) {
   variable.disabled=key==="stop"||key==="n"||input.readOnly||
     !input.value.trim()||!Number.isFinite(Number(input.value));
   panel.append(bar(copyValue,copyName,solve,variable,properties));
+  const pick=selectedSurfaceRange();
+  const segment=pick&&index>=pick.startRow&&index<=pick.endRow?pick:{startRow:index,endRow:index};
+  panel.append(control("光学基点 · S"+(segment.startRow+1)+"–S"+(segment.endRow+1),()=>{
+    $("workspaceInfo").close();
+    openAnalysis("cardinal_points","both",segment);
+  }));
   const edit=action=>()=>{
     $("workspaceInfo").close();
     guard(()=>editSurfaceOrder(action));
@@ -1734,7 +1747,16 @@ function switchSheet(tab) {
     add(["视场 °",$("fields").value,"波长 nm",$("waves").value]);
     add(["瞄准",$("aiming").selectedOptions[0].text,"物距 mm",$("objectDistance").value || "∞"]);
     if (!lines.length) panel.append("点击追迹计算有效焦距、后焦距与实际入瞳。");
-    else {
+    else if(lines.some(row=>row.paraxial_axes)){
+      add(["波长 nm","方向","有效焦距 mm","后焦距 mm"]);
+      for(const row of lines){
+        if(!row.paraxial_axes){add([row.wavelength_nm,row.paraxial_note]);continue;}
+        for(const [key,label] of [["x","XZ"],["y","YZ"]]){
+          const axis=row.paraxial_axes[key];
+          add([row.wavelength_nm,label,axis.afocal?"无焦或近无焦":fmt(axis.efl_mm,6),fmt(axis.bfl_mm,6)]);
+        }
+      }
+    }else {
       add(["波长 nm","有效焦距 mm","后焦距 mm","入瞳直径 mm"]);
       for (const row of lines) add([row.wavelength_nm,fmt(row.efl_mm,6),fmt(row.bfl_mm,6),fmt(row.epd_mm,6)]);
     }

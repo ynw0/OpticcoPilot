@@ -1,6 +1,7 @@
 "use strict";
 const engineeringGroups = {
   "光线与场": {
+    cardinal_points:"光学基点 · XZ / YZ",
     object_cone:"物方光锥 · 发射角、权重与落点",
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
     vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔逐面贡献",
@@ -26,6 +27,8 @@ const energyViews = new Set(["diffraction_energy","geometric_energy"]);
 const huygensScans=["huygens_focus_mtf","huygens_field_mtf"];
 const huygensViews=["huygens",...huygensScans];
 const engineeringInputs = {
+  last_surface:["cardinal_points","末面（0 表示最后一面）",0],
+  first_surface:["cardinal_points","首面",1],
   huygens_pupil:[huygensViews,"惠更斯瞳面点数 / 轴",48],
   huygens_image:[huygensViews,"像面点数 / 轴",96],
   huygens_pitch_um:[huygensViews,"像面间距 μm（0 自动）",0],
@@ -65,6 +68,7 @@ function setupEngineering() {
     const input = document.createElement("input");
     if(typeof value==="boolean")Object.assign(input,{id,type:"checkbox",checked:value});
     else Object.assign(input, {id,type:"number",step:"any",value});
+    if (id==="first_surface" || id==="last_surface") Object.assign(input,{min:value,step:1,required:true});
     if(pupilControls[id]){
       const [,,min,max,step]=pupilControls[id];
       Object.assign(input,{min,max,step,required:true});
@@ -91,6 +95,12 @@ function engineeringOptions(view) {
   $("tiltLabel").hidden = !view.startsWith("wave_rms_");
 }
 function engineeringParams(view) {
+  if(view==="cardinal_points"){
+    if(!$("first_surface").checkValidity()||!$("last_surface").checkValidity())
+      throw Error("请填写整数面号，首面从 1 开始，末面填 0 可取镜头末面。");
+    const first=$("first_surface").valueAsNumber,last=$("last_surface").valueAsNumber;
+    return {kind:view,line:+$("line").value,first_surface:first,last_surface:last===0?$("rows").rows.length:last};
+  }
   const args = {kind:view, line:+$("line").value, rings:$("rings").valueAsNumber, grid:+$("grid").value};
   if (view==="vignetting" || view==="pupil" || huygensViews.includes(view)) delete args.grid;
   if (view==="pupil" || view==="huygens") delete args.rings;
@@ -137,6 +147,7 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"))
 }
 function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text) {
   panel.append(data.note || "");
+  if (data.kind==="cardinal_points") return drawCardinalPoints(data,panel);
   if (energyViews.has(data.kind)) return drawEnergy(panel,data);
   if (data.kind==="object_cone") return drawCone(panel,data);
   if (data.kind==="vignetting") return drawPupilBoundary(panel,data);
@@ -195,6 +206,30 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
   if(data.kind==="surface" && data.rows)panel.append(bar(control("导出截面 CSV",()=>
     saveTableCsv("S"+data.surface+"-表面截面",data.columns,data.rows))));
   if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))),panel);
+}
+
+function drawCardinalPoints(data,panel) {
+  const {first_surface:first,last_surface:last,axes:{x,y}}=data;
+  const span="S"+first+"–S"+last+" · "+data.wavelength_nm+" nm";
+  const planes={focal:"焦面 F",principal:"主面 H",nodal:"节点 N",anti_principal:"反主面",anti_nodal:"反节点"};
+  const pair=(axis,key)=>[axis.planes?.[key].object_mm,axis.planes?.[key].image_mm];
+  const rows=[
+    ["折射率",data.n_in,data.n_out,data.n_in,data.n_out],
+    ["有效焦距 mm",x.object_efl_mm,x.efl_mm,y.object_efl_mm,y.efl_mm],
+    ...Object.entries(planes).map(([key,label])=>[label+" mm",...pair(x,key),...pair(y,key)])
+  ];
+  panel.append(reportElement("p","面段长度 "+fmt(data.length_mm,5)+" mm · "+data.engine));
+  opticalTable(panel,"光学基点 · "+span,
+    ["参数","XZ 物方","XZ 像方","YZ 物方","YZ 像方"],rows);
+  panel.append(reportElement("small","有效焦距从对应主面量起。焦面行的像方距离为后焦距。"));
+  const details=document.createElement("details");
+  details.append(reportElement("summary","矩阵核对 · 光线高度 h 与约化斜率 n·u"));
+  opticalTable(details,"近轴传递矩阵 · "+span,["方向","来源","A","B mm","C /mm","D","无焦或近无焦"],
+    [["XZ",x],["YZ",y]].flatMap(([axis,row])=>[
+      [axis,"Optiland",...row.abcd.flat(),row.afocal?"是":"否"],
+      [axis,"本地逐面",...row.local_abcd.flat(),row.afocal?"是":"否"]
+    ]));
+  panel.append(details);
 }
 
 function drawFieldMap(panel,data) {

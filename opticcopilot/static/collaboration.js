@@ -217,6 +217,11 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="reverse_elements"&&action.result.reversed_lens)
         target.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
+      if(action.name==="engineering"&&action.result.kind==="cardinal_points")
+        target.append(control("查看光学基点 · v"+action.input_revision,()=>{
+          const panel=info("光学基点 · v"+action.input_revision);
+          drawDiagnostic("cardinal_points",action.result,action.args,{target:panel});
+        }));
       if(action.name==="optimize"&&action.result.trajectory)
         target.append(trajectoryButton(action));
       if(action.name==="substitute"&&action.result.samples)
@@ -668,12 +673,16 @@ async function reviewCandidate() {
   const rows = [];
   before.lines.forEach((line, i) => {
     const other = after.lines[i];
+    const focal=row=>row.paraxial_axes?["x","y"].map(key=>{
+      const axis=row.paraxial_axes[key];
+      return key.toUpperCase()+"Z "+(axis.afocal?"无焦或近无焦":fmt(axis.efl_mm)+" mm");
+    }).join(" / "):fmt(row.efl_mm)+" mm";
     rows.push(
       line.wavelength_nm +
         " nm · EFL " +
-        fmt(line.efl_mm) +
+        focal(line) +
         " → " +
-        fmt(other.efl_mm) + " mm · 实际入瞳 " + fmt(line.epd_mm) + " → " + fmt(other.epd_mm) +
+        focal(other) + " · 发射基准入瞳 " + fmt(line.epd_mm) + " → " + fmt(other.epd_mm) +
         " mm",
     );
     line.fields.forEach((field, j) => {

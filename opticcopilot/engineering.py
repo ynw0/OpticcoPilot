@@ -13,7 +13,7 @@ from .advanced_analysis import (
 )
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .cone import cone_report, trace_bundle
-from .imaging import (chief_ray, coating_for, field_axis, normalized_field, optic, optical_surface_indices,
+from .imaging import (cardinal_points, chief_ray, coating_for, field_axis, normalized_field, optic, optical_surface_indices,
                       polychromatic, shared_aperture, trace)
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
@@ -25,12 +25,14 @@ class Engineering(Diffraction, PupilSampling):
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "vignetting", "angle_height", "jones", "seidel", "yni", "axial_color", "yybar", "focus_spots",
-        "mtf_field", "rms_field", "wave_field", "field_map", "object_cone",
+        "mtf_field", "rms_field", "wave_field", "field_map", "object_cone", "cardinal_points",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
         "diffraction_energy", "geometric_energy",
     ]
     surface: int = Field(default=1, ge=1)
+    first_surface: int = Field(default=1, ge=1, description="光学基点首面，从 1 开始")
+    last_surface: int | None = Field(default=None, ge=1, description="光学基点末面，含该面，省略取最后光学面")
     rings: int = Field(default=12, ge=2, le=64)
     frequency: Positive = 50
     incidence_deg: float = Field(default=0, ge=0, lt=90)
@@ -430,6 +432,11 @@ def field_map(lens, spec):
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
+    if spec.kind == "cardinal_points":
+        if spec.line >= len(lens.wavelengths):
+            raise ValueError("所选基点谱线超出镜头波长表。")
+        points = cardinal_points(lens, spec.line, spec.first_surface, spec.last_surface or len(lens.surfaces))
+        return dict(points, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind not in ("object_cone", "surface"):
         require_coaxial(lens, "同轴工程分析")
         require_transmissive(lens, "工程分析")

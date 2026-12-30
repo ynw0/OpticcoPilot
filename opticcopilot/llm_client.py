@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from time import monotonic, sleep
 from typing import Any, Literal
@@ -33,6 +34,15 @@ _THINK = re.compile(r"<(think|thinking|reasoning)\b[^>]*>.*?(?:</\1\s*>|$)", re.
 _PARTIAL = re.compile(r"<[^>]*$")
 _DATA_IMAGE = re.compile(r"^data:(image/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$")
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+_REDACT_PATTERNS = (
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [已隐藏]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"), "sk-[已隐藏]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{10,}"), "AIza[已隐藏]"),
+    (re.compile(r"https?://[^\s（）()，,；;\"'<>]+"), "[URL已隐藏]"),
+)
+_HTML_TAG = re.compile(r"<[^>]+>")
+_STREAM_OPTIONS_ERR = re.compile(r"stream_options|include_usage", re.IGNORECASE)
+_SCHEMA_MAP_KEYS = frozenset({"properties", "$defs", "definitions"})
 
 
 def public_text(text: str, *, partial: bool = False) -> str:
@@ -208,10 +218,141 @@ def infer_provider(endpoint: str, explicit: ProviderKind | None = None) -> Provi
     return "openai_compatible"
 
 
+def _sanitize_error_text(text: str, *, limit: int = 220) -> str:
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    for pattern, repl in _REDACT_PATTERNS:
+        cleaned = pattern.sub(repl, cleaned)
+    if len(cleaned) > limit:
+        cleaned = cleaned[: limit - 1].rstrip() + "…"
+    return cleaned
+
+
+def _extract_error_text(data: Any) -> str:
+    if isinstance(data, list) and data:
+        return _extract_error_text(data[0])
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        msg = str(err.get("message") or "").strip()
+        extras: list[str] = []
+        for key in ("param", "code", "type"):
+            val = err.get(key)
+            if isinstance(val, (str, int, float)) and str(val).strip() and str(val) not in msg:
+                extras.append(f"{key}={val}")
+        if msg and extras:
+            return f"{msg}（{'，'.join(extras[:3])}）"
+        return msg or ", ".join(extras[:3])
+    if isinstance(err, str) and err.strip():
+        return err.strip()
+    if isinstance(data.get("message"), str) and data["message"].strip():
+        return data["message"].strip()
+    detail = data.get("detail")
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()
+    if isinstance(detail, list):
+        parts: list[str] = []
+        for item in detail[:3]:
+            if isinstance(item, dict) and item.get("msg"):
+                loc = item.get("loc")
+                prefix = ".".join(str(x) for x in loc) + ": " if isinstance(loc, list) and loc else ""
+                parts.append(f"{prefix}{item['msg']}")
+            elif isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+        if parts:
+            return "；".join(parts)
+    if isinstance(data.get("msg"), str) and data["msg"].strip():
+        return data["msg"].strip()
+    return ""
+
+
+def _upstream_error_detail(response: httpx.Response) -> str:
+    try:
+        raw = response.text
+    except (httpx.HTTPError, httpx.StreamError, UnicodeDecodeError, LookupError):
+        return ""
+    text = raw.strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        if text.lstrip().lower().startswith(("<html", "<!doctype")):
+            text = _HTML_TAG.sub(" ", text)
+        return _sanitize_error_text(text)
+    return _sanitize_error_text(_extract_error_text(parsed))
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    if response.is_error:
+        with suppress(httpx.HTTPError, httpx.StreamError):
+            response.read()
+    response.raise_for_status()
+
+
+def _normalize_tool_schema(node: Any) -> Any:
+    """将 Pydantic v2 JSON Schema 中的 prefixItems/discriminator/const 归一化为各厂商广泛接受的子集。"""
+    if isinstance(node, list):
+        return [_normalize_tool_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    prefix_items = node.get("prefixItems") if isinstance(node.get("prefixItems"), list) else None
+    for key, val in node.items():
+        if key in _SCHEMA_MAP_KEYS and isinstance(val, dict):
+            out[key] = {name: _normalize_tool_schema(sub) for name, sub in val.items()}
+        elif (
+            (key == "prefixItems" and prefix_items is not None)
+            or (key == "discriminator" and isinstance(val, dict) and ("propertyName" in val or "mapping" in val))
+        ):
+            continue
+        elif key == "const":
+            out.setdefault("enum", [val])
+        else:
+            out[key] = _normalize_tool_schema(val)
+    if prefix_items is not None:
+        out.setdefault("type", "array")
+        if "items" not in out:
+            seen: set[str] = set()
+            unique: list[Any] = []
+            for el in prefix_items:
+                norm_el = _normalize_tool_schema(el)
+                sig = json.dumps(norm_el, sort_keys=True, ensure_ascii=False)
+                if sig not in seen:
+                    seen.add(sig)
+                    unique.append(norm_el)
+            if len(unique) == 1:
+                out["items"] = unique[0]
+            elif len(unique) > 1:
+                out["items"] = {"anyOf": unique}
+            else:
+                out["items"] = {}
+    return out
+
+
+def _normalize_openai_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for tool in tools:
+        fn = tool.get("function")
+        if isinstance(fn, dict) and "parameters" in fn:
+            normalized.append({
+                **tool,
+                "function": {
+                    **fn,
+                    "parameters": _normalize_tool_schema(fn["parameters"]),
+                },
+            })
+        else:
+            normalized.append(dict(tool))
+    return normalized
+
+
 def _http_error(exc: httpx.HTTPStatusError, *, has_images: bool = False) -> httpx.HTTPError:
     code = exc.response.status_code
     hint = {
-        400: "请核对上下文长度、输出参数和工具支持。流式服务需支持 stream_options.include_usage。",
+        400: "请核对上下文长度、最大输出、输出参数和工具支持。",
         401: "身份验证失败，请检查本页模型密钥及服务配置。",
         403: "访问被拒绝，请核对模型和接口权限。",
         413: "请求过大，请减少携带的历史或工具，并核对自动压缩设置。",
@@ -219,7 +360,11 @@ def _http_error(exc: httpx.HTTPStatusError, *, has_images: bool = False) -> http
     }.get(code, "服务未接受本次请求。")
     if code in (400, 415, 422) and has_images:
         hint += "本次包含图片，请核对模型的视觉输入支持。混合文档可在附件预览中选「仅发送文字」。"
-    return httpx.HTTPError(f"模型服务 HTTP {code} · {hint}")
+    detail = _upstream_error_detail(exc.response)
+    message = f"模型服务 HTTP {code} · {hint}"
+    if detail:
+        message += f" 上游返回：{detail}"
+    return httpx.HTTPError(message)
 
 
 def _check_finish(reason: str | None) -> None:
@@ -275,7 +420,7 @@ def _openai_chat_complete(
     for k, v in reasoning_fields(profile.reasoning_effort).items():
         payload.setdefault(k, v)
     if tools:
-        payload["tools"] = tools
+        payload["tools"] = _normalize_openai_tools(tools)
         forced = _forced_tool_name(tool_choice)
         if forced:
             payload["tool_choice"] = {"type": "function", "function": {"name": forced}}
@@ -286,7 +431,7 @@ def _openai_chat_complete(
 
     if not profile.stream:
         response = client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        _raise_for_status(response)
         return _parse_openai_chat_json(response.json(), profile.model)
 
     text_parts: list[str] = []
@@ -300,63 +445,82 @@ def _openai_chat_complete(
     if profile.include_usage:
         stream_payload.setdefault("stream_options", {"include_usage": True})
 
-    with client.stream("POST", url, json=stream_payload, headers=headers) as response:
-        response.raise_for_status()
-        if "application/json" in response.headers.get("content-type", ""):
-            response.read()
-            return _parse_openai_chat_json(response.json(), profile.model)
-        for line in response.iter_lines():
-            cancel_check()
-            if not line.startswith("data:"):
-                continue
-            raw = line[5:].strip()
-            if raw == "[DONE]":
-                break
-            if not raw:
-                continue
-            event = json.loads(raw)
-            if event.get("error"):
-                raise ValueError("模型服务报告流式请求失败。")
-            if event.get("usage"):
-                raw_usage = dict(event["usage"])
-                usage = _parse_openai_usage(raw_usage)
-                if on_event:
-                    on_event(StreamEvent(kind="usage", usage=usage))
-            if not event.get("choices"):
-                continue
-            choice = event["choices"][0]
-            delta = choice.get("delta") or {}
-            if delta.get("content"):
-                text_parts.append(delta["content"])
-                if on_event:
-                    on_event(StreamEvent(kind="text_delta", text=public_text("".join(text_parts), partial=True)))
-            if delta.get("reasoning_content"):
-                reasoning_parts.append(delta["reasoning_content"])
-                if on_event:
-                    on_event(StreamEvent(kind="thinking_delta", text=delta["reasoning_content"]))
-            for part in delta.get("tool_calls") or []:
-                idx = part["index"]
-                item = calls.setdefault(
-                    idx,
-                    {"type": "function", "id": "", "function": {"name": "", "arguments": ""}},
-                )
-                item["id"] += part.get("id") or ""
-                fn = part.get("function") or {}
-                item["function"]["name"] += fn.get("name") or ""
-                item["function"]["arguments"] += fn.get("arguments") or ""
-                if on_event:
-                    on_event(StreamEvent(
-                        kind="tool_call_delta",
-                        index=idx,
-                        call_id=item["id"],
-                        tool_name=item["function"]["name"],
-                        arguments_delta=fn.get("arguments") or "",
-                    ))
-            reason = choice.get("finish_reason")
-            if reason:
-                _check_finish(reason)
-                finish_reason = reason
-                finished = True
+    def _consume_stream(active_payload: dict[str, Any]) -> LLMResponse | bool:
+        nonlocal usage, raw_usage, finish_reason, finished
+        with client.stream("POST", url, json=active_payload, headers=headers) as response:
+            if response.status_code == 400 and "stream_options" in active_payload:
+                with suppress(httpx.HTTPError, httpx.StreamError):
+                    response.read()
+                if _STREAM_OPTIONS_ERR.search(_upstream_error_detail(response)):
+                    return True
+                response.raise_for_status()
+            _raise_for_status(response)
+            if "application/json" in response.headers.get("content-type", ""):
+                response.read()
+                return _parse_openai_chat_json(response.json(), profile.model)
+            for line in response.iter_lines():
+                cancel_check()
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == "[DONE]":
+                    break
+                if not raw:
+                    continue
+                event = json.loads(raw)
+                if event.get("error"):
+                    err_detail = _sanitize_error_text(_extract_error_text(event))
+                    raise ValueError(
+                        f"模型服务报告流式请求失败：{err_detail}" if err_detail else "模型服务报告流式请求失败。"
+                    )
+                if event.get("usage"):
+                    raw_usage = dict(event["usage"])
+                    usage = _parse_openai_usage(raw_usage)
+                    if on_event:
+                        on_event(StreamEvent(kind="usage", usage=usage))
+                if not event.get("choices"):
+                    continue
+                choice = event["choices"][0]
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    text_parts.append(delta["content"])
+                    if on_event:
+                        on_event(StreamEvent(kind="text_delta", text=public_text("".join(text_parts), partial=True)))
+                if delta.get("reasoning_content"):
+                    reasoning_parts.append(delta["reasoning_content"])
+                    if on_event:
+                        on_event(StreamEvent(kind="thinking_delta", text=delta["reasoning_content"]))
+                for part in delta.get("tool_calls") or []:
+                    idx = part["index"]
+                    item = calls.setdefault(
+                        idx,
+                        {"type": "function", "id": "", "function": {"name": "", "arguments": ""}},
+                    )
+                    item["id"] += part.get("id") or ""
+                    fn = part.get("function") or {}
+                    item["function"]["name"] += fn.get("name") or ""
+                    item["function"]["arguments"] += fn.get("arguments") or ""
+                    if on_event:
+                        on_event(StreamEvent(
+                            kind="tool_call_delta",
+                            index=idx,
+                            call_id=item["id"],
+                            tool_name=item["function"]["name"],
+                            arguments_delta=fn.get("arguments") or "",
+                        ))
+                reason = choice.get("finish_reason")
+                if reason:
+                    _check_finish(reason)
+                    finish_reason = reason
+                    finished = True
+        return False
+
+    stream_result = _consume_stream(stream_payload)
+    if stream_result is True:
+        retry_payload = {k: v for k, v in stream_payload.items() if k != "stream_options"}
+        stream_result = _consume_stream(retry_payload)
+    if isinstance(stream_result, LLMResponse):
+        return stream_result
     if not finished or any(not c["id"] or not c["function"]["name"] for c in calls.values()):
         raise ValueError("模型流中断或工具调用不完整，未执行本批工具。可在智能体设置关闭流式回复。")
     message: dict[str, Any] = {"role": "assistant", "content": public_text("".join(text_parts)) or None}
@@ -483,7 +647,7 @@ def _openai_responses_complete(
                 "type": "function",
                 "name": t["function"]["name"],
                 "description": t["function"].get("description", ""),
-                "parameters": t["function"].get("parameters", {}),
+                "parameters": _normalize_tool_schema(t["function"].get("parameters", {})),
             }
             for t in tools
         ]
@@ -493,7 +657,7 @@ def _openai_responses_complete(
 
     if not profile.stream:
         response = client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        _raise_for_status(response)
         return _parse_openai_responses_json(response.json(), profile.model)
 
     text_parts: list[str] = []
@@ -502,7 +666,7 @@ def _openai_responses_complete(
     usage = TokenUsage()
     finished = False
     with client.stream("POST", url, json={**payload, "stream": True}, headers=headers) as response:
-        response.raise_for_status()
+        _raise_for_status(response)
         if "application/json" in response.headers.get("content-type", ""):
             response.read()
             return _parse_openai_responses_json(response.json(), profile.model)
@@ -561,7 +725,12 @@ def _openai_responses_complete(
                 usage = _parse_openai_usage(resp_obj.get("usage"))
                 finished = True
             elif etype in ("response.failed", "error"):
-                raise ValueError("模型服务报告 Responses 流式请求失败。")
+                err_obj = ev.get("error") or (ev.get("response") or {}).get("error")
+                err_detail = _sanitize_error_text(_extract_error_text({"error": err_obj} if err_obj else ev))
+                raise ValueError(
+                    f"模型服务报告 Responses 流式请求失败：{err_detail}"
+                    if err_detail else "模型服务报告 Responses 流式请求失败。"
+                )
     if not finished:
         raise ValueError("Responses 流中断，未执行本批工具。")
     tool_calls = [calls[k] for k in call_order]
@@ -722,7 +891,13 @@ def _anthropic_complete(
     on_event: Callable[[StreamEvent], None] | None,
     cancel_check: Callable[[], None],
 ) -> LLMResponse:
-    url = base_url if base_url.rstrip("/").endswith("/messages") else base_url.rstrip("/") + "/v1/messages"
+    root = base_url.rstrip("/")
+    if root.endswith("/messages"):
+        url = root
+    elif root.endswith("/v1"):
+        url = f"{root}/messages"
+    else:
+        url = f"{root}/v1/messages"
     headers = {"anthropic-version": "2023-06-01"}
     if api_key:
         headers["x-api-key"] = api_key
@@ -731,25 +906,27 @@ def _anthropic_complete(
     payload: dict[str, Any] = {"model": profile.model, "max_tokens": max_tokens, "messages": anth_msgs}
     if system_text:
         payload["system"] = system_text
+    forced = _forced_tool_name(tool_choice) if tools else None
     thinking_cfg = _anthropic_thinking(profile.reasoning_effort, max_tokens)
-    if thinking_cfg is not None:
+    if thinking_cfg is not None and not (forced and thinking_cfg.get("type") == "enabled"):
         payload["thinking"] = thinking_cfg
     if tools:
         payload["tools"] = [
             {
                 "name": t["function"]["name"],
                 "description": t["function"].get("description", ""),
-                "input_schema": t["function"].get("parameters", {"type": "object", "properties": {}}),
+                "input_schema": _normalize_tool_schema(
+                    t["function"].get("parameters", {"type": "object", "properties": {}})
+                ),
             }
             for t in tools
         ]
-        forced = _forced_tool_name(tool_choice)
         if forced:
             payload["tool_choice"] = {"type": "tool", "name": forced}
 
     if not profile.stream:
         response = client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        _raise_for_status(response)
         return _parse_anthropic_json(response.json(), profile.model)
 
     text_parts: list[str] = []
@@ -759,7 +936,7 @@ def _anthropic_complete(
     cached_tokens = 0
     stop_reason = ""
     with client.stream("POST", url, json={**payload, "stream": True}, headers=headers) as response:
-        response.raise_for_status()
+        _raise_for_status(response)
         if "application/json" in response.headers.get("content-type", ""):
             response.read()
             return _parse_anthropic_json(response.json(), profile.model)
@@ -812,7 +989,10 @@ def _anthropic_complete(
                 u = ev.get("usage") or {}
                 out_tokens = int(u.get("output_tokens") or out_tokens)
             elif etype == "error":
-                raise ValueError("Anthropic 流式请求失败。")
+                err_detail = _sanitize_error_text(_extract_error_text(ev))
+                raise ValueError(
+                    f"Anthropic 流式请求失败：{err_detail}" if err_detail else "Anthropic 流式请求失败。"
+                )
     _check_finish(stop_reason or "interrupted")
     tool_calls = []
     for idx in sorted(calls):
@@ -891,6 +1071,7 @@ def _sanitize_gemini_schema(
     if not isinstance(node, dict):
         return {"type": "object"}
     if defs is None:
+        node = _normalize_tool_schema(node)
         defs = dict(node.get("$defs") or node.get("definitions") or {})
 
     if "$ref" in node:
@@ -929,14 +1110,16 @@ def _sanitize_gemini_schema(
 
     if "properties" in node and isinstance(node["properties"], dict):
         out["type"] = "object"
-        out["properties"] = {
+        props = {
             prop_name: _sanitize_gemini_schema(prop_schema, defs, seen)
             for prop_name, prop_schema in node["properties"].items()
         }
-        if isinstance(node.get("required"), list):
-            req = [r for r in node["required"] if r in out["properties"]]
-            if req:
-                out["required"] = req
+        if props:
+            out["properties"] = props
+            if isinstance(node.get("required"), list):
+                req = [r for r in node["required"] if r in props]
+                if req:
+                    out["required"] = req
 
     if "items" in node:
         out["type"] = "array"
@@ -967,13 +1150,22 @@ def _to_gemini_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
     system_parts: list[str] = []
     contents: list[dict[str, Any]] = []
     id_to_name: dict[str, str] = {}
+
+    def append_turn(role: str, parts: list[dict[str, Any]]) -> None:
+        if not parts:
+            return
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"].extend(parts)
+        else:
+            contents.append({"role": role, "parts": list(parts)})
+
     for m in messages:
         role = m["role"]
         if role == "system":
             if m.get("content"):
                 system_parts.append(str(m["content"]))
         elif role == "user":
-            contents.append({"role": "user", "parts": _to_gemini_user_parts(m.get("content"))})
+            append_turn("user", _to_gemini_user_parts(m.get("content")))
         elif role == "assistant":
             parts: list[dict[str, Any]] = []
             if m.get("content"):
@@ -986,8 +1178,7 @@ def _to_gemini_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
                 except json.JSONDecodeError:
                     parsed = {}
                 parts.append({"functionCall": {"name": call["function"]["name"], "args": parsed or {}}})
-            if parts:
-                contents.append({"role": "model", "parts": parts})
+            append_turn("model", parts)
         elif role == "tool":
             fn_name = id_to_name.get(m["tool_call_id"], "tool")
             raw_content = m.get("content") or ""
@@ -997,11 +1188,7 @@ def _to_gemini_contents(messages: list[dict[str, Any]]) -> tuple[dict[str, Any] 
                     resp_obj = {"result": resp_obj}
             except (json.JSONDecodeError, TypeError):
                 resp_obj = {"result": str(raw_content)}
-            part = {"functionResponse": {"name": fn_name, "response": resp_obj}}
-            if contents and contents[-1]["role"] == "user" and "functionResponse" in contents[-1]["parts"][0]:
-                contents[-1]["parts"].append(part)
-            else:
-                contents.append({"role": "user", "parts": [part]})
+            append_turn("user", [{"functionResponse": {"name": fn_name, "response": resp_obj}}])
     system_inst = {"parts": [{"text": "\n\n".join(system_parts)}]} if system_parts else None
     return system_inst, contents
 
@@ -1054,16 +1241,19 @@ def _gemini_complete(
     if gen_cfg:
         payload["generationConfig"] = gen_cfg
     if tools:
-        payload["tools"] = [{
-            "functionDeclarations": [
-                {
-                    "name": t["function"]["name"],
-                    "description": t["function"].get("description", ""),
-                    "parameters": _sanitize_gemini_schema(t["function"].get("parameters", {"type": "object", "properties": {}})),
-                }
-                for t in tools
-            ]
-        }]
+        declarations: list[dict[str, Any]] = []
+        for t in tools:
+            decl: dict[str, Any] = {
+                "name": t["function"]["name"],
+                "description": t["function"].get("description", ""),
+            }
+            sanitized = _sanitize_gemini_schema(
+                t["function"].get("parameters", {"type": "object", "properties": {}})
+            )
+            if sanitized.get("properties"):
+                decl["parameters"] = sanitized
+            declarations.append(decl)
+        payload["tools"] = [{"functionDeclarations": declarations}]
         forced = _forced_tool_name(tool_choice)
         if forced:
             payload["toolConfig"] = {
@@ -1072,13 +1262,13 @@ def _gemini_complete(
 
     if not profile.stream:
         response = client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        _raise_for_status(response)
         return _parse_gemini_chunks([response.json()], profile.model)
 
     chunks: list[dict[str, Any]] = []
     acc_text: list[str] = []
     with client.stream("POST", url, json=payload, headers=headers) as response:
-        response.raise_for_status()
+        _raise_for_status(response)
         if "application/json" in response.headers.get("content-type", ""):
             response.read()
             return _parse_gemini_chunks([response.json()], profile.model)

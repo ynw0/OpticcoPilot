@@ -1616,7 +1616,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if not is_subagent:
                         steer(take_guidance(final=True))
                     return result(
-                        f"模型请求中断，已保留此前的 {len(actions)} 条工具记录。{str(exc)[:300]}",
+                        f"模型请求中断，已保留此前的 {len(actions)} 条工具记录。{str(exc)[:500]}",
                         incomplete=True,
                         stop_reason="model_error",
                     )

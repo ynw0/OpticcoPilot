@@ -116,6 +116,7 @@ header .btnSettings:hover:not(:disabled){background:#ffffff28;border-color:#7dd3
   background:transparent;padding:6px 10px;border-radius:5px;color:#1c364d;font-size:.93em}
 .ribbonSubItem svg{width:22px;height:22px;flex:none}
 .ribbonSubItem:hover:not(:disabled){background:#ebf5fd;border-color:#b7d5ec;color:#0b5694}
+.ribbonSubSep{border:none;border-top:1px solid #dce5ee;margin:4px 6px}
 
 #toggleAgent{align-self:center;display:flex;align-items:center;justify-content:center;gap:9px;border:1px solid #d4e3f2;
   background:linear-gradient(135deg,#f4f8ff 0%,#eef9f8 100%);margin:0 4px 0 10px;padding:7px 12px;border-radius:10px}

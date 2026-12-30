@@ -76,6 +76,36 @@ const multicolorIcons = {
   trace: '<path d="M3 10H13L29 22M3 22H13L29 10" stroke="#0ea5e9" stroke-width="1.8" stroke-linecap="round"/>'
     + '<path d="M13 4V28" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 2"/>'
     + '<circle cx="21" cy="16" r="3" fill="#10b981"/>',
+  rms: '<path d="M4 22H8Q11 22 13 11Q16 2 19 11Q21 22 24 22H28" stroke="#2563eb" stroke-width="1.9" fill="none" stroke-linecap="round"/>'
+    + '<path d="M10 26H22M10 26L13 24M10 26L13 28M22 26L19 24M22 26L19 28" stroke="#0f766e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  energy: '<path d="M4 4V27H29" stroke="#475569" stroke-width="1.7" stroke-linecap="round"/>'
+    + '<path d="M6 26Q8 10 13 8.5T28 7" stroke="#2563eb" stroke-width="2" fill="none" stroke-linecap="round"/>'
+    + '<path d="M6 26Q10 15 16 12T28 10.5" stroke="#10b981" stroke-width="1.6" stroke-dasharray="2.5 2" fill="none" stroke-linecap="round"/>',
+  image: '<rect x="3" y="5" width="26" height="22" rx="2.5" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6"/>'
+    + '<circle cx="11" cy="12" r="2.6" fill="#f59e0b"/>'
+    + '<path d="M4 24L11 16L17 21L22 14L28 24Z" fill="#0d9488" fill-opacity=".75" stroke="#0f766e" stroke-width="1.2" stroke-linejoin="round"/>',
+  fiber: '<path d="M3 7L15 16M3 16H15M3 25L15 16" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>'
+    + '<rect x="15" y="11" width="13" height="10" rx="1.5" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.7"/>'
+    + '<path d="M18 16H25" stroke="#06b6d4" stroke-width="2" stroke-linecap="round"/>',
+  polar: '<rect x="3" y="3" width="26" height="26" rx="3" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/>'
+    + '<path d="M16 5V27M5 16H27" stroke="#94a3b8" stroke-width="1.3"/>'
+    + '<path d="M23.5 16A7.5 7.5 0 1 1 20.5 10" stroke="#2563eb" stroke-width="1.9" fill="none" stroke-linecap="round"/>'
+    + '<path d="M19.5 6.5L22.5 11L17.5 11.5Z" fill="#2563eb"/>',
+  surface: '<rect x="3" y="3" width="26" height="26" rx="3" fill="#f8fafc" stroke="#64748b" stroke-width="1.4"/>'
+    + '<path d="M12 6Q6.5 16 12 26" stroke="#0369a1" stroke-width="2.1" fill="none" stroke-linecap="round"/>'
+    + '<path d="M23 6V26" stroke="#64748b" stroke-width="1.5" stroke-dasharray="3 2.5"/>'
+    + '<path d="M11 11H21M10 16H21M11 21H21" stroke="#3b82f6" stroke-width="1.4" stroke-linecap="round"/>',
+  coating: '<path d="M5 24Q16 17 27 24" stroke="#0284c7" stroke-width="2.4" fill="none" stroke-linecap="round"/>'
+    + '<path d="M5 18Q16 11 27 18" stroke="#10b981" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
+    + '<path d="M5 12Q16 5 27 12" stroke="#f59e0b" stroke-width="2.1" fill="none" stroke-linecap="round"/>',
+  stray: '<rect x="3" y="3" width="26" height="26" rx="3" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.4"/>'
+    + '<path d="M6 26L26 6M16 5V27M5 16H27" stroke="#60a5fa" stroke-width="1.5" stroke-linecap="round"/>'
+    + '<circle cx="16" cy="16" r="4" fill="#f59e0b" stroke="#fff" stroke-width="1.5"/>'
+    + '<circle cx="22" cy="10" r="2.2" fill="#38bdf8"/>',
+  drawing: '<path d="M12 5Q7 16 12 27Q17 16 12 5Z" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6"/>'
+    + '<path d="M20 6H27V26H20" stroke="#475569" stroke-width="1.5" fill="none"/>'
+    + '<path d="M6 16H26" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="2.5 2"/>'
+    + '<path d="M20 11H24M20 21H24" stroke="#0d9488" stroke-width="1.6" stroke-linecap="round"/>',
 };
 
 function icon(key) {
@@ -83,7 +113,7 @@ function icon(key) {
   return '<svg viewBox="0 0 32 32" aria-hidden="true" fill="none">' + body + '</svg>';
 }
 
-// Zemax 风格功能区：按光学流程归类，密集分析/优化项收进下拉子菜单；应用与 AI 设置统一归入顶部「⚙ 设置」按钮。
+// Zemax OpticStudio 风格功能区：按文件、设置、分析、优化、公差、数据库、工具与帮助归类，所有入口均接入真实功能。
 const ribbonTabs = [
   {
     name: "文件", tone: "setup",
@@ -92,70 +122,147 @@ const ribbonTabs = [
         "新建设计:add:@new", "打开工程:open:@loadProject", "保存工程:save:saveProject",
         { label: "工程包与归档", glyph: "open", items: [
           "打开工程包:open:projectPackageOpen", "导出工程包:export:projectPackageExport",
-          "会话归档:save:projectWorkspaceExport", "恢复草稿:clock:projectRecovery",
-          "版本管理:clock:@history"
+          "会话归档:save:projectWorkspaceExport",
+          "---",
+          "恢复草稿:clock:projectRecovery", "版本管理:clock:@history"
         ]}
       ],
       镜头数据: [
         "打开镜头:open:open", "保存镜头:save:save", "插入镜头:add:insertLens",
         "导入 ZMX/ZAR:page:readZmx", "导出 ZMX:export:writeZmx", "OS 导入:glass:importOs"
       ],
-      导出: [
+      导出与报告: [
         "像质 CSV:export:exportCsv", "多图报告:grid:reportLayout", "导出结果:export:@download"
       ]
     }
   },
   {
-    name: "系统", tone: "setup",
+    name: "设置", tone: "setup",
     groups: {
-      光学参数: [
-        "系统参数:tune:systemPanel", "计算采样:spot:sampling", "多重结构:glass:+configurations",
-        "拾取求解:tune:@solve", "求解报告:page:solveReport"
+      系统: [
+        "系统选项:tune:systemPanel", "计算采样:spot:sampling",
+        "分析引擎:tune:!engine", "系统设置:tune:!model"
       ],
       编辑器: [
-        "面属性:lens:@properties", "翻转镜组:lens:reverseElements", "视场数据:grid:$fields",
-        "波长数据:wave:$waves", "系统摘要:page:$summary"
+        "面属性:lens:@properties", "视场数据:grid:$fields", "波长数据:wave:$waves",
+        "拾取求解:tune:@solve", "求解报告:page:solveReport", "翻转镜组:lens:reverseElements"
       ],
-      偏好与配置: [
-        "分析引擎:tune:!engine", "系统设置:tune:!model"
+      视图: [
+        "二维布局:lens:layout2", "三维布局:cube:layout3"
+      ],
+      诊断: [
+        "系统摘要:page:$summary", "像质诊断:search:diagnoseDesign", "近轴核对:focus:compare"
+      ],
+      窗口: [
+        "平铺窗口:window:@arrange", "左右对照:grid:compareWindows",
+        { label: "窗口布局", glyph: "window", items: [
+          "层叠窗口:glass:cascade", "全部收起:export:hideAll", "全部还原:window:restoreAll",
+          "---",
+          "保存布局:save:saveWindowLayout", "恢复布局:open:restoreWindowLayout", "关闭全部:window:closeAll"
+        ]},
+        { label: "快照管理", glyph: "save", items: [
+          "导出快照:export:exportSnapshots", "导入快照:open:importSnapshots"
+        ]}
+      ],
+      结构: [
+        "多重结构:glass:+configurations", "变焦行程:graph:zoomSweep"
       ]
     }
   },
   {
     name: "分析", tone: "analysis",
     groups: {
-      光路: [
-        "二维布局:lens:layout2", "三维布局:cube:layout3", "物方光锥:fan:/object_cone", "有效入瞳:spot:/vignetting"
+      成像质量: [
+        { label: "光线迹点", glyph: "spot", items: [
+          "逐面光线数据:grid:/ray", "光线像差扇形图:fan:/fans",
+          "---",
+          "标准点列图:spot:spotsView", "离焦点列图:spot:/focus_spots",
+          "点列图矩阵:grid:/spot_matrix", "镜面足迹:spot:/footprint",
+          "---",
+          "光学基点:focus:/cardinal_points", "入瞳与工作 F/#:focus:/working_fno",
+          "---",
+          "有效入瞳与渐晕:spot:/vignetting", "物方光锥:fan:/object_cone",
+          "入射角与瞳高:graph:/angle_height", "光瞳像差:fan:/pupil", "Y–Ybar 近轴图:graph:/yybar"
+        ]},
+        { label: "像差分析", glyph: "fan", items: [
+          "光线像差扇形图:fan:/fans", "光程差图 (OPD):wave:/opd", "全视场像差:grid:/full_field",
+          "---",
+          "场曲与畸变:graph:/field", "网格畸变:grid:/grid_distortion",
+          "纵向像差:fan:/longitudinal", "色焦移:graph:/axial_color",
+          "相对照度 / 垂轴色差:graph:/field_survey",
+          "---",
+          "赛德尔逐面贡献:grid:/seidel"
+        ]},
+        { label: "波前", glyph: "wave", items: [
+          "光程差图 (OPD):wave:/opd", "干涉图:wave:/interferogram",
+          "傅科刀口阴影图:psf:/foucault", "对比度损失图:graph:/contrast_loss",
+          "---",
+          "全视场像差:grid:/full_field", "Zernike 系数与视场:wave:/zernike"
+        ]},
+        { label: "点扩散函数", glyph: "psf", items: [
+          "FFT PSF:psf:/psf", "FFT 截面 / LSF / ESF:graph:/fft_sections",
+          "---",
+          "惠更斯 PSF:psf:/huygens"
+        ]},
+        { label: "MTF 曲线", glyph: "graph", items: [
+          "对比度损失图:graph:/contrast_loss",
+          "---",
+          "FFT MTF:graph:mtfView", "多色衍射 MTF:graph:/poly_mtf",
+          "离焦 MTF / RMS:graph:/through_focus", "多色衍射离焦 MTF:graph:/poly_focus_mtf",
+          "三维空间频率 MTF:cube:/mtf3d", "MTF 随视场:graph:/mtf_field",
+          "二维视场图:grid:/field_map",
+          "---",
+          "惠更斯 MTF:graph:/huygens_mtf", "惠更斯离焦 MTF:graph:/huygens_focus_mtf",
+          "惠更斯 MTF 随视场:graph:/huygens_field_mtf",
+          "---",
+          "几何 MTF:graph:/geometric_mtf", "几何离焦 MTF:graph:/geometric_focus_mtf"
+        ]},
+        { label: "RMS", glyph: "rms", items: [
+          "RMS 随视场:rms:/rms_field", "波前 RMS 随视场:rms:/wave_field",
+          "波前 RMS 随波长:rms:/wave_rms_spectrum", "波前 RMS 离焦:rms:/wave_rms_focus",
+          "波前 RMS 二维场图:grid:/wave_rms_map",
+          "---",
+          "光谱像质随波长:graph:/spectrum"
+        ]},
+        { label: "圈入能量", glyph: "energy", items: [
+          "多色衍射圈入能量:energy:/diffraction_energy",
+          "多色几何圈入能量:energy:/geometric_energy",
+          "几何包围能量:energy:/energy"
+        ]},
+        { label: "扩展图像分析", glyph: "image", items: [
+          "像面模拟:image:/image_simulation", "相对照度 / 主光线角:graph:/field_survey"
+        ]}
       ],
-      常用像质: [
-        "点列图:spot:spotsView", "FFT MTF:graph:mtfView", "像质诊断:search:diagnoseDesign"
+      激光与光纤: [
+        "高斯光束:rms:/gaussian", "光纤耦合:fiber:/fiber_coupling"
       ],
-      分类分析: [
-        { label: "点列与光线", glyph: "spot", items: [
-          "标准点列图:spot:/standard_spot", "点列图矩阵:grid:/spot_matrix",
-          "光线像差扇形图:fan:/fans", "镜面足迹:spot:/footprint",
-          "逐面光线数据:grid:/ray", "光学基点:focus:/cardinal_points", "入瞳与工作 F/#:focus:/working_fno",
-          "矢高与曲率截面:graph:/surface", "二维视场图:grid:/field_map"
+      偏振与表面物理: [
+        { label: "偏振", glyph: "polar", items: [
+          "逐面偏振追迹:polar:/polarization_ray", "偏振光瞳图:polar:/polarization_pupil_map",
+          "偏振光瞳 (Jones):wave:/jones", "偏振透过率曲线:graph:/polarization_transmission"
         ]},
-        { label: "MTF 与能量", glyph: "graph", items: [
-          "RMS 随视场:graph:/rms_field", "MTF 随视场:graph:/mtf_field",
-          "离焦 MTF / RMS:graph:/through_focus", "圈入能量 (衍射):graph:/diffraction_energy",
-          "几何包围能量:graph:/geometric_energy", "惠更斯 PSF:psf:/huygens", "惠更斯 MTF:graph:/huygens_mtf",
-          "惠更斯离焦 MTF:graph:/huygens_focus_mtf", "惠更斯视场 MTF:graph:/huygens_field_mtf"
+        { label: "表面", glyph: "surface", items: [
+          "矢高表:surface:/sag_table", "矢高与曲率截面:graph:/surface"
         ]},
-        { label: "像差与波前", glyph: "wave", items: [
-          "波前图 (OPD):wave:/opd", "Zernike 系数:wave:/zernike",
-          "全视场像差:grid:/full_field", "场曲与畸变:graph:/field",
-          "纵向像差:fan:/longitudinal", "逐面贡献 (Seidel):grid:/seidel",
-          "色焦移:graph:/axial_color", "相对照度 / 色差:graph:/field_survey"
-        ]},
-        { label: "物理光学", glyph: "psf", items: [
-          "FFT PSF:psf:/psf", "干涉图:wave:/interferogram",
-          "傅科刀口阴影:psf:/foucault", "对比度损失图:graph:/contrast_loss", "像面模拟:psf:/image_simulation", "光纤耦合:wave:/fiber_coupling"
-        ]},
-        { label: "目录与预设", glyph: "search", items: [
+        { label: "膜层", glyph: "coating", items: [
+          "膜系随入射角:coating:/coating_angle", "膜系随波长:coating:/coating_spectrum"
+        ]}
+      ],
+      报告: [
+        { label: "报告与目录", glyph: "page", items: [
+          "多图报告:grid:@reportLayout", "系统摘要:page:$summary",
+          "光学基点:focus:/cardinal_points", "近轴核对:focus:@compare",
+          "---",
           "全部分析目录:search:analysisList", "常用分析收藏:spot:favoriteAnalysisList",
-          "参数预设库:save:analysisPresets", "近轴核对:focus:compare"
+          "参数预设库:save:analysisPresets"
+        ]}
+      ],
+      应用分析: [
+        { label: "杂散光与照明", glyph: "stray", items: [
+          "鬼像路径:stray:~ghosts", "YNI 冷反射贡献:grid:/yni",
+          "前向散射:spot:/scatter",
+          "---",
+          "独立照明探测:psf:~illuminate"
         ]}
       ],
       计算: [
@@ -166,23 +273,26 @@ const ribbonTabs = [
   {
     name: "优化", tone: "optim",
     groups: {
-      执行: [
-        "执行优化:run:doOptimize", "评价函数:grid:+merit",
-        "变量编辑:tune:+optimize", "优化向导:tune:meritWizard"
+      手动调整: [
+        "快速聚焦:focus:focus", "滑块调整:tune:tune"
       ],
-      手动调优: [
-        "快速聚焦:focus:focus", "滑块调整:tune:tune",
-        "非球面化收益:graph:asphereStudy",
-        "玻璃替换:glass:replaceGlass", "候选档案:page:candidateArchive"
+      自动优化: [
+        "评价函数编辑器:grid:+merit", "优化向导:tune:meritWizard",
+        "执行优化:run:doOptimize", "变量编辑:tune:+optimize",
+        "像质与制造约束:tune:+wizard"
       ],
-      策略与搜索: [
-        { label: "多策略优化", glyph: "model", items: [
-          "像质与制造约束:tune:+wizard", "多重结构优化:glass:+configurations",
-          "多方案比较:grid:candidateStudy", "正交下降:tune:+orthogonal",
-          "参数扫描:graph:+scan", "变焦行程:graph:zoomSweep",
-          "全局搜索:search:+global", "本地 Hammer:run:+hammer"
-        ]},
-        { label: "OpticStudio", glyph: "focus", items: [
+      全局优化: [
+        "全局搜索:search:+global", "本地 Hammer:run:+hammer",
+        "正交下降:tune:+orthogonal", "玻璃替换:glass:replaceGlass",
+        { label: "多方案与扫描", glyph: "model", items: [
+          "多方案比较:grid:candidateStudy", "参数扫描:graph:+scan",
+          "候选档案:page:candidateArchive"
+        ]}
+      ],
+      优化工具: [
+        "寻找最佳非球面:graph:asphereStudy", "多重结构优化:glass:+configurations",
+        "变焦行程:graph:@zoomSweep",
+        { label: "OpticStudio 原生", glyph: "focus", items: [
           "原生局部优化:focus:^optimize", "原生 Hammer:run:^hammer", "原生全局优化:model:^global"
         ]}
       ]
@@ -192,65 +302,51 @@ const ribbonTabs = [
     name: "公差", tone: "tol",
     groups: {
       公差分析: [
-        "公差向导:tune:+tol_wizard", "公差编辑:grid:+tolerance", "装调补偿:tune:+compensator",
-        "复制约束:page:@transferLimits", "灵敏度/RSS:graph:+sensitivity", "逆灵敏度:graph:+inverse", "蒙特卡洛:hist:doTolerance"
+        "公差数据编辑器:grid:+tolerance", "公差分析向导:tune:+tol_wizard",
+        "装调补偿:tune:+compensator", "复制约束:page:@transferLimits",
+        "蒙特卡洛分析:hist:doTolerance", "公差与多图报告:grid:@reportLayout"
       ],
-      输出: [
-        "计算记录:clock:recordsBtn", "多图报告:grid:@reportLayout", "ISO 工程图:page:/element_drawing", "矢高表:grid:/sag_table", "2D DXF:export:/export_dxf"
+      快速公差: [
+        "灵敏度 / RSS:graph:+sensitivity", "逆灵敏度:graph:+inverse",
+        "计算记录:clock:recordsBtn"
+      ],
+      加工图纸与数据: [
+        "ISO 元件制图:drawing:/element_drawing", "矢高表:surface:/sag_table",
+        "2D DXF 轮廓:export:/export_dxf"
       ]
     }
   },
   {
-    name: "照明", tone: "illum",
+    name: "数据库", tone: "lib",
     groups: {
-      非序列与偏振: [
-        "光源探测:psf:~illuminate", "鬼像路径:lens:~ghosts",
-        "前向散射:spot:/scatter", "偏振光瞳(Jones):wave:/jones", "偏振光瞳图:wave:/polarization_pupil_map", "偏振透过率:graph:/polarization_transmission", "逐面偏振:fan:/polarization_ray"
-      ]
-    }
-  },
-  {
-    name: "设计库", tone: "lib",
-    groups: {
-      镜头库: [
+      光学材料: [
+        "玻璃目录:glass:glassCatalog",
+        { label: "材料分析", glyph: "graph", items: [
+          "玻璃色散曲线:graph:/glass_dispersion", "内部透射率曲线:graph:/internal_transmission"
+        ]},
+        "玻璃替换:glass:@replaceGlass"
+      ],
+      样例与镜头库: [
         "双高斯样例:lens:example", "Zemax 样例:open:zemaxLibrary",
         "搜索结构:search:~search", "OS 项目:page:~reference"
       ],
-      玻璃与膜系: [
-        "玻璃目录:glass:glassCatalog",
-        { label: "材料与镀膜曲线", glyph: "wave", items: [
-          "玻璃色散曲线:graph:/glass_dispersion", "内透射率曲线:graph:/internal_transmission",
-          "镀膜光谱曲线:wave:/coating_spectrum", "镀膜角度曲线:fan:/coating_angle"
-        ]}
+      膜层: [
+        "膜系随波长:coating:/coating_spectrum", "膜系随入射角:coating:/coating_angle"
       ]
     }
   },
   {
-    name: "窗口与工具", tone: "window",
+    name: "工具与帮助", tone: "window",
     groups: {
-      窗口布局: [
-        "平铺:window:@arrange", "左右对照:grid:compareWindows",
-        { label: "排列与布局", glyph: "window", items: [
-          "层叠窗口:glass:cascade", "全部收起:export:hideAll",
-          "全部还原:window:restoreAll", "保存布局:save:saveWindowLayout",
-          "恢复布局:open:restoreWindowLayout", "关闭全部:window:closeAll"
-        ]},
-        { label: "快照管理", glyph: "save", items: [
-          "导出快照:export:exportSnapshots", "导入快照:open:importSnapshots"
-        ]}
+      引擎与扩展: [
+        "分析引擎设置:tune:!engine", "运行插件:plugin:pluginRun", "系统参数:tune:systemPanel2"
       ],
-      扩展与记录: [
-        { label: "引擎与插件", glyph: "plugin", items: [
-          "分析引擎设置:tune:!engine", "运行插件:run:pluginRun"
-        ]},
-        { label: "计算与任务", glyph: "clock", items: [
-          "计算记录:clock:@recordsBtn", "后台任务详情:clock:jobDetailsMenu",
-          "离线记录:open:offlineRecordsMenu"
-        ]}
+      任务与记录: [
+        "计算记录:clock:@recordsBtn", "后台任务详情:clock:jobDetailsMenu",
+        "离线记录:open:offlineRecordsMenu"
       ],
-      视图与帮助: [
-        "系统参数:tune:systemPanel2", "使用指南:page:guide",
-        "快捷键:grid:keysHelp", "接口文档:open:docs"
+      帮助: [
+        "使用指南:page:guide", "快捷键:grid:keysHelp", "接口文档:open:docs"
       ]
     }
   }
@@ -300,6 +396,12 @@ function makeRibbonDropdown(spec) {
   menu.setAttribute("popover", "auto");
   const close = () => { if (menu.matches(":popover-open")) menu.hidePopover(); };
   for (const token of spec.items) {
+    if (token === "---") {
+      const sep = document.createElement("hr");
+      sep.className = "ribbonSubSep";
+      menu.append(sep);
+      continue;
+    }
     menu.append(makeRibbonTokenButton(token, true, close));
   }
   document.body.append(menu);

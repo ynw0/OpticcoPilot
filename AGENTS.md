@@ -467,6 +467,7 @@ ruff format --check opticcopilot tests
 - [x] 在模型设置按服务与模型主动探测思考档位，区分等级参数与显式开关，并用于真实对话请求。（agent_reasoning.py · probe_reasoning / reasoning_fields，api.py · probe_agent_model，static/settings.js · updateReasoningOptions，未运行测试）
 - [x] 澄光连接外部 stdio 与 Streamable HTTP MCP 服务，分页发现工具、按服务和工具授权、逐次审阅参数，回传文字及结构化结果，支持下载二进制文件和手动附到对话。（agent_mcp.py · connections / ExternalTool.call，agent.py · run_agent，api.py · discover_mcp / decide_mcp，static/agent-mcp.js · mcpSettings / confirmMcp，未运行测试）
 - [x] 交互终端按工程标签保留手动会话，澄光任务独立启动并逐次审批输入、读屏、中断和退出。支持目录及前台进程延续、调整终端尺寸和选区加入对话。共用系统权限，断开或任务结束后不恢复进程。（terminal_session.py · Shell / AgentTerminal.execute，api.py · terminal_socket，agent.py · run_agent，static/terminal-session.js · projectTerminal，未运行测试）
+- [x] 修复非可编辑安装缺少品牌图片的问题（`pyproject.toml` 补齐 `assets/*`），并参照 Zemax OpticStudio 归类重构工作台功能区菜单（文件、设置、分析、优化、公差、数据库、工具与帮助），补齐分组分隔线与专用多彩图标，全部已有分析视图与既有按钮 ID 均完整接入且无空壳项。（pyproject.toml、static/ribbon.js、static/style.css；已通过 `node --check` 与静态脚本核对 56 个按钮 ID、64 个分析视图、16 个 `@` 转发与全部图标零缺失零重复，按规范未运行 pytest/Chromium，待在浏览器中实测打包安装后的图片加载与各下拉菜单交互）
 
 ### 待验证事项
 

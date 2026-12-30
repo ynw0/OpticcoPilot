@@ -286,6 +286,12 @@ dialog.resized .plan-content{flex:1;min-height:0}
   box-sizing:border-box;width:min(740px,100%);max-height:min(86%,590px);overflow:hidden;
   background:var(--surface,#f7fafc);padding:10px 12px;gap:6px
 }
+.indepSettingsPopover .zemaxPopoverHead{flex-wrap:wrap;justify-content:space-between}
+.indepSettingsPopover .zemaxPopoverHead strong{white-space:normal}
+.indepSettingsPopover .zemaxPopoverHead label{
+  display:flex;align-items:center;gap:6px;white-space:nowrap;font-weight:600;cursor:pointer
+}
+.indepSettingsPopover .zemaxPopoverHead input{width:17px;height:17px;accent-color:var(--c-analysis)}
 .indepSettingsPopover .independentParameters{
   grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));overflow:auto;min-height:0;
   color:var(--ink,#17283a);gap:7px 18px

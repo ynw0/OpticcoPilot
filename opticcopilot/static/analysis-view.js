@@ -214,7 +214,7 @@ function setupAnalysisViewport(win) {
     engSel.dataset.engine = engSel.value;
     engSel.onchange = () => {
       engSel.dataset.engine = engSel.value;
-      state.changed(true);
+      state.changed();
     };
     const label = document.createElement("label");
     label.className = "analysisEngine";

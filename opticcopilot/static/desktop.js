@@ -1086,7 +1086,7 @@ function refreshIndependentState(win,current) {
   refreshIndependentChoices(state,current);
   const lensKey=current&&JSON.stringify(current);
   if(lensKey&&lensKey!==state.lastLens){
-    if(state.lastLens&&state.auto.checked)state.schedule();
+    if(state.lastLens&&state.live.checked)state.schedule();
     state.lastLens=lensKey;
   }
   let same=false;
@@ -1099,8 +1099,9 @@ function refreshIndependentState(win,current) {
   if(changed&&win.classList.contains("textMode"))win.refreshAnalysisText?.();
   const engine=state.entry?.engine;
   const source=engine==="zemax"?"Zemax":engine==="both"&&state.entry.result.engine_comparison?.status==="ok"?"Optiland + Zemax":"Optiland";
-  state.status.textContent=(state.pending?"计算中…　":"")+(state.entry?
-    (stale?"旧结果 · ":"已计算 · ")+source+" · "+state.entry.lens.name:state.pending?"":"等待应用设置");
+  const resultStatus=!stale?"已计算":lensKey===state.sourceSignature?"参数待应用":"旧结果";
+  state.status.textContent=(state.live.checked?"实时更新 · ":"实时更新已关闭 · ")+(state.pending?"计算中…　":"")+
+    (state.entry?resultStatus+" · "+source+" · "+state.entry.lens.name:state.pending?"":"等待应用设置");
   state.message.textContent=state.error||"";
   state.update.disabled=state.pending;
   state.export.disabled=!state.entry;
@@ -1115,25 +1116,36 @@ function refreshIndependentAnalyses() {
   for(const win of wins)refreshIndependentState(win,current);
 }
 
-async function updateIndependentAnalysis(win) {
+async function updateIndependentAnalysis(win,automatic=false) {
   const state=win.independentAnalysis;
   clearTimeout(state.timer);
   if(state.closed||!win.tab.isConnected)return;
-  if(state.pending){state.queued=true;return;}
-  state.error="";
+  if(automatic&&!state.auto.checked&&!state.live.checked)return;
+  if(state.pending){
+    if(!automatic||!state.queued)state.queued=automatic?"auto":"manual";
+    return;
+  }
+  // 手动应用时，镜头变化只重算已提交的设置，不读取尚未应用的表单草稿。
+  const followLens=automatic&&!state.auto.checked;
   let raw,submitted,sourceSignature,argsSignature;
   try{
     raw=read();refreshIndependentChoices(state,raw);
-    submitted=independentRequest(state);
+    submitted=followLens?state.appliedRequest:independentRequest(state);
+    if(!submitted)throw Error("请先应用有效的分析设置。");
     sourceSignature=JSON.stringify(raw);argsSignature=JSON.stringify(submitted);
+    const lensChanged=state.live.checked&&sourceSignature!==state.sourceSignature;
+    const settingsChanged=state.auto.checked&&argsSignature!==state.argsSignature;
+    if(automatic&&!lensChanged&&!settingsChanged)return;
   }catch(error){state.error=error.message;refreshIndependentAnalyses();return;}
+  state.error="";
   const {display,...params}=submitted;
-  const applied=state.snapshot();
+  const applied=followLens?state.applied:state.snapshot();
+  state.appliedRequest??=submitted;
   if(state.entry&&!state.renderFailed&&sourceSignature===state.sourceSignature&&
      argsSignature!==state.argsSignature&&params.engine==="native"&&state.entry.engine==="native"&&
      JSON.stringify(params.args)===JSON.stringify(state.entry.args)){
     // 视场筛选、显示谱线和绘图范围只使用此窗口已有的完整数值。
-    state.applied=applied;state.argsSignature=argsSignature;
+    state.applied=applied;state.appliedRequest=submitted;state.argsSignature=argsSignature;
     state.entry={...state.entry,engine_options:params.engine_options,analysis_window:{
       ...state.entry.analysis_window,display,display_line:display.line,display_field:display.field}};
     try{renderIndependentResult(state,state.entry,display);}
@@ -1146,7 +1158,11 @@ async function updateIndependentAnalysis(win) {
     display_line:display.line,display_field:display.field,display};
   const canApply=()=>{
     if(state.closed||!win.tab?.isConnected)return false;
-    try{return JSON.stringify(read())===sourceSignature&&JSON.stringify(independentRequest(state))===argsSignature;}
+    try{
+      if(JSON.stringify(read())!==sourceSignature)return false;
+      if(followLens&&!state.auto.checked)return true;
+      return JSON.stringify(independentRequest(state))===argsSignature;
+    }
     catch{return false;}
   };
   const complete=entry=>{
@@ -1157,7 +1173,8 @@ async function updateIndependentAnalysis(win) {
       state.error="更新期间镜头或本窗口参数已改变，本次结果仅存入所属工程的计算记录。";
       return;
     }
-    state.applied=applied;state.entry=entry;state.sourceSignature=sourceSignature;state.argsSignature=argsSignature;
+    state.applied=applied;state.appliedRequest=submitted;
+    state.entry=entry;state.sourceSignature=sourceSignature;state.argsSignature=argsSignature;
     state.renderFailed=false;state.error="";
     try {renderIndependentResult(state,entry,display);}
     catch(error){
@@ -1172,10 +1189,9 @@ async function updateIndependentAnalysis(win) {
     else if(detail?.state==="cancelled")state.error="本窗口的更新任务已取消。";
     else if(detail?.ownerArchiveOnly)state.error="任务已完成，结果仅存入所属工程的计算记录。";
     refreshIndependentAnalyses();
-    if(state.queued){
-      state.queued=false;
-      if(!state.entry||win.classList.contains("analysisOutdated"))state.schedule();
-    }
+    const queued=state.queued;
+    state.queued=null;
+    if(queued&&(!state.entry||win.classList.contains("analysisOutdated")))updateIndependentAnalysis(win,queued==="auto");
   };
   try{
     // Use the same lens validation endpoint, including server-side solves,
@@ -1191,12 +1207,20 @@ function setupWindowSettings(state,details,spec){
   const storageKey="optic.analysis.settings."+state.view+"."+win.dataset.plot;
   const auto=document.createElement("input");
   auto.type="checkbox";auto.checked=spec.auto??($("analysisUpdatePolicy").value==="existing");state.auto=auto;
+  const live=document.createElement("input"),liveLabel=document.createElement("label");
+  live.type="checkbox";live.checked=spec.live??auto.checked;state.live=live;
+  liveLabel.title="镜头数据变化时自动重算本窗口，关闭后可用工具栏 ↻ 手动更新";
+  liveLabel.append(live,"实时更新");
+  details.querySelector(".zemaxPopoverHead").append(liveLabel);
   const controls={...fields};
   if(state.displayLine)controls.displayLine=state.displayLine;
   if(state.displayField)controls.displayField=state.displayField;
   state.snapshot=()=>({engine:activeComputeEngine(win),...Object.fromEntries(Object.entries(controls).map(([key,input])=>
     [key,input.type==="checkbox"?input.checked:input.value]))});
+  state.savedSettings=()=>({...state.snapshot(),auto:auto.checked,live:live.checked});
   state.restore=values=>{
+    auto.checked=values.auto??auto.checked;
+    live.checked=values.live??live.checked;
     const selector=win.querySelector(".zEngineSelect");
     if(!selector.disabled&&["native","zemax","both"].includes(values.engine)){
       selector.value=selector.dataset.engine=values.engine;
@@ -1248,20 +1272,22 @@ function setupWindowSettings(state,details,spec){
   };
   state.schedule=()=>{
     clearTimeout(state.timer);
-    state.timer=setTimeout(()=>updateIndependentAnalysis(win),400);
+    state.timer=setTimeout(()=>updateIndependentAnalysis(win,true),400);
   };
-  state.changed=(force=false)=>{
+  state.changed=()=>{
     state.sync();
     state.error="";
     refreshIndependentAnalyses();
-    if(force||auto.checked)state.schedule();
+    if(auto.checked)state.schedule();
   };
   form.oninput=form.onchange=()=>state.changed();
-  auto.onchange=()=>{
-    clearTimeout(state.timer);state.queued=false;
-    if(auto.checked)state.changed();
+  auto.onchange=live.onchange=event=>{
+    refreshIndependentAnalyses();
+    if(event.target.checked)state.schedule();
+    else if(!auto.checked&&!live.checked)clearTimeout(state.timer);
   };
   const foot=document.createElement("div"),label=document.createElement("label");
+  label.title="修改本窗口的分析参数后自动应用，关闭后点击应用或确定提交";
   label.append(auto," 自动应用");foot.className="zemaxPopoverFoot";
   const apply=control("应用",()=>updateIndependentAnalysis(win));
   apply.className="primary";
@@ -1271,23 +1297,29 @@ function setupWindowSettings(state,details,spec){
     if(!state.entry||win.classList.contains("analysisOutdated"))updateIndependentAnalysis(win);
   });
   const cancel=control("取消",()=>{
-    clearTimeout(state.timer);state.queued=false;
+    clearTimeout(state.timer);state.queued=null;
     state.restore(state.applied);state.error="";
     refreshIndependentAnalyses();win.setZemaxSettingsOpen(false);
+    if(live.checked&&state.lastLens!==state.sourceSignature)state.schedule();
   });
   const save=control("保存",()=>guard(()=>{
     independentRequest(state);
-    const saved=state.snapshot();
+    const saved=state.savedSettings();
     delete saved.shadow_image;
     localStorage.setItem(storageKey,JSON.stringify(saved));
     status("已保存 "+analysisPresetTitle(spec)+" 的设置");
   }));
+  const loadSettings=values=>{
+    const resume=values.live&&!live.checked;
+    state.restore(values);state.changed();
+    if(resume&&!auto.checked)state.schedule();
+  };
   const load=control("载入",()=>guard(()=>{
     const saved=localStorage.getItem(storageKey);
     if(!saved)throw Error("尚未保存该分析的设置。");
-    state.restore(JSON.parse(saved));state.changed();
+    loadSettings(JSON.parse(saved));
   }));
-  const reset=control("重置",()=>{state.restore(state.defaults);state.changed();});
+  const reset=control("重置",()=>loadSettings(state.defaults));
   foot.append(label,apply,ok,cancel,save,load,reset,control("收藏",()=>guard(()=>saveAnalysisFavorite(state))));
   details.append(foot);
 }
@@ -1380,10 +1412,15 @@ function createIndependentAnalysis(spec,current=read()) {
   }
   openWindow(win.id,fullTitle);
   refreshIndependentChoices(state,current);
-  state.defaults=state.snapshot();
-  if(spec.settings)state.restore(spec.settings);
+  state.defaults=state.savedSettings();
+  if(spec.settings)state.restore(spec.applied??spec.settings);
   state.sync();
   state.applied=state.snapshot();
+  if(spec.restored){
+    try{state.appliedRequest=independentRequest(state);}
+    catch(error){state.error=error.message;}
+    if(spec.applied&&spec.settings)state.restore(spec.settings);
+  }
   refreshIndependentAnalyses();
   return win;
 }
@@ -1393,9 +1430,12 @@ function captureIndependentSession(win) {
   try {args=structuredClone(independentArgs(state));display=independentDisplay(state);}
   catch(error){throw Error(state.title+" 的参数未完成："+error.message+"。请完成设置或仅导出工程。");}
   const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
+  const settings=state.snapshot();
+  const draft=!state.auto.checked&&JSON.stringify(settings)!==JSON.stringify(state.applied);
   return {view:state.view,name:state.name,title:win.tab.textContent,plot:win.dataset.plot??"both",
     args,line:display.line,angle:display.field,displayed:state.displayed??null,
-    engine:activeComputeEngine(win),settings:state.snapshot(),auto:state.auto.checked,
+    engine:activeComputeEngine(win),settings,auto:state.auto.checked,live:state.live.checked,
+    ...(draft?{applied:state.applied}:{}),
     archived_result:archived,was_pending:state.pending,
     geometry:windowGeometry(win),float_geometry:win.floatGeometry??null,
     dock:win.dataset.dockSide??null,compare:win.dataset.compareSide??null,

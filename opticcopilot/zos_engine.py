@@ -27,7 +27,8 @@ _ANALYSES = {
 }
 _ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf", "huygens_mtf": "huygens_mtf"}
 ZEMAX_CAPABLE_TOOLS = frozenset({
-    "analyze", "standard_spot", "single_ray", "polarization_ray", "engineering", *_ANALYSES,
+    "analyze", "standard_spot", "single_ray", "polarization_ray",
+    "polarization_pupil_map", "polarization_transmission", "engineering", *_ANALYSES,
 })
 
 
@@ -123,7 +124,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
     instance = settings["zos_instance"] if mode == "extension" else None
     line = getattr(spec, "line", 0)
     if line is None:
-        line = spec.reference_line
+        line = getattr(spec, "reference_line", 0)
     primary = line if options.primary_line is None else options.primary_line
     if any(i is not None and i >= len(lens.wavelengths) for i in (line, primary, options.wavelength)):
         raise ValueError("所选波长不在镜头波长表中。")
@@ -205,6 +206,37 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     "input_state": spec.input_state,
                     **pol,
                 }
+            elif name == "polarization_pupil_map":
+                from .polarization import resolve_input_state
+
+                if spec.field_deg not in lens.fields:
+                    raise ValueError("OpticStudio 工程中没有该视场。")
+                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
+                selected = NativeSettings(
+                    operation="pupil_map",
+                    field=lens.fields.index(spec.field_deg) + 1,
+                    wavelength=line + 1,
+                    grid=options.grid,
+                )
+                payload["field_deg"] = spec.field_deg
+                payload["wavelength_nm"] = lens.wavelengths[line]
+                extra = {"jx": jx, "jy": jy, "x_phase": px_deg, "y_phase": py_deg}
+                payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
+            elif name == "polarization_transmission":
+                from .polarization import resolve_input_state
+
+                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
+                selected = NativeSettings(
+                    operation="transmission",
+                    field=1,
+                    wavelength=line + 1,
+                    grid=options.grid,
+                )
+                payload["wavelength_nm"] = None if spec.line is None else lens.wavelengths[spec.line]
+                extra = {"unpolarized": spec.input_state == "unpolarized"}
+                if spec.input_state != "unpolarized":
+                    extra.update(jx=jx, jy=jy, x_phase=px_deg, y_phase=py_deg)
+                payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
             else:
                 op = _ENGINEERING[spec.kind] if name == "engineering" else _ANALYSES[name]
                 angle = getattr(spec, "field_deg", lens.fields[0])

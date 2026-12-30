@@ -463,17 +463,17 @@ def trace_path(system, lens, spec):
             incidence = math.degrees(
                 math.atan2(
                     math.hypot(*np.cross(local_incoming, local_normal_vec)),
-                    abs(math.sumprod(local_incoming, local_normal_vec)),
+                    abs(float(np.dot(local_incoming, local_normal_vec))),
                 )
             )
             if prev_hit is not None:
                 # 沿光线传播方向取有符号几何路程，兼顾正/反/折叠传播及虚交点光程。
                 delta = [coords[k] - prev_hit[k] for k in range(3)]
-                segment = index * math.sumprod(incoming, delta) / in_norm
+                segment = index * float(np.dot(incoming, delta)) / in_norm
             else:
                 # 不使用引擎为无穷远物点构造的有限发射距离。
                 if distance is None:
-                    segment = math.sumprod(incoming, coords) / in_norm
+                    segment = float(np.dot(incoming, coords)) / in_norm
                 else:
                     obj_pt = _values([a[0, 0] for a in positions])
                     if None in obj_pt:

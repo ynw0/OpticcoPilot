@@ -613,7 +613,7 @@ function renderEngineComparison(comp, host=null) {
       card.append(reportElement("p",zemaxHuygensConditions(comp)));
     }else if(comp.native_analysis){
       const note={zernike:"单视场 Zernike 标准系数",focus_mtf:"离焦 FFT MTF",huygens_psf:"惠更斯 PSF",
-        fft_psf:"FFT PSF",wavefront:"波前图",ray_fan:"全视场光线扇"};
+        fft_psf:"FFT PSF",wavefront:"波前图",ray_fan:"全视场光线扇",pupil_map:"偏振光瞳图",transmission:"偏振透过率"};
       const op=Object.keys(comp.native_analysis)[0];
       card.append(reportElement("p",[note[op]??op,comp.field_deg==null?"":comp.field_deg+"°",
         comp.wavelength_nm==null?"":comp.wavelength_nm+" nm"].filter(Boolean).join(" · ")));

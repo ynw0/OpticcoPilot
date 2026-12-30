@@ -291,8 +291,8 @@ def _native_analysis(system, path, settings, **options):
         "wavefront": lambda: a.wavefront.WavefrontMap(**sampled),
         "zernike": lambda: a.wavefront.ZernikeStandardCoefficients(**sampled),
         "ray_fan": lambda: a.raysandspots.RayFan(**{**selected, "number_of_rays": 64, **options}),
-        "pupil_map": lambda: a.polarization.PolarizationPupilMap(**selected),
-        "transmission": lambda: a.polarization.PolarizationTransmission(sampling=grid, unpolarized=True),
+        "pupil_map": lambda: a.polarization.PolarizationPupilMap(**selected, **options),
+        "transmission": lambda: a.polarization.PolarizationTransmission(**{"sampling": grid, "unpolarized": True, **options}),
         "pop": lambda: a.physicaloptics.PhysicalOpticsPropagation(
             **selected, x_sampling=grid, y_sampling=grid
         ),

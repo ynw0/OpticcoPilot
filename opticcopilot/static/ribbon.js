@@ -205,7 +205,7 @@ const ribbonTabs = [
     groups: {
       非序列与偏振: [
         "光源探测:psf:~illuminate", "鬼像路径:lens:~ghosts",
-        "前向散射:spot:/scatter", "偏振光瞳:wave:/jones"
+        "前向散射:spot:/scatter", "偏振光瞳(Jones):wave:/jones", "偏振光瞳图:wave:/polarization_pupil_map", "偏振透过率:graph:/polarization_transmission", "逐面偏振:fan:/polarization_ray"
       ]
     }
   },

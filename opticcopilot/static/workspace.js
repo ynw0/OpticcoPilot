@@ -225,7 +225,7 @@ async function rerunHistoricalCalculation(item,time) {
   if(item.engine)body.engine=item.engine;
   if(item.engine_options)body.engine_options=structuredClone(item.engine_options);
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","inverse_sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","polarization_pupil_map","polarization_transmission","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","inverse_sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);

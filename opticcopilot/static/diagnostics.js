@@ -304,6 +304,153 @@ function renderDiagnostic(view,data,args,display,panel){
       panel.append(bar("系统累计 4×4 Mueller 矩阵"));
       drawTable(["", "M·0", "M·1", "M·2", "M·3"], s.mueller_4x4.map((row, idx) => ["M" + idx + "·", ...row.map(v => fmt(v, 6))]));
     }
+  } else if (view === "polarization_pupil_map") {
+    const s = data.summary || {};
+    panel.append(bar(
+      `${data.wavelength_nm} nm · ${data.field_deg}° · ${data.grid}×${data.grid} · 入射态 ${data.input_state}`,
+      `有效瞳点 ${data.arrived}/${data.launched}`,
+    ));
+    panel.append(bar(
+      `平均透射率 ${fmt((s.mean_transmittance ?? 0) * 100, 3)}%（${fmt((s.min_transmittance ?? 0) * 100, 2)}–${fmt((s.max_transmittance ?? 0) * 100, 2)}%）`,
+      `无偏振均值 ${fmt((s.mean_unpolarized_transmittance ?? 0) * 100, 3)}%`,
+      `最大二向衰减 ${fmt(s.max_diattenuation, 5)}`,
+      `最大相位延迟 ${fmt(s.max_retardance_deg, 3)}°`,
+    ));
+    panel.append(bar(control("导出偏振光瞳图 CSV", () => {
+      saveTableCsv("偏振光瞳图", [
+        "Px","Py","T","T_unpol","Tx","Ty","二向衰减 D","相位延迟 δ °","DOP","方位角 ψ °","椭圆率角 χ °","旋向","S0","S1","S2","S3",
+      ], (data.samples || []).map(v => [
+        v.px, v.py, v.transmittance, v.unpolarized_transmittance, v.tx, v.ty,
+        v.diattenuation, v.retardance_deg, v.dop, v.azimuth_deg, v.ellipticity_deg, v.handedness,
+        ...(v.stokes ?? [null, null, null, null]),
+      ]));
+    })));
+    const canvas = document.createElement("canvas");
+    canvas.width = 520; canvas.height = 570;
+    canvas.className = "psf";
+    const ctx = canvas.getContext("2d");
+    const cx = 260, cy = 260, R = 200;
+    ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+    const samples = data.samples || [];
+    const tMin = s.min_transmittance ?? 0, tMax = s.max_transmittance ?? 1;
+    const tSpan = Math.max(1e-6, tMax - tMin);
+    const cellR = Math.min(18, (R / Math.max(3, data.grid - 1)) * 0.85);
+    const tColor = t => {
+      const r = Math.max(0, Math.min(1, (t - tMin) / tSpan));
+      return `hsl(${210 - 155 * r} 78% 40%)`;
+    };
+    for (const pt of samples) {
+      const x = cx + R * pt.px, y = cy - R * pt.py;
+      ctx.strokeStyle = tColor(pt.transmittance);
+      ctx.fillStyle = tColor(pt.transmittance);
+      ctx.lineWidth = 1.8;
+      if (pt.semi_major <= 1e-6) {
+        ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+      } else {
+        const a = Math.max(2.5, cellR * pt.semi_major);
+        const b = cellR * pt.semi_minor;
+        const ang = -(pt.azimuth_deg || 0) * Math.PI / 180;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        if (b < 0.8) {
+          ctx.moveTo(-a, 0); ctx.lineTo(a, 0);
+        } else {
+          ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    const barGrad = ctx.createLinearGradient(60, 0, 460, 0);
+    for (let i = 0; i <= 40; i++) barGrad.addColorStop(i / 40, tColor(tMin + tSpan * i / 40));
+    ctx.fillStyle = barGrad; ctx.fillRect(60, 520, 400, 10);
+    ctx.font = "14px sans-serif"; ctx.fillStyle = "#254762"; ctx.textAlign = "center";
+    ctx.fillText(fmt(tMin * 100, 2) + "%", 60, 550);
+    ctx.fillText("透射率 T", 260, 550);
+    ctx.fillText(fmt(tMax * 100, 2) + "%", 460, 550);
+    const fig = document.createElement("figure");
+    fig.append(reportElement("figcaption", `偏振光瞳图 · ${data.wavelength_nm} nm · ${data.field_deg}° · 入射态 ${data.input_state}`), canvas);
+    panel.append(fig);
+  } else if (view === "polarization_transmission") {
+    const curves = data.curves || [];
+    panel.append(bar(
+      `偏振透过率 · 扫描轴 ${data.axis_label}${data.field_deg != null ? " · " + data.field_deg + "°" : ""} · ${data.points} 点`,
+      data.rings ? `光瞳平均 ${data.rings} 环` : "",
+      `入射态 ${data.input_state}`,
+    ));
+    panel.append(bar(control("导出偏振透过率 CSV", () => {
+      const out = [];
+      for (const c of curves) {
+        for (const r of c.rows || []) {
+          out.push([c.wavelength_nm, r.coord, r.unpolarized, r.tx, r.ty, r.input, r.diattenuation, r.retardance_deg, r.arrived, r.launched]);
+        }
+      }
+      saveTableCsv("偏振透过率曲线", [
+        "波长 nm", data.axis_label + (data.axis_unit ? " " + data.axis_unit : ""), "T_unpol", "Tx", "Ty", "T_input", "二向衰减 D", "相位延迟 δ °", "到达光线", "发射光线",
+      ], out);
+    })));
+    const canvas = document.createElement("canvas");
+    canvas.width = 640; canvas.height = 360;
+    canvas.className = "psf";
+    const ctx = canvas.getContext("2d");
+    const pad = { l: 64, r: 24, t: 28, b: 48 };
+    const W = canvas.width - pad.l - pad.r, H = canvas.height - pad.t - pad.b;
+    const allX = curves.flatMap(c => (c.rows || []).map(r => r.coord)).filter(Number.isFinite);
+    const allY = curves.flatMap(c => (c.rows || []).flatMap(r => [r.unpolarized, r.tx, r.ty])).filter(v => v != null && Number.isFinite(v));
+    const xMin = Math.min(...allX, 0), xMax = Math.max(...allX, 1);
+    const yMinRaw = allY.length ? Math.min(...allY) : 0, yMaxRaw = allY.length ? Math.max(...allY) : 1;
+    const yPad = Math.max(0.01, (yMaxRaw - yMinRaw) * 0.12);
+    const yMin = Math.max(0, yMinRaw - yPad), yMax = Math.min(1.02, yMaxRaw + yPad);
+    const sx = x => pad.l + ((xMax > xMin ? (x - xMin) / (xMax - xMin) : 0.5) * W);
+    const sy = y => pad.t + H - ((yMax > yMin ? (y - yMin) / (yMax - yMin) : 0.5) * H);
+    ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const yv = yMin + (yMax - yMin) * i / 4, yp = sy(yv);
+      ctx.beginPath(); ctx.moveTo(pad.l, yp); ctx.lineTo(pad.l + W, yp); ctx.stroke();
+      ctx.fillStyle = "#475569"; ctx.font = "12px sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(fmt(yv * 100, 1) + "%", pad.l - 8, yp + 4);
+    }
+    ctx.strokeStyle = "#64748b"; ctx.strokeRect(pad.l, pad.t, W, H);
+    const palette = ["#2563eb", "#16a34a", "#dc2626", "#9333ea", "#ea580c", "#0891b2"];
+    curves.forEach((c, idx) => {
+      const col = palette[idx % palette.length];
+      for (const [key, dash, lw] of [["unpolarized", [], 2.2], ["tx", [6, 3], 1.4], ["ty", [2, 3], 1.4]]) {
+        ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash);
+        ctx.beginPath();
+        let started = false;
+        for (const r of c.rows || []) {
+          if (r[key] == null) { started = false; continue; }
+          const px = sx(r.coord), py = sy(r[key]);
+          if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    });
+    ctx.fillStyle = "#334155"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(`${data.axis_label}${data.axis_unit ? " (" + data.axis_unit + ")" : ""}  [${fmt(xMin, 2)} .. ${fmt(xMax, 2)}]`, pad.l + W / 2, canvas.height - 14);
+    ctx.fillText("实线 = 无偏振 T · 虚线 = X 偏振 Tx · 点线 = Y 偏振 Ty", pad.l + W / 2, 16);
+    const fig = document.createElement("figure");
+    fig.append(reportElement("figcaption", "偏振透过率曲线（实线无偏振 / 虚线 Tx / 点线 Ty）"), canvas);
+    panel.append(fig);
+    drawTable(
+      ["波长 nm", "最低无偏振 T", "最高无偏振 T", "最低 Tx", "最低 Ty", "最大偏振分裂 |Tx−Ty|"],
+      curves.map(c => {
+        const sm = c.summary || {};
+        return [
+          fmt(c.wavelength_nm, 2),
+          sm.min_unpolarized == null ? "—" : fmt(sm.min_unpolarized * 100, 3) + "%",
+          sm.max_unpolarized == null ? "—" : fmt(sm.max_unpolarized * 100, 3) + "%",
+          sm.min_tx == null ? "—" : fmt(sm.min_tx * 100, 3) + "%",
+          sm.min_ty == null ? "—" : fmt(sm.min_ty * 100, 3) + "%",
+          sm.max_polarization_split == null ? "—" : fmt(sm.max_polarization_split * 100, 4) + "%",
+        ];
+      }),
+    );
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
     canvas.width = 520;canvas.height = 570;
@@ -566,7 +713,7 @@ function analysisOptions() {
     $("standard").hidden = view !== "quality";
     $("diagnostic").hidden = view === "quality";
   }
-  $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
+  $("angle").hidden = !["ray", "polarization_ray", "polarization_pupil_map", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
   $("cutLabel").hidden = view!=="opd";
   showZernikeOptions(view);
   for(const id of fullFieldControls)$(id).parentElement.hidden=view!=="full_field";
@@ -605,6 +752,8 @@ function analysisToolName(view) {
   if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike","full_field"].includes(view))return view;
   if(view==="ray")return "single_ray";
   if(view==="polarization_ray")return "polarization_ray";
+  if(view==="polarization_pupil_map")return "polarization_pupil_map";
+  if(view==="polarization_transmission")return "polarization_transmission";
   if(view==="psf")return "diffraction";
   if(view==="opd")return "wavefront";
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
@@ -653,6 +802,22 @@ function analysisRequest(view) {
       px: $("px").valueAsNumber,
       py: $("py").valueAsNumber,
       ...(view === "polarization_ray" ? { input_state: $("polarization")?.value === "unpolarized" ? "unpolarized" : "H" } : {}),
+    });
+  } else if (view === "polarization_pupil_map") {
+    const polVal = $("polarization")?.value;
+    Object.assign(args, {
+      field_deg: angle,
+      grid: 11,
+      input_state: polVal === "unpolarized" ? "unpolarized" : (["H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "H"),
+    });
+  } else if (view === "polarization_transmission") {
+    delete args.line;
+    const polVal = $("polarization")?.value;
+    Object.assign(args, {
+      axis: "field",
+      points: 21,
+      rings: Math.min(8, Math.max(2, Math.round(($("rings").valueAsNumber || 4) / 2))),
+      input_state: ["unpolarized","H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "unpolarized",
     });
   } else if (view === "psf") {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });

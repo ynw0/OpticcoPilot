@@ -52,7 +52,7 @@ from .zmx import LibraryQuery, Sample, ZmxUnit, library, sample
 from .engineering import Engineering, engineering
 from .wave_optics import WaveOptics, wave_optics
 from .optical_solves import solve_report
-from .polarization import PolarizationRay, polarization_ray_trace
+from .polarization import PolarizationPupilMap, PolarizationRay, PolarizationTransmission, polarization_pupil_map, polarization_ray_trace, polarization_transmission
 from .reverse_elements import ReverseElements, reverse_elements
 from .optimization_targets import OptimizationTargets, optimization_targets
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, Positive, glass_indices
@@ -266,6 +266,14 @@ TOOLS = {
         PolarizationRay,
         "沿单条实光线逐面计算三维偏振追迹：复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、透射率/反射率、二向衰减、相位延迟、累计 Stokes 矢量、偏振度（DOP）、2×2 Jones 与 4×4 Mueller 矩阵，并支持与 ZOS-API 偏振追迹对照。",
     ),
+    "polarization_pupil_map": (
+        PolarizationPupilMap,
+        "全光瞳偏振光瞳图（对标 Zemax Polarization Pupil Map）：复用 Optiland 批量实光线追迹与膜层传输矩阵，在单位光瞳网格上计算各瞳点透射率、二向衰减、相位延迟、Stokes 矢量及偏振椭圆参数，并支持 ZOS-API 原生对照。",
+    ),
+    "polarization_transmission": (
+        PolarizationTransmission,
+        "偏振透过率曲线（对标 Zemax Polarization Transmission）：按视场（光瞳平均）或光瞳主截面计算各波长无偏振、X 偏振与 Y 偏振透过率及最大偏振分裂度，并支持 ZOS-API 原生对照。",
+    ),
     "ghosts": (
         GhostSpec,
         "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
@@ -423,6 +431,10 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return single_ray(lens, params)
     if name == "polarization_ray":
         return polarization_ray_trace(lens, params)
+    if name == "polarization_pupil_map":
+        return polarization_pupil_map(lens, params)
+    if name == "polarization_transmission":
+        return polarization_transmission(lens, params)
     if name == "diffraction":
         return diffraction(lens, params, detail)
     if name == "auto_apertures":

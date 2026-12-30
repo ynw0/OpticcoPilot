@@ -615,6 +615,20 @@ function drawZemaxAnalysis(comp,card){
       card.append(control("导出 Zemax MTF CSV",()=>saveTableCsv("Zemax-Huygens-MTF",
         [...(selected?["场号","视场 X","视场 Y","视场单位"]:[]),"频率 lp/mm",...labels],
         values.map((row,i)=>[...(selected?[comp.field_number,comp.field_x,comp.field_deg,comp.field_unit]:[]),x[i],...row]))));
+    }else if(comp.fft_mtf){
+      const fieldOrder=[];
+      const isDiffLimit=name=>/衍射极限|diffraction\s*limit/i.test(name);
+      const isSagittal=name=>/弧矢|sagittal|S$/i.test(name);
+      const fieldKey=name=>name.replace(/\s*[·・\-]\s*(子午|弧矢|tangential|sagittal)\s*$/i,"").trim();
+      const series=labels.map((name,i)=>{
+        const y=values.map(row=>row[i]);
+        if(isDiffLimit(name))return {name,y,color:"#64748b",dashed:true};
+        const fk=fieldKey(name);
+        let fi=fieldOrder.indexOf(fk);
+        if(fi<0){fi=fieldOrder.length;fieldOrder.push(fk);}
+        return {name,y,color:palette(fi),dashed:isSagittal(name)};
+      });
+      chart("Zemax · "+title,x,series,card,null,{axes:"频率 lp/mm → MTF",scaleMax:1});
     }else{
       chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
         dashed:comp.options?.use_dashes&&i%2===1})),card);

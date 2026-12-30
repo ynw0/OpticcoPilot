@@ -228,11 +228,14 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                         payload.update(lens.field_info(mtf_index))
                     else:
                         payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
+                    mtf_max_freq = options.maximum_frequency
+                    if not mtf_max_freq and spec.frequency:
+                        mtf_max_freq = max(100.0, float(spec.frequency) * 1.25)
                     payload["fft_mtf"] = _native_analysis(
                         system, path, NativeSettings(operation="fft_mtf", grid=spec.grid),
                         field="All" if mtf_index is None else mtf_index+1,
                         wavelength="All" if options.wavelength is None else options.wavelength+1,
-                        maximum_frequency=options.maximum_frequency, use_dashes=options.use_dashes,
+                        maximum_frequency=mtf_max_freq, use_dashes=options.use_dashes,
                         use_polarization=options.use_polarization, show_diffraction_limit=options.show_diffraction_limit,
                     )["fft_mtf"]
             elif name in ("single_ray", "polarization_ray"):

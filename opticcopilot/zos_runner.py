@@ -336,6 +336,23 @@ def matches(key, expected, actual):
     return type(actual) is type(expected) and actual == expected
 
 
+def _read_surface_indices(lde, surface: int, count: int) -> tuple[int, list[float]]:
+    """按 ZOS-API ILensDataEditor.GetIndex(Int32, Int32, Double[]) 签名读取各谱线折射率。"""
+    try:
+        from System import Array, Double
+    except ImportError:
+        buf = [0.0] * count
+    else:
+        buf = Array[Double](count)
+    result = lde.GetIndex(surface, count, buf)
+    if isinstance(result, tuple):
+        size, values = result
+        indices = list(values) if values is not None else list(buf)
+    else:
+        size, indices = result, list(buf)
+    return int(size), [float(v) for v in indices]
+
+
 def _readback(system, ref):
     """按 ZOSPy 2.2 的 SystemData 和 ILensDataEditor 逐项回读。"""
     checks = []
@@ -413,8 +430,7 @@ def _readback(system, ref):
                 check(name + key, getattr(circle, key))
         material = (s.Material or "AIR").upper()
         if check(name + "Material", material) and material != "AIR":
-            size, indices = lde.GetIndex(i, count)
-            indices = list(indices) if indices is not None else []
+            size, indices = _read_surface_indices(lde, i, count)
             check(name + "IndexCount", size)
             check(name + "IndexValues", len(indices))
             for j, n in enumerate(indices[:count], 1):

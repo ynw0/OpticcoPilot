@@ -180,7 +180,7 @@ def native(monkeypatch):
         LDE=NS(
             NumberOfSurfaces=6,
             GetSurfaceAt=surfaces.__getitem__,
-            GetIndex=lambda i, n: (1, [1.5]),
+            GetIndex=lambda i, n, buf: (n, [1.5] * n) if len(buf) == n else (_ for _ in ()).throw(ValueError('numberOfWavelengths does not match indexAtWavelength')),
         ),
         events=[],
         status="ok",
@@ -336,7 +336,7 @@ def test_readback_stops_on_mismatch(native, failure):
     if failure == "units":
         native.SystemData.Units.LensUnits = "Inches"
     if failure == "dispersion":
-        native.LDE.GetIndex = lambda i, n: (1, [1.501])
+        native.LDE.GetIndex = lambda i, n, buf: (n, [1.501] * n) if len(buf) == n else (_ for _ in ()).throw(ValueError('numberOfWavelengths does not match indexAtWavelength'))
     if failure == "pupil":
         native.LDE.GetSurfaceAt(1).ApertureData.CurrentTypeSettings.MaximumRadius = 2.0
     if failure == "field":

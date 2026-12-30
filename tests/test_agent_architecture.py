@@ -673,7 +673,7 @@ def test_toolsets_complete_coverage_schema_reduction_and_http_endpoints():
         classified |= spec.tools
     assert classified == set(TOOLS), f"遗漏={set(TOOLS)-classified}, 多余={classified-set(TOOLS)}"
     assert len(toolsets.CORE_OPTICAL_TOOLS) == 4
-    assert len(toolsets.TOOLSETS) == 7
+    assert len(toolsets.TOOLSETS) == 8
     assert "match_glasses" in toolsets.TOOLSETS["materials"].tools
     assert "match_glasses" in agent.PLAN_TOOLS
     assert "full_field" in toolsets.TOOLSETS["wavefront_diffraction"].tools

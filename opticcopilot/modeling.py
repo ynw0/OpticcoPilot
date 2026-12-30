@@ -234,6 +234,8 @@ def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
         lens_upd["epd"] = new_epd
         if lens.aperture_type == "EPD" and lens.aperture_value is not None:
             lens_upd["aperture_value"] = new_epd
+        elif lens.aperture_type in ("imageFNO", "workingFNO") and lens.aperture_value is not None:
+            lens_upd["aperture_value"] = float(spec.target_fno)
     else:
         lens_upd["epd"] = float(lens.epd) * s
         if lens.aperture_type == "EPD" and lens.aperture_value is not None:
@@ -258,6 +260,8 @@ def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
     elif spec.fields_x is not None:
         lens_upd["fields_x"] = list(spec.fields_x)
 
+    if lens.solves:
+        lens_upd["solves"] = []
     cand = _rebuild(lens, **lens_upd)
     if spec.refocus:
         cand = _set_paraxial_focus(cand, min(spec.line, len(cand.wavelengths) - 1))
@@ -331,12 +335,15 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         r1b = _curv_to_r(c1 - dc1)
         r2a = _curv_to_r(c2 + dc2)
         r2b = _curv_to_r(c2)
-        extra_t = 2 * t_each + spec.air_gap_mm - orig_t
+        t1_safe = _safe_thickness(r1a, r1b, clear, t_each)
+        t2_safe = _safe_thickness(r2a, r2b, clear, t_each)
+        gap_mid = _safe_thickness(r1b, r2a, clear, spec.air_gap_mm, min_edge=0.3)
+        extra_t = t1_safe + t2_safe + gap_mid - orig_t
         back_gap = max(0.2, float(s2.gap) - max(0.0, extra_t))
         inserted = [
-            Surface(radius=r1a, gap=t_each, n=s1.n, clear=clear, stop=s1.stop, coating=s1.coating, layers=s1.layers),
-            Surface(radius=r1b, gap=spec.air_gap_mm, n=1.0, clear=clear, coating=s2.coating, layers=s2.layers),
-            Surface(radius=r2a, gap=t_each, n=g2, clear=clear, coating=s1.coating, layers=s1.layers),
+            Surface(radius=r1a, gap=t1_safe, n=s1.n, clear=clear, stop=s1.stop, coating=s1.coating, layers=s1.layers),
+            Surface(radius=r1b, gap=gap_mid, n=1.0, clear=clear, coating=s2.coating, layers=s2.layers),
+            Surface(radius=r2a, gap=t2_safe, n=g2, clear=clear, coating=s1.coating, layers=s1.layers),
             Surface(radius=r2b, gap=back_gap, n=1.0, clear=clear, stop=s2.stop, coating=s2.coating, layers=s2.layers),
         ]
     else:
@@ -369,7 +376,7 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         ]
 
     new_surfaces = [*lens.surfaces[:idx], *inserted, *lens.surfaces[idx + 2 :]]
-    cand = _rebuild(lens, **{"surfaces": new_surfaces})
+    cand = _rebuild(lens, **{"surfaces": new_surfaces, "solves": []})
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
@@ -488,7 +495,7 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         safe_bg = _safe_thickness(inserted[-1].radius, next_s.radius, min(next_s.clear, clear), inserted[-1].gap, min_edge=0.5)
         inserted[-1] = inserted[-1].model_copy(update={"gap": safe_bg})
     merged = [*new_surfaces[: spec.after_surface], *inserted, *new_surfaces[spec.after_surface :]]
-    cand = _rebuild(lens, **{"surfaces": merged})
+    cand = _rebuild(lens, **{"surfaces": merged, "solves": []})
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
@@ -624,7 +631,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
             surfs[mid] = surfs[mid].model_copy(update={"stop": True})
         note = f"已删除第 {spec.first_surface}–{i1 + 1} 面。"
 
-    cand = _rebuild(lens, **{"surfaces": surfs})
+    cand = _rebuild(lens, **{"surfaces": surfs, "solves": [] if spec.action in ("flip_element", "delete_element") or spec.insert_stop_after is not None else lens.solves})
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     after = _paraxial_summary(cand, line)

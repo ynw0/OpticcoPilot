@@ -149,7 +149,7 @@ AGENT_TOOLS = {
     "memory": (MemoryEdit, "主动整理用户明确表达的长期记忆。每次提交一条，附用户原话与类别。"),
     "terminal": (terminal_session.Action, "本机终端，每次操作均需用户批准。run 独立命令，start 启动交互会话，"
                  "input 输入，read 查看屏幕，interrupt 发送 Ctrl+C，close 结束会话。"),
-    "load_toolset": (LoadToolset, "按需挂载光学领域工具包（optimization/materials/aberration_spot/wavefront_diffraction/tolerance_zoom/zemax_interop/library_reports），获取完整参数定义与用法速查。"),
+    "load_toolset": (LoadToolset, "按需挂载光学领域工具包（modeling/optimization/materials/aberration_spot/wavefront_diffraction/tolerance_zoom/zemax_interop/library_reports），获取完整参数定义与用法速查。"),
     "spawn_subagents": (SpawnSubagents, "并行派发 1–6 个独立光学子 Agent 探索多初始结构、换玻璃或不同优化策略，在进程池中真并行计算并按同一硬约束与采样环数统一复算排名。"),
     "adopt_subagent_candidate": (AdoptCandidate, "将 spawn_subagents 返回排行榜中的指定 candidate_ref 升格为当前工作副本（仍须用户最终审阅采用）。"),
 }

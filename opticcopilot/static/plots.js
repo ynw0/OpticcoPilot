@@ -219,9 +219,10 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
     if(hasMtf){
       const src=mode==="poly"?polyData:L;
       const pGrid=src.pupil_grid, fGrid=src.fft_grid;
+      const fmtWave=v=>Number.isFinite(v)?String(Number(v.toPrecision(12))):String(v??"—");
       const wavesText=mode==="poly"
         ? polyData.wavelengths_nm.map(w=>(w/1000).toFixed(4)).join(" / ")+" μm（权重 "+polyData.wavelength_weights.join(" / ")+"）"
-        : (L.wavelength_nm/1000).toFixed(4)+" μm（"+L.wavelength_nm+" nm）";
+        : (L.wavelength_nm/1000).toFixed(4)+" μm（"+fmtWave(L.wavelength_nm)+" nm）";
       const polText=({ignore:"忽略偏振",unpolarized:"非偏振",x:"X 线偏振",y:"Y 线偏振"})[polyData?.polarization??lens?.polarization??"ignore"]??(polyData?.polarization??"");
       const aimText=({paraxial:"近轴瞄准",iterative:"实光线迭代",robust:"稳健瞄准"})[polyData?.aiming??lens?.aiming??"paraxial"]??"";
       cond.textContent=(mode==="poly"?"复色非相干叠加":"单色衍射")+" · 波长 "+wavesText+
@@ -229,10 +230,11 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
         (polText?" · "+polText:"")+(aimText?" · "+aimText:"");
     } else cond.textContent=L.paraxial_note??"";
   }
+  const monoWave = Number.isFinite(L.wavelength_nm) ? String(Number(L.wavelength_nm.toPrecision(12))) : String(L.wavelength_nm ?? "—");
   table.replaceChildren();
   title.textContent = hasMtf
-    ? (mode==="poly"?"复色 · ":"单色 "+L.wavelength_nm+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
-    : L.wavelength_nm+" nm · 几何追迹";
+    ? (mode==="poly"?"复色 · ":"单色 "+monoWave+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
+    : monoWave+" nm · 几何追迹";
   fs.forEach((f, j) => {
     const mf = mtfFields[j];
     const tr = table.insertRow();

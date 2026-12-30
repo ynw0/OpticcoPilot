@@ -398,7 +398,7 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
         field_x = [v * scale for v in field_x_raw]
         field = [v * scale for v in field_y_raw]
     fields_x = field_x if any(v != 0 for v in field_x) else None
-    waves = [_number(slots[i], 1)*1000 for i in range(1,nw+1)]
+    waves = [round(_number(slots[i], 1) * 1000, 9) for i in range(1, nw + 1)]
     weights = [_number(slots[i], 2) for i in range(1,nw+1)]
     primary = int(header["PWAV"][0])-1
     if not 0 <= primary < nw:

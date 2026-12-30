@@ -19,6 +19,9 @@ function textPadRight(val, width) {
 function textNum(val, digits = 6) {
   return Number.isFinite(val) ? val.toFixed(digits) : "—";
 }
+function textWave(val) {
+  return Number.isFinite(val) ? String(Number(val.toPrecision(12))) : "—";
+}
 function textTable(headers, rows, alignRight = null) {
   const widths = headers.map((h, i) => {
     let w = textDisplayWidth(h);
@@ -79,9 +82,9 @@ function formatAnalyzeText(entry, options = {}) {
   if (mode === "poly" && poly) {
     const wsUm = poly.wavelengths_nm.map(w => w / 1000);
     const wMin = Math.min(...wsUm).toFixed(4), wMax = Math.max(...wsUm).toFixed(4);
-    out.push(`波长 : ${wMin} 到 ${wMax} μm (${poly.wavelengths_nm.join(" / ")} nm，权重 ${poly.wavelength_weights.join(" / ")})`);
+    out.push(`波长 : ${wMin} 到 ${wMax} μm (${poly.wavelengths_nm.map(textWave).join(" / ")} nm，权重 ${poly.wavelength_weights.join(" / ")})`);
   } else {
-    out.push(`波长 : ${(L.wavelength_nm / 1000).toFixed(4)} μm (${L.wavelength_nm} nm)`);
+    out.push(`波长 : ${(L.wavelength_nm / 1000).toFixed(4)} μm (${textWave(L.wavelength_nm)} nm)`);
   }
   out.push(`采样 : 几何追迹 ${rings} 环` + (hasMtf ? `，瞳面 ${pGrid}×${pGrid}，FFT ${fGrid}×${fGrid}` : ""));
   if (L.fields?.[0]?.cone_sampling) out.push("物方光锥   "+coneSamplingLabel(L.fields[0].cone_sampling)+"   立体角加权");
@@ -187,8 +190,8 @@ function formatStandardSpotText(entry) {
     "",
     `镜头 : ${entry.lens?.name || "未命名"}`,
     `引擎 : ${d.engine || "Optiland"}`,
-    `波长 : ${waves.join(" / ")} nm`,
-    `参考 : ${d.reference === "chief_ray" ? "主光线 " + (d.reference_nm ?? d.wavelength_nm) + " nm" : "加权质心"}`,
+    `波长 : ${waves.map(textWave).join(" / ")} nm`,
+    `参考 : ${d.reference === "chief_ray" ? "主光线 " + textWave(d.reference_nm ?? d.wavelength_nm) + " nm" : "加权质心"}`,
     `采样 : ${d.distribution || "—"} (${d.sampling ?? "—"})，每视场发射 ${d.launched_per_field ?? "—"} 条`,
     ...(d.cone_sampling?["物方光锥   "+coneSamplingLabel(d.cone_sampling)+"   立体角加权"]:[]),
     "",
@@ -221,7 +224,7 @@ function formatSingleRayText(entry) {
     "逐面实光线追迹数据",
     "",
     `镜头 : ${entry.lens?.name || "未命名"}`,
-    `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   光瞳 : (${d.px}, ${d.py})`,
+    `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   光瞳 : (${d.px}, ${d.py})`,
     `光程基准 : ${origin}`,
     "",
     textTable(
@@ -245,7 +248,7 @@ function formatAberrationsText(entry, view) {
     view === "fans" ? "光线像差扇形图" : view === "field" ? "场曲与畸变" : "纵向像差",
     "",
     `镜头 : ${entry.lens?.name || "未命名"}`,
-    `波长 : ${d.wavelength_nm} nm`,
+    `波长 : ${textWave(d.wavelength_nm)} nm`,
     "",
   ];
   if (view === "field") {
@@ -333,7 +336,7 @@ function formatAnalysisText(entry, options = {}) {
   if(comp.readback_note)lines.push(comp.readback_note);
   if(comp.single_ray)lines.push(formatGenericText(comp.single_ray));
   if(comp.rows?.length)lines.push(textTable(["视场 °","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
-    comp.rows.map((r,i)=>[r.field_deg,r.wavelength_nm,r.arrived,r.launched,textNum(r.rms_um),
+    comp.rows.map((r,i)=>[r.field_deg,textWave(r.wavelength_nm),r.arrived,r.launched,textNum(r.rms_um),
       textNum(r.geo_um),textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
   const tables=zemaxTables(comp);
   if(comp.native_analysis?.huygens_mtf)lines.push(zemaxHuygensConditions(comp));
@@ -361,7 +364,7 @@ function formatOptilandText(entry, options = {}) {
       "离焦 MTF 与 RMS",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   频率 : ${d.frequency} lp/mm`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   频率 : ${d.frequency} lp/mm`,
       "",
       textTable(
         ["离焦 mm", "总长 mm", "通过/发射", "RMS μm", "MTF T", "MTF S", "备注"],
@@ -381,7 +384,7 @@ function formatOptilandText(entry, options = {}) {
       `镜面足迹 · 第 ${d.surface} 面`,
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${d.wavelength_nm} nm   净半口径 : ${textNum(d.clear_mm, 4)} mm`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   净半口径 : ${textNum(d.clear_mm, 4)} mm`,
       "",
       textTable(
         ["半视场 °", "通过/发射", "最大半径 mm", "外圆余量 mm", "备注"],
@@ -399,7 +402,7 @@ function formatOptilandText(entry, options = {}) {
       "波前光程差 (OPD)",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
       `RMS : ${textNum(d.rms_waves, 6)} λ   PV : ${textNum(d.pv_waves, 6)} λ   通光 : ${d.arrived}/${d.launched}`,
     ];
     for (const [label, part] of [["子午 Py (Px=0)", d.sections?.tangential], ["弧矢 Px (Py=0)", d.sections?.sagittal]]) {
@@ -438,7 +441,7 @@ function formatOptilandText(entry, options = {}) {
       "FFT PSF",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${d.wavelength_nm} nm   视场 : ${d.field_deg}°`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°`,
       `采样 : 瞳面 ${d.pupil_grid}×${d.pupil_grid}，FFT ${d.fft_grid}×${d.fft_grid}`,
       `通光 : ${d.pupil_arrived}/${d.pupil_launched}`,
       `Strehl 比 : ${textNum(d.strehl, 6)}`,
@@ -457,7 +460,7 @@ function formatOptilandText(entry, options = {}) {
     const vector = values => values.map(v => textNum(v, 8)).join("  ");
     return [
       "物方光锥   "+(entry.lens?.name || "未命名"),
-      d.wavelength_nm+" nm   视场 "+d.field_deg+"°   半锥角 "+d.half_angle_deg+"°   "+coneSamplingLabel(d.cone_sampling),
+      textWave(d.wavelength_nm)+" nm   视场 "+d.field_deg+"°   半锥角 "+d.half_angle_deg+"°   "+coneSamplingLabel(d.cone_sampling),
       "物点 mm   "+vector(d.origin_mm),
       "主光线    "+vector(d.axis)+"   "+textAimLabel(d.aiming),
       "立体角 "+d.solid_angle_sr.toPrecision(9)+" sr   到达 "+d.arrived+"/"+d.launched+
@@ -474,14 +477,14 @@ function formatOptilandText(entry, options = {}) {
   if(name==="engineering"&&entry.result.kind==="huygens_mtf"){
     const d=entry.result;
     const lines=["惠更斯 MTF · "+entry.lens.name,
-      d.wavelengths_nm.join(" / ")+" nm · "+textPolLabel(d.polarization)+" · 通量采样 "+d.rings+" 环",
+      d.wavelengths_nm.map(textWave).join(" / ")+" nm · "+textPolLabel(d.polarization)+" · 通量采样 "+d.rings+" 环",
       "瞳面 "+d.pupil_grid+" × "+d.pupil_grid+" · 像面 "+d.image_grid+" × "+d.image_grid,d.note];
     for(const row of d.samples){
       lines.push("","视场 "+row.field_deg+"°");
       if(row.error){lines.push(row.error);continue;}
       lines.push("共同采样上限 "+textNum(row.nyquist_lp_mm)+" lp/mm"+(row.undersampled?" · 存在混叠风险":""),
         textTable(["波长 nm","像面间距 μm","归一权重","异常原因"],row.sources.map(s=>[
-          s.wavelength_nm,textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),
+          textWave(s.wavelength_nm),textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),
         textTable(["频率 lp/mm","子午 T","弧矢 S"],d.frequencies_lp_mm.map((f,i)=>[
           Number(f.toPrecision(9)),textNum(row.mtf.T[i],8),textNum(row.mtf.S[i],8)])));
     }
@@ -497,7 +500,7 @@ function formatOptilandText(entry, options = {}) {
     return [
       "逐面赛德尔三级像差系数",
       "",
-      `镜头 : ${entry.lens?.name || "未命名"}   波长 : ${d.wavelength_nm} nm   参考场 : ${d.field_deg}°`,
+      `镜头 : ${entry.lens?.name || "未命名"}   波长 : ${textWave(d.wavelength_nm)} nm   参考场 : ${d.field_deg}°`,
       "",
       textTable(
         ["面", "S1", "S2", "S3", "S4", "S5"],

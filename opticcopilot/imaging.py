@@ -470,30 +470,60 @@ def _fft_psf_eval(system, field, grid):
     cutoff_s = float((grid - 1) * float(np.asarray(step_x).item()))
     if not (math.isfinite(cutoff_t) and cutoff_t > 0 and math.isfinite(cutoff_s) and cutoff_s > 0):
         raise ValueError("当前视场的衍射截止频率不可用。")
+    g_size = image.shape[0]
+    ideal_image = np.zeros((g_size, g_size), dtype=float)
+    for pupil in psf.pupils:
+        amp = np.abs(np.asarray(pupil, dtype=complex))
+        pad_before = (g_size - amp.shape[0]) // 2
+        pad_after = pad_before + (g_size - amp.shape[0]) % 2
+        padded = np.pad(amp, ((pad_before, pad_after), (pad_before, pad_after)), mode="constant")
+        ideal_image += np.abs(np.fft.fftshift(np.fft.fft2(padded))) ** 2
+    ideal_lsf = (ideal_image.sum(axis=1), ideal_image.sum(axis=0))
     return {
         "image": image,
+        "ideal_lsf": ideal_lsf,
         "pixel_um": (dx_um, dy_um),
         "cutoff_lp_mm": (cutoff_t, cutoff_s),
         "nyquist_lp_mm": (500.0 / dy_um, 500.0 / dx_um),
     }
 
 
-def _otf_from_psf(image, pixel_um, frequencies, offset_y_mm=0.0):
-    """由二维 PSF 沿 X（弧矢）与 Y（子午）投影 LSF，精确计算指定空间频率的复 OTF（T, S）。"""
+def _otf_from_psf(image, pixel_um, frequencies, offset_y_mm=0.0, *, ideal_lsf=None):
+    """由二维 PSF 沿 X（弧矢）与 Y（子午）投影 LSF，精确计算指定空间频率的复 OTF（T, S）。
+
+    传入同光瞳振幅零像差的 ``ideal_lsf`` 时，使用单侧保形插值的衍射极限 OTF
+    作为控制变量，消除有限 PSF 窗口截断导致的 ``f = 0⁺`` 尖点磨圆效应。
+    """
+    from scipy.interpolate import PchipInterpolator
+
     f = np.asarray(frequencies, dtype=float)
     out = []
     # axis=0 沿行求和得到列方向 X（弧矢 S）；axis=1 沿列求和得到行方向 Y（子午 T）。
-    for axis in (1, 0):
+    for idx, axis in enumerate((1, 0)):
         lsf = image.sum(axis=axis)
         total = float(lsf.sum())
         if not math.isfinite(total) or total <= 0:
             raise ValueError("线扩散函数能量无效。")
+        n_pix = len(lsf)
         dx_mm = pixel_um[1 if axis == 1 else 0] / 1000.0
-        positions = (np.arange(len(lsf)) - len(lsf) // 2) * dx_mm
-        if axis == 1:
-            positions = positions + offset_y_mm
+        positions = (np.arange(n_pix) - n_pix // 2) * dx_mm
         phase = np.exp(-2j * np.pi * np.outer(f, positions))
-        out.append(phase @ (lsf / total))
+        otf = phase @ (lsf / total)
+        if ideal_lsf is not None:
+            lsf0 = np.asarray(ideal_lsf[idx], dtype=float)
+            total0 = float(lsf0.sum())
+            if len(lsf0) == n_pix and math.isfinite(total0) and total0 > 0:
+                lsf0_n = lsf0 / total0
+                otf0_dft = phase @ lsf0_n
+                otf0_bins = np.fft.rfft(np.fft.ifftshift(lsf0_n)).real
+                f_bins = np.arange(len(otf0_bins), dtype=float) / (n_pix * dx_mm)
+                otf0_exact = np.nan_to_num(
+                    PchipInterpolator(f_bins, otf0_bins, extrapolate=False)(f), nan=0.0
+                )
+                otf = otf0_exact + (otf - otf0_dft)
+        if axis == 1 and offset_y_mm:
+            otf = otf * np.exp(-2j * np.pi * f * offset_y_mm)
+        out.append(otf)
     return out[0], out[1]  # (OTF_T, OTF_S)
 
 
@@ -687,7 +717,9 @@ def trace(
                 if _psf_cache is not None:
                     _psf_cache[(line, f_idx)] = (psf_data, row["chief"]["height_mm"], row["mean_intensity"])
                 eval_freqs = [float(frequency), *(float(v) for v in extra_frequencies)]
-                base_otf = _otf_from_psf(psf_data["image"], psf_data["pixel_um"], eval_freqs)
+                base_otf = _otf_from_psf(
+                    psf_data["image"], psf_data["pixel_um"], eval_freqs, ideal_lsf=psf_data["ideal_lsf"]
+                )
                 row["mtf"] = {}
                 for axis_idx, label in enumerate(("T", "S")):
                     cutoff = psf_data["cutoff_lp_mm"][axis_idx]
@@ -704,7 +736,9 @@ def trace(
                         ]
                     if want_curves:
                         curve_f = _mtf_frequency_grid(frequency, cutoff)
-                        curve_otf = _otf_from_psf(psf_data["image"], psf_data["pixel_um"], curve_f)
+                        curve_otf = _otf_from_psf(
+                            psf_data["image"], psf_data["pixel_um"], curve_f, ideal_lsf=psf_data["ideal_lsf"]
+                        )
                         curve_m = np.clip(np.abs(curve_otf[axis_idx]), 0.0, 1.0)
                         item.update(frequency=curve_f.tolist(), modulation=curve_m.tolist())
                     row["mtf"][label] = item
@@ -822,7 +856,10 @@ def analyze_lens(
             otf_at_t = 0j
             otf_at_s = 0j
             for psf_data, offset_y, w in weighted:
-                ot, os_ = _otf_from_psf(psf_data["image"], psf_data["pixel_um"], [float(frequency)], offset_y)
+                ot, os_ = _otf_from_psf(
+                    psf_data["image"], psf_data["pixel_um"], [float(frequency)], offset_y,
+                    ideal_lsf=psf_data["ideal_lsf"],
+                )
                 otf_at_t += w * ot[0]
                 otf_at_s += w * os_[0]
             mtf_out = {}
@@ -839,7 +876,10 @@ def analyze_lens(
                     curve_f = _mtf_frequency_grid(frequency, cutoff)
                     otf_curve = np.zeros(len(curve_f), dtype=complex)
                     for psf_data, offset_y, w in weighted:
-                        ot, os_ = _otf_from_psf(psf_data["image"], psf_data["pixel_um"], curve_f, offset_y)
+                        ot, os_ = _otf_from_psf(
+                            psf_data["image"], psf_data["pixel_um"], curve_f, offset_y,
+                            ideal_lsf=psf_data["ideal_lsf"],
+                        )
                         otf_curve += w * (ot if axis_idx == 0 else os_)
                     mod_curve = np.clip(np.abs(otf_curve) / total_weight, 0.0, 1.0)
                     item.update(frequency=curve_f.tolist(), modulation=mod_curve.tolist())
@@ -900,7 +940,9 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
         if not np.isfinite(weight) or weight <= 0:
             raise ValueError(f"{wave:g} nm 透过通量无效。")
         psf_data = _fft_psf_eval(o, (0.0, hy), grid)
-        otf_t, otf_s = _otf_from_psf(psf_data["image"], psf_data["pixel_um"], f, offset)
+        otf_t, otf_s = _otf_from_psf(
+            psf_data["image"], psf_data["pixel_um"], f, offset, ideal_lsf=psf_data["ideal_lsf"]
+        )
         # valid[0] 对应 S（nyquist_lp_mm[1]），valid[1] 对应 T（nyquist_lp_mm[0]）
         valid[0] &= f <= psf_data["nyquist_lp_mm"][1]
         valid[1] &= f <= psf_data["nyquist_lp_mm"][0]

@@ -33,6 +33,20 @@ from .design import (
     inverse_sensitivity, optimize, scan, sensitivity, summary, tolerance, tolerance_wizard,
 )
 from .diagnosis import Diagnosis, diagnose
+from .modeling import (
+    EditSurfaceOps,
+    HealGeometry,
+    InsertElement,
+    QuickFocus,
+    ScaleLens,
+    SplitElement,
+    edit_surface_ops,
+    heal_geometry,
+    insert_element,
+    quick_focus,
+    scale_lens,
+    split_element,
+)
 from .engines import (
     compare,
     ghosts,
@@ -353,6 +367,30 @@ TOOLS = {
         Lens,
         "提交顺序光学系统的完整镜头数据并追迹，支持透射、反射面（n='mirror'）、折反射、逐面偏心/倾斜与坐标断点（含坐标返回）。物距 object_distance_mm 留空为无穷远，长度 mm，真空波长 nm，物方半视场角从 0° 递增。n 为面后折射率或 'mirror'，clear 为通光半径。须指定唯一光阑，末面间隔为像面距离（奇数次反射后同轴反向传播取负值）。",
     ),
+    "scale_lens": (
+        ScaleLens,
+        "按比例 factor 或目标有效焦距 target_efl_mm 整体缩放镜头曲率、间隔、口径与非球面系数，并可同步更新入瞳/F/#、视场和波长，返回已追迹候选。",
+    ),
+    "split_element": (
+        SplitElement,
+        "保持光焦度将指定单片拆分为空气间隔双片（air_spaced）或双胶合镜组（doublet），自动分配厚度、气隙与口径并可选重对焦，返回已追迹候选。",
+    ),
+    "insert_element": (
+        InsertElement,
+        "在指定气隙安全插入单片（singlet）、双胶合（doublet）或保护窗（window），自动切分气隙与更新口径，返回已追迹候选。",
+    ),
+    "edit_surface_ops": (
+        EditSurfaceOps,
+        "原子级镜头结构编辑：flip_element 翻转完整镜组、move_stop 移动或插入光阑、toggle_asphere 开关非球面项、delete_element 删除面或元件，返回已追迹候选。",
+    ),
+    "quick_focus": (
+        QuickFocus,
+        "快速寻找最佳像面位置：paraxial 设为近轴 BFL，rms 按多色全视场加权 RMS 一维寻优，并可选同步更新净半口径，返回已追迹候选。",
+    ),
+    "heal_geometry": (
+        HealGeometry,
+        "自动修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并可选近轴对焦，使粗糙初解恢复全视场通光，返回已追迹候选。",
+    ),
 }
 
 
@@ -498,6 +536,18 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return inspect_lens(**params.model_dump())
     if name == "propose":
         return {"candidate": params.model_dump(), "lines": trace(params)}
+    if name == "scale_lens":
+        return scale_lens(lens, params)
+    if name == "split_element":
+        return split_element(lens, params)
+    if name == "insert_element":
+        return insert_element(lens, params)
+    if name == "edit_surface_ops":
+        return edit_surface_ops(lens, params)
+    if name == "quick_focus":
+        return quick_focus(lens, params)
+    if name == "heal_geometry":
+        return heal_geometry(lens, params)
     if name == "illuminate":
         result = illuminate(params)
         if not detail:

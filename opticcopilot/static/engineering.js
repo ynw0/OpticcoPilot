@@ -7,7 +7,7 @@ const engineeringGroups = {
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
     vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔逐面贡献",
     yni:"YNI 冷反射贡献", axial_color:"多波长轴向色焦移",
-    spectrum:"RMS、MTF 与透过通量随波长", rms_field:"RMS 光斑随视场", wave_field:"RMS 波前随视场",
+    spectrum:"RMS、MTF 与透过通量随波长", rms_field:"RMS 随视场 · 光斑与波前", wave_field:"RMS 波前随视场",
     wave_rms_spectrum:"波前 RMS 随波长", wave_rms_focus:"波前 RMS 离焦", wave_rms_map:"波前 RMS 二维场分布",
   },
   "衍射与传递": {
@@ -104,10 +104,10 @@ function engineeringParams(view) {
     return {kind:view,line:+$("line").value,first_surface:first,last_surface:last===0?$("rows").rows.length:last};
   }
   const args = {kind:view, line:+$("line").value, rings:$("rings").valueAsNumber, grid:+$("grid").value};
-  if (view==="vignetting" || view==="pupil" || huygensViews.includes(view)) delete args.grid;
-  if (view==="pupil" || view==="huygens") delete args.rings;
-  if (["seidel","yni","axial_color","object_cone"].includes(view)) delete args.grid;
-  if (view==="seidel" || view==="yni") delete args.rings;
+  if(view==="rms_field"||view==="mtf_field")args.field_points=17;
+  if(!["fft_sections","poly_mtf","mtf_field","spectrum","field_map","diffraction_energy","poly_focus_mtf","mtf3d"].includes(view))delete args.grid;
+  if(["glass_dispersion","internal_transmission","surface","coating_angle","coating_spectrum","gaussian",
+      "grid_distortion","angle_height","jones","yybar","fft_sections","pupil","huygens","seidel","yni"].includes(view))delete args.rings;
   if (!$("angle").hidden) args.field_deg = +$("angle").value;
   if (!$("footLabel").hidden) args.surface = +$("footSurface").value;
   if (!$("spanLabel").hidden) args.half_span_mm = $("span").valueAsNumber;
@@ -121,7 +121,7 @@ function engineeringParams(view) {
   return args;
 }
 
-function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic")) {
+function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"), offset=0) {
   const figure = document.createElement("figure");
   const caption = document.createElement("figcaption");
   caption.textContent = title;
@@ -132,7 +132,8 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"))
   const ctx = canvas.getContext("2d");
   const image = ctx.createImageData(canvas.width,canvas.height);
   values.forEach((row,y) => row.forEach((v,x) => {
-    const k = logarithmic ? Math.log1p(9999*v/peak)/Math.log(10000) : v/peak;
+    if(!Number.isFinite(v))return;
+    const k = logarithmic ? Math.log1p(9999*v/peak)/Math.log(10000) : (v-offset)/peak;
     const j = 4*((canvas.height-1-y)*canvas.width+x);
     image.data.set([255*k, 230*Math.sqrt(k), 55+185*Math.sin(Math.PI*k), 255], j);
   }));
@@ -147,7 +148,7 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"))
   figure.append(caption,canvas,readout);
   panel.append(figure);
 }
-function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text) {
+function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text,style={}) {
   panel.append(data.note || "");
   if (data.kind==="cardinal_points") return drawCardinalPoints(data,panel);
   if (data.kind==="working_fno") return drawWorkingFno(data,panel);
@@ -205,10 +206,13 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
     for (const [x,y] of data.spots_um) ctx.fillRect(339+x*scale,339-y*scale,2,2);
     panel.append(canvas,"相对质心 · 半径 " + fmt(radius,4) + " μm");
   }
-  for (const c of data.curves ?? []) chart(c.title,c.x,c.series,panel);
-  if(data.kind==="surface" && data.rows)panel.append(bar(control("导出截面 CSV",()=>
-    saveTableCsv("S"+data.surface+"-表面截面",data.columns,data.rows))));
-  if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))),panel);
+  for (const c of data.curves ?? []) chart(c.title,c.x,c.series,panel,null,style);
+  if(data.rows){
+    const rows=data.rows.map(row=>row.map(v=>Number.isFinite(v)?Number(v.toPrecision(8)):v??"—"));
+    if(data.kind==="rms_field"||data.kind==="surface")
+      opticalTable(panel,data.kind==="rms_field"?"RMS 随视场":"S"+data.surface+" 表面截面",data.columns,rows);
+    else analysisTable(data.columns,rows,panel);
+  }
 }
 
 function workingFnoTables(data){

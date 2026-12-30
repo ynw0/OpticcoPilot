@@ -52,9 +52,11 @@ function formatAnalyzeText(entry, options = {}) {
   const linesData = res.lines ?? [];
   const lensData = entry.lens ?? {};
   const lineIdx = Math.max(0, Math.min(linesData.length - 1, options.line ?? entry.display_line ?? 0));
-  const L = linesData[lineIdx];
+  const angle=entry.analysis_window?.display?.mtfField;
+  const filterFields=data=>data&&angle!=null?{...data,fields:data.fields.filter(f=>f.field_deg===angle)}:data;
+  const L = filterFields(linesData[lineIdx]);
   if (!L) return "无有效追迹结果。";
-  const poly = res.polychromatic_mtf;
+  const poly = filterFields(res.polychromatic_mtf);
   const hasPoly = Boolean(poly?.fields?.length);
   const mode = hasPoly && options.mtfMode !== "mono" ? "poly" : "mono";
   const mtfFields = mode === "poly" ? poly.fields : L.fields;
@@ -324,6 +326,26 @@ function formatGenericText(obj, indent = 0) {
 }
 
 function formatAnalysisText(entry, options = {}) {
+  const comp=entry?.result?.engine_comparison;
+  if(!comp)return formatOptilandText(entry,options);
+  const lines=["Zemax · "+(comp.opticstudio??"OpticStudio")+" · "+(entry.lens?.name??"")];
+  if(comp.message)lines.push(comp.message);
+  if(comp.readback_note)lines.push(comp.readback_note);
+  if(comp.single_ray)lines.push(formatGenericText(comp.single_ray));
+  if(comp.rows?.length)lines.push(textTable(["视场 °","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
+    comp.rows.map((r,i)=>[r.field_deg,r.wavelength_nm,r.arrived,r.launched,textNum(r.rms_um),
+      textNum(r.geo_um),textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
+  const tables=zemaxTables(comp);
+  for(const {title,labels,x,values,grid} of tables){
+    lines.push("",title,textTable([grid?"Y / X":"坐标",...labels],
+      values.map((row,i)=>[x[i],...row.map(v=>v==null?"—":v.toPrecision(8))])));
+  }
+  if(!tables.length&&comp.native_analysis)lines.push(formatGenericText(comp.native_analysis));
+  if(entry.result.source!=="zemax")lines.push("","Optiland 原生引擎",formatOptilandText({...entry,
+    result:{...entry.result,engine_comparison:undefined}},options));
+  return lines.join("\n");
+}
+function formatOptilandText(entry, options = {}) {
   if (!entry || !entry.result) return "尚无计算结果，请先点击更新计算。";
   const name = entry.name, view = options.view;
   if (name === "analyze" || view === "quality" || view === "energy") {
@@ -447,6 +469,11 @@ function formatAnalysisText(entry, options = {}) {
       "",
       d.note,
     ].join("\n");
+  }
+  if(name==="engineering"&&entry.result.columns&&entry.result.rows){
+    const d=entry.result;
+    return [options.title,entry.lens?.name,d.note,textTable(d.columns,d.rows.map(row=>
+      row.map(v=>Number.isFinite(v)?Number(v.toPrecision(9)):v??"—")))].filter(Boolean).join("\n");
   }
   if (name === "engineering" && entry.result?.kind === "seidel") {
     const d = entry.result;

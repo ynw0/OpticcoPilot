@@ -1,7 +1,7 @@
 "use strict";
 
 // 横坐标取自引擎的采样点。缺光线的位置断开曲线。
-function chart(title, x, series, target = $("diagnostic"), cursor = null) {
+function chart(title, x, series, target = $("diagnostic"), cursor = null, style = {}) {
   const box = document.createElement("figure");
   const heading = document.createElement("figcaption");
   heading.textContent = title;
@@ -20,6 +20,10 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null) {
   const anchor = cursor == null ? 0 : values[0];
   let lo = values.reduce((a,b)=>Math.min(a,b),anchor),
     hi = values.reduce((a,b)=>Math.max(a,b),anchor);
+  if(style.scaleMax>0){
+    if(hi>style.scaleMax)heading.textContent+=" · 部分数值超过纵轴上限";
+    hi=style.scaleMax;
+  }
   if (cursor != null && lo === hi) {
     const margin = Math.abs(lo) * .05 || 1;
     lo -= margin;
@@ -48,7 +52,9 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null) {
   }
   const legend = document.createElement("div");
   legend.className = "legend";
-  series.forEach(({ y, name, x: samples = x }, i) => {
+  ctx.save();
+  if(style.scaleMax>0){ctx.beginPath();ctx.rect(130,30,729,278);ctx.clip();}
+  series.forEach(({ y, name, x: samples = x, dashed=false }, i) => {
     const label = document.createElement("span");
     label.style.color = palette(i);
     const missing = y.filter((v) => v == null).length;
@@ -56,6 +62,7 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null) {
       "● " + name + (missing ? " · 缺 " + missing + " 点" : "");
     legend.append(label);
     ctx.strokeStyle = palette(i);
+    ctx.setLineDash(dashed||style.dashed?[8,5]:[]);
     ctx.lineWidth = 3;
     ctx.beginPath();
     y.forEach((v, j) => {
@@ -69,6 +76,7 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null) {
     });
     ctx.stroke();
   });
+  ctx.restore();
   if (cursor != null) {
     const px = X(x[cursor]), v = series[0].y[cursor];
     ctx.strokeStyle = "#b45309";
@@ -104,114 +112,6 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
   target.append(table);
 }
 
-// 原始结果独立查看器：仅访问本次返回的 JSON，不重绘或调整光学数据。
-function showResultDataInspector(entry=activeAnalysis) {
-  if(!entry||entry.result==null)throw Error("请先计算或选择一个实际计算结果。");
-  const panel=info("原始分析数据 · "+entry.name);
-  const root=entry.result;
-  let path=[],rows=[],columns=[],page=0,order=null,descending=false;
-  const selected=new Set(),pageSize=100;
-  const query=document.createElement("input");query.type="search";query.placeholder="检索当前表";
-  query.setAttribute("aria-label","原始分析数据检索");
-  const breadcrumb=document.createElement("span"),counts=document.createElement("span"),content=document.createElement("div");
-  content.style.overflowX="auto";
-  const up=control("上一级",()=>enter(path.slice(0,-1)));
-  const prev=control("上一页",()=>{page--;draw();});
-  const next=control("下一页",()=>{page++;draw();});
-  const label=v=>v===undefined?"":v===null?"null":typeof v==="object"?JSON.stringify(v):String(v);
-  const preview=v=>v!==null&&typeof v==="object"?
-    (Array.isArray(v)?"数组 · "+v.length+" 项":"对象 · "+Object.keys(v).length+" 字段"):label(v);
-  const fields=v=>v!==null&&typeof v==="object"?Object.keys(v):["value"];
-  const field=(v,key)=>v!==null&&typeof v==="object"?Object.hasOwn(v,key)?v[key]:undefined:key==="value"?v:undefined;
-  const position=()=>path.reduce((node,key)=>node[key],root);
-  const quote=v=>/[\t\r\n"]/.test(v)?'"'+v.replaceAll('"','""')+'"':v;
-  function enter(nextPath) {
-    path=nextPath;
-    const node=position();
-    const values=Array.isArray(node)?node:[node];
-    rows=values.map((value,index)=>({value,index}));
-    const keys=new Set();
-    for(const value of values)for(const key of fields(value))keys.add(key);
-    columns=[...keys];
-    selected.clear();query.value="";page=0;order=null;
-    breadcrumb.textContent="result"+path.map(key=>typeof key==="number"?"["+key+"]":"["+JSON.stringify(key)+"]").join("");
-    up.disabled=!path.length;
-    draw();
-  }
-  function compare(a,b) {
-    if(a==null)return b==null?0:1;
-    if(b==null)return -1;
-    const diff=typeof a==="number"&&typeof b==="number"?a-b:preview(a).localeCompare(preview(b),undefined,{numeric:true});
-    return descending?-diff:diff;
-  }
-  function ordered(input) {
-    return order==null?input:input.slice().sort((a,b)=>compare(field(a.value,order),field(b.value,order))||a.index-b.index);
-  }
-  function matching() {
-    const needle=query.value.trim().toLocaleLowerCase();
-    return ordered(needle?rows.filter(({value})=>columns.some(key=>
-      key.toLocaleLowerCase().includes(needle)||preview(field(value,key)).toLocaleLowerCase().includes(needle))):rows);
-  }
-  function copyRows(asJson) {
-    const chosen=ordered(rows.filter(row=>selected.has(row.index)));
-    if(!chosen.length)throw Error("请先勾选需要复制的数据行。");
-    const text=asJson?JSON.stringify({tool:entry.name,lens_name:entry.lens?.name??null,path,
-      rows:chosen.map(row=>({source_row:row.index+1,value:row.value}))},null,2):
-      [["源序号",...columns],...chosen.map(row=>[String(row.index+1),...columns.map(key=>label(field(row.value,key)))])].
-        map(values=>values.map(quote).join("\t")).join("\n");
-    return copyWorkbenchText(text,asJson?"复制原始数据 JSON":"复制原始数据 TSV");
-  }
-  const copyJson=control("复制所选 JSON",()=>guard(()=>copyRows(true)));
-  const copyTsv=control("复制所选 TSV",()=>guard(()=>copyRows(false)));
-  const all=control("选中检索结果",()=>{matching().forEach(row=>selected.add(row.index));draw();});
-  const clear=control("清空选择",()=>{selected.clear();draw();});
-  function draw() {
-    const matches=matching(),totalPages=Math.max(1,Math.ceil(matches.length/pageSize));
-    page=Math.max(0,Math.min(page,totalPages-1));
-    prev.disabled=page===0;next.disabled=page===totalPages-1;
-    copyJson.disabled=copyTsv.disabled=selected.size===0;
-    counts.textContent="匹配 "+matches.length+" / "+rows.length+" 行 · 第 "+(page+1)+" / "+totalPages+
-      " 页 · 已选 "+selected.size+" 行（含其他页或未匹配行）";
-    const table=document.createElement("table");
-    const head=table.createTHead().insertRow();
-    for(const heading of ["选择","源序号"]){
-      const th=document.createElement("th");th.textContent=heading;head.append(th);
-    }
-    for(const key of columns){
-      const th=document.createElement("th");
-      const sort=control(key+(order===key?(descending?" ▼":" ▲"):""),()=>{
-        if(order===key)descending=!descending;else {order=key;descending=false;}
-        page=0;draw();
-      });
-      th.append(sort);head.append(th);
-    }
-    const body=table.createTBody();
-    const node=position();
-    for(const {value,index} of matches.slice(page*pageSize,(page+1)*pageSize)){
-      const tr=body.insertRow(),check=document.createElement("input");check.type="checkbox";
-      check.checked=selected.has(index);check.setAttribute("aria-label","选择源数据行 "+(index+1));
-      check.onchange=()=>{if(check.checked)selected.add(index);else selected.delete(index);draw();};
-      tr.insertCell().append(check);tr.insertCell().textContent=index+1;
-      for(const key of columns){
-        const data=field(value,key),cell=tr.insertCell();
-        const text=preview(data);
-        cell.textContent=text.length>180?text.slice(0,180)+"…":text;
-        if(data!==null&&typeof data==="object"){
-          const prefix=Array.isArray(node)?[...path,index]:path;
-          cell.append(" ",control("展开",()=>enter([...prefix,key])));
-        }
-      }
-    }
-    content.replaceChildren(table);
-    if(!matches.length)content.append("当前路径没有匹配数据。");
-  }
-  query.oninput=()=>{page=0;draw();};
-  panel.append(reportElement("small","只读原始数据 · 支持层级展开、筛选与完整复制"),
-    bar(up,breadcrumb),bar(query,all,clear,copyTsv,copyJson),
-    bar(prev,next,counts),content);
-  enter([]);
-}
-
 function drawDiagnostic(view, data, args={}, display=null) {
   const panel = display?.target ?? $("diagnostic");
   renderDiagnostic(view,data,args,display,panel);
@@ -235,7 +135,7 @@ function renderDiagnostic(view,data,args,display,panel){
   panel.replaceChildren();
   if (view === "standard_spot") return drawStandardSpot(data, panel);
   if (view === "spot_matrix") return drawSpotMatrix(data, panel);
-  if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title);
+  if (engineeringViews.has(view)) return drawEngineering(data,panel,display?.title,display??{});
   if(waveViews.has(view))return drawWaveOptics(panel,data,args);
   if(view==="zernike")return drawZernike(panel,data);
   if(view==="full_field")return drawFullField(panel,data);
@@ -547,14 +447,14 @@ function markLiveAnalysisCurrent(entry,historical=false) {
   $("analysisValidity").textContent=historical?"历史结果 · 原镜头与参数":"已计算 · "+(entry.lens?.name??entry.name);
   refreshPrimaryAnalysisText?.();
 }
-function analysisConditionChanged(reason,automatic=false) {
+function analysisConditionChanged(reason) {
   const preserved=invalidateLiveAnalysis(reason);
   if(!preserved){
     $("standard").hidden=true;$("diagnostic").hidden=false;
     $("diagnostic").textContent="设置已改变，请点击更新计算。";
     $("analysisValidity").textContent="待更新";
   }
-  if(automatic&&$("analysisUpdatePolicy").value==="existing")return guard(showAnalysis);
+
 }
 
 const windowSampling=new Map();
@@ -620,8 +520,10 @@ function windowSamplingDialog() {
 }
 function analysisOptions() {
   const view = $("view").value;
-  $("standard").hidden = view !== "quality";
-  $("diagnostic").hidden = view === "quality";
+  if(!$("analysis").tab?.isConnected){
+    $("standard").hidden = view !== "quality";
+    $("diagnostic").hidden = view === "quality";
+  }
   $("angle").hidden = !["ray", "psf", "opd", "through_focus", "energy", "zernike", "full_field"].includes(view);
   $("cutLabel").hidden = view!=="opd";
   showZernikeOptions(view);
@@ -651,7 +553,7 @@ function analysisOptions() {
   if(staleLiveAnalysis){$("standard").hidden=true;$("diagnostic").hidden=true;}
 }
 
-// Shared by the primary analysis and independently updated live windows.
+// 分析窗口与归档恢复使用相同的工具映射。
 function analysisToolName(view) {
   if(![...$("view").options].some(option=>option.value===view&&!option.hidden)||view==="study")
     throw Error("该入口不是当前版本可恢复的实时分析类型。");
@@ -722,56 +624,14 @@ function analysisRequest(view) {
     });
     if(view==="zernike")Object.assign(args,zernikeParameters());
     if(view==="full_field")Object.assign(args,fullFieldParameters());
-  } else if(view!=="field_survey")args.projection = $("projection").value;
+  } else if(["fans","field","longitudinal","field_survey"].includes(view)){
+    args.points=view==="field_survey"?25:65;
+    if(view==="field_survey")args.pupil=32;
+    if(view==="field")args.projection=$("projection").value;
+  }
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};
 }
-async function showAnalysis() {
-  invalidateLiveAnalysis("正在更新，请等待新结果");
-  analysisOptions();
-  const view = $("view").value;
-  if (view === "quality") return run("analyze",{},true);
-  if (view === "study") return;
-  activeAnalysis = null;
-  $("diagnostic").replaceChildren();
-  const current = read();
-  if (!lines.length) updateSelectors(current);
-  const {name,args,line,angle}=analysisRequest(view),sequence=liveAnalysisSequence;
-  if(!staleLiveAnalysis)$("analysisValidity").textContent="正在计算";
-  status("正在追迹…");
-  $("download").disabled = true;
-  $("log").replaceChildren();
-  const engine = activeComputeEngine($("analysis"));
-  if (backgroundAnalysisTools.has(name))
-    return queueCalculation(name, {lens:current, args, engine}, result =>
-      finishAnalysis(current,name,args,view,result,line,sequence,angle));
-  finishAnalysis(current,name,args,view,await request("tool/"+name,{lens:current,args,engine}),line,sequence,angle);
-}
-function finishAnalysis(current,name,args,view,result,submittedLine,sequence,submittedField) {
-  if(sequence!==liveAnalysisSequence){
-    archive({name,lens:current,args,result,display_line:view==="energy"?submittedLine:null,display_field:view==="energy"?submittedField:null});
-    status("计算完成，但输入或目标已变化，结果仅保留在计算记录。");return;
-  }
-  const line=submittedLine;
-  const data = view === "energy" ? result.lines[line] : result;
-  lens = current;
-  drawDiagnostic(view,data,args,{target:$("diagnostic"),lens:current,field:submittedField,title:$("view").selectedOptions[0].text});
-  if (result?.engine_comparison && typeof renderEngineComparison === "function") {
-    const cmpNode = renderEngineComparison(result.engine_comparison);
-    if (cmpNode) $("diagnostic").prepend(cmpNode);
-  }
-  record = { name, lens, args, result, display_line:view==="energy"?line:null, display_field:view==="energy"?submittedField:null };
-  markLiveAnalysisCurrent(record);
-  updateWindowSamplingStatus(args);
-  $("download").disabled = false;
-  const engTag = result?.engine_comparison?.status === "ok" ? "本地 + Zemax · " : "本地 · ";
-  status(
-    engTag +
-      ((view === "spot_matrix" || data.wavelengths_nm?.length > 1) ? "多波长 · " : data.wavelength_nm + " nm · ") +
-      $("view").selectedOptions[0].text,
-  );
-}
-
 function updateSelectors(current) {
   for (const [id, values, unit] of [
     ["line", current.wavelengths, " nm"],

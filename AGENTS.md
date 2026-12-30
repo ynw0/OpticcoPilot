@@ -293,6 +293,9 @@ ruff format --check opticcopilot tests
 - [ ] 核对 ZMX 评价行在有限物高、跨单位往返、实光线和零权重下的数值，并在 OpticStudio 原生回读核对。（tests/test_zmx_merit.py，未运行测试）
 - [ ] 扩展分组质心参考、行间运算、负权重约束、结构专属评价行和公差转换，逐条报告未映射项。
 - [ ] 扩展其他 ZMX 多重结构操作数、跨列拾取及其他求解，逐条报告未映射项。
+- [x] 交互扩展按导出面型、非球面参数和膜层名称核对工程。独立实例保留已成功计算但缺失元数据的 ZOSPy 结果。Zemax 单引擎与两种引擎同时运行分开处理。（zos_compare.py · prescription_reference、zos_runner.py · _readback、exchange.py · _run_analysis、zos_engine.py · run_with_engine、static/analysis-view.js · renderEngineComparison。未运行测试，待授权 Windows 核对原报错工程、异工程拦截、非球面系数及膜层、IA_ 元数据缺失、原生图表和数值。膜层仅核对名称。）
+- [x] 分析目录、菜单和预设每次打开固定类型窗口。统一按窗口设置、引擎选择、自动应用、图文页、保存恢复及归档，去除额外实时窗和重复数据入口。RMS 随视场支持光斑或波前、采样、方向和逐谱线显示。（static/desktop.js · createIndependentAnalysis / setupWindowSettings、static/text-report.js · formatAnalysisText、advanced_analysis.py · rms_vs_field。未运行测试，待核验并排同类窗口、过期任务、工程切换、会话恢复、各分析设置及 RMS 与同条件追迹的数值一致性。）
+- [ ] 按 OpticStudio 各分析的实际接口继续补齐尚缺的设置和原生分析映射，核验相同输入下的单位、采样与图文结果。
 - [x] 修正分析窗口 ZOS-API 复算的 ZMX、AGF/DAT 读取，交互扩展前后回读处方，按同一采样和参考点规则逐谱线逐视场比较 RMS，独立显示本地与 Zemax 来源。（zos_engine.py · run_with_engine / _zemax_batch_spots、zos_compare.py · prescription_reference、zmx_export.py · export_attachments、static/analysis-view.js · renderEngineComparison。按用户要求未运行测试。待授权 Windows 实机核对材料解析、交互工程不匹配、多色主光线与质心、方格和六角采样、独立分析窗口及两种复算模式的失败提示。）
 - [x] 从当前基准处方生成 ZOS-API 复核包，保留 ZMX、材料依赖、独立 Windows 复算程序及逐工况对应瞳点的本地参考光线。（zos_compare.py · compare_zos，static/zemax.js · openZosCompare，tools.py。tests/test_zos_compare.py 用五种处方对照 Optiland 常规追迹，4 环 RMS 差小于 1e-8 μm，双曲面单片 12 环轴上 469 个交点距轴小于 1e-10 mm。HTTP、MCP、模拟模型协议与 Chromium 双高斯下载验证通过。另以胶合双片、库克三片、双曲面单片、双高斯、反远距和远摄共 30 个工况生成 12 环复核包，14070 条参考光线全部到达，RMS 与本地常规追迹最大绝对差 1.14e-13 μm。）
 - [x] 接入 ZOS-API 独立实例保存与重载 .zos、交互扩展只读对照，检查系统、LDE、材料及工况，报告共同光线落点偏差和渐晕差异。区分协议验证和授权实机验收。（zos_runner.py · connection / run / _readback / trace_rays，exchange.py · _native_spot。tests/test_zos_compare.py 按 ZOSPy 2.2.0 接口模拟反远距回读、重复加载、扩展只读、材料改变、乱序与缺失光线、渐晕、无效授权、已有连接保护及连接释放。仅完成接口与协议回归，未在授权 Windows 上验证。）

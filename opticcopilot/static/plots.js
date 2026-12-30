@@ -321,7 +321,7 @@ function plots(fs,spots=$("spots"),mtf=$("mtf"),mtfFields=fs) {
     fs.forEach((f,i)=>b.fillText(f.field_deg+"°",62+slot*(i+.5),275,slot-1));
     return;
   }
-  const {max,frequency}=mtfAxis(mtfFields);
+  const {max,frequency}=mtfAxis(mtfFields,mtf);
   const X=x=>52+474*x/max, Y=y=>252-232*y;
   b.font="17px sans-serif";
   for (let i = 0; i <= 4; i++) {

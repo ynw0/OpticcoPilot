@@ -65,6 +65,7 @@ class Request(Model):
     lens: Lens | None = None
     args: dict = Field(default_factory=dict)
     engine: Literal["native", "zemax", "both"] = "native"
+    engine_options: zos_engine.EngineOptions | None = None
 
 
 class EngineSettingsUpdate(Model):
@@ -401,7 +402,7 @@ def tool(name: str, body: Request):
     try:
         if body.engine != "native" and body.lens is not None:
             return zos_engine.run_with_engine(
-                name, body.args, body.lens, detail=True, engine=body.engine,
+                name, body.args, body.lens, detail=True, engine=body.engine, engine_options=body.engine_options,
                 native_executor=lambda: execute(name, body.args, body.lens, detail=True),
             )
         return execute(name, body.args, body.lens, detail=True)
@@ -747,7 +748,8 @@ def delete_checkpoint(key: str):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["merit_wizard", "diagnose", "reverse_elements", "candidate_study", "asphere_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
+def start_job(name: Literal["analyze", "aberrations", "diffraction", "wavefront", "field_survey", "footprint", "single_ray",
+                            "merit_wizard", "diagnose", "reverse_elements", "candidate_study", "asphere_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
                             "through_focus", "zernike", "full_field", "wave_optics", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):
     try:
@@ -761,7 +763,7 @@ def start_job(name: Literal["merit_wizard", "diagnose", "reverse_elements", "can
             if body.engine != "native":
                 return jobs.submit(
                     lambda: zos_engine.run_with_engine(
-                        name, body.args, body.lens, detail=True, engine=body.engine,
+                        name, body.args, body.lens, detail=True, engine=body.engine, engine_options=body.engine_options,
                         native_executor=lambda: compute_pool.run_tool(name, body.args, body.lens, detail=True),
                     ),
                     parallel=False,

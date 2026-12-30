@@ -38,6 +38,7 @@ function setupIndependentZernike({basis,terms,obscuration,scan,field_points,fiel
   basis.oninput=()=>{terms.value=zernikeCount(basis.value);update();};
   scan.oninput=update;
   update();
+  return update;
 }
 
 function zernikeOperand(cell,op,number){

@@ -1,17 +1,18 @@
-"""保留 Optiland 原始结果，按选定模式附上 OpticStudio 实际复算数据。"""
+"""分析窗口独立选择 Optiland、OpticStudio 或两者并列计算。"""
 
 from __future__ import annotations
 
 from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 import numpy as np
+from pydantic import Field
 
 from . import zos_runner
 from .exchange import NativeSettings, _native_analysis, _zemax_lock
-from .imaging import normalized_field, optic
-from .model import Lens
+from .model import Lens, Model
 from .spot_analysis import StandardSpot, _coordinates, _radii
 from .tools import TOOLS
 from .zmx_export import export_attachments, export_zmx
@@ -30,6 +31,33 @@ ZEMAX_CAPABLE_TOOLS = frozenset({
 })
 
 
+class EngineOptions(Model):
+    plot: Literal["both", "mtf", "spots"] = "both"
+    wavelength: int | None = Field(default=None, ge=0)
+    primary_line: int | None = Field(default=None, ge=0)
+    field_deg: float | None = None
+    maximum_frequency: float = Field(default=0, ge=0)
+    show_diffraction_limit: bool = False
+    use_polarization: bool = False
+    use_dashes: bool = False
+    grid: Literal[32, 64, 128, 256, 512] = 128
+    image_grid: Literal[32, 64, 128, 256, 512] = 128
+    image_delta: float = Field(default=0, ge=0)
+    normalize: bool = False
+
+
+def _field_y(lens, angle):
+    # 与 export_zmx 的 angle / object_height 场点定义一致。
+    if angle not in lens.fields:
+        raise ValueError("所选视场不在镜头场点表中。")
+    maximum = lens.fields[-1]
+    if not maximum:
+        return 0.
+    if lens.object_distance_mm is not None:
+        return float(np.tan(np.radians(angle)) / np.tan(np.radians(maximum)))
+    return angle / maximum
+
+
 def _zemax_batch_spots(system, lens, spec, line_idx):
     standard = isinstance(spec, StandardSpot)
     sampling = spec if standard else StandardSpot(sampling=spec.rings)
@@ -41,10 +69,9 @@ def _zemax_batch_spots(system, lens, spec, line_idx):
     lines = range(len(lens.wavelengths)) if sampling.line is None else [sampling.line]
     fields = lens.fields if sampling.field_deg is None else [sampling.field_deg]
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
-    local = optic(lens, line_idx)
     rows = []
     for angle in fields:
-        hy = float(normalized_field(local, angle))
+        hy = _field_y(lens, angle)
         samples = {}
         for li in lines:
             rays = zos_runner.trace_rays(system, pupil, 0.0, hy, li + 1)
@@ -91,18 +118,23 @@ def _verify_prescription(system, ref, stage):
             )
 
 
-def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict) -> dict:
+def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: EngineOptions) -> dict:
     mode = settings["zos_mode"]
     instance = settings["zos_instance"] if mode == "extension" else None
     line = getattr(spec, "line", 0)
     if line is None:
         line = spec.reference_line
-    limit = reference_limit(lens)
+    primary = line if options.primary_line is None else options.primary_line
+    if any(i is not None and i >= len(lens.wavelengths) for i in (line, primary, options.wavelength)):
+        raise ValueError("所选波长不在镜头波长表中。")
+    if options.field_deg is not None and options.field_deg not in lens.fields:
+        raise ValueError("所选视场不在镜头场点表中。")
+    limit = reference_limit(lens, analysis=True)
     if mode == "extension" and limit:
         raise ValueError("交互扩展无法核对当前工程。" + limit)
-    exported = export_zmx(lens, line=line)
+    exported = export_zmx(lens, line=primary)
     zmx = b64decode(exported["zmx"])
-    ref = None if limit else prescription_reference(lens, line, zmx)
+    ref = None if limit else prescription_reference(lens, primary, zmx, analysis=True)
     with _zemax_lock, TemporaryDirectory() as tmp:
         path = Path(tmp) / "design.zmx"
         if mode == "standalone":
@@ -119,6 +151,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict) -> dict:
                 "status": "ok",
                 "tool": name,
                 "args": spec.model_dump(mode="json"),
+                "options": options.model_dump(),
                 "zmx_sha256": ref["zmx_sha256"] if ref else None,
                 "opticstudio": info["opticstudio"],
                 "license": info["license"],
@@ -129,20 +162,22 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict) -> dict:
                 "export_notes": exported["notes"],
             }
             if name in ("analyze", "standard_spot"):
-                payload["rows"] = _zemax_batch_spots(system, lens, spec, line)
-                payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
-                payload["reference_nm"] = lens.wavelengths[line]
-                if name == "analyze" and spec.frequency is not None:
-                    # 额外曲线只代表首视场和主波长，不替代工作台的复色 MTF。
-                    try:
-                        mtf = _native_analysis(
-                            system, path, NativeSettings(operation="fft_mtf", grid=spec.grid)
-                        )
-                        payload["fft_mtf"] = mtf["fft_mtf"]
-                    except (ValueError, RuntimeError) as exc:
-                        payload["mtf_note"] = str(exc)
+                if name == "standard_spot" or options.plot != "mtf":
+                    payload["rows"] = _zemax_batch_spots(system, lens, spec, line)
+                    payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
+                    payload["reference_nm"] = lens.wavelengths[line]
+                if name == "analyze" and options.plot != "spots" and (options.plot == "mtf" or spec.frequency):
+                    payload["fft_mtf"] = _native_analysis(
+                        system, path, NativeSettings(operation="fft_mtf", grid=spec.grid),
+                        field="All" if options.field_deg is None else lens.fields.index(options.field_deg)+1,
+                        wavelength="All" if options.wavelength is None else options.wavelength+1,
+                        maximum_frequency=options.maximum_frequency, use_dashes=options.use_dashes,
+                        use_polarization=options.use_polarization, show_diffraction_limit=options.show_diffraction_limit,
+                    )["fft_mtf"]
             elif name == "single_ray":
-                hy = float(normalized_field(optic(lens, line), spec.field_deg))
+                if spec.px**2 + spec.py**2 > 1:
+                    raise ValueError("光瞳坐标超出单位圆。")
+                hy = _field_y(lens, spec.field_deg)
                 ray = zos_runner.trace_rays(system, [(spec.px, spec.py)], 0.0, hy, line + 1)[0]
                 payload["single_ray"] = {
                     "field_deg": spec.field_deg,
@@ -161,11 +196,27 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict) -> dict:
                     raise ValueError("OpticStudio 工程中没有该视场。")
                 selected = NativeSettings(
                     operation=op, field=lens.fields.index(angle) + 1, wavelength=line + 1,
-                    grid=getattr(spec, "grid", 128), frequency=getattr(spec, "frequency", 50.0),
+                    grid=getattr(spec, "grid", options.grid) if op != "huygens_psf" else options.grid, frequency=getattr(spec, "frequency", 50.0),
                 )
                 payload["field_deg"] = angle
                 payload["wavelength_nm"] = lens.wavelengths[line]
-                payload["native_analysis"] = _native_analysis(system, path, selected)
+                extra = {}
+                if op == "focus_mtf":
+                    extra.update(number_of_steps=spec.steps, delta_focus=spec.half_span_mm/spec.steps,
+                                 use_polarization=options.use_polarization, use_dashes=options.use_dashes)
+                elif op == "wavefront":
+                    extra.update(remove_tilt=spec.remove_tilt)
+                elif op == "zernike":
+                    extra.update(maximum_term=spec.terms or 28)
+                elif op == "ray_fan":
+                    extra.update(number_of_rays=(spec.points-1)//2, field="All", use_dashes=options.use_dashes)
+                    payload["field_deg"] = None
+                elif op in ("fft_psf", "huygens_psf"):
+                    extra.update(image_delta=options.image_delta, normalize=options.normalize,
+                                 use_polarization=options.use_polarization)
+                    if op == "huygens_psf":
+                        extra.update(image_sampling=f"{options.image_grid}x{options.image_grid}")
+                payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
             if mode == "extension":
                 _verify_prescription(system, ref, "计算后")
             return payload
@@ -226,27 +277,33 @@ def run_with_engine(
     *,
     detail: bool = True,
     engine: str = "native",
+    engine_options: EngineOptions | None = None,
     native_executor,
 ) -> dict:
-    if engine == "native" or lens is None or name not in ZEMAX_CAPABLE_TOOLS:
+    if engine == "native" or lens is None:
         return native_executor()
     if engine not in ("zemax", "both"):
         raise ValueError(f"不支持的计算引擎：{engine}")
-    result = native_executor()
-    spec = TOOLS[name][0].model_validate(args)
-    if name == "engineering" and spec.kind not in _ENGINEERING:
+    spec = TOOLS[name][0].model_validate(args) if name in ZEMAX_CAPABLE_TOOLS else None
+    if spec is None or (name == "engineering" and spec.kind not in _ENGINEERING):
+        if engine == "zemax":
+            raise ValueError("该分析尚无 Zemax 对应项，请选择 Optiland 原生引擎。")
+        result = native_executor()
         result["engine_comparison"] = {
             "engine": engine, "tool": name, "status": "unsupported",
-            "message": "此分析仅在本地计算，没有对应的 ZOS-API 复算项。",
+            "message": "该分析仅支持 Optiland，尚无对应的 ZOS-API 实现。",
         }
         return result
+    result = native_executor() if engine == "both" else {}
     try:
-        payload = _run_zemax_for_tool(name, spec, lens, zos_runner.load_engine_settings())
+        payload = _run_zemax_for_tool(name, spec, lens, zos_runner.load_engine_settings(), engine_options or EngineOptions())
         payload["engine"] = engine
+        if engine == "zemax":
+            return {"engine_comparison": payload, "source": "zemax"}
         result["engine_comparison"] = _attach_deltas(name, result, payload)
     except (ValueError, RuntimeError, OSError) as exc:
         if engine == "zemax":
-            raise RuntimeError(f"Zemax 复算失败，{exc}") from exc
+            raise RuntimeError(f"Zemax 引擎计算失败，{exc}") from exc
         result["engine_comparison"] = {
             "engine": engine, "tool": name, "status": "unavailable",
             "message": str(exc), "environment": zos_runner.environment(),

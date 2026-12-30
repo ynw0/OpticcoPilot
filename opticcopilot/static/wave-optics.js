@@ -70,6 +70,7 @@ function shadowPicker(target,initial,primary=false){
     });
     file.click();
   });
+  payload.setImage=write;
   write(initial);
   target.append(payload,load,title,control("移除实测图",()=>changed(null)));
   return payload;

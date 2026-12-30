@@ -641,7 +641,7 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
     }
     args = qualityArgs(lens,useWindowSampling);
   }
-  const engine = activeComputeEngine(name === "analyze" ? $("analysis") : null);
+  const engine = "native"; // 编辑器和布局依赖 Optiland 的逐谱线光线数据
   const body = { lens, args, engine },sequence=liveAnalysisSequence;
   if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
     return queueCalculation(name, body, r => finishRun(name, body, r));
@@ -655,9 +655,6 @@ function finishRun(name, body, r) {
   if (name === "analyze") {
     lines = r.lines;
     polyMtf = r.polychromatic_mtf ?? null;
-    if (!$("analysis").hidden && $("analysis").dataset.plot !== "mtf" && $("analysis").dataset.plot !== "spots")
-      openWindow("analysis",r.lines[0].fields[0]?.mtf?"点列图与 FFT MTF":
-        r.lines[0].fields[0]?.rms_x_um!=null?"点列图与方向 RMS":"点列图");
     if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
     updateSelectors(lens);
     render();
@@ -676,9 +673,6 @@ if ($("computeEngine")) {
   $("computeEngine").onchange = () => {
     const val = $("computeEngine").value;
     storePreferences({ compute_engine: val });
-    for (const sel of document.querySelectorAll(".zEngineSelect")) {
-      sel.dataset.overridden = "false";
-    }
     syncComputeEngineUI(val);
     request("engine/settings", { default_engine: val }).catch(() => {});
   };
@@ -701,13 +695,8 @@ $("line").onchange = () =>
       activeAnalysis.display_line=Number($("line").value);
       refreshPrimaryAnalysisText();
     }
-    if (!$("analysis").hidden && $("view").value !== "quality") {
-      const kept=invalidateLiveAnalysis("工作谱线已改变");
-      if($("analysisUpdatePolicy").value==="existing")await showAnalysis();
-      else if(!kept){$("diagnostic").hidden=false;$("diagnostic").textContent="工作谱线已改变，请更新计算。";}
-    }
   });
-$("view").onchange = () => openAnalysis($("view").value);
+
 for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotAiry","spotCompare","spotWave","spotField","spotColor","spotSymbols","spotRefWave","spotScale"]) {
   $(id).oninput=()=>{
     if(id==="spotDistribution"){
@@ -722,7 +711,7 @@ for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotR
 }
 for (const id of ["angle", "projection", "removeTilt", "px", "py", "footSurface", "span", "steps"])
   $(id).onchange = () => analysisConditionChanged("视场或分析条件已改变",true);
-$("recalculate").onclick = () => guard(showAnalysis);
+
 $("editPlan").onclick = () => guard(() => openPlan($("mode").value));
 $("clearChat").onclick = () => {
   if ($("chat").childElementCount && confirm("清空当前会话？已保存的其他会话和记忆将保留。")) {
@@ -732,7 +721,7 @@ $("clearChat").onclick = () => {
 $("discard").onclick = () => setCandidate(null);
 $("reviewCandidate").onclick = () => guard(reviewCandidate);
 $("discuss").onclick = () => selectMode("continue");
-$("run").onclick = () => guard(async () => {
+$("run").onclick = () => activeComputeEngine() !== "native" ? openAnalysis("quality") : guard(async () => {
   if(await run()!==false)openWindow("optics",$("layoutType").selectedOptions[0].text);
 });
 $("compare").onclick = () => guard(() => run("compare"));

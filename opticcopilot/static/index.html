@@ -99,7 +99,7 @@
           <h2><button id="expandTable" title="展开系统参数">›</button>镜头数据编辑器 <small id="count"></small>
             <div class="grow"></div><button id="add" title="在选中面后插入一面（Ctrl+Insert）。前插请按 Insert 或右击单元格。">＋ 后插面</button><button id="remove">− 删除面</button>
             <button id="properties">面属性</button><button id="chooseGlass">选玻璃</button><button id="autoAperture" title="按真实光线范围计算净半口径与机械半直径">自动口径</button>
-            <select id="computeEngine" class="engineSelect" aria-label="计算引擎" title="主图使用本地数据。Zemax 复算要求成功，双引擎对照可在复算失败时保留本地结果。"><option value="native">本地计算</option><option value="zemax">Zemax 复算</option><option value="both">双引擎对照</option></select><button id="run" class="primary">追迹</button>
+            <label>分析引擎 <select id="computeEngine" class="engineSelect" aria-label="默认分析引擎" title="新建分析窗口时优先使用此引擎"><option value="native">Optiland 原生引擎</option><option value="zemax">Zemax 引擎</option><option value="both">Optiland + Zemax</option></select></label><button id="run" class="primary">追迹</button>
           </h2>
           <div id="sheetTabs">
             <button data-sheet="surfaces" class="active">面数据</button><button data-sheet="fields">视场数据</button>
@@ -181,10 +181,10 @@
           </details>
         </section>
         <section class="card" id="analysis">
-          <div class="analysis-options zemaxSettingsPopover" id="analysisSettingsPanel">
+          <div class="analysis-options zemaxSettingsPopover" id="analysisSettingsPanel" hidden>
             <div class="zemaxPopoverHead">
               <strong>分析设置</strong>
-              <select id="view" aria-label="分析类型">
+              <select id="view" hidden>
                 <option value="study" hidden>评价与公差结果</option>
                 <option value="quality">追迹概览与 FFT MTF</option>
                 <option value="standard_spot">标准点列图 · 多波长叠加</option>
@@ -264,9 +264,7 @@
               <button id="favoriteAnalysis" type="button" title="保存当前参数到常用分析">收藏</button>
               <button id="pinReport" type="button" hidden>加入报告</button>
               <button id="freeze" type="button" hidden>保留副窗</button>
-              <button id="newIndependentAnalysis" type="button" hidden>新建实时窗</button>
               <button id="saveAnalysisPng" type="button" hidden>保存 PNG</button>
-              <button id="inspectAnalysisData" type="button" hidden>原始数据</button>
               <output id="analysisValidity" aria-live="polite" hidden>尚未计算</output>
               <span class="grow"></span>
               <button id="closeAnalysisSettings" type="button">关闭</button>

@@ -117,7 +117,7 @@ const ribbonTabs = [
         "波长数据:wave:$waves", "系统摘要:page:$summary"
       ],
       偏好与配置: [
-        "计算引擎:tune:!engine", "系统设置:tune:!model"
+        "分析引擎:tune:!engine", "系统设置:tune:!model"
       ]
     }
   },
@@ -138,6 +138,7 @@ const ribbonTabs = [
           "矢高与曲率截面:graph:/surface", "二维视场图:grid:/field_map"
         ]},
         { label: "MTF 与能量", glyph: "graph", items: [
+          "RMS 随视场:graph:/rms_field", "MTF 随视场:graph:/mtf_field",
           "离焦 MTF / RMS:graph:/through_focus", "圈入能量 (衍射):graph:/diffraction_energy",
           "几何包围能量:graph:/geometric_energy", "惠更斯 PSF/MTF:psf:/huygens",
           "惠更斯离焦 MTF:graph:/huygens_focus_mtf", "惠更斯视场 MTF:graph:/huygens_field_mtf"
@@ -240,7 +241,7 @@ const ribbonTabs = [
       ],
       扩展与记录: [
         { label: "引擎与插件", glyph: "plugin", items: [
-          "计算引擎设置:tune:!engine", "运行插件:run:pluginRun"
+          "分析引擎设置:tune:!engine", "运行插件:run:pluginRun"
         ]},
         { label: "计算与任务", glyph: "clock", items: [
           "计算记录:clock:@recordsBtn", "后台任务详情:clock:jobDetailsMenu",
@@ -422,16 +423,23 @@ function validateAnalysisPreset(entry) {
   }
   return {view,plot,sampling:values};
 }
-function captureAnalysisPreset() {
-  const view=$("view").value,plot=view==="quality"?$("analysis").dataset.plot??"both":"both";
+function captureAnalysisPreset(state=$("desktop").querySelector(".front")?.independentAnalysis) {
+  const view=state?.view??$("view").value,plot=view==="quality"?state?.win.dataset.plot??$("analysis").dataset.plot??"both":"both";
   const sampling=Object.fromEntries(analysisPresetControls(view).map(id=>[
     id,commonSamplingIds.includes(id)?windowSamplingValue(view,id):$(id).type==="checkbox"?$(id).checked:$(id).value
   ]));
+  if(state){
+    for(const [key,input] of Object.entries(state.fields)){
+      const id=key==="reference"?(view==="standard_spot"?"spotReference":"matrixReference"):
+        key==="defocus_mm"?"matrixDz":(view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
+      if(Object.hasOwn(sampling,id))sampling[id]=input.type==="checkbox"?input.checked:input.value;
+    }
+  }
   return validateAnalysisPreset({view,plot,sampling});
 }
 function applyAnalysisPreset(entry) {
   const preset=validateAnalysisPreset(entry), current=read();
-  invalidateLiveAnalysis("预设参数已载入");
+
   const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
   const selectedValues=Object.fromEntries(picks.map(id=>[id,$(id).value]));
   setWindowSampling(preset.view,preset.sampling);
@@ -450,15 +458,7 @@ function applyAnalysisPreset(entry) {
   updateWindowSamplingStatus(null,true);
   if([...$("matrixConfig").options].some(o=>o.value===selectedValues.matrixConfig))
     $("matrixConfig").value=selectedValues.matrixConfig;
-  activeAnalysis=null;
-  if(!staleLiveAnalysis){
-    $("standard").hidden=true;
-    $("diagnostic").hidden=false;
-    $("diagnostic").replaceChildren("预设参数已载入，点击工具栏「↻」更新计算。");
-    $("analysisValidity").textContent="待更新";
-  }
-  $("download").disabled=true;
-  openWindow("analysis",analysisPresetTitle(preset));
+  launchAnalysisWindow(preset.view,preset.plot);
   status("已载入 "+analysisPresetTitle(preset)+" 预设");
 }
 
@@ -466,8 +466,8 @@ const analysisFavoritesKey="optic.analysisFavorites";
 function readAnalysisFavorites() {
   return JSON.parse(localStorage.getItem(analysisFavoritesKey)||"[]");
 }
-function saveAnalysisFavorite() {
-  const entry=captureAnalysisPreset(), favorites=readAnalysisFavorites();
+function saveAnalysisFavorite(state) {
+  const entry=captureAnalysisPreset(state), favorites=readAnalysisFavorites();
   const index=favorites.findIndex(f=>f.view===entry.view&&f.plot===entry.plot);
   if(index<0) favorites.push(entry); else favorites[index]=entry;
   localStorage.setItem(analysisFavoritesKey,JSON.stringify(favorites));

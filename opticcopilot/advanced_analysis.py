@@ -22,16 +22,61 @@ def _shifted(lens, dz):
     return Lens.model_validate(data)
 
 
+def rms_vs_field(lens, spec):
+    if not lens.fields[-1]:
+        raise ValueError("请增加非零视场。")
+    angles = field_axis(lens, spec.field_points).tolist() if spec.field_points else lens.fields
+    lines = range(len(lens.wavelengths)) if spec.all_wavelengths else [spec.line]
+    wavefront = spec.rms_data == "wavefront"
+    quantity = "波前 RMS λ" if wavefront else "光斑 RMS μm"
+    series, rows = [], []
+    for line in lines:
+        system, wave = optic(lens, line), lens.wavelengths[line]
+        values = []
+        for angle in angles:
+            h = normalized_field(system, angle) * (-1 if spec.orientation.startswith("-") else 1)
+            field = (h, 0.) if spec.orientation.endswith("X") else (0., h)
+            error = ""
+            if wavefront:
+                point = _wave_point(system, field, wave, spec)
+                value = point["rms_waves"]
+                arrived, launched = point["arrived"], point["launched"]
+                error = point.get("error", "")
+            else:
+                xy, weights, launched = _rays(system, field, spec.rings, lens, geometric=True)
+                arrived, value = len(xy), None
+                if arrived:
+                    center = (chief_intercept(system, field) if spec.rms_reference == "chief_ray"
+                              else np.average(xy, axis=0, weights=weights))
+                    if center is not None:
+                        value = float(1000 * np.sqrt(np.average(np.sum((xy-center)**2, axis=1), weights=weights)))
+                    else:
+                        error = "主光线未通过"
+                else:
+                    error = "无有效光线"
+            values.append(value)
+            rows.append([angle, wave, value, arrived, launched, error])
+            progress("RMS 随视场", len(rows), len(lines)*len(angles))
+        series.append({"name": f"{wave:g} nm", "y": values})
+    reference = ("主光线参考球" if wavefront else "主光线" if spec.rms_reference == "chief_ray" else "几何质心")
+    return {"curves": [{"title": f"{quantity} / 半视场 ° · {spec.orientation}", "x": angles, "series": series}],
+            "columns": ["半视场 °", "波长 nm", quantity, "通过", "发射", "备注"], "rows": rows,
+            "note": f"{reference} · 逐谱线计算 · 只统计有效光线",
+            "wavelengths_nm": [lens.wavelengths[i] for i in lines]}
+
+
 def _focus_positions(spec):
     return np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1)
 
 
-def _rays(system, field, rings, lens):
-    power = trace_bundle(system, lens, field, rings).power
+def _rays(system, field, rings, lens, *, geometric=False):
+    bundle = trace_bundle(system, lens, field, rings)
+    power = bundle.power
     group = system.surfaces
     x, y = np.asarray(group.x[-1]).ravel(), np.asarray(group.y[-1]).ravel()
     passed = (power > 0) & np.isfinite(x) & np.isfinite(y) & np.isfinite(power)
-    return np.column_stack((x[passed], y[passed])), power[passed], len(power)
+    weights = bundle.weight if geometric else power
+    return np.column_stack((x[passed], y[passed])), weights[passed], len(power)
 
 
 def _wave_point(system, field, wave, spec):

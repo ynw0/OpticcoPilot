@@ -957,8 +957,8 @@ function openProjectPackage() {
       prepared=await prepareWorkspaceArchive(review.workspace,file.name);
       const label=document.createElement("label");
       label.append(include," 同时恢复归档工作会话");
-      panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件 · "+prepared.live_analyses.length+" 个可恢复独立实时分析窗。",
-        reportElement("small","历史图文离线只读恢复；实时窗保留参数与旧结果，不自动重算。"));
+      panel.append(bar(label),"原归档时间："+prepared.captured_at+" · "+prepared.archived.length+" 条历史记录 · "+prepared.snapshots.length+" 个固定快照 · "+prepared.attachments.length+" 个报告附件 · "+prepared.live_analyses.length+" 个可恢复的分析窗口。",
+        reportElement("small","历史图文只读恢复。分析窗口保留各自的参数和旧结果，载入时不自动重算。"));
     }
     const apply=control("确认恢复附件并在新标签打开",()=>guard(async()=>{
       ensureProjectSwitchAllowed();

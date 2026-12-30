@@ -222,8 +222,10 @@ function showHistoricalInput(item,time) {
 // 仅重放服务端注册的数值工具，不重放对话、原生文件导入或旧记录里的模型设置。
 async function rerunHistoricalCalculation(item,time) {
   const body={lens:item.lens==null?null:structuredClone(item.lens),args:structuredClone(item.args)};
+  if(item.engine)body.engine=item.engine;
+  if(item.engine_options)body.engine_options=structuredClone(item.engine_options);
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -298,6 +300,10 @@ function drawArchivedCalculation(item,target) {
   const graph=document.createElement("div");target.append(graph);
   try{
     // 这些既有绘图入口只读取传入的结果，不读取当前镜头或调用计算工具。
+    if(data.engine_comparison){
+      graph.append(renderEngineComparison(data.engine_comparison));
+      if(data.source==="zemax")return;
+    }
     if(item.name==="optimize"&&data.trajectory)
       graph.append(control("回放优化轨迹",()=>optimizationTrajectory(data)));
     else if(data.actions?.some(a=>a.name==="optimize"&&a.result?.trajectory)){

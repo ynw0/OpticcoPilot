@@ -1014,9 +1014,9 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   color: #6d28d9;
 }
 .zEngineSelect {
-  height: 24px;
+  height: 30px;
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: 14px;
 }
 .engineEnvStatus {
   padding: 8px 10px;

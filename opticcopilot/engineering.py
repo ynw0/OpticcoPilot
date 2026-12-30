@@ -9,7 +9,7 @@ from pydantic import Field
 
 from .aberrations import Diffraction, _values, axial_color, diffraction, seidel_contributions, yni_contributions
 from .advanced_analysis import (
-    HUYGENS_SCANS, TRANSFER_KINDS, WAVE_KINDS, huygens_image, transfer_analysis, wave_distribution,
+    HUYGENS_SCANS, TRANSFER_KINDS, WAVE_KINDS, huygens_image, rms_vs_field, transfer_analysis, wave_distribution,
 )
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .cone import cone_report, trace_bundle
@@ -54,7 +54,11 @@ class Engineering(Diffraction, PupilSampling):
     huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
     huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面采样间距 μm，0 按各色工作 F/# 自动确定")
     huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
-    field_points: int = Field(default=0, ge=0, le=100, description="惠更斯随视场 MTF，0 使用镜头场点，2 至 100 等间隔采样")
+    rms_data: Literal["spot", "wavefront"] = "spot"
+    rms_reference: Literal["centroid", "chief_ray"] = "centroid"
+    orientation: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
+    all_wavelengths: bool = False
+    field_points: int = Field(default=0, ge=0, le=100, description="随视场扫描，0 使用镜头场点，2 至 100 等间隔采样")
     frequency_samples: int = Field(default=51, ge=3, le=201, description="频率采样点数，三维 MTF 须为奇数")
 
 
@@ -446,7 +450,9 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.surface > len(lens.surfaces):
         raise ValueError("面号超出镜头数据。")
-    if spec.kind == "huygens_field_mtf" and spec.field_points == 1:
+    if spec.kind in ("rms_field", "mtf_field") and "field_points" not in spec.model_fields_set:
+        spec = spec.model_copy(update={"field_points": 17})
+    if spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field") and spec.field_points == 1:
         raise ValueError("视场采样点数应为 0（镜头场点）或 2 至 100。")
     if spec.kind == "mtf3d" and spec.frequency_samples % 2 != 1:
         raise ValueError("三维 MTF 频率采样点数须为奇数。")
@@ -502,23 +508,21 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
                            for s in data["sources"]],
                   "curves": [{"title": "多色 MTF / lp/mm", "x": axis.tolist(),
                               "series": [{"name": k, "y": v} for k,v in data["mtf"].items()]}]}
-    elif spec.kind in ("rms_field", "mtf_field"):
+    elif spec.kind == "rms_field":
+        result = rms_vs_field(lens, spec)
+    elif spec.kind == "mtf_field":
         if not lens.fields[-1]:
             raise ValueError("请增加非零视场。")
-        axis = field_axis(lens, 17)
+        axis = field_axis(lens, spec.field_points) if spec.field_points else np.asarray(lens.fields)
         values = lens.model_dump(exclude={"solves"})
         values.update(fields=axis.tolist(), field_weights=None,
                       wavelengths=[lens.wavelengths[spec.line]], wavelength_weights=None)
         for surface, original in zip(values["surfaces"], lens.surfaces, strict=True):
             if isinstance(original.n, list):
                 surface["n"] = original.index(spec.line)
-        freq = spec.frequency if spec.kind == "mtf_field" else None
-        rows = trace(Lens.model_validate(values), spec.rings, frequency=freq, grid=spec.grid)[0]["fields"]
-        if freq is None:
-            chart = curve("RMS μm / 半视场 °", axis, RMS=[r["rms_um"] for r in rows])
-        else:
-            chart = {"title": f"FFT MTF · {freq:g} lp/mm / 半视场 °", "x": axis.tolist(),
-                     "series": [{"name": k, "y": [r["mtf"][k]["value"] for r in rows]} for k in "TS"]}
+        rows = trace(Lens.model_validate(values), spec.rings, frequency=spec.frequency, grid=spec.grid)[0]["fields"]
+        chart = {"title": f"FFT MTF · {spec.frequency:g} lp/mm / 半视场 °", "x": axis.tolist(),
+                 "series": [{"name": k, "y": [r["mtf"][k]["value"] for r in rows]} for k in "TS"]}
         result = {"curves": [chart]}
     elif spec.kind == "spectrum":
         lines = sorted(trace(lens, spec.rings, frequency=spec.frequency, grid=spec.grid),
@@ -543,10 +547,10 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             for angle, row in zip(lens.fields, result["pupil_peaks"], strict=True):
                 row["field_deg"] = angle
     progress("完成", 1, 1)
-    if spec.kind in HUYGENS_SCANS:
+    if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
         return dict(result, kind=spec.kind,
                     wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,
-                    field_deg=None if spec.kind == "huygens_field_mtf" else spec.field_deg)
+                    field_deg=None if spec.kind in ("huygens_field_mtf", "rms_field") else spec.field_deg)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)
 

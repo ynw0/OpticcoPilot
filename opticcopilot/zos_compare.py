@@ -71,13 +71,23 @@ def probe(spec):
         return info
 
 
-def prescription_reference(lens, line, zmx):
+def prescription_reference(lens, line, zmx, *, analysis=False):
     """从导出文件取得原生材料名，几何和各波长折射率以当前处方为准。"""
     _, rows, _, _ = _parse(decode(zmx))
     surfaces = []
     for s, row in zip(lens.surfaces, rows[1:-1], strict=True):
+        shape = {}
+        if analysis:
+            kind = row["TYPE"][0].upper()
+            shape["type"] = {"STANDARD": "Standard", "EVENASPH": "EvenAsphere", "ODDASPHE": "OddAsphere"}[kind]
+            shape["coating"] = row.get("COAT", [""])[0].upper()
+            if kind != "STANDARD":
+                # ZMX 省略零系数。其余参数也必须为零，否则可能误认另一支镜头。
+                coefficients = {int(k): float(v) for k, v, *_ in row.get("parameters", [])}
+                shape["parameters"] = [coefficients.get(j, 0.) for j in range(1, 11)]
         surfaces.append(
             {
+                **shape,
                 "radius": s.radius,
                 "gap": s.gap,
                 "conic": float(s.conic),
@@ -216,7 +226,7 @@ def _optimization(lens, spec):
     }
 
 
-def reference_limit(lens: Lens) -> str | None:
+def reference_limit(lens: Lens, *, analysis=False) -> str | None:
     if (
         lens.object_distance_mm is not None
         or lens.aperture_type != "EPD"
@@ -231,11 +241,13 @@ def reference_limit(lens: Lens) -> str | None:
     ):
         return "当前对照不支持温压修正、求解关系、体吸收或指定偏振态。"
     for i, s in enumerate(lens.surfaces, 1):
+        if s.is_coordinate_break:
+            return f"S{i} 为坐标断点，当前无法回读核对坐标变换。"
         if s.is_toroidal:
             return f"S{i} 为柱面或环曲面，当前回读无法核对 X 旋转半径与 Y 向偶次项。"
         if s.apertures:
             return f"S{i} 带面孔径或遮光，当前回读只核对净半口径。"
-        if any(s.asphere) or s.coating == "film":
+        if not analysis and (any(s.asphere) or s.coating == "film"):
             return f"S{i} 对照仅支持无膜系的标准球面、平面及圆锥面。"
     return None
 

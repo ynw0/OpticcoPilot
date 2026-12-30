@@ -21,7 +21,10 @@ function closeWindow(win, keep = false) {
     win.jobGeneration=(win.jobGeneration??0)+1;
     if(win.id==="analysis")discardLiveAnalysisState();
     win.tab.remove();
-    if(win.independentAnalysis)win.independentAnalysis.closed=true;
+    if(win.independentAnalysis){
+      win.independentAnalysis.closed=true;
+      clearTimeout(win.independentAnalysis.timer);
+    }
     if (win.classList.contains("snapshot")||win.independentAnalysis) win.remove();
   }
   win.tab.classList.remove("active");
@@ -355,6 +358,7 @@ function compareWindows() {
 }
 function snapshotConditions(record, analysisName) {
   const a = record.args ?? {}, r = record.result ?? {}, l = record.lens ?? {};
+  const zos=r.engine_comparison;
   const entries = values => [...new Set(values.filter(v=>v!=null))];
   const asList = v => Array.isArray(v)?v:v==null?[]:[v];
   const fields = entries([
@@ -367,6 +371,14 @@ function snapshotConditions(record, analysisName) {
     ...asList(r.wavelengths_nm), ...asList(r.wavelength_nm),
     ...asList(r.lines).map(line=>line?.wavelength_nm),
   ]);
+  if(zos?.status==="ok"&&r.source==="zemax"){
+    fields.push(...entries([zos.field_deg,...(zos.rows??[]).map(row=>row.field_deg)]));
+    waves.push(...entries([zos.wavelength_nm,...(zos.rows??[]).map(row=>row.wavelength_nm)]));
+    if(zos.fft_mtf||zos.native_analysis?.ray_fan){
+      if(!fields.length)fields.push(...(zos.options?.field_deg==null?l.fields:[zos.options.field_deg]));
+      if(!waves.length)waves.push(...(zos.options?.wavelength==null?l.wavelengths:[l.wavelengths[zos.options.wavelength]]));
+    }
+  }
   if (!fields.length && a.field_deg===null) fields.push(...asList(l.fields));
   if (!waves.length && a.line===null) waves.push(...asList(l.wavelengths));
   if (!waves.length && Number.isInteger(a.line) && l.wavelengths?.[a.line]!=null)
@@ -406,6 +418,8 @@ function snapshotConditions(record, analysisName) {
   details.append(summary);
   analysisTable(["条件","生成快照时的计算记录"],[
     ["镜头",show(l.name)],["分析",analysisName+" · "+show(record.name)],
+    ["分析引擎",zos?.status==="ok"?(r.source==="zemax"?"Zemax":"Optiland + Zemax"):"Optiland"],
+    ...(zos?.status==="ok"?[["Zemax 参数",show(zos.fft_mtf?.settings??Object.values(zos.native_analysis??{})[0]?.settings??zos.args)]]:[]),
     ["计算视场",record.name==="full_field"&&r.x&&r.y?
       "中心 "+withUnit(fields,"°")+" · X "+r.x[0]+" 至 "+r.x.at(-1)+" · Y "+r.y[0]+" 至 "+r.y.at(-1)+" "+r.unit:
       withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
@@ -715,9 +729,10 @@ function refreshPrimaryAnalysisText() {
   $("analysis")?.refreshAnalysisText?.();
 }
 
-function keepAnalysis() {
-  if (!activeAnalysis) throw Error("请先计算当前分析。");
-  const source = $($("view").value === "quality" ? "standard":"diagnostic");
+function keepAnalysis(state=null) {
+  const calculation=state?independentDisplayedRecord(state):activeAnalysis;
+  if(!calculation)throw Error("请先计算当前分析。");
+  const source=state?.body??displayedAnalysis();
   const copy = source.cloneNode(true);
   copy.classList.add("snapshotContent");
   const original = source.querySelectorAll("canvas");
@@ -736,17 +751,17 @@ function keepAnalysis() {
   const win = document.createElement("section");
   win.id = "snapshot"+(++snapshotNumber);
   win.className = "snapshot";
-  win.dataset.plot = $("analysis").dataset.plot;
-  const src = structuredClone(activeAnalysis);
-  const analysisName = $("analysis").tab.textContent;
-  const viewSnap = $("view").value;
-  const lineSnap = +$("line").value || 0;
-  const mtfModeSnap = resolveMtfMode(src.result?.polychromatic_mtf, $("mtfSpectrum")?.value);
+  win.dataset.plot = state?.win.dataset.plot??$("analysis").dataset.plot;
+  const src = structuredClone(calculation);
+  const analysisName = state?.title??$("analysis").tab.textContent;
+  const viewSnap = state?.view??$("view").value;
+  const lineSnap = state?.displayed?.line??Number($("line").value);
+  const mtfModeSnap = resolveMtfMode(src.result?.polychromatic_mtf,state?.displayed?.mtfMode??$("mtfSpectrum")?.value);
   win.snapshotRecord=src;
   win.snapshotAnalysis=analysisName;
   win.snapshotCreated=new Date().toISOString();
   win.snapshotConditionRows=graphConditionRows(src,analysisName);
-  win.snapshotGraphs=analysisGraphImages(source);
+  win.snapshotGraphs=analysisGraphImages(source,viewSnap,analysisName);
   win.snapshotText=source.innerText;
   const save = document.createElement("button");
   save.textContent = "导出计算数据";
@@ -757,7 +772,7 @@ function keepAnalysis() {
   initWindow(win);
   attachAnalysisTabs(win, textView, () => src, () => ({
     view: viewSnap, plot: win.dataset.plot, line: lineSnap, mtfMode: mtfModeSnap,
-    title: analysisName, field: src.display_field,
+    title: analysisName, field: src.display_field??src.analysis_window?.display_field,
   }));
   openWindow(win.id,"快照 "+snapshotNumber+" · "+analysisName);
 }
@@ -769,12 +784,15 @@ function openLayout(space) {
   else guard(() => run());
 }
 function openAnalysis(view, plot="both", segment=null) {
-  if (busy) return;
+  return guard(()=>prepareAnalysisWindow(view,plot,segment));
+}
+function prepareAnalysisWindow(view,plot,segment) {
   if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal")){
     status("柱面与环曲面暂不支持本地 FFT MTF。请用几何追迹查看 X、Y 方向 RMS。",true);
     return;
   }
-  invalidateLiveAnalysis("分析入口已切换");
+  const current=read();
+  updateSelectors(current);
   if(view==="cardinal_points"){
     const pick=selectedSurfaceRange();
     const range=segment??(pick&&pick.startRow!==pick.endRow?pick:null);
@@ -782,20 +800,31 @@ function openAnalysis(view, plot="both", segment=null) {
     $("last_surface").value=range ? range.endRow+1 : 0;
   }
   if(view==="surface" && lens?.surfaces[selected] && lens.surfaces[selected].surface_type!=="coordinate_break"){
-    updateSelectors(lens);
     $("footSurface").value=String(selected+1);
   }
-  $("analysis").dataset.plot = plot;
-  $("view").value = view;
-  const title = plot === "spots" ? "标准点列图" : plot === "mtf" ? "FFT MTF" : $("view").selectedOptions[0].text;
-  openWindow("analysis",title);
-  guard(showAnalysis);
+  const prior=$("view").value;
+  $("view").value=view;
+  try{
+    analysisOptions();
+    launchAnalysisWindow(view,plot);
+  }finally{
+    if($("analysis").tab.isConnected)$("view").value=prior;
+  }
 }
-// Each added live window owns its tool request, displayed result and input controls.
-// Only the current engineering lens is read on an explicit update. No result is
-// redirected through the primary analysis element or inferred from a snapshot.
+function launchAnalysisWindow(view,plot) {
+  const {name,args,line,angle}=analysisRequest(view);
+  if(plot==="spots"){
+    delete args.grid;
+    delete args.frequency;
+    delete args.with_distortion;
+  }
+  const title=analysisPresetTitle({view,plot});
+  const win=createIndependentAnalysis({name,args,view,plot,line,angle,title});
+  updateIndependentAnalysis(win);
+  return win;
+}
+
 let independentNumber=0;
-const backgroundAnalysisTools=new Set(["through_focus","engineering","spot_matrix","standard_spot","zernike","full_field","wave_optics"]);
 function independentWindows() {
   return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
 }
@@ -814,8 +843,13 @@ function independentParameterLabel(key,view) {
   const labels={
     beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
     surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",
-    selected_configuration:"结构名（空白为所有已选结构）",defocus_mm:"离焦 mm 列表 JSON",
-    reference:"参考基准"
+    selected_configuration:"结构名（空白为所有已选结构）",
+    reference:"参考基准",defocus_mm:"离焦位置 mm（逗号分隔）",field_points:"视场点数（0 使用系统视场）",
+    scaleMax:"纵轴上限（0 自动）",dashed:"使用虚线",rms_data:"数据",rms_reference:"参照",orientation:"取向",all_wavelengths:"所有波长（逐谱线）",
+    primary_line:"Zemax 工程主波长",points:"采样点数",pupil:"光瞳采样",zos_grid:"Zemax 瞳面采样",image_grid:"Zemax 像面采样",
+    image_delta:"Zemax 像面间隔 μm（0 自动）",normalize:"Zemax 归一化",
+    maximum_frequency:"频率上限 lp/mm（0 自动）",mtfMode:"MTF 光谱",mtfField:"MTF 视场",
+    show_diffraction_limit:"显示衍射极限 · Zemax",use_polarization:"使用偏振 · Zemax",use_dashes:"使用虚线 · Zemax"
   };
   const id=(view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
   return labels[key]??analysisPresetLabel(id);
@@ -841,33 +875,59 @@ function readIndependentChoice(select,nullable=false) {
   return Number(select.value);
 }
 
-function addIndependentParameter(state,key,value) {
+const analysisChoices={
+  zos_grid:{32:32,64:64,128:128,256:256,512:512},image_grid:{32:32,64:64,128:128,256:256,512:512},
+  mtfMode:{poly:"复色（全部波长）",mono:"单色（所选波长）"},
+  rms_data:{spot:"光斑半径 μm",wavefront:"波前 RMS λ"},
+  rms_reference:{centroid:"质心",chief_ray:"主光线"},
+  orientation:{"+Y":"+Y","-Y":"−Y","+X":"+X","-X":"−X"}
+};
+function addIndependentParameter(state,key,value,displayOnly=false) {
+  if(key==="kind"||key==="configurations"){
+    state.readers.push([key,()=>key==="configurations"&&state.view==="spot_matrix"?
+      (state.fields.selected_configuration.value===""?[]:state.configurations):value]);
+    return;
+  }
   const row=document.createElement("label");
   row.textContent=independentParameterLabel(key,state.view)+" ";
-  const choices=key==="line"||key==="reference_line"?"waves":key==="field_deg"?"fields":null;
+  const choices=["line","reference_line","primary_line"].includes(key)?"waves":key==="field_deg"||key==="mtfField"?"fields":null;
   let input, readValue;
   if(key==="shadow_image"){
     const box=document.createElement("div");
     input=shadowPicker(box,value);
     state.form.append(box);
+    state.fields[key]=input;
     state.readers.push([key,()=>JSON.parse(input.value||"null")]);
     return input;
   }
-  if(key==="beam_a"||key==="beam_b"){
+  if(analysisChoices[key]){
+    input=document.createElement("select");
+    for(const [id,title] of Object.entries(analysisChoices[key]))input.add(new Option(title,id));
+    input.value=value;
+    readValue=()=>input.value;
+  }else if(key==="defocus_mm"){
+    input=document.createElement("input");input.value=value.join(", ");
+    readValue=()=>{
+      const dz=list(input.value);
+      if(!dz.length||!dz.every(Number.isFinite))throw Error("请填写有效的离焦位置。");
+      return dz;
+    };
+  }else if(key==="beam_a"||key==="beam_b"){
     input=document.createElement("select");
     beamOptions(input,state.configurations,value);
     readValue=()=>input.value||null;
   }else if(choices){
     input=document.createElement("select");
-    const nullable=state.view==="standard_spot"&&["line","field_deg"].includes(key);
+    const nullable=key==="mtfField"||state.view==="standard_spot"&&["line","field_deg"].includes(key);
     state.selectors.push({input,choices,nullable,initial:value});
     readValue=()=>readIndependentChoice(input,nullable);
-  }else if(key==="kind"){
-    input=document.createElement("output");input.textContent=value;
-    readValue=()=>value;
   }else if(key==="selected_configuration"){
-    input=document.createElement("input");input.value=value??"";
-    readValue=()=>input.value.trim()||null;
+    input=document.createElement("select");
+    input.add(new Option("基准",""));
+    if(state.configurations.length)input.add(new Option("基准和全部结构","*"));
+    for(const cfg of state.configurations)input.add(new Option("基准 + "+cfg.name,"cfg/"+cfg.name));
+    input.value=value?"cfg/"+value:state.includeConfigurations?"*":"";
+    readValue=()=>input.value.startsWith("cfg/")?input.value.slice(4):null;
   }else if(Array.isArray(value)||value!==null&&typeof value==="object"||value===null){
     input=document.createElement("textarea");input.rows=Array.isArray(value)&&value.length>4?5:2;
     input.value=JSON.stringify(value,null,2);input.spellcheck=false;
@@ -892,7 +952,12 @@ function addIndependentParameter(state,key,value) {
         if(!source||!source.matches("input[type=number]"))input.step="any";
         input.required=true;
         if(["surface","first_surface","last_surface"].includes(key)){input.min=1;input.step=1;}
-        if(key==="frequency"&&state.view==="contrast_loss")input.step="any";
+        if(["frequency","maximum_frequency","image_delta","scaleMax"].includes(key)){input.min=0;input.step="any";}
+        if(key==="points"){
+          const survey=state.view==="field_survey";
+          input.min=survey?3:5;input.max=survey?101:513;input.step=survey?1:2;
+        }
+        if(key==="field_points"&&state.view!=="zernike"){input.min=0;input.max=100;input.step=1;}
       }
       input.value=String(value);
       readValue=()=>{
@@ -910,7 +975,8 @@ function addIndependentParameter(state,key,value) {
   }
   input.setAttribute("aria-label",independentParameterLabel(key,state.view));
   row.append(input);state.form.append(row);
-  state.readers.push([key,readValue]);
+  state.fields[key]=input;
+  if(!displayOnly)state.readers.push([key,readValue]);
   return input;
 }
 
@@ -918,10 +984,35 @@ function independentArgs(state) {
   return Object.fromEntries(state.readers.map(([key,get])=>[key,get()]));
 }
 function independentDisplay(state) {
+  const fields=state.fields;
   return {
     line:state.displayLine?readIndependentChoice(state.displayLine):null,
-    field:state.displayField?readIndependentChoice(state.displayField):null
+    field:state.displayField?readIndependentChoice(state.displayField):null,
+    mtfMode:fields.mtfMode?.value,
+    mtfField:fields.mtfField?readIndependentChoice(fields.mtfField,true):null,
+    maximum_frequency:fields.maximum_frequency?.valueAsNumber??0,
+    scaleMax:fields.scaleMax?.valueAsNumber,
+    dashed:fields.dashed?.checked
   };
+}
+function independentRequest(state) {
+  const display=independentDisplay(state),args=independentArgs(state),engine=activeComputeEngine(state.win);
+  const engine_options={plot:state.win.dataset.plot};
+  if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
+  if(state.fields.mtfMode){
+    if(!Number.isFinite(display.maximum_frequency)||display.maximum_frequency<0)throw Error("频率上限须为非负数。");
+    Object.assign(engine_options,{wavelength:display.mtfMode==="mono"?display.line:null,
+      field_deg:display.mtfField,maximum_frequency:display.maximum_frequency});
+  }
+  if(engine!=="native"){
+    for(const key of state.zosKeys){
+      const input=state.fields[key];
+      if(!input.checkValidity())throw Error(independentParameterLabel(key,state.view)+" 无效。");
+      engine_options[key==="zos_grid"?"grid":key]=key==="primary_line"?readIndependentChoice(input):
+        input.type==="checkbox"?input.checked:Number(input.value);
+    }
+  }
+  return {args,engine,engine_options,display};
 }
 function refreshIndependentChoices(state,current) {
   if(!current)return;
@@ -949,8 +1040,12 @@ function independentDisplayedRecord(state) {
 function renderIndependentResult(state,entry,display) {
   state.displayed=display;
   const content=document.createElement("div");content.className="independentResult";
-  if(state.view==="quality"){
-    const data=entry.result.lines[display.line];
+  if(entry.result.source==="zemax"){
+    content.append(renderEngineComparison(entry.result.engine_comparison));
+  }else if(state.view==="quality"){
+    const selectedFields=data=>data&&display.mtfField!=null?
+      {...data,fields:data.fields.filter(field=>field.field_deg===display.mtfField)}:data;
+    const data=selectedFields(entry.result.lines[display.line]);
     if(!data)throw Error("该结果未返回所选谱线。");
     const standard=$("standard").cloneNode(true);
     standard.querySelector("#standardEngineCompare")?.remove();
@@ -960,69 +1055,55 @@ function renderIndependentResult(state,entry,display) {
     standard.querySelectorAll("[id]").forEach(el=>el.removeAttribute("id"));
     // The shared renderer repopulates the clone from this window's actual
     // analyze result; no copied bitmap or global line data are used.
-    const polyData = entry.result.polychromatic_mtf ?? null;
-    drawQualityAnalysis(data,table,title,spot,mtf,polyData,state.mtfMode ?? null);
-    const specSelect = standard.querySelector(".mtfSpectrum");
-    if (specSelect) {
-      specSelect.onchange = () => {
-        state.mtfMode = specSelect.value;
-        drawQualityAnalysis(data,table,title,spot,mtf,polyData,state.mtfMode);
-        state.win.refreshAnalysisText?.();
-      };
-    }
+    const polyData = selectedFields(entry.result.polychromatic_mtf);
+    standard.querySelector(".mtfSpectrumLabel")?.remove();
+    mtf.dataset.maxFrequency=String(display.maximum_frequency||0);
+    drawQualityAnalysis(data,table,title,spot,mtf,polyData,display.mtfMode??"mono");
     content.append(standard);
   }else{
     const data=state.view==="energy"?entry.result.lines[display.line]:entry.result;
     if(!data)throw Error("该结果未返回所选谱线。");
     drawDiagnostic(state.view,data,entry.args,{
-      target:content,lens:entry.lens,field:display.field,title:state.title
+      target:content,lens:entry.lens,field:display.field,title:state.title,scaleMax:display.scaleMax,dashed:display.dashed
     });
   }
-  if (entry?.result?.engine_comparison && typeof renderEngineComparison === "function") {
+  if (entry.result.source!=="zemax" && entry.result.engine_comparison) {
     const cmpNode = renderEngineComparison(entry.result.engine_comparison);
     if (cmpNode) content.prepend(cmpNode);
   }
   state.body.replaceChildren(...content.childNodes);
-  state.win.refreshAnalysisText?.();
+  if(state.win.classList.contains("textMode"))state.win.refreshAnalysisText?.();
   const displayed=independentDisplayedRecord(state);
   const conditions=snapshotConditions(displayed,state.title);
   conditions.querySelector("summary").textContent="显示结果的实际计算条件";
   conditions.querySelector("thead th:last-child").textContent="本次独立计算记录";
   conditions.open=false;
-  const details=document.createElement("details"),summary=document.createElement("summary"),pre=document.createElement("pre");
-  summary.textContent="完整原始镜头与工具参数";
-  pre.textContent=JSON.stringify({lens:entry.lens,args:entry.args,display:display},null,2);
-  details.append(summary,pre);
-  state.conditions.replaceChildren(conditions,details);
+  state.conditions.replaceChildren(conditions);
 }
 function refreshIndependentState(win,current) {
   const state=win.independentAnalysis;
   if(!state||state.closed||!win.tab?.isConnected)return;
   refreshIndependentChoices(state,current);
-  let inputMatches=false,lensMatches=false,display=null;
-  try {
-    lensMatches=!!current&&JSON.stringify(current)===state.sourceSignature;
-    inputMatches=JSON.stringify(independentArgs(state))===state.argsSignature;
-    display=independentDisplay(state);
-  }catch{/* invalid draft is stale, never substitutes a default */}
-  const same=!!state.entry&&lensMatches&&inputMatches;
-  if(same&&display&&!state.pending&&!state.renderFailed&&JSON.stringify(display)!==JSON.stringify(state.displayed)){
-    try {renderIndependentResult(state,state.entry,display);}
-    catch(error){state.renderFailed=true;state.error="显示失败："+error.message;state.body.replaceChildren(state.error);}
+  const lensKey=current&&JSON.stringify(current);
+  if(lensKey&&lensKey!==state.lastLens){
+    if(state.lastLens&&state.auto.checked)state.schedule();
+    state.lastLens=lensKey;
   }
-  const stale=!!state.entry&&(!same||!display);
-  const wasStale=state.win.classList.contains("analysisOutdated");
-  state.win.classList.toggle("analysisOutdated",stale);
-  if(stale!==wasStale&&state.win.classList.contains("textMode"))state.win.refreshAnalysisText?.();
-  state.status.textContent=state.pending?"正在按本窗口的已提交输入更新…"+
-      (stale?"　保留旧结果，镜头或参数已经改变。":""):
-    !state.entry?"本窗口尚无计算结果；请设置参数并点击更新。":
-    stale?"旧结果 · 当前镜头或本窗口计算参数已改变，请核对设置后更新。":
-    "结果对应本窗口的已提交镜头与计算参数。";
+  let same=false;
+  try {
+    same=!!state.entry&&lensKey===state.sourceSignature&&JSON.stringify(independentRequest(state))===state.argsSignature;
+  }catch{/* 编辑中的值不完整，保留原结果 */}
+  const stale=!!state.entry&&!same;
+  const changed=win.classList.contains("analysisOutdated")!==stale;
+  win.classList.toggle("analysisOutdated",stale);
+  if(changed&&win.classList.contains("textMode"))win.refreshAnalysisText?.();
+  const engine=state.entry?.engine;
+  const source=engine==="zemax"?"Zemax":engine==="both"&&state.entry.result.engine_comparison?.status==="ok"?"Optiland + Zemax":"Optiland";
+  state.status.textContent=(state.pending?"计算中…　":"")+(state.entry?
+    (stale?"旧结果 · ":"已计算 · ")+source+" · "+state.entry.lens.name:state.pending?"":"等待应用设置");
   state.message.textContent=state.error||"";
   state.update.disabled=state.pending;
   state.export.disabled=!state.entry;
-  state.inspect.disabled=!state.entry;
   state.png.disabled=!state.entry||state.renderFailed;
   state.report.disabled=!state.entry||state.renderFailed;
 }
@@ -1036,23 +1117,36 @@ function refreshIndependentAnalyses() {
 
 async function updateIndependentAnalysis(win) {
   const state=win.independentAnalysis;
-  if(state.pending)return;
-  if(!backgroundAnalysisTools.has(state.name)&&anyPendingJobs()){
-    state.error="此工具为同步计算，请等待后台队列结束后再更新。";refreshIndependentAnalyses();return;
-  }
+  clearTimeout(state.timer);
+  if(state.closed||!win.tab.isConnected)return;
+  if(state.pending){state.queued=true;return;}
   state.error="";
-  let raw,args,display,sourceSignature,argsSignature;
+  let raw,submitted,sourceSignature,argsSignature;
   try{
     raw=read();refreshIndependentChoices(state,raw);
-    args=independentArgs(state);display=independentDisplay(state);
-    sourceSignature=JSON.stringify(raw);argsSignature=JSON.stringify(args);
+    submitted=independentRequest(state);
+    sourceSignature=JSON.stringify(raw);argsSignature=JSON.stringify(submitted);
   }catch(error){state.error=error.message;refreshIndependentAnalyses();return;}
+  const {display,...params}=submitted;
+  const applied=state.snapshot();
+  if(state.entry&&!state.renderFailed&&sourceSignature===state.sourceSignature&&
+     argsSignature!==state.argsSignature&&params.engine==="native"&&state.entry.engine==="native"&&
+     JSON.stringify(params.args)===JSON.stringify(state.entry.args)){
+    // 视场筛选、显示谱线和绘图范围只使用此窗口已有的完整数值。
+    state.applied=applied;state.argsSignature=argsSignature;
+    state.entry={...state.entry,engine_options:params.engine_options,analysis_window:{
+      ...state.entry.analysis_window,display,display_line:display.line,display_field:display.field}};
+    try{renderIndependentResult(state,state.entry,display);}
+    catch(error){state.renderFailed=true;state.error="显示失败："+error.message;state.body.replaceChildren(state.error);}
+    refreshIndependentAnalyses();
+    return;
+  }
   state.pending=true;refreshIndependentAnalyses();
   const metadata={id:win.id,created:win.windowCreated,title:state.title,view:state.view,plot:win.dataset.plot,
-    display_line:display.line,display_field:display.field};
+    display_line:display.line,display_field:display.field,display};
   const canApply=()=>{
     if(state.closed||!win.tab?.isConnected)return false;
-    try{return JSON.stringify(read())===sourceSignature&&JSON.stringify(independentArgs(state))===argsSignature;}
+    try{return JSON.stringify(read())===sourceSignature&&JSON.stringify(independentRequest(state))===argsSignature;}
     catch{return false;}
   };
   const complete=entry=>{
@@ -1063,7 +1157,7 @@ async function updateIndependentAnalysis(win) {
       state.error="更新期间镜头或本窗口参数已改变，本次结果仅存入所属工程的计算记录。";
       return;
     }
-    state.entry=entry;state.sourceSignature=sourceSignature;state.argsSignature=argsSignature;
+    state.applied=applied;state.entry=entry;state.sourceSignature=sourceSignature;state.argsSignature=argsSignature;
     state.renderFailed=false;state.error="";
     try {renderIndependentResult(state,entry,display);}
     catch(error){
@@ -1078,28 +1172,124 @@ async function updateIndependentAnalysis(win) {
     else if(detail?.state==="cancelled")state.error="本窗口的更新任务已取消。";
     else if(detail?.ownerArchiveOnly)state.error="任务已完成，结果仅存入所属工程的计算记录。";
     refreshIndependentAnalyses();
+    if(state.queued){
+      state.queued=false;
+      if(!state.entry||win.classList.contains("analysisOutdated"))state.schedule();
+    }
   };
   try{
     // Use the same lens validation endpoint, including server-side solves,
     // without overwriting the editor or changing the primary analysis.
     const current=await request("validate",raw);
-    const body={lens:current,args,engine:activeComputeEngine(state.win)};
-    if(backgroundAnalysisTools.has(state.name)){
-      await queueCalculation(state.name,body,null,null,{title:state.title,metadata,canApply,complete,settled});
-      return;
-    }
-    const result=await request("tool/"+state.name,body);
-    const entry={name:state.name,...body,result,analysis_window:metadata};
-    archive(entry);complete(entry);settled(null);
+    if(!canApply()){settled(null);return;}
+    await queueCalculation(state.name,{lens:current,...params},null,null,{title:state.title,metadata,canApply,complete,settled});
   }catch(error){state.error=error.message;settled(null);}
 }
 
-function openIndependentAnalysis() {
-  const current=read(),view=$("view").value;
-  const {name,args,line,angle}=analysisRequest(view);
-  const plot=$("analysis").dataset.plot??"both";
-  const title=$("analysis").tab.textContent||$("view").selectedOptions[0].text;
-  return createIndependentAnalysis({view,name,args,line,angle,plot,title},current);
+function setupWindowSettings(state,details,spec){
+  const {win,fields,form}=state;
+  const storageKey="optic.analysis.settings."+state.view+"."+win.dataset.plot;
+  const auto=document.createElement("input");
+  auto.type="checkbox";auto.checked=spec.auto??($("analysisUpdatePolicy").value==="existing");state.auto=auto;
+  const controls={...fields};
+  if(state.displayLine)controls.displayLine=state.displayLine;
+  if(state.displayField)controls.displayField=state.displayField;
+  state.snapshot=()=>({engine:activeComputeEngine(win),...Object.fromEntries(Object.entries(controls).map(([key,input])=>
+    [key,input.type==="checkbox"?input.checked:input.value]))});
+  state.restore=values=>{
+    const selector=win.querySelector(".zEngineSelect");
+    if(!selector.disabled&&["native","zemax","both"].includes(values.engine)){
+      selector.value=selector.dataset.engine=values.engine;
+    }
+    for(const [key,input] of Object.entries(controls)){
+      if(!Object.hasOwn(values,key))continue;
+      if(input.type==="checkbox")input.checked=values[key];
+      else if(key==="shadow_image")input.setImage(JSON.parse(values[key]||"null"));
+      else input.value=values[key];
+    }
+    state.syncZernike?.();
+    state.sync();
+  };
+  state.sync=()=>{
+    const engine=activeComputeEngine(win);
+    const show=(key,enabled)=>{if(controls[key])controls[key].parentElement.hidden=!enabled;};
+    for(const key of state.zosKeys)show(key,engine!=="native");
+    if(fields.primary_line)show("primary_line",engine!=="native"&&fields.primary_line.options.length>1);
+    if(state.view==="huygens")for(const key of ["huygens_pupil","huygens_image","huygens_pitch_um"])show(key,engine!=="zemax");
+    if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
+    if(state.view==="opd")show("section_points",engine!=="zemax");
+    if(state.view==="zernike"){
+      for(const key of ["basis","scan","remove_tilt"])show(key,engine!=="zemax");
+      show("field_deg",engine==="zemax"||fields.scan.value==="single");
+      show("field_points",engine!=="zemax"&&fields.scan.value!=="single");
+      show("obscuration",engine!=="zemax"&&fields.basis.value==="annular");
+    }
+    if(fields.mtfMode){
+      show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");
+      show("with_distortion",engine!=="zemax");
+      show("frequency",engine!=="zemax");
+      show("rings",engine!=="zemax"||win.dataset.plot!=="mtf");
+    }
+    if(state.view==="rms_field"){
+      show("line",!fields.all_wavelengths.checked);
+      show("rms_reference",fields.rms_data.value==="spot");
+      show("remove_tilt",fields.rms_data.value==="wavefront");
+    }
+    if(state.view==="standard_spot"){
+      fields.sampling.parentElement.firstChild.textContent=({hexapolar:"环数",uniform:"每轴点数",random:"等效环数"})[fields.distribution.value];
+      const uniform=fields.distribution.value==="uniform";
+      fields.sampling.min=uniform?3:2;
+      show("reference_line",fields.line.value===""&&fields.reference.value==="chief_ray");
+      show("compare_os",engine!=="zemax");
+      show("airy_disk",engine!=="zemax");
+      show("symbols",engine!=="zemax");
+      show("color_by",engine!=="zemax");
+    }
+  };
+  state.schedule=()=>{
+    clearTimeout(state.timer);
+    state.timer=setTimeout(()=>updateIndependentAnalysis(win),400);
+  };
+  state.changed=(force=false)=>{
+    state.sync();
+    state.error="";
+    refreshIndependentAnalyses();
+    if(force||auto.checked)state.schedule();
+  };
+  form.oninput=form.onchange=()=>state.changed();
+  auto.onchange=()=>{
+    clearTimeout(state.timer);state.queued=false;
+    if(auto.checked)state.changed();
+  };
+  const foot=document.createElement("div"),label=document.createElement("label");
+  label.append(auto," 自动应用");foot.className="zemaxPopoverFoot";
+  const apply=control("应用",()=>updateIndependentAnalysis(win));
+  apply.className="primary";
+  const ok=control("确定",()=>{
+    try{independentRequest(state);}catch(error){state.message.textContent=error.message;return;}
+    win.setZemaxSettingsOpen(false);
+    if(!state.entry||win.classList.contains("analysisOutdated"))updateIndependentAnalysis(win);
+  });
+  const cancel=control("取消",()=>{
+    clearTimeout(state.timer);state.queued=false;
+    state.restore(state.applied);state.error="";
+    refreshIndependentAnalyses();win.setZemaxSettingsOpen(false);
+  });
+  const save=control("保存",()=>guard(()=>{
+    independentRequest(state);
+    const saved=state.snapshot();
+    delete saved.shadow_image;
+    localStorage.setItem(storageKey,JSON.stringify(saved));
+    status("已保存 "+analysisPresetTitle(spec)+" 的设置");
+  }));
+  const load=control("载入",()=>guard(()=>{
+    const saved=localStorage.getItem(storageKey);
+    if(!saved)throw Error("尚未保存该分析的设置。");
+    state.restore(JSON.parse(saved));state.changed();
+  }));
+  const reset=control("重置",()=>{state.restore(state.defaults);state.changed();});
+  foot.append(label,apply,ok,cancel,save,load,reset,control("收藏",()=>guard(()=>saveAnalysisFavorite(state))));
+  details.append(foot);
 }
 function createIndependentAnalysis(spec,current=read()) {
   const {view,name,args,line:initialLine,angle:initialField,plot,title}=spec;
@@ -1107,8 +1297,8 @@ function createIndependentAnalysis(spec,current=read()) {
   const win=document.createElement("section");
   win.id="independentAnalysis"+(++independentNumber);win.className="independentAnalysis";
   win.dataset.plot=plot;win.windowCreated=new Date().toISOString();
-  const fullTitle=spec.restored?title:"实时分析 "+independentNumber+" · "+title;
-  const state={win,view,name,title:fullTitle,readers:[],selectors:[],axes:null,pending:false,entry:null,error:"",
+  const fullTitle=spec.restored?title:independentNumber+" · "+title;
+  const state={win,view,name,title:fullTitle,engine:spec.engine??activeComputeEngine(),fields:{},readers:[],selectors:[],axes:null,pending:false,entry:null,error:"",
     status:document.createElement("p"),message:document.createElement("p"),form:document.createElement("div"),
     body:document.createElement("div"),conditions:document.createElement("div"),displayLine:null,displayField:null};
   win.independentAnalysis=state;
@@ -1119,13 +1309,17 @@ function createIndependentAnalysis(spec,current=read()) {
   details.className="zemaxSettingsPopover indepSettingsPopover";
   const popHead=document.createElement("div");
   popHead.className="zemaxPopoverHead";
-  popHead.innerHTML="<strong>独立分析参数</strong>";
+  popHead.append(reportElement("strong",analysisPresetTitle({view,plot})+" · 设置"));
   details.append(popHead,state.form);
-  if(view==="interferogram")state.configurations=args.configurations??[];
+  state.includeConfigurations=!!args.configurations?.length;
+  state.configurations=view==="spot_matrix"&&!state.includeConfigurations?
+    handLimits().configurations??[]:args.configurations??[];
+  if(view==="rms_field")Object.assign(args,{rms_data:"spot",rms_reference:"centroid",orientation:"+Y",
+    all_wavelengths:false,field_points:17,remove_tilt:true,...args});
   if(view==="zernike"){
     const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
     const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));
-    setupIndependentZernike(fields);
+    state.syncZernike=setupIndependentZernike(fields);
   }else{
     const params=view==="interferogram"?{...pupilDefaults,...args}:args;
     for(const [key,value] of Object.entries(params))addIndependentParameter(state,key,value);
@@ -1140,9 +1334,24 @@ function createIndependentAnalysis(spec,current=read()) {
       state.displayField=field;state.selectors.push({input:field,choices:"fields",nullable:false,initial:initialField});
     }
   }
-  state.update=control("更新计算",()=>guard(()=>updateIndependentAnalysis(win)));
+  if(["rms_field","mtf_field"].includes(view)){
+    addIndependentParameter(state,"scaleMax",0,true);
+    addIndependentParameter(state,"dashed",false,true);
+  }
+  const psf={image_delta:0,normalize:false,use_polarization:false};
+  let zos=({opd:{zos_grid:128},zernike:{zos_grid:128},fans:{use_dashes:false},
+    through_focus:{use_polarization:false,use_dashes:false},psf,fft_sections:psf,
+    huygens:{zos_grid:128,image_grid:128,...psf}})[view]??{};
+  if(view==="quality"&&plot!=="spots"&&args.frequency){
+    for(const [key,value] of Object.entries({mtfMode:"poly",mtfField:null,maximum_frequency:0}))
+      addIndependentParameter(state,key,value,true);
+    zos={show_diffraction_limit:false,use_polarization:false,use_dashes:false};
+  }
+  if(zemaxViews.has(view))zos.primary_line=+$("line").value;
+  state.zosKeys=Object.keys(zos);
+  for(const [key,value] of Object.entries(zos))addIndependentParameter(state,key,value,true);
+  state.update=control("更新计算",()=>updateIndependentAnalysis(win));
   state.export=control("导出显示结果 JSON",()=>guard(()=>download(independentDisplayedRecord(state),state.name)));
-  state.inspect=control("数据查看",()=>guard(()=>showResultDataInspector(independentDisplayedRecord(state))));
   state.png=control("保存图 PNG",()=>guard(()=>{
     const entry=independentDisplayedRecord(state);
     analysisPngDialog(entry,state.body,state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);
@@ -1151,17 +1360,8 @@ function createIndependentAnalysis(spec,current=read()) {
     const entry=independentDisplayedRecord(state);
     pinAnalysisReport(state.body,entry,entry.lens.name+" · "+state.title+(entry.analysis_window.display_state==="stale"?" · 旧结果":""),state.view);
   }));
-  state.form.oninput=state.form.onchange=refreshIndependentAnalyses;
-  const popFoot=document.createElement("div");
-  popFoot.className="zemaxPopoverFoot";
-  const closeIndep=control("关闭",()=>win.setZemaxSettingsOpen?.(false));
-  state.update.className="primary";
-  const applyIndep=control("应用并更新",()=>{win.setZemaxSettingsOpen?.(false);state.update.click();});
-  applyIndep.className="primary";
-  popFoot.append(document.createElement("span"),closeIndep,applyIndep);
-  popFoot.firstChild.className="grow";
-  details.append(popFoot);
-  const hiddenActions=bar(state.update,state.export,state.inspect,state.png,state.report);
+  setupWindowSettings(state,details,spec);
+  const hiddenActions=bar(state.update,state.export,state.png,state.report);
   hiddenActions.hidden=true;
   const textView = createAnalysisTextView();
   win.append(hiddenActions,details,state.status,state.message,state.conditions,state.body,textView.wrap);
@@ -1170,11 +1370,21 @@ function createIndependentAnalysis(spec,current=read()) {
     view: state.view, plot: win.dataset.plot,
     line: state.displayed?.line ?? null, field: state.displayed?.field ?? null,
     title: state.title,
-    mtfMode: resolveMtfMode(state.entry?.result?.polychromatic_mtf, state.mtfMode ?? null),
+    mtfMode: resolveMtfMode(state.entry?.result?.polychromatic_mtf, state.displayed?.mtfMode ?? null),
     staleReason: win.classList.contains("analysisOutdated") ? "镜头或本窗口参数已改变" : null,
   }));
+  const offset=independentWindows().length%6*26;
+  if(!spec.restored){
+    win.style.top="calc(5% + "+offset+"px)";
+    win.style.left="calc(12% + "+offset+"px)";
+  }
   openWindow(win.id,fullTitle);
-  refreshIndependentChoices(state,current);refreshIndependentAnalyses();
+  refreshIndependentChoices(state,current);
+  state.defaults=state.snapshot();
+  if(spec.settings)state.restore(spec.settings);
+  state.sync();
+  state.applied=state.snapshot();
+  refreshIndependentAnalyses();
   return win;
 }
 function captureIndependentSession(win) {
@@ -1185,6 +1395,7 @@ function captureIndependentSession(win) {
   const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
   return {view:state.view,name:state.name,title:win.tab.textContent,plot:win.dataset.plot??"both",
     args,line:display.line,angle:display.field,displayed:state.displayed??null,
+    engine:activeComputeEngine(win),settings:state.snapshot(),auto:state.auto.checked,
     archived_result:archived,was_pending:state.pending,
     geometry:windowGeometry(win),float_geometry:win.floatGeometry??null,
     dock:win.dataset.dockSide??null,compare:win.dataset.compareSide??null,
@@ -1195,11 +1406,11 @@ function validArchivedGeometry(geometry) {
     typeof geometry[key]==="string"&&(!geometry[key]||CSS.supports(key,geometry[key])));
 }
 async function validateIndependentSessions(entries) {
-  if(!Array.isArray(entries))throw Error("独立实时分析窗列表无效。");
+  if(!Array.isArray(entries))throw Error("分析窗口列表无效。");
   if(!entries.length)return [];
   const schemas=await request("tools");
   for(const [i,item] of entries.entries()){
-    const label="独立实时分析窗 "+(i+1);
+    const label="分析窗口 "+(i+1);
     if(!item||typeof item.title!=="string"||!item.title.trim()||item.name!==analysisToolName(item.view)||
       !["both","spots","mtf"].includes(item.plot)||(item.view!=="quality"&&item.plot!=="both")||
       !item.args||typeof item.args!=="object"||Array.isArray(item.args)||
@@ -1613,10 +1824,8 @@ function setupDesktop() {
   applySurfaceColumns();
   $("surfaceColumns").onclick=()=>guard(surfaceColumnDialog);
   $("freeze").onclick = () => guard(keepAnalysis);
-  $("newIndependentAnalysis").onclick=()=>guard(openIndependentAnalysis);
   $("saveAnalysisPng").onclick=()=>guard(analysisPngDialog);
   setupAnalysisPolicies();
-  $("inspectAnalysisData").onclick=()=>guard(()=>showResultDataInspector());
   $("windowSampling").onclick=()=>guard(windowSamplingDialog);
   $("refreshLayout").onclick = () => $("run").click();
   $("arrange").onclick = () => arrangeWindows(true);

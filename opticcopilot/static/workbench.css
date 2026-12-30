@@ -281,6 +281,31 @@ dialog.resized .plan-content{flex:1;min-height:0}
 .zemaxPopoverGrid select,.zemaxPopoverGrid input:not([type=checkbox]){flex:1;max-width:140px;padding:3px 6px}
 .zemaxPopoverFoot{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--line)}
 
+.analysisEngine{display:inline-flex;align-items:center;white-space:nowrap;gap:6px;font-weight:600}
+.independentAnalysis .indepSettingsPopover{
+  box-sizing:border-box;width:min(740px,100%);max-height:min(86%,590px);overflow:hidden;
+  background:var(--surface,#f7fafc);padding:10px 12px;gap:6px
+}
+.indepSettingsPopover .independentParameters{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));overflow:auto;min-height:0;
+  color:var(--ink,#17283a);gap:7px 18px
+}
+.indepSettingsPopover .independentParameters label{
+  display:grid;grid-template-columns:minmax(94px,42%) minmax(0,1fr);align-items:center;gap:6px;
+  font-size:14px;line-height:1.35;overflow-wrap:anywhere;margin:0
+}
+.independentParameters label[hidden]{display:none!important}
+.independentParameters :is(input,select,textarea):not([type=checkbox]){width:100%;min-width:0;padding:5px 6px;font:inherit}
+.independentParameters input[type=checkbox]{justify-self:start;inline-size:17px;block-size:17px}
+.indepSettingsPopover .zemaxPopoverFoot{flex-shrink:0}
+.indepSettingsPopover .zemaxPopoverFoot label{margin-right:auto;display:flex;align-items:center;gap:4px}
+.indepSettingsPopover .zemaxPopoverFoot button{min-width:60px}
+.independentResult .engineCompareCard figure{margin:10px 0}
+.independentResult .engineCompareCard canvas{width:100%;height:auto}
+.independentResult .engineCompareCard canvas.psf{width:min(100%,460px)}
+.independentResult .engineCompareCard pre{max-height:25em;overflow:auto}
+.independentAnalysis .error:empty{display:none}
+
 /* 紧凑元数据条与多彩 KPI 卡片 */
 .analysisMetaBar{font-size:.86em;color:#3d5a72;background:#f3f8fc;border:1px solid #d5e4f0;border-left:3px solid var(--c-analysis);
   border-radius:5px;padding:5px 10px;margin:4px 0 10px;line-height:1.45}

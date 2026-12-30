@@ -215,7 +215,47 @@ def _installed_analysis(system, path, settings):
         analysis.Close()
 
 
-def _native_analysis(system, path, settings):
+def _run_analysis(system, analysis):
+    """ZOSPy 2.2 先计算、再取 metadata。有些版本 IA_ 无法提供这一可选信息。"""
+    from pydantic import TypeAdapter
+
+    # 每个包装器只服务一次请求。保留原生解析器的输出（含截取后的网格和分组曲线），
+    # 避免元数据错误引起二次运行或退回未经解析的 IA_ 数据。
+    run = analysis.run_analysis
+    data = None
+
+    def capture():
+        nonlocal data
+        data = run()
+        return data
+
+    with TemporaryDirectory() as folder:
+        analysis.run_analysis = capture
+        try:
+            result = analysis.run(system, config_file=Path(folder)/"analysis.CFG",
+                                  text_output_file=Path(folder)/"analysis.txt")
+        except AttributeError as exc:
+            missing = exc.name or ("metadata" if "has no attribute 'metadata'" in str(exc) else None)
+            if missing not in ("metadata", "header_data", "messages") or data is None:
+                raise
+            if getattr(data, "empty", False):
+                raise ValueError(f"OpticStudio 未返回 {type(analysis).__name__} 数据。") from exc
+            if hasattr(data, "columns") and hasattr(data, "to_json"):
+                values = json.loads(data.to_json(orient="split", double_precision=15))
+            else:
+                values = json.loads(TypeAdapter(type(data)).dump_json(data), parse_constant=lambda _: None)
+            return {"data": values, "metadata": None, "metadata_note": f"OpticStudio 未提供 {missing}。",
+                    "settings": json.loads(TypeAdapter(type(analysis.settings)).dump_json(analysis.settings))}
+        finally:
+            analysis.run_analysis = run
+            if analysis.analysis is not None:
+                analysis.analysis.Close()
+        if result.data is None or getattr(result.data, "empty", False):
+            raise ValueError(f"OpticStudio 未返回 {type(analysis).__name__} 数据。")
+        return json.loads(result.to_json(), parse_constant=lambda _: None)
+
+
+def _native_analysis(system, path, settings, **options):
     from zospy import analyses as a
 
     op = settings.operation
@@ -236,8 +276,10 @@ def _native_analysis(system, path, settings):
         raise ValueError("面号超出 OpticStudio 工程范围。")
     grid = f"{settings.grid}x{settings.grid}"
     selected = {"field": settings.field, "wavelength": settings.wavelength}
-    sampled = dict(selected, sampling=grid)
+    sampled = dict(selected, sampling=grid, **options)
     huygens = dict(selected, pupil_sampling=grid, image_sampling=grid)
+    if op == "huygens_psf":
+        huygens.update(options)
     analyses = {
         "fft_mtf": lambda: a.mtf.FFTMTF(**sampled),
         "huygens_mtf": lambda: a.mtf.HuygensMTF(**huygens),
@@ -246,7 +288,7 @@ def _native_analysis(system, path, settings):
         "huygens_psf": lambda: a.psf.HuygensPSF(**huygens),
         "wavefront": lambda: a.wavefront.WavefrontMap(**sampled),
         "zernike": lambda: a.wavefront.ZernikeStandardCoefficients(**sampled),
-        "ray_fan": lambda: a.raysandspots.RayFan(**selected, number_of_rays=64),
+        "ray_fan": lambda: a.raysandspots.RayFan(**{**selected, "number_of_rays": 64, **options}),
         "pupil_map": lambda: a.polarization.PolarizationPupilMap(**selected),
         "transmission": lambda: a.polarization.PolarizationTransmission(sampling=grid, unpolarized=True),
         "pop": lambda: a.physicaloptics.PhysicalOpticsPropagation(
@@ -256,10 +298,7 @@ def _native_analysis(system, path, settings):
     }
 
     def run(analysis):
-        result = analysis.run(system)
-        if result.data is None or getattr(result.data, "empty", False):
-            raise ValueError(f"OpticStudio 未返回 {type(analysis).__name__} 数据。")
-        return json.loads(result.to_json(), parse_constant=lambda _: None)
+        return _run_analysis(system, analysis)
 
     if op == "report":
         return {"system": run(a.reports.SystemData()), "fft_mtf": run(a.mtf.FFTMTF(sampling=grid))}

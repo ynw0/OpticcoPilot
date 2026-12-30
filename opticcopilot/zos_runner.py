@@ -267,7 +267,11 @@ def expected_readback(ref):
         expected[f"W{i}.Primary"] = i == ref["line"] + 1
     for i, s in enumerate([*surfaces, None], 1):
         prefix = f"S{i}." if s else "Image."
-        expected[prefix + "Type"] = "Standard"
+        expected[prefix + "Type"] = (s or {}).get("type", "Standard")
+        if s and "coating" in s:
+            expected[prefix + "Coating"] = s["coating"]
+            for j, coefficient in enumerate(s.get("parameters", []), 1):
+                expected[f"{prefix}Par{j}"] = coefficient
         expected[prefix + "Radius mm"] = (s or {}).get("radius") or 0.0
         expected[prefix + "Conic"] = float(s["conic"]) if s else 0.0
         expected.update({prefix + k: 0.0 for k in _ALIGNMENT})
@@ -291,6 +295,8 @@ def expected_readback(ref):
 
 def matches(key, expected, actual):
     if isinstance(expected, float):
+        if ".Par" in key:
+            return type(actual) in (float, int) and math.isclose(actual, expected, rel_tol=1e-9)
         tol = 1e-7 if ".n(W" in key else 1e-8
         return type(actual) in (float, int) and math.isclose(
             actual, expected, rel_tol=0, abs_tol=tol
@@ -346,7 +352,15 @@ def _readback(system, ref):
         s = lde.GetSurfaceAt(i)
         image = i == lde.NumberOfSurfaces - 1
         name = "Image." if image else f"S{i}."
-        check(name + "Type", str(s.Type))
+        same_type = check(name + "Type", str(s.Type))
+        if name + "Coating" in expected:
+            check(name + "Coating", (s.Coating or "").upper())
+        if same_type and name + "Par1" in expected:
+            from zospy import constants
+
+            for j in range(1, len(ref["surfaces"][i-1]["parameters"]) + 1):
+                column = getattr(constants.Editors.LDE.SurfaceColumn, f"Par{j}")
+                check(f"{name}Par{j}", float(s.GetSurfaceCell(column).DoubleValue))
         check(name + "Radius mm", 0.0 if math.isinf(s.Radius) else s.Radius)
         check(name + "Conic", s.Conic)
         tilt = s.TiltDecenterData

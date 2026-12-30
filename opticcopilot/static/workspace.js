@@ -225,7 +225,7 @@ async function rerunHistoricalCalculation(item,time) {
   if(item.engine)body.engine=item.engine;
   if(item.engine_options)body.engine_options=structuredClone(item.engine_options);
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","inverse_sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -437,7 +437,7 @@ function showRecords() {
         row.append(control("按原输入复算",()=>guard(()=>rerunHistoricalCalculation(item,time))));
       if (item.name === "requirements" && item.result?.record)
         row.append(control("审阅需求",()=>openRequirementsReview(item.result.record)));
-      if (["merit","optimize","tolerance","tolerance_replay","sensitivity","scan","zoom_sweep"].includes(item.name))
+      if (["merit","optimize","tolerance","tolerance_replay","sensitivity","inverse_sensitivity","scan","zoom_sweep"].includes(item.name))
         row.append(control("查看结果",()=>{
           $("workspaceInfo").close();
           studyResult(item.name,item.result,item);
@@ -1146,7 +1146,7 @@ function jobContext(target) {
 }
 
 const jobNames={merit_wizard:"优化向导",diagnose:"像质诊断",reverse_elements:"镜组翻转复核",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
-  agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度",
+  agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度/RSS",inverse_sensitivity:"逆灵敏度",tolerance_wizard:"公差向导",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",full_field:"全视场像差",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};
 const jobStateLabels={pausing:"正在暂停",paused:"已暂停",queued:"排队中",running:"计算中",cancelling:"等待当前计算步结束",cancelled:"已取消",failed:"失败",done:"服务端已完成"};

@@ -4,7 +4,7 @@
 // 导入先按表的固定字段解析，再通过完整方案校验，不修改其他草稿字段。
 const planTableFields={
   variables:[["surface","number"],["parameter","text"],["lower","number"],["upper","number"]],
-  deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"]],
+  deviations:[["surface","number"],["parameter","text"],["sigma","number"],["bias","number"],["distribution","text"],["group","number"],["end_surface","optional"],["zernike_j","optional"]],
   operands:[["metric","text"],["field_deg","optional"],["wavelength_nm","optional"],["surface","surface"],["px","pupil"],["py","pupil"],
     ["frequency_lp_mm","optional"],["zernike_j","optional"],["relation","text"],["target","number"],["scale","number"],["weight","number"],["hard","boolean"],
     ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"],
@@ -25,7 +25,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,18,19,23,27,30,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,19,23,27,30,keys.length]:kind==="deviations"?[6,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -243,7 +243,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
   const getCompensation = optimizing ? null : editCompensation(current,plan,number,select,action);
   $("variableHeader").innerHTML = optimizing
     ? "<tr><th>面号</th><th>参数</th><th>当前值</th><th>下限</th><th>上限</th><th></th></tr>"
-    : "<tr><th>面号</th><th>参数</th><th>当前值</th><th>标准差 σ</th><th>偏置</th><th>分布</th><th>组号</th><th></th></tr>";
+    : "<tr><th>面号</th><th>参数</th><th>当前值</th><th>标准差 σ</th><th>偏置</th><th>分布</th><th>组号</th><th>末面 / Zj</th><th></th></tr>";
   $("variables").replaceChildren();
   let refreshCovariance = () => {}, removeCovariance = () => {};
   function addRow(item) {
@@ -259,22 +259,48 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const keys = optimizing ? ["lower","upper"] : ["sigma","bias"];
     const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),!optimizing));
     if(optimizing) for(const input of row.querySelectorAll("input")) input.placeholder="优化前填写";
-    let distribution, group;
+    let distribution, group, extraInput;
     if (!optimizing) {
       distribution = select(row.insertCell(),[["normal","正态"],["uniform","均匀"],["triangular","三角"]],
         item.distribution ?? "normal","分布");
       group = number(row.insertCell(),"",item.group ?? 0,true,true);
+      const extraCell = row.insertCell();
+      extraInput = document.createElement("input");
+      extraInput.type = "number";
+      extraInput.step = "1";
+      extraInput.style.width = "5.2em";
+      extraInput.setAttribute("aria-label", "末面或 Zernike 项号");
+      if (item.parameter?.startsWith("element_") && item.end_surface != null) extraInput.value = item.end_surface;
+      else if (item.parameter === "zernike_mm") extraInput.value = item.zernike_j ?? 5;
+      extraCell.append(extraInput);
     }
     const refresh = () => {
       const p = parameter.value;
-      if (["wedge_x_mm","wedge_y_mm","index_nd","abbe_vd_pct"].includes(p)) { value.textContent = "0"; return; }
+      if (extraInput) {
+        if (p.startsWith("element_")) {
+          extraInput.disabled = false; extraInput.min = "1"; extraInput.max = String(current.surfaces.length);
+          extraInput.placeholder = "自动"; extraInput.title = "元件/镜组末面号（留空自动识别所属透镜）";
+        } else if (p === "zernike_mm") {
+          extraInput.disabled = false; extraInput.min = "1"; extraInput.max = "37";
+          extraInput.placeholder = "j=1..37"; extraInput.title = "Fringe Zernike 项号 j（1–37，5=像散，9=球差）";
+          if (!extraInput.value) extraInput.value = "5";
+        } else {
+          extraInput.disabled = true; extraInput.value = ""; extraInput.placeholder = "—"; extraInput.title = "";
+        }
+      }
+      if (["wedge_x_mm","wedge_y_mm","index_nd","abbe_vd_pct","element_decenter_x_mm","element_decenter_y_mm","element_tilt_x_deg","element_tilt_y_deg","irregularity_fringes","zernike_mm"].includes(p)) {
+        value.textContent = "0"; return;
+      }
       const n = current.surfaces[Number(surface.value) - 1]?.[p];
       value.textContent = n == null ? "平面" : String(n);
     };
     refresh();
     surface.onchange = parameter.onchange = () => {
       refresh();
-      row.querySelectorAll("input").forEach((el,i) => (el.value = !optimizing && i>0 ? "0" : ""));
+      row.querySelectorAll("input").forEach((el,i) => {
+        if (el === extraInput) return;
+        el.value = !optimizing && i>0 ? "0" : "";
+      });
       removeCovariance(row);
       refreshCovariance();
     };
@@ -283,12 +309,21 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     remove.textContent = "移除";
     remove.onclick = () => {removeCovariance(row); row.remove(); refreshCovariance();};
     row.insertCell().append(remove);
-    row.parameters = () => ({
-      surface: Number(surface.value),
-      parameter: parameter.value,
-      ...(!optimizing ? {distribution:distribution.value,group:group()} : {}),
-      ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
-    });
+    row.parameters = () => {
+      const p = parameter.value;
+      const extraVal = extraInput && !extraInput.disabled && extraInput.value !== "" ? extraInput.valueAsNumber : null;
+      return {
+        surface: Number(surface.value),
+        parameter: p,
+        ...(!optimizing ? {
+          distribution: distribution.value,
+          group: group(),
+          ...(p.startsWith("element_") && extraVal != null ? {end_surface: extraVal} : {}),
+          ...(p === "zernike_mm" ? {zernike_j: extraVal ?? 5} : {}),
+        } : {}),
+        ...Object.fromEntries(keys.map((k, i) => [k, inputs[i]()])),
+      };
+    };
     if(!optimizing)row.updateCorrelated=next=>{
       const fields=row.querySelectorAll("input");
       fields[0].value=next.sigma;fields[1].value=next.bias;fields[2].value=next.group;
@@ -367,15 +402,99 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     ),
   );
   const getOperands = operandEditor(current, limits.operands ?? [], number, select);
+  const oldTolWiz = $("tolWizardBox");
+  if (oldTolWiz) oldTolWiz.remove();
+  if (!optimizing) {
+    const wizBox = document.createElement("details");
+    wizBox.id = "tolWizardBox";
+    wizBox.open = action === "tol_wizard";
+    const wizSum = document.createElement("summary");
+    wizSum.textContent = "公差向导（按制造等级一键生成可编辑公差表）";
+    const wizCtrl = document.createElement("div");
+    wizCtrl.className = "controls";
+    const gradeLbl = document.createElement("label");
+    gradeLbl.textContent = "制造等级";
+    const gradeSel = select(gradeLbl, [
+      ["commercial", "商业级 Commercial"],
+      ["precision", "精密级 Precision"],
+      ["high_precision", "高精度 High Precision"],
+    ], "precision", "制造等级");
+    wizCtrl.append(gradeLbl);
+    const chk = (text, checked) => {
+      const l = document.createElement("label");
+      const i = document.createElement("input");
+      i.type = "checkbox"; i.checked = checked;
+      l.append(i, " ", text);
+      wizCtrl.append(l);
+      return () => i.checked;
+    };
+    const incR = chk("半径", true), incT = chk("厚度/间隔", true), incM = chk("玻璃熔炼", true);
+    const incED = chk("元件偏心 TEDX/Y", true), incET = chk("元件倾斜 TETX/Y", true), incIrr = chk("面形不规则度 TIRR", false);
+    const wizStatus = document.createElement("p");
+    wizStatus.className = "hint";
+    const wizBtn = control("按等级生成公差表", async () => {
+      wizStatus.textContent = "正在生成公差表…";
+      try {
+        const res = await request("tool/tolerance_wizard", {
+          lens: current,
+          args: {
+            grade: gradeSel.value,
+            include_radius: incR(),
+            include_thickness: incT(),
+            include_melt: incM(),
+            include_element_decenter: incED(),
+            include_element_tilt: incET(),
+            include_irregularity: incIrr(),
+            add_compensator: true,
+          },
+        });
+        $("variables").replaceChildren();
+        res.deviations.forEach(addRow);
+        if (res.compensators?.length && getCompensation?.replace) getCompensation.replace(res.compensators);
+        refreshCovariance();
+        if (res.uses_non_coaxial) {
+          for (const [k, _] of getLimits) {
+            if (["efl_mm","efl_tolerance_mm","max_distortion_pct","min_mtf","frequency_lp_mm"].includes(k)) {
+              const inp = Array.from($("limits").querySelectorAll("label")).find(l => l.textContent.includes(
+                {efl_mm:"目标焦距",efl_tolerance_mm:"焦距公差",max_distortion_pct:"绝对畸变",min_mtf:"MTF 下限",frequency_lp_mm:"MTF 频率"}[k]
+              ))?.querySelector("input");
+              if (inp) inp.value = "";
+            }
+          }
+        }
+        wizStatus.textContent = `${res.grade_label}：已生成 ${res.deviations.length} 项公差（识别 ${res.elements.length} 个透镜元件）${res.notes.length ? " · " + res.notes.join(" ") : ""}`;
+      } catch (e) {
+        wizStatus.textContent = "生成失败：" + e.message;
+      }
+    });
+    wizBox.append(wizSum, wizCtrl, bar(wizBtn), wizStatus);
+    $("variables").closest("table").before(wizBox);
+  }
   const box = $("scanSettings");
   box.replaceChildren();
-  box.hidden = !optimizing;
-  const variable = number(box, "扫描变量行号", 1, false, true);
-  const points = number(box, "扫描点数", 21, false, true);
-  $("study").textContent = optimizing ? "扫描变量" : "计算 ±σ 灵敏度";
+  box.hidden = false;
+  let variable, points, invMode, invTarget;
+  if (optimizing) {
+    variable = number(box, "扫描变量行号", 1, false, true);
+    points = number(box, "扫描点数", 21, false, true);
+  } else {
+    const modeLbl = document.createElement("label");
+    modeLbl.textContent = "逆灵敏度模式";
+    invMode = select(modeLbl, [["increment", "允许恶化增量"], ["limit", "目标评价上限"]], "increment", "逆灵敏度模式");
+    box.append(modeLbl);
+    invTarget = number(box, "允许增量 / 上限", 1.0, false);
+    const invBtn = document.createElement("button");
+    invBtn.type = "submit";
+    invBtn.value = "inverse";
+    invBtn.textContent = "反推公差（逆灵敏度）";
+    if (action === "inverse") invBtn.classList.add("primary");
+    box.append(invBtn);
+  }
+  $("study").textContent = optimizing ? "扫描变量" : "计算 ±σ 灵敏度 / RSS";
   $("planForm").querySelectorAll("button[value]").forEach(b => {
     const study = action === "scan" || action === "sensitivity";
-    b.classList.toggle("primary", b.value === (study ? "study" : action === "merit" ? "merit" : "run"));
+    const targetVal = action === "inverse" ? "inverse" : study ? "study" : action === "merit" ? "merit" : "run";
+    b.classList.toggle("primary", b.value === targetVal);
   });
   const getParameters=()=>Array.from($("variables").rows,row=>row.parameters());
   function buildDraft(parameters=getParameters(),operands=getOperands()) {
@@ -417,7 +536,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const operands=isOperand?(append?[...priorOperands,...rows]:rows):priorOperands;
     const correlated=!optimizing&&getCovariance(previous)!==null;
     if(correlated&&!isOperand&&(parameters.length!==previous.length||parameters.some((p,i)=>
-      p.surface!==previous[i].surface||p.parameter!==previous[i].parameter)))
+      p.surface!==previous[i].surface||p.parameter!==previous[i].parameter
+      ||(p.end_surface??null)!==(previous[i].end_surface??null)||(p.zernike_j??null)!==(previous[i].zernike_j??null))))
       throw Error("已启用协方差矩阵，增删或重排误差项前请先关闭相关矩阵。");
     if(isOperand)operands.forEach((op,i)=>{
       if((op.field_deg!=null&&!current.fields.includes(op.field_deg))||
@@ -503,7 +623,26 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     if (submit === "study") {
       if (optimizing)
         guard(() => run("scan", {variable: parameters[variable()-1], points: points(), limits: next.limits}));
-      else guard(() => run("sensitivity", {deviations: parameters, limits: next.limits, compensator: next.compensator}));
+      else guard(() => run("sensitivity", {
+        deviations: parameters,
+        limits: next.limits,
+        ...(next.compensators?.length ? {compensators: next.compensators} : {compensator: next.compensator}),
+      }));
+    }
+    if (submit === "inverse" && !optimizing) {
+      const val = invTarget();
+      if (!(val > 0)) {
+        $("planError").textContent = "逆灵敏度请填写大于 0 的允许增量或目标评价上限。";
+        return;
+      }
+      const modeVal = invMode.value;
+      guard(() => run("inverse_sensitivity", {
+        deviations: parameters,
+        limits: next.limits,
+        ...(next.compensators?.length ? {compensators: next.compensators} : {compensator: next.compensator}),
+        mode: modeVal,
+        ...(modeVal === "increment" ? {max_change: val} : {target_merit: val}),
+      }));
     }
   };
   $("planDialog").showModal();
@@ -515,6 +654,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
   if (action==="wizard") $("openWizard").click();
   if (action==="configurations") $("configSection").scrollIntoView({block:"start"});
   if (action==="compensator") $("compensation").scrollIntoView({block:"center"});
+  if (action==="tol_wizard") $("tolWizardBox")?.scrollIntoView({block:"start"});
+  if (action==="inverse") $("scanSettings")?.scrollIntoView({block:"center"});
 }
 
 function boreState(r) {

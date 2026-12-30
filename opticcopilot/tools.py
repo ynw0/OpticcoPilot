@@ -29,8 +29,8 @@ from .fields import FieldConversion, convert_fields
 from .full_field import FullField, full_field
 from .design import (
     MAX_OPERANDS, Configuration, Operand, Parameter, Variable, Substitution, substitute, TrialReplay, replay_trial,
-    Limits, Optimization, Scan, Sensitivity, Tolerance,
-    optimize, scan, sensitivity, summary, tolerance,
+    InverseSensitivity, Limits, Optimization, Scan, Sensitivity, Tolerance, ToleranceWizard,
+    inverse_sensitivity, optimize, scan, sensitivity, summary, tolerance, tolerance_wizard,
 )
 from .diagnosis import Diagnosis, diagnose
 from .engines import (
@@ -216,7 +216,9 @@ TOOLS = {
     "tolerance_replay": (TrialReplay, "按原始设计、完整公差 plan 和从 1 开始的 sample 复算制造样本，返回补偿前后镜头、调节曲线和各结构结果。"),
     "zoom_sweep": (ZoomSweep, "变焦行程。可传凸轮转角 angles_deg、保形插值 pchip、实光线像面补偿 rms 与行程 stroke_mm、adaptive 加密、blanks 镜片外径及 bores 镜筒段。逐点追迹并报告未收敛区间。"),
     "scan": (Scan, "等距扫描一个参数的上下界，对每个值追迹并报告评价函数和约束。"),
-    "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率与变化量。"),
+    "sensitivity": (Sensitivity, "逐参数做 ±σ 追迹，估算评价函数斜率、变化量与 RSS 误差预算及主导误差源排序。"),
+    "inverse_sensitivity": (InverseSensitivity, "按允许评价恶化增量或目标评价上限，用有界寻根反推各公差项的允许 ± 极限并输出建议公差表。"),
+    "tolerance_wizard": (ToleranceWizard, "公差向导：按 Commercial / Precision / High Precision 制造等级一键生成可编辑公差表与默认补偿器。"),
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。可选 preserve_power_nm 指定工作谱线，替换时保持该片基准近轴光焦度，单片联调两面，胶合件只调空气侧。"
         "field_comparison 列出逐工况 RMS 变化，alternative 保留通过约束的处方供审阅。可指定 optimization 对原材料和各替换候选按同一方案真实重优化，优化后光焦度可改变。"
         "material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅当满足全部条件且相对同条件原材料改善或解除材料限制时返回顶层 candidate。"),
@@ -387,6 +389,10 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return scan(lens, params)
     if name == "sensitivity":
         return sensitivity(lens, params)
+    if name == "inverse_sensitivity":
+        return inverse_sensitivity(lens, params)
+    if name == "tolerance_wizard":
+        return tolerance_wizard(lens, params)
     if name == "substitute":
         return substitute(lens, params)
     if name == "diagnose":

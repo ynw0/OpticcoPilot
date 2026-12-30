@@ -369,7 +369,7 @@ function studyResult(name, data, entry=null) {
   markLiveAnalysisCurrent(entry,historical);
   panel.replaceChildren();
   const title = document.createElement("h3");
-  title.textContent = {zoom_sweep:"变焦行程",tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度分析"}[name];
+  title.textContent = {zoom_sweep:"变焦行程",tolerance_replay:"公差样本复算",merit:"评价函数", optimize:"优化复核", scan:"参数扫描", sensitivity:"灵敏度与 RSS 误差预算", inverse_sensitivity:"逆灵敏度分析"}[name];
   if (name === "tolerance") title.textContent = "蒙特卡洛良率与评价函数分布";
   if(historical) {
     title.textContent="历史结果 · "+entry.lens.name+" · "+title.textContent;
@@ -464,12 +464,51 @@ function studyResult(name, data, entry=null) {
     return;
   }
   if (name === "sensitivity") {
+    const rss = data.rss;
+    const faceLabel = r => r.end_surface ? `S${r.surface}–S${r.end_surface}` : r.zernike_j ? `S${r.surface} Z${r.zernike_j}` : `S${r.surface}`;
     panel.append("单项扰动 · 名义评价值 "+fmt(data.nominal.merit,6)+" · 名义调节量 "+fmt(data.nominal_shift,6));
-    analysisTable(["面", "参数", "σ", "−σ", "调节量", "+σ", "调节量", "斜率", "最大变化"],
-      data.rows.map(r => [r.surface, r.parameter, r.sigma,
+    if (rss) {
+      const p = document.createElement("p");
+      p.textContent = `RSS 误差预算：合成恶化量 +${fmt(rss.rss_degradation,5)} · 预计评价值 ${fmt(rss.predicted_merit,5)}`
+        + (rss.predicted_rms_um != null ? ` · 预计 RMS ${fmt(rss.predicted_rms_um,4)} μm（+${fmt(rss.rss_rms_change_um,4)} μm）` : "");
+      panel.append(p);
+      if (rss.top_contributors?.length) {
+        const h = document.createElement("h4");
+        h.textContent = "主导误差源排序（RSS 方差贡献）";
+        panel.append(h);
+        analysisTable(["排名", "面 / 元件", "参数", "σ", "恶化量", "RMS 变化 μm", "方差占比 %", "累计 %"],
+          rss.top_contributors.map(c => [c.rank, faceLabel(c), c.parameter, c.sigma,
+            fmt(c.degradation, 5), fmt(c.rms_change_um, 4), fmt(c.contribution_pct, 1) + "%", fmt(c.cumulative_pct, 1) + "%"]));
+      }
+    }
+    analysisTable(["面 / 元件", "参数", "σ", "−σ", "调节量", "+σ", "调节量", "斜率", "最大变化", "占比 %"],
+      data.rows.map(r => [faceLabel(r), r.parameter, r.sigma,
         fmt(r.minus.merit, 5) + " " + sampleState(r.minus),fmt(r.minus.shift,6),
         fmt(r.plus.merit, 5) + " " + sampleState(r.plus),fmt(r.plus.shift,6),
-        fmt(r.slope, 5), fmt(r.max_abs_change, 5)]));
+        fmt(r.slope, 5), fmt(r.max_abs_change, 5), r.contribution_pct == null ? "—" : fmt(r.contribution_pct, 1) + "%"]));
+    return;
+  }
+  if (name === "inverse_sensitivity") {
+    const faceLabel = r => r.end_surface ? `S${r.surface}–S${r.end_surface}` : r.zernike_j ? `S${r.surface} Z${r.zernike_j}` : `S${r.surface}`;
+    const stMap = {solved:"精确求解", at_max_bound:"达放宽上限", at_min_bound:"达收紧下限"};
+    panel.append(`逆灵敏度（${data.mode==="increment"?"增量":"上限"}）· 名义评价值 ${fmt(data.nominal.merit,6)} · 目标上限 ${fmt(data.target_merit,6)} · 收紧 ${data.tightened_count} 项 / 放宽 ${data.loosened_count} 项`);
+    if (data.recommended_deviations?.length) {
+      panel.append(bar(control("将建议公差写入当前公差草稿", () => {
+        try {
+          if ($("mode").value !== "tolerance") { $("mode").value = "tolerance"; updateMode(); }
+          const cur = JSON.parse($("args").value);
+          cur.deviations = data.recommended_deviations;
+          $("args").value = JSON.stringify(cur, null, 2);
+          savePlanDraft();
+          setStatus("已将逆灵敏度建议公差写入当前公差草稿。");
+        } catch (e) { setStatus("写入公差草稿失败：" + e.message); }
+      })));
+    }
+    analysisTable(["面 / 元件", "参数", "原 σ", "− 允许极限", "+ 允许极限", "建议 σ", "缩放比", "状态"],
+      data.rows.map(r => [faceLabel(r), r.parameter, r.sigma,
+        fmt(r.minus_limit, 5), fmt(r.plus_limit, 5), fmt(r.recommended_sigma, 5),
+        fmt(r.scale_ratio, 3) + "×",
+        `${stMap[r.minus_status] || r.minus_status} / ${stMap[r.plus_status] || r.plus_status}`]));
     return;
   }
   const a = data.before ?? data, b = data.after ?? data;

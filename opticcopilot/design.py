@@ -6,7 +6,7 @@ from typing import Literal
 
 import numpy as np
 from pydantic import Field, model_validator
-from scipy.optimize import differential_evolution, least_squares, minimize
+from scipy.optimize import brentq, differential_evolution, least_squares, minimize
 
 from .assembly import (
     BoreFields,
@@ -29,7 +29,10 @@ from .model import (
     SurfaceParameter,
     element_power_terms,
     glass_indices,
+    _rotation_x,
+    _rotation_y,
     minimum_gap,
+    optical_elements,
     require_coaxial,
     require_transmissive,
 )
@@ -237,14 +240,25 @@ def resolved_configurations(configs):
 
 DECENTER_TILT_PARAMS = ("decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg")
 WEDGE_PARAMS = ("wedge_x_mm", "wedge_y_mm")
+ELEMENT_DECENTER_TILT_PARAMS = (
+    "element_decenter_x_mm", "element_decenter_y_mm",
+    "element_tilt_x_deg", "element_tilt_y_deg",
+)
+SURFACE_FIGURE_PARAMS = ("irregularity_fringes", "zernike_mm")
 MELT_PARAMS = ("index_nd", "abbe_vd_pct")
-NON_COAXIAL_TOL_PARAMS = DECENTER_TILT_PARAMS + WEDGE_PARAMS
+NON_COAXIAL_TOL_PARAMS = DECENTER_TILT_PARAMS + WEDGE_PARAMS + ELEMENT_DECENTER_TILT_PARAMS + SURFACE_FIGURE_PARAMS
+# ISO 10110-5 / Zemax TIRR 默认测试波长 546.07 nm（e 线），1 光圈 = λ/2 表面矢高 PV
+TIRR_REF_WAVELENGTH_MM = 0.00054607
+
 ToleranceParameter = (
     SurfaceParameter
     | Literal[
         "radius_x", "a2", "a12", "a14",
         "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg",
-        "wedge_x_mm", "wedge_y_mm", "index_nd", "abbe_vd_pct",
+        "wedge_x_mm", "wedge_y_mm",
+        "element_decenter_x_mm", "element_decenter_y_mm", "element_tilt_x_deg", "element_tilt_y_deg",
+        "irregularity_fringes", "zernike_mm",
+        "index_nd", "abbe_vd_pct",
     ]
 )
 CompensatorParameter = (
@@ -259,6 +273,34 @@ class Deviation(Parameter):
     distribution: Literal["normal", "uniform", "triangular"] = "normal"
     group: int = Field(default=0, ge=-1000, le=1000, description="0 独立，相同绝对组号共用一次抽样，负号反向")
     bias: float = 0
+    end_surface: int | None = Field(default=None, ge=1, description="元件/镜组刚体公差末面（含），留空自动按所属透镜元件识别")
+    zernike_j: int | None = Field(default=None, ge=1, le=37, description="Fringe Zernike 项号 j（1–37，仅用于 zernike_mm 扰动）")
+
+    @model_validator(mode="after")
+    def check_deviation(self):
+        if self.end_surface is not None:
+            if self.parameter not in ELEMENT_DECENTER_TILT_PARAMS:
+                raise ValueError("仅元件/镜组偏心倾斜公差（element_*）可指定末面 end_surface。")
+            if self.end_surface < self.surface:
+                raise ValueError("元件/镜组公差末面 end_surface 不能早于首面 surface。")
+        if self.parameter == "zernike_mm" and self.zernike_j is None:
+            raise ValueError("zernike_mm 公差必须指定 Fringe Zernike 项号 zernike_j（1–37）。")
+        if self.parameter != "zernike_mm" and self.zernike_j is not None:
+            raise ValueError("仅 zernike_mm 公差可指定 zernike_j。")
+        return self
+
+    def element_range(self, lens) -> tuple[int, int]:
+        if self.end_surface is not None:
+            if self.end_surface > len(lens.surfaces):
+                raise ValueError(f"元件/镜组末面 S{self.end_surface} 超出当前设计。")
+            for k in range(self.surface - 1, self.end_surface):
+                if lens.surfaces[k].is_coordinate_break:
+                    raise ValueError(f"S{self.surface}–S{self.end_surface} 包含坐标断点 S{k + 1}，不能作为单一刚体元件组。")
+            return (self.surface, self.end_surface)
+        for elem in optical_elements(lens):
+            if self.surface in elem["surfaces"]:
+                return (elem["surfaces"][0], elem["surfaces"][-1])
+        raise ValueError(f"S{self.surface} 不属于玻璃透镜元件，请指定元件面号或显式填写 end_surface。")
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
@@ -266,6 +308,17 @@ class Deviation(Parameter):
         s = lens.surfaces[self.surface - 1]
         if s.is_coordinate_break:
             raise ValueError(f"S{self.surface} 为坐标断点，暂不支持作为公差扰动面。")
+        if self.parameter in ELEMENT_DECENTER_TILT_PARAMS:
+            self.element_range(lens)
+            return 0.0
+        if self.parameter in SURFACE_FIGURE_PARAMS:
+            if s.clear is None or s.clear <= 0:
+                raise ValueError(f"S{self.surface} 缺少有效净半口径，无法施加面形不规则度或 Zernike 扰动。")
+            if s.is_toroidal or s.is_polynomial or any(s.asphere):
+                raise ValueError(f"S{self.surface} 为非球面、环曲面或 XY 多项式面，面形不规则度/Zernike 扰动当前支持标准球面、圆锥面与 Zernike 面。")
+            if s.is_zernike and s.zernike_type != "fringe":
+                raise ValueError(f"S{self.surface} 为 {s.zernike_type} 排序 Zernike 面，不规则度/Fringe 扰动需使用 fringe 排序。")
+            return 0.0
         if self.parameter in WEDGE_PARAMS:
             if s.clear is None or s.clear <= 0:
                 raise ValueError(f"S{self.surface} 缺少有效净半口径，无法按跳动量换算楔形倾角。")
@@ -1052,7 +1105,7 @@ class Compensator(Parameter):
 
 
 class Sensitivity(Model):
-    deviations: list[Deviation] = Field(min_length=1, max_length=40)
+    deviations: list[Deviation] = Field(min_length=1, max_length=120)
     limits: Limits = Field(default_factory=Limits)
     compensator: Compensator | None = None
     compensators: list[Compensator] = Field(default_factory=list, max_length=8)
@@ -1159,8 +1212,12 @@ def assess(results, limits, operands=()):
 
 
 def initial(lens, params):
-    if len({(v.surface, v.parameter) for v in params}) != len(params):
-        raise ValueError("同一变量不能重复指定。")
+    keys = [
+        (v.surface, v.parameter, getattr(v, "end_surface", None), getattr(v, "zernike_j", None))
+        for v in params
+    ]
+    if len(set(keys)) != len(params):
+        raise ValueError("同一变量或公差项不能重复指定。")
     return np.array([p.read(lens) for p in params])
 
 
@@ -1168,6 +1225,8 @@ def modified(lens, params, values):
     data = lens.model_dump()
     melt_nd: dict[int, float] = {}
     melt_vd_pct: dict[int, float] = {}
+    elem_rigid: dict[tuple[int, int], list[float]] = {}
+    zernike_delta: dict[int, dict[int, float]] = {}
     for p, x in zip(params, values, strict=True):
         idx = p.surface - 1
         val = float(x)
@@ -1177,12 +1236,62 @@ def modified(lens, params, values):
         elif p.parameter == "wedge_y_mm":
             clear = lens.surfaces[idx].clear
             data["surfaces"][idx]["tilt_x_deg"] = float(data["surfaces"][idx].get("tilt_x_deg", 0.0)) + math.degrees(math.atan(val / (2.0 * clear)))
+        elif p.parameter in ELEMENT_DECENTER_TILT_PARAMS:
+            span = p.element_range(lens)
+            acc = elem_rigid.setdefault(span, [0.0, 0.0, 0.0, 0.0])  # dx, dy, rx_deg, ry_deg
+            if p.parameter == "element_decenter_x_mm":
+                acc[0] += val
+            elif p.parameter == "element_decenter_y_mm":
+                acc[1] += val
+            elif p.parameter == "element_tilt_x_deg":
+                acc[2] += val
+            elif p.parameter == "element_tilt_y_deg":
+                acc[3] += val
+        elif p.parameter == "irregularity_fringes":
+            # Zemax TIRR 约定：PV 光圈（e 线 546.07 nm，1 光圈 = λ/2 矢高），50% 像散 Z5 (PV=2) + 50% 球差 Z9 (PV=1.5)
+            pv_mm = val * (TIRR_REF_WAVELENGTH_MM / 2.0)
+            zmap = zernike_delta.setdefault(idx, {})
+            zmap[4] = zmap.get(4, 0.0) + 0.25 * pv_mm
+            zmap[8] = zmap.get(8, 0.0) + pv_mm / 3.0
+        elif p.parameter == "zernike_mm":
+            j_idx = int(p.zernike_j) - 1
+            zmap = zernike_delta.setdefault(idx, {})
+            zmap[j_idx] = zmap.get(j_idx, 0.0) + val
         elif p.parameter == "index_nd":
             melt_nd[idx] = melt_nd.get(idx, 0.0) + val
         elif p.parameter == "abbe_vd_pct":
             melt_vd_pct[idx] = melt_vd_pct.get(idx, 0.0) + val
         else:
             data["surfaces"][idx][p.parameter] = val
+    for (s_start, s_end), (dx, dy, rx_deg, ry_deg) in elem_rigid.items():
+        rot = _rotation_x(math.radians(rx_deg)) @ _rotation_y(math.radians(ry_deg))
+        dz = 0.0
+        for surf_no in range(s_start, s_end + 1):
+            k = surf_no - 1
+            v_rot = rot @ np.array([0.0, 0.0, dz], dtype=float)
+            sd = data["surfaces"][k]
+            sd["decenter_x_mm"] = float(sd.get("decenter_x_mm", 0.0)) + dx + float(v_rot[0])
+            sd["decenter_y_mm"] = float(sd.get("decenter_y_mm", 0.0)) + dy + float(v_rot[1])
+            sd["tilt_x_deg"] = float(sd.get("tilt_x_deg", 0.0)) + rx_deg
+            sd["tilt_y_deg"] = float(sd.get("tilt_y_deg", 0.0)) + ry_deg
+            if surf_no < s_end:
+                dz += float(lens.surfaces[k].gap)
+    for idx, zmap in zernike_delta.items():
+        if not any(abs(v) > 0 for v in zmap.values()):
+            continue
+        sd = data["surfaces"][idx]
+        if sd.get("surface_type", "standard") == "standard":
+            sd["surface_type"] = "zernike"
+            sd["zernike_type"] = "fringe"
+            if sd.get("norm_radius") is None:
+                sd["norm_radius"] = float(lens.surfaces[idx].clear)
+        coeffs = list(sd.get("zernike_coeffs") or [])
+        need = max(zmap) + 1
+        if len(coeffs) < need:
+            coeffs.extend([0.0] * (need - len(coeffs)))
+        for j_idx, delta_v in zmap.items():
+            coeffs[j_idx] = float(coeffs[j_idx]) + float(delta_v)
+        sd["zernike_coeffs"] = coeffs
     env = lens.environment
     for idx in sorted(set(melt_nd) | set(melt_vd_pct)):
         s = lens.surfaces[idx]
@@ -1934,7 +2043,7 @@ def _uses_non_coaxial_tolerance(plan) -> bool:
 
 def _check_decentered_limits(limits):
     if limits.efl_mm is not None or limits.max_distortion_pct is not None or limits.min_mtf is not None or limits.frequency_lp_mm is not None:
-        raise ValueError("含偏心、倾斜或楔形公差时，扰动后为非同轴光路，请移除同轴焦距、畸变和 FFT MTF 约束，改用几何 RMS、通光比例或实光线评价行。")
+        raise ValueError("含偏心、倾斜、楔形或面形不规则度公差时，扰动后为非同轴或非旋转对称光路，请移除同轴焦距、畸变和 FFT MTF 约束，改用几何 RMS、通光比例或实光线评价行。")
     for cfg in limits.configurations:
         if cfg.efl_mm is not None or cfg.max_distortion_pct is not None or cfg.min_mtf is not None or cfg.frequency_lp_mm is not None:
             raise ValueError(f"结构 {cfg.name} 在含偏心/倾斜/楔形公差时不支持同轴焦距、畸变或 FFT MTF 约束。")
@@ -1987,6 +2096,8 @@ def tolerance_inputs(lens, plan):
             if comp.parameter in DECENTER_TILT_PARAMS:
                 raise ValueError("结构专属补偿器暂仅支持常规面参数（如 gap、radius），偏心/倾斜请设为全结构共享。")
     if _uses_non_coaxial_tolerance(plan):
+        if lens.aperture_type in ("imageFNO", "workingFNO"):
+            raise ValueError("含偏心、倾斜、楔形或面形不规则度公差时，孔径类型不能为 imageFNO / workingFNO，请先改用 EPD、浮动光阑、物方 NA 或物方锥角。")
         _check_decentered_limits(plan.limits)
     return initial(lens, plan.deviations)
 
@@ -2136,6 +2247,69 @@ def scan(lens: Lens, spec: Scan):
     return {"variable": v.model_dump(), "samples": samples, "best": best, "rings": spec.limits.verification_rings}
 
 
+def _rss_budget(nominal: dict, rows: list[dict]) -> dict:
+    nom_merit = float(nominal["merit"])
+    nom_rms = nominal.get("rms_um")
+    deg_sq = 0.0
+    abs_sq = 0.0
+    rms_sq = 0.0
+    valid = 0
+    scored = []
+    for idx, row in enumerate(rows, 1):
+        deg = row.get("degradation")
+        w_abs = row.get("max_abs_change")
+        w_rms = row.get("rms_change_um")
+        if w_abs is not None:
+            valid += 1
+            abs_sq += float(w_abs) ** 2
+        if deg is not None:
+            deg_sq += float(deg) ** 2
+        if w_rms is not None:
+            rms_sq += float(w_rms) ** 2
+        score = float(deg) if deg is not None else (float(w_abs) if w_abs is not None else -1.0)
+        scored.append((idx, row, score))
+    denom = deg_sq if deg_sq > 0 else abs_sq
+    ranked = sorted([item for item in scored if item[2] >= 0], key=lambda item: item[2], reverse=True)
+    top_contributors = []
+    cum_pct = 0.0
+    for rank, (idx, row, _) in enumerate(ranked, 1):
+        val = float(row["degradation"]) if deg_sq > 0 and row.get("degradation") is not None else float(row.get("max_abs_change") or 0.0)
+        pct = (val * val / denom * 100.0) if denom > 0 else 0.0
+        cum_pct = min(100.0, cum_pct + pct)
+        row["contribution_pct"] = pct
+        row["rank"] = rank
+        if rank <= 10:
+            top_contributors.append({
+                "rank": rank,
+                "index": idx,
+                "surface": row["surface"],
+                "end_surface": row.get("end_surface"),
+                "zernike_j": row.get("zernike_j"),
+                "parameter": row["parameter"],
+                "sigma": row["sigma"],
+                "degradation": row.get("degradation"),
+                "max_abs_change": row.get("max_abs_change"),
+                "rms_change_um": row.get("rms_change_um"),
+                "contribution_pct": pct,
+                "cumulative_pct": cum_pct,
+            })
+    rss_deg = math.sqrt(deg_sq)
+    rss_abs = math.sqrt(abs_sq)
+    rss_rms = math.sqrt(rms_sq)
+    return {
+        "nominal_merit": nom_merit,
+        "nominal_rms_um": float(nom_rms) if nom_rms is not None else None,
+        "rss_degradation": rss_deg,
+        "rss_abs_change": rss_abs,
+        "predicted_merit": nom_merit + rss_deg,
+        "rss_rms_change_um": rss_rms,
+        "predicted_rms_um": (float(nom_rms) + rss_rms) if nom_rms is not None else None,
+        "valid_count": valid,
+        "total_count": len(rows),
+        "top_contributors": top_contributors,
+    }
+
+
 def sensitivity(lens: Lens, spec: Sensitivity):
     allow_decentered = _uses_non_coaxial_tolerance(spec)
     if not allow_decentered:
@@ -2148,20 +2322,328 @@ def sensitivity(lens: Lens, spec: Sensitivity):
     if adjusted["state"] in ("unknown", "invalid"):
         raise ValueError("名义设计无法评价，" + adjusted["error"])
     nominal = adjusted["report"]
+    nom_merit = float(nominal["merit"])
+    nom_rms = nominal.get("rms_um")
     rows = []
     for d, x in zip(spec.deviations, center, strict=True):
         progress("灵敏度", len(rows), len(spec.deviations))
         sides = [_sample(lens, d, x + sign * d.sigma, spec.limits, comps, allow_decentered=allow_decentered) for sign in (-1, 1)]
-        slope = worst = None
-        if all("merit" in side for side in sides):
+        slope = worst = delta_m = delta_p = degradation = rms_change = None
+        if "merit" in sides[0]:
+            delta_m = float(sides[0]["merit"]) - nom_merit
+        if "merit" in sides[1]:
+            delta_p = float(sides[1]["merit"]) - nom_merit
+        if delta_m is not None and delta_p is not None:
             slope = (sides[1]["merit"] - sides[0]["merit"]) / (2 * d.sigma)
-            worst = max(abs(side["merit"] - nominal["merit"]) for side in sides)
-        rows.append({**d.model_dump(), "minus": sides[0], "plus": sides[1],
-                     "slope": slope, "max_abs_change": worst})
-    out = {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows}
+            worst = max(abs(delta_m), abs(delta_p))
+            degradation = max(0.0, delta_m, delta_p)
+        elif delta_m is not None or delta_p is not None:
+            avail = [v for v in (delta_m, delta_p) if v is not None]
+            worst = max(abs(v) for v in avail)
+            degradation = max(0.0, *avail)
+        if nom_rms is not None:
+            rms_diffs = [abs(float(s["rms_um"]) - float(nom_rms)) for s in sides if s.get("rms_um") is not None]
+            if rms_diffs:
+                rms_change = max(rms_diffs)
+        rows.append({
+            **d.model_dump(),
+            "minus": sides[0],
+            "plus": sides[1],
+            "delta_minus": delta_m,
+            "delta_plus": delta_p,
+            "slope": slope,
+            "max_abs_change": worst,
+            "degradation": degradation,
+            "rms_change_um": rms_change,
+            "contribution_pct": None,
+            "rank": None,
+        })
+    rss = _rss_budget(nominal, rows)
+    out = {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows, "rss": rss}
     if len(comps) > 1:
         out["nominal_shifts"] = adjusted.get("shifts", [])
     return out
+
+
+class InverseSensitivity(Sensitivity):
+    mode: Literal["increment", "limit"] = Field(default="increment", description="increment 按允许恶化增量反推，limit 按目标评价上限反推")
+    max_change: Positive | None = Field(default=None, description="mode=increment 时单项允许的最大评价函数增量")
+    target_merit: Positive | None = Field(default=None, description="mode=limit 时单项允许的评价函数上限")
+    max_scale: float = Field(default=5.0, gt=1.0, le=50.0, description="反推公差相对当前 σ 的最大放宽倍数")
+    min_scale: float = Field(default=0.05, gt=0.0, lt=1.0, description="反推公差相对当前 σ 的最小收紧倍数")
+    rtol: float = Field(default=0.02, gt=1e-4, lt=0.2, description="寻根相对容差")
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if self.mode == "increment" and self.max_change is None:
+            raise ValueError("逆灵敏度增量模式（increment）必须指定 max_change。")
+        if self.mode == "limit" and self.target_merit is None:
+            raise ValueError("逆灵敏度上限模式（limit）必须指定 target_merit。")
+        return self
+
+
+def _solve_inverse_side(lens, d, x0, sign, target_merit, limits, comps, allow_decentered, min_scale, max_scale, rtol):
+    cache: dict[float, dict] = {}
+
+    def eval_alpha(alpha: float) -> tuple[float, dict]:
+        key = round(float(alpha), 10)
+        if key not in cache:
+            cache[key] = _sample(lens, d, x0 + sign * float(alpha) * d.sigma, limits, comps, allow_decentered=allow_decentered)
+        res = cache[key]
+        if "merit" not in res:
+            return float("inf"), res
+        return float(res["merit"]) - target_merit, res
+
+    def bisect_root(lo: float, hi: float) -> float:
+        for _ in range(18):
+            mid = 0.5 * (lo + hi)
+            if (hi - lo) <= max(rtol * max(lo, 1e-12), 1e-6):
+                return lo
+            val_m, _ = eval_alpha(mid)
+            if val_m <= 0.0:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    f1, r1 = eval_alpha(1.0)
+    if f1 <= 0.0:
+        f_hi, r_hi = eval_alpha(max_scale)
+        if f_hi <= 0.0:
+            return max_scale * d.sigma, "at_max_bound", r_hi
+        lo, hi = 1.0, max_scale
+        if math.isfinite(f_hi) and math.isfinite(f1) and f1 < 0.0 < f_hi:
+            try:
+                alpha_star = float(brentq(lambda a: eval_alpha(a)[0], lo, hi, rtol=rtol, maxiter=20))
+            except (ValueError, RuntimeError):
+                alpha_star = bisect_root(lo, hi)
+        else:
+            alpha_star = bisect_root(lo, hi)
+        _, r_star = eval_alpha(alpha_star)
+        return alpha_star * d.sigma, "solved", r_star
+    else:
+        f_lo, r_lo = eval_alpha(min_scale)
+        if f_lo > 0.0:
+            return min_scale * d.sigma, "at_min_bound", r_lo
+        lo, hi = min_scale, 1.0
+        if math.isfinite(f_lo) and math.isfinite(f1) and f_lo < 0.0 < f1:
+            try:
+                alpha_star = float(brentq(lambda a: eval_alpha(a)[0], lo, hi, rtol=rtol, maxiter=20))
+            except (ValueError, RuntimeError):
+                alpha_star = bisect_root(lo, hi)
+        else:
+            alpha_star = bisect_root(lo, hi)
+        _, r_star = eval_alpha(alpha_star)
+        return alpha_star * d.sigma, "solved", r_star
+
+
+def inverse_sensitivity(lens: Lens, spec: InverseSensitivity):
+    allow_decentered = _uses_non_coaxial_tolerance(spec)
+    if not allow_decentered:
+        require_coaxial(lens, "同轴逆灵敏度分析", allow_toroidal=True)
+    require_transmissive(lens, "逆灵敏度分析")
+    lens = manufacturing_lens(lens)
+    center = tolerance_inputs(lens, spec)
+    comps = spec.active_compensators()
+    adjusted = _adjust(lens, spec.limits, comps, spec.limits.verification_rings, allow_decentered=allow_decentered)
+    if adjusted["state"] in ("unknown", "invalid"):
+        raise ValueError("名义设计无法评价，" + adjusted["error"])
+    nominal = adjusted["report"]
+    nom_merit = float(nominal["merit"])
+    if spec.mode == "increment":
+        allowed_change = float(spec.max_change)
+        target_merit = nom_merit + allowed_change
+    else:
+        target_merit = float(spec.target_merit)
+        if target_merit <= nom_merit:
+            raise ValueError(f"目标评价上限 {target_merit:g} 必须大于名义评价值 {nom_merit:g}。")
+        allowed_change = target_merit - nom_merit
+    rows = []
+    recommended_deviations = []
+    tightened = loosened = 0
+    for d, x in zip(spec.deviations, center, strict=True):
+        progress("逆灵敏度", len(rows), len(spec.deviations))
+        m_lim, m_stat, m_res = _solve_inverse_side(
+            lens, d, x, -1, target_merit, spec.limits, comps, allow_decentered,
+            spec.min_scale, spec.max_scale, spec.rtol,
+        )
+        p_lim, p_stat, p_res = _solve_inverse_side(
+            lens, d, x, +1, target_merit, spec.limits, comps, allow_decentered,
+            spec.min_scale, spec.max_scale, spec.rtol,
+        )
+        rec_sigma = min(m_lim, p_lim)
+        ratio = rec_sigma / d.sigma
+        if rec_sigma < d.sigma * (1.0 - 1e-6):
+            tightened += 1
+        elif rec_sigma > d.sigma * (1.0 + 1e-6):
+            loosened += 1
+        delta_m = (float(m_res["merit"]) - nom_merit) if "merit" in m_res else None
+        delta_p = (float(p_res["merit"]) - nom_merit) if "merit" in p_res else None
+        avail = [v for v in (delta_m, delta_p) if v is not None]
+        worst = max((abs(v) for v in avail), default=None)
+        degradation = max(0.0, *avail) if avail else None
+        nom_rms = nominal.get("rms_um")
+        rms_diffs = [abs(float(s["rms_um"]) - float(nom_rms)) for s in (m_res, p_res) if nom_rms is not None and s.get("rms_um") is not None]
+        row = {
+            **d.model_dump(),
+            "minus_limit": m_lim,
+            "plus_limit": p_lim,
+            "minus_status": m_stat,
+            "plus_status": p_stat,
+            "minus": m_res,
+            "plus": p_res,
+            "recommended_sigma": rec_sigma,
+            "scale_ratio": ratio,
+            "tightened": rec_sigma < d.sigma * (1.0 - 1e-6),
+            "max_abs_change": worst,
+            "degradation": degradation,
+            "rms_change_um": max(rms_diffs) if rms_diffs else None,
+            "contribution_pct": None,
+            "rank": None,
+        }
+        rows.append(row)
+        recommended_deviations.append({**d.model_dump(), "sigma": round(rec_sigma, 8)})
+    rss = _rss_budget(nominal, rows)
+    out = {
+        "mode": spec.mode,
+        "nominal": nominal,
+        "nominal_shift": adjusted["shift"],
+        "target_merit": target_merit,
+        "allowed_change": allowed_change,
+        "rows": rows,
+        "rss": rss,
+        "recommended_deviations": recommended_deviations,
+        "tightened_count": tightened,
+        "loosened_count": loosened,
+    }
+    if len(comps) > 1:
+        out["nominal_shifts"] = adjusted.get("shifts", [])
+    return out
+
+
+WIZARD_GRADES = {
+    "commercial": {
+        "label": "商业级（Commercial）",
+        "radius_pct": 0.002,
+        "radius_min_mm": 0.02,
+        "thickness_mm": 0.10,
+        "air_gap_mm": 0.10,
+        "irregularity_fringes": 1.0,
+        "element_decenter_mm": 0.05,
+        "element_tilt_deg": 0.05,
+        "index_nd": 0.001,
+        "abbe_vd_pct": 0.8,
+        "comp_span_mm": 0.5,
+    },
+    "precision": {
+        "label": "精密级（Precision）",
+        "radius_pct": 0.001,
+        "radius_min_mm": 0.01,
+        "thickness_mm": 0.05,
+        "air_gap_mm": 0.05,
+        "irregularity_fringes": 0.5,
+        "element_decenter_mm": 0.025,
+        "element_tilt_deg": 0.02,
+        "index_nd": 0.0005,
+        "abbe_vd_pct": 0.5,
+        "comp_span_mm": 0.25,
+    },
+    "high_precision": {
+        "label": "高精度级（High Precision）",
+        "radius_pct": 0.0005,
+        "radius_min_mm": 0.005,
+        "thickness_mm": 0.02,
+        "air_gap_mm": 0.02,
+        "irregularity_fringes": 0.2,
+        "element_decenter_mm": 0.01,
+        "element_tilt_deg": 0.01,
+        "index_nd": 0.0002,
+        "abbe_vd_pct": 0.2,
+        "comp_span_mm": 0.15,
+    },
+}
+
+
+class ToleranceWizard(Model):
+    grade: Literal["commercial", "precision", "high_precision"] = "precision"
+    distribution: Literal["normal", "uniform", "triangular"] = "normal"
+    include_radius: bool = True
+    include_thickness: bool = True
+    include_melt: bool = True
+    include_element_decenter: bool = True
+    include_element_tilt: bool = True
+    include_irregularity: bool = False
+    add_compensator: bool = True
+
+
+def tolerance_wizard(lens: Lens, spec: ToleranceWizard):
+    require_transmissive(lens, "公差向导")
+    mfg = manufacturing_lens(lens)
+    preset = WIZARD_GRADES[spec.grade]
+    elements = optical_elements(mfg)
+    deviations: list[dict] = []
+    skipped: list[str] = []
+
+    def add_item(**kw):
+        row = Deviation(distribution=spec.distribution, **kw)
+        row.read(mfg)
+        deviations.append(row.model_dump())
+
+    for i, s in enumerate(mfg.surfaces, 1):
+        if s.is_coordinate_break:
+            continue
+        is_glass = not s.is_mirror and s.n is not None and not (isinstance(s.n, (int, float)) and s.n == 1)
+        if spec.include_radius and s.radius is not None and not mfg.is_solved(i, "radius"):
+            sig = max(preset["radius_min_mm"], abs(float(s.radius)) * preset["radius_pct"])
+            add_item(surface=i, parameter="radius", sigma=round(sig, 5))
+        if spec.include_thickness and i < len(mfg.surfaces) and not mfg.is_solved(i, "gap"):
+            sig = preset["thickness_mm"] if is_glass else preset["air_gap_mm"]
+            add_item(surface=i, parameter="gap", sigma=sig)
+        if spec.include_melt and is_glass:
+            add_item(surface=i, parameter="index_nd", sigma=preset["index_nd"])
+            if not isinstance(s.n, (int, float)):
+                add_item(surface=i, parameter="abbe_vd_pct", sigma=preset["abbe_vd_pct"])
+        if spec.include_irregularity:
+            if s.is_toroidal or s.is_polynomial or any(s.asphere) or (s.is_zernike and s.zernike_type != "fringe"):
+                skipped.append(f"S{i} 非标准球面/圆锥面，跳过 TIRR 面形不规则度。")
+            elif s.clear and s.clear > 0:
+                add_item(surface=i, parameter="irregularity_fringes", sigma=preset["irregularity_fringes"])
+
+    for elem in elements:
+        s_start, s_end = elem["surfaces"][0], elem["surfaces"][-1]
+        if spec.include_element_decenter:
+            add_item(surface=s_start, end_surface=s_end, parameter="element_decenter_x_mm", sigma=preset["element_decenter_mm"])
+            add_item(surface=s_start, end_surface=s_end, parameter="element_decenter_y_mm", sigma=preset["element_decenter_mm"])
+        if spec.include_element_tilt:
+            add_item(surface=s_start, end_surface=s_end, parameter="element_tilt_x_deg", sigma=preset["element_tilt_deg"])
+            add_item(surface=s_start, end_surface=s_end, parameter="element_tilt_y_deg", sigma=preset["element_tilt_deg"])
+
+    compensators: list[dict] = []
+    if spec.add_compensator:
+        last_idx = next((k for k in range(len(mfg.surfaces), 0, -1) if not mfg.surfaces[k - 1].is_coordinate_break and not mfg.is_solved(k, "gap")), None)
+        if last_idx is not None:
+            compensators.append(Compensator(surface=last_idx, parameter="gap", span=preset["comp_span_mm"]).model_dump())
+
+    uses_non_coaxial = spec.include_element_decenter or spec.include_element_tilt or spec.include_irregularity
+    notes = []
+    if uses_non_coaxial:
+        notes.append("包含元件偏心/倾斜或面形不规则度，运行公差或灵敏度时请使用几何 RMS、通光比例或实光线评价行（自动避开同轴焦距/畸变/FFT MTF 硬约束）。")
+        if mfg.aperture_type in ("imageFNO", "workingFNO"):
+            notes.append("当前镜头孔径类型为 imageFNO/workingFNO，运行非同轴公差前请改为 EPD 或浮动光阑。")
+    if len(deviations) > 120:
+        deviations = deviations[:120]
+        notes.append("生成的公差项超过 120 项上限，已截断至前 120 项，可按需精简。")
+
+    return {
+        "grade": spec.grade,
+        "grade_label": preset["label"],
+        "elements": elements,
+        "deviations": deviations,
+        "compensators": compensators,
+        "skipped": skipped,
+        "uses_non_coaxial": uses_non_coaxial,
+        "notes": notes,
+    }
 
 
 class GlassOffer(Model):

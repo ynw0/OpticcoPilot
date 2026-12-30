@@ -192,8 +192,8 @@ const ribbonTabs = [
     name: "公差", tone: "tol",
     groups: {
       公差分析: [
-        "公差编辑:grid:+tolerance", "装调补偿:tune:+compensator",
-        "复制约束:page:@transferLimits", "灵敏度:graph:+sensitivity", "蒙特卡洛:hist:doTolerance"
+        "公差向导:tune:+tol_wizard", "公差编辑:grid:+tolerance", "装调补偿:tune:+compensator",
+        "复制约束:page:@transferLimits", "灵敏度/RSS:graph:+sensitivity", "逆灵敏度:graph:+inverse", "蒙特卡洛:hist:doTolerance"
       ],
       输出: [
         "计算记录:clock:recordsBtn", "多图报告:grid:@reportLayout"
@@ -268,7 +268,7 @@ function bindRibbonCommand(button, cmd, onAfter) {
         case "!": return settingsDialog(value);
         case "$": return switchSheet(value);
         case "/": return openAnalysis(value);
-        case "+": return guard(() => openPlan(["tolerance", "sensitivity", "compensator"].includes(value) ? "tolerance" : "optimize", value));
+        case "+": return guard(() => openPlan(["tolerance", "sensitivity", "compensator", "tol_wizard", "inverse"].includes(value) ? "tolerance" : "optimize", value));
         case "~": return selectMode(value);
         case "^": $("nativeOp").value = value; $("nativeOp").onchange(); $("nativeSettings").click();
       }

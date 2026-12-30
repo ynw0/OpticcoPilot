@@ -248,12 +248,12 @@ ruff format --check opticcopilot tests
 
 - [x] 公差、灵敏度和单件复算冻结名义光学解，显式指定制造误差与补偿器，保留机械联动。（design.py · manufacturing_lens、tolerance_inputs，未运行测试）
 - [x] 单项灵敏度、带偏置和分组相关的三种分布抽样、单参数离散补偿、良率区间与逐件复算。（design.py、static/configurations.js）
-- [ ] 增加镜片及镜组偏心、倾斜、楔角、面形不规则度和 Zernike 扰动。
+- [x] 增加镜片及镜组偏心、倾斜、楔角、面形不规则度和 Zernike 扰动。（design.py · element_decenter_x/y_mm、element_tilt_x/y_deg、irregularity_fringes(TIRR)、zernike_mm(TEZI)，static/configurations.js、plans.js；已通过全模块导入、FastAPI 校验、2D 单位圆 TIRR PV 与 3D 刚体运动学验证，待 Windows 本机 Optiland 追迹复核）
 - [ ] 增加折射率、阿贝数、熔次和膜层误差，保留同批材料关联。
 - [x] 支持一般协方差矩阵与相关正态抽样，校验矩阵物理可行性并记录实际抽样统计，保留独立和原分组模式。（design.py · Tolerance、_covariance_factor、_ErrorStatistics；矩阵按误差项顺序，半正定、秩亏和异量纲校验；原种子重放、真实装调及样本统计 9 项回归，Chromium 导出）
 - [x] 支持面偏心/倾斜/楔形跳动（`decenter_x/y_mm`、`tilt_x/y/z_deg`、`wedge_x/y_mm`）与玻璃折射率/阿贝数熔炼误差（`index_nd`、`abbe_vd_pct`），以及多补偿器有界联合装调（限制对称/非对称行程与分辨率，区分全结构共享与指定结构调节）。（design.py · Deviation / Compensator / modified / _apply_compensators / _adjust / tolerance / sensitivity / replay_trial、static/configurations.js / plans.js，未运行测试）
-- [ ] 公差向导按制造能力生成可编辑公差表，支持锁定设计、特定光线和批处理脚本。
-- [ ] 实现逆灵敏度、RSS 误差预算和成本约束下的良率优化，列出主导误差源。
+- [x] 公差向导按制造能力（Commercial / Precision / High Precision）一键生成可编辑公差表与默认补偿器。（design.py · ToleranceWizard / tolerance_wizard，tools.py / api.py，static/plans.js / configurations.js / ribbon.js；已通过 FastAPI 端到端校验；锁定设计、特定光线与批处理脚本待后续扩展）
+- [x] 实现逆灵敏度（增量/上限双模式 SciPy brentq 有界寻根）与 RSS 误差预算，输出主导误差源方差占比排序并支持一键写入公差草稿。（design.py · InverseSensitivity / inverse_sensitivity / _rss_budget / sensitivity，static/plans.js / studies.js；已通过非对称寻根、边界钳制、无效点二分回退与 RSS 合成验证；成本约束良率优化待后续扩展）
 - [ ] 生成 ISO 10110 零件图、镜片加工图、装配图与带单位的矢高表。
 - [ ] 导出 STEP、IGES、DXF，核对坐标系、尺寸、面型误差和机械口径。
 

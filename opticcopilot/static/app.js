@@ -685,7 +685,7 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
   }
   const engine = "native"; // 编辑器和布局依赖 Optiland 的逐谱线光线数据
   const body = { lens, args, engine },sequence=liveAnalysisSequence;
-  if (["merit","optimize","scan","zoom_sweep","sensitivity","tolerance","substitute"].includes(name))
+  if (["merit","optimize","scan","zoom_sweep","sensitivity","inverse_sensitivity","tolerance","substitute"].includes(name))
     return queueCalculation(name, body, r => finishRun(name, body, r));
   const result=await request("tool/"+name,body);
   if(name==="analyze"&&sequence!==liveAnalysisSequence){
@@ -705,7 +705,7 @@ function finishRun(name, body, r) {
   record = { name, ...body, result: r };
   $("download").disabled = false;
   status("计算完成");
-  if (!["analyze","merit","scan","zoom_sweep","sensitivity","tolerance"].includes(name)) showSide(true);
+  if (!["analyze","merit","scan","zoom_sweep","sensitivity","inverse_sensitivity","tolerance"].includes(name)) showSide(true);
 
   result(name, r);
   if (name === "analyze") {record.display_line=Number($("line").value);markLiveAnalysisCurrent(record);updateWindowSamplingStatus(body.args);}

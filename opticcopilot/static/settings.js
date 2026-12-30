@@ -853,7 +853,7 @@ async function pluginPanel(panel,error) {
   panel.onsubmit=e=>e.preventDefault();
   const tools=await request("tools").catch(e=>{error.textContent=e.message;});
   if (!tools || !panel.isConnected) return;
-  const allowed=Object.keys(tools).filter(k=>tools[k].requires_lens && !["optimize","substitute","tolerance","tolerance_replay","sensitivity","scan"].includes(k));
+  const allowed=Object.keys(tools).filter(k=>tools[k].requires_lens && !["optimize","substitute","tolerance","tolerance_replay","sensitivity","inverse_sensitivity","tolerance_wizard","scan"].includes(k));
   const upload=document.createElement("input"), list=document.createElement("div");
   upload.type="file"; upload.accept=".json";
   const draw=()=>{

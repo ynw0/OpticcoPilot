@@ -12,6 +12,9 @@ const decenterTiltParams = [
 const engineeringTolParams = [
   ...decenterTiltParams,
   ["wedge_x_mm","X 楔形/跳动 mm"], ["wedge_y_mm","Y 楔形/跳动 mm"],
+  ["element_decenter_x_mm","元件偏心 X mm (TEDX)"], ["element_decenter_y_mm","元件偏心 Y mm (TEDY)"],
+  ["element_tilt_x_deg","元件倾斜 X ° (TETX)"], ["element_tilt_y_deg","元件倾斜 Y ° (TETY)"],
+  ["irregularity_fringes","面形不规则度 光圈 (TIRR)"], ["zernike_mm","Zernike 矢高 mm (TEZI)"],
   ["index_nd","折射率熔炼 Δnd"], ["abbe_vd_pct","阿贝数熔炼 ΔVd %"],
 ];
 function designParams(s) {
@@ -222,13 +225,25 @@ function editCompensation(current,plan,number,select,action) {
     for (const el of options.querySelectorAll("select,input,button")) el.disabled=!enable.checked;
   };
   enable.onchange();
-  return ()=>{
+  const getter = ()=>{
     if(!enable.checked) return {keep_samples:save.checked,compensator:null,compensators:[]};
     const items=Array.from(list.children,r=>r.readComp());
     if(items.length===1 && items[0].span!=null && !items[0].configuration && items[0].resolution==null)
       return {keep_samples:save.checked,compensator:items[0],compensators:[]};
     return {keep_samples:save.checked,compensator:null,compensators:items};
   };
+  getter.replace = comps => {
+    list.replaceChildren();
+    if (comps?.length) {
+      comps.forEach(addComp);
+      enable.checked = true;
+    } else {
+      addComp({surface:current.surfaces.length,parameter:"gap",span:0.5,steps:4});
+      enable.checked = false;
+    }
+    enable.onchange();
+  };
+  return getter;
 }
 
 function configurationReport(before,after,panel=$("diagnostic")) {

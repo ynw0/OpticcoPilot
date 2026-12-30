@@ -11,11 +11,12 @@ function result(name, r) {
   }
   if (name === "optimize") setCandidate(r.improved ? r.candidate : null,r.candidate_plan,record);
   let s = "";
-  if (["merit", "sensitivity", "scan", "tolerance", "optimize"].includes(name))
+  if (["merit", "sensitivity", "inverse_sensitivity", "scan", "tolerance", "optimize"].includes(name))
     studyResult(name, r);
   if (name === "merit")
     s = "评价函数 " + fmt(r.merit, 6) + " · " + (r.violations.join("；") || "满足已设硬约束");
-  if (name === "sensitivity") s = "名义评价函数 " + fmt(r.nominal.merit, 6);
+  if (name === "sensitivity") s = "名义评价函数 " + fmt(r.nominal.merit, 6) + (r.rss ? " · RSS +" + fmt(r.rss.rss_degradation, 5) : "");
+  if (name === "inverse_sensitivity") s = "目标上限 " + fmt(r.target_merit, 6) + " · 收紧 " + r.tightened_count + " 项";
   if (name === "scan") s = r.best ? "合格采样点中最优参数值 " + r.best.value : "无合格采样点";
   if (name === "compare")
     s = r.checks

@@ -375,11 +375,11 @@ function drawSpotMatrix(data, panel) {
   const reference={centroid:"各色质心",chief:"各色主光线",common_centroid:"公共质心",common_chief:"公共主光线"}[data.reference];
   const description=document.createElement("p");
   description.textContent=reference+(data.reference_nm==null?"":" · "+data.reference_nm+" nm")+
-    (data.aperture_reference_nm==null?"":" · 工作 F/# 参考 "+data.aperture_reference_nm+" nm")+
+    (data.aperture_reference_nm==null?"":" · 孔径 F/# 参考 "+data.aperture_reference_nm+" nm")+
     (data.cone_sampling?" · "+coneSamplingLabel(data.cone_sampling)+" · 立体角加权":"")+
     " · "+data.rings+" 环 · 统一 X/Y 范围 ±"+Number(limit.toPrecision(5))+" μm · ΔY 为质心相对参考点的偏移";
   const csv=control("导出点列指标 CSV",()=>saveTableCsv("点列矩阵",
-    ["结构","离焦 mm","波长 nm","视场 X","视场 Y","单位","参考","参考谱线 nm","工作 F/# 参考 nm","入瞳 mm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
+    ["结构","离焦 mm","波长 nm","视场 X","视场 Y","单位","参考","参考谱线 nm","孔径 F/# 参考 nm","入瞳 mm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
     spectralLines.flatMap(l=>l.fields.map(f=>[l.configuration,l.dz_mm,l.wavelength_nm,f.field_x??0,f.field_deg,f.field_unit??"°",
       reference,data.reference_nm,data.aperture_reference_nm,l.epd_mm,f.rms_um,f.reference_rms_um,f.centroid_offset_um?.[0],f.centroid_offset_um?.[1],
       f.arrived,f.launched,f.error]))));

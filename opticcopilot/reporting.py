@@ -225,6 +225,7 @@ _CONDITIONS = (
     "aperture_type",
     "aperture_value",
     "cone_sampling",
+    "fno_axis",
     "working_fno_line",
     "environment",
     "polarization",

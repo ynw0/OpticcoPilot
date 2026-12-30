@@ -8,6 +8,22 @@ from opticcopilot.model import Lens
 from opticcopilot.tools import execute
 
 
+@pytest.mark.parametrize(("kind", "axis", "distance", "diameter"), [
+    ("imageFNO", "x", None, 10), ("imageFNO", "y", 200, 20), ("workingFNO", "x", 200, 20),
+])
+def test_directional_aperture_uses_one_reference_line(kind, axis, distance, diameter):
+    from opticcopilot.imaging import optic
+
+    # 仅首面有光焦度。参考色在该面出射的约化斜率为 h · (1/s - 0.5/R)。
+    lens = Lens(name="环曲面平背透镜", aperture_type=kind, aperture_value=10, fno_axis=axis,
+                object_distance_mm=distance, wavelengths=[486, 588], working_fno_line=1, fields=[0],
+                surfaces=[dict(surface_type="toroidal", radius=100, radius_x=50, gap=6,
+                               n=[1.52, 1.5], clear=12, stop=True),
+                          dict(radius=None, gap=100, n=1, clear=12)])
+    for line in (0, 1):
+        assert optic(lens, line).paraxial.EPD() == pytest.approx(diameter, abs=1e-8)
+
+
 def stopped_lens(aperture=3, stop=6):
     # 光阑到平面玻璃前表面为 10 mm 空气。第二视场在玻璃前平移 1 mm。
     return Lens(name="平面限光", epd=10, wavelengths=[546], fields=[0, math.degrees(math.atan(0.1))],

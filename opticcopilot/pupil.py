@@ -87,6 +87,9 @@ def working_fno(lens, line):
         progress("工作 F/#", len(rows), len(lens.fields))
     return dict(kind="working_fno", wavelength_nm=lens.wavelengths[line], stop_surface=int(system.surfaces.stop_index),
                 aiming=lens.aiming, aperture_type=lens.aperture_type, object_distance_mm=lens.object_distance_mm,
+                fno_axis=lens.fno_axis if lens.uses_fno and lens.has_toroid else None,
+                fno_target=lens.aperture_value if lens.uses_fno else None,
+                aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.uses_fno else None,
                 axes=axes, fields=rows, engine="Optiland",
                 note="入瞳位置从首面沿 +Z 量起。实光线工作 F/# 忽略面孔径，按相对主光线的 NA 均方根计算。"
                      "边缘缺失或 F/# 超过 10000 时留空。")

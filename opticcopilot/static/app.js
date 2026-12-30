@@ -149,7 +149,9 @@ function refreshSystem() {
   edgeRows();
   $("apertureUnit").textContent = $("apertureType").selectedOptions[0].text;
   const reference=$("workingFnoLine");
-  $("workingFnoLabel").hidden=$("apertureType").value!=="workingFNO";
+  const usesFno=["imageFNO","workingFNO"].includes($("apertureType").value);
+  $("workingFnoLabel").hidden=!usesFno;
+  $("fnoAxisLabel").hidden=!usesFno || !Array.from($("rows").rows).some(tr=>tr.film.surface_type==="toroidal");
   $("coneLabel").hidden=$("apertureType").value!=="objectCone";
   for(const select of [reference,$("fieldReferenceLine"),$("line")]){
     const prior=select.value;
@@ -391,6 +393,7 @@ function editor() {
   updateSolvedCells(lens);
   refreshSystem();
   $("workingFnoLine").value=lens.working_fno_line??0;
+  $("fnoAxis").value=lens.fno_axis??"y";
   $("fieldReferenceLine").value=lens.field_reference_line??0;
   variableLabels();
   highlight();
@@ -471,7 +474,8 @@ function read() {
     name: $("name").value,
     aperture_type: $("apertureType").value,
     cone_sampling: $("apertureType").value==="objectCone"?$("coneSampling").value:"solid_angle",
-    working_fno_line: $("apertureType").value==="workingFNO"?+$("workingFnoLine").value:0,
+    working_fno_line: ["imageFNO","workingFNO"].includes($("apertureType").value)?+$("workingFnoLine").value:0,
+    fno_axis: $("fnoAxisLabel").hidden?"y":$("fnoAxis").value,
     aperture_value: ["EPD","float_by_stop_size"].includes($("apertureType").value) ? null : $("epd").valueAsNumber,
     epd: $("apertureType").value === "EPD" ? $("epd").valueAsNumber : null,
     environment: $("temperature").value === "" ? null : {

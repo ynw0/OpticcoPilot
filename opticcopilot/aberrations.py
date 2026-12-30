@@ -847,5 +847,5 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                 lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], epd_mm=diameters[i], fields=rows))
     return dict(lines=lines, extent_um=extent, reference=spec.reference,
                 cone_sampling=lens.cone_sampling if lens.aperture_type == "objectCone" else None,
-                aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.aperture_type == "workingFNO" else None,
+                aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.uses_fno else None,
                 reference_nm=lens.wavelengths[spec.line] if common else None, rings=spec.rings)

@@ -55,7 +55,7 @@ def coating_for(lens, line, i):
     )
 
 
-def _set_aperture(o, lens):
+def _set_aperture(o, lens, line):
     from optiland.paraxial_path import UnsupportedParaxialGeometryError
 
     kind, value = lens.aperture_type, lens.aperture_value
@@ -65,6 +65,15 @@ def _set_aperture(o, lens):
         value = 2 * next(s.clear for s in lens.surfaces if s.stop)
     elif kind == "objectCone":
         kind, value = "objectNA", float(np.sin(np.radians(value)))
+    elif lens.uses_fno and lens.has_toroid:
+        # F/# 与直径成反比。单位入瞳复用双轴基点和光阑投影，另一方向不参与求解。
+        o.set_aperture("EPD", 1.0)
+        axis = aperture_axes(lens, line, o)[lens.fno_axis]
+        unit = axis["image_fno" if kind == "imageFNO" else "paraxial_working_fno"]
+        if unit is None:
+            reason = "无有限焦距" if kind == "imageFNO" else "像方边缘斜率为零"
+            raise ValueError(f"{lens.fno_axis.upper()}Z · {lens.wavelengths[line]:g} nm {reason}，无法按该方向指定 F/#。")
+        kind, value = "EPD", unit / value
     elif kind == "workingFNO":
         # 近轴边缘光线的像方斜率与入瞳直径成正比，像方折射率为 1。
         o.set_aperture("EPD", 1.0)
@@ -81,13 +90,17 @@ def _set_aperture(o, lens):
         raise ValueError("当前孔径定义无法得到有限正入瞳直径。")
 
 
-def shared_aperture(lens: Lens):
-    """Freeze the working F/# pupil after solves, before tracing different colors."""
-    if lens.aperture_type != "workingFNO" or len(lens.wavelengths) == 1:
-        return lens
+def reference_epd(lens: Lens):
     reference = optic(lens, lens.working_fno_line)
-    diameter = float(np.asarray(reference.paraxial.EPD()).item())
-    return lens.model_copy(update={"aperture_type": "EPD", "epd": diameter, "aperture_value": None, "working_fno_line": 0})
+    return float(np.asarray(reference.paraxial.EPD()).item())
+
+
+def shared_aperture(lens: Lens):
+    """在参考谱线解出 F/# 对应的入瞳，保留各色实际焦距和入瞳位置。"""
+    if not lens.uses_fno or len(lens.wavelengths) == 1:
+        return lens
+    return lens.model_copy(update=dict(aperture_type="EPD", epd=reference_epd(lens), aperture_value=None,
+                                       fno_axis="y", working_fno_line=0))
 
 
 def spectral_material(lens, ns, ks):
@@ -161,7 +174,7 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
     from optiland.optic import Optic
 
     # 单色工具也按镜头定义的工作 F/# 入瞳发射。参考谱线本身直接求解。
-    if lens.aperture_type == "workingFNO" and line != lens.working_fno_line:
+    if lens.uses_fno and line != lens.working_fno_line:
         lens = shared_aperture(lens)
     coaxial = lens.is_coaxial
     frames = None if coaxial else surface_frames(lens)
@@ -270,7 +283,7 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     for j in range(len(lens.wavelengths)) if all_wavelengths else [line]:
         o.wavelengths.add(value=lens.wavelengths[j] / 1000, is_primary=j == line, weight=weights[j] if all_wavelengths else 1.0)
-    _set_aperture(o, lens)
+    _set_aperture(o, lens, line)
     if lens.polarization != "ignore":
         from optiland.rays.polarization_state import create_polarization
 

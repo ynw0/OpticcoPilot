@@ -649,7 +649,8 @@ class Lens(Model):
     aperture_value: Positive | None = None
     cone_sampling: Literal["solid_angle", "angle"] = Field(
         default="solid_angle", description="物方半锥角的几何光束径向分布，等立体角或等角度")
-    working_fno_line: int = Field(default=0, ge=0, description="近轴工作 F/# 定义谱线，从 0 开始")
+    fno_axis: Literal["x", "y"] = Field(default="y", description="柱面、环曲面定义像方或近轴工作 F/# 的主截面 XZ 或 YZ")
+    working_fno_line: int = Field(default=0, ge=0, description="像方或近轴工作 F/# 的孔径参考谱线，从 0 开始")
     agf_absorption: bool = False
     environment: Environment | None = None
     polarization: Literal["ignore", "unpolarized", "H", "V", "L+45", "L-45", "RCP", "LCP"] = "ignore"
@@ -672,6 +673,10 @@ class Lens(Model):
     )
     surfaces: list[Surface] = Field(min_length=1, max_length=100)
     solves: list[Solve] = Field(default_factory=list)
+
+    @property
+    def uses_fno(self):
+        return self.aperture_type in ("imageFNO", "workingFNO")
 
     @property
     def is_coaxial(self):
@@ -708,10 +713,12 @@ class Lens(Model):
     def validate_geometry(self):
         if self.aperture_type != "objectCone":
             self.cone_sampling = "solid_angle"
-        if self.aperture_type != "workingFNO":
+        if not self.uses_fno or not self.has_toroid:
+            self.fno_axis = "y"
+        if not self.uses_fno:
             self.working_fno_line = 0
         elif self.working_fno_line >= len(self.wavelengths):
-            raise ValueError("工作 F/# 参考谱线超出波长表。")
+            raise ValueError("F/# 参考谱线超出波长表。")
         if self.aperture_type != "EPD":
             self.epd = None
         if self.aperture_type in ("EPD", "float_by_stop_size"):
@@ -753,8 +760,8 @@ class Lens(Model):
         mirrors = self.has_mirrors
         if len(self.surfaces) < 2 and not mirrors:
             raise ValueError("纯透射系统至少需要 2 个光学面；单面反射镜请将介质设为 mirror。")
-        if (not coaxial or self.has_toroid or self.has_freeform) and self.aperture_type in ("imageFNO", "workingFNO"):
-            raise ValueError("偏轴或含柱面、环曲面、自由曲面的系统不支持单一像方 F/# 或工作 F/#，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
+        if self.uses_fno and (not coaxial or self.has_freeform or (self.has_toroid and mirrors)):
+            raise ValueError("偏轴、自由曲面或含柱面与环曲面的反射系统不支持像方或近轴工作 F/#，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
         signs = _propagation_signs(self.surfaces)
         for i, s in enumerate(self.surfaces):
             direction = signs[i]

@@ -468,7 +468,9 @@ function renderEngineeringReport(data) {
     reportElement("h3","系统与采样"),
     reportTable(["项目","数值"], [
       ["物距 mm",input.object_distance_mm ?? "无穷远"],["孔径",input.aperture_type+" / "+(input.epd ?? input.aperture_value ?? "随光阑")],
-      ...(input.aperture_type==="workingFNO"?[["工作 F/# 参考波长 nm",input.wavelengths[input.working_fno_line]]]:[]),
+      ...(["imageFNO","workingFNO"].includes(input.aperture_type)?[
+        ["F/# 参考波长 nm",input.wavelengths[input.working_fno_line??0]],
+        ...(input.surfaces.some(s=>s.surface_type==="toroidal")?[["F/# 方向",(input.fno_axis??"y").toUpperCase()+"Z"]]:[])]:[]),
       ["视场 °",input.fields],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
       ["波长权重",input.wavelength_weights ?? "等权"],["环境",input.environment ?? "未声明温压"],
       ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["几何采样","六角环 "+data.sampling.rings+

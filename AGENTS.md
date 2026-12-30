@@ -137,7 +137,7 @@ ruff format --check opticcopilot tests
 - [x] 同轴透射柱面和环曲面支持 X 旋转半径及 Y 向偶次系数的共享优化、参数扫描、制造误差、灵敏度、补偿、蒙特卡洛和单件复算。ZMX 读写 TOROIDAL 的 VPAR 1 至 8 及主波长整组 EFLX/EFLY 等式软目标。（design.py · Parameter / optimize / scan / sensitivity / tolerance / replay_trial、static/plans.js / configurations.js、zmx_controls.py / zmx_export.py / zmx_merit.py，未运行测试）
 - [x] 同轴透射柱面与环曲面按 XZ、YZ 分别计算近轴入瞳位置、直径和浮动光阑投影，近轴发射按物距投到统一参考面。迭代、稳健瞄准沿用 Optiland。（imaging.py · entrance_pupils、dual_pupil.py，未运行测试）
 - [x] 在工作台和澄光按谱线查两向像方、近轴工作 F/# 及各视场实光线工作 F/#，可查看五条光线和导出 CSV。（imaging.py · aperture_axes、pupil.py · working_fno、static/engineering.js，未运行测试）
-- [ ] 柱面与环曲面支持按指定方向输入像方或近轴工作 F/#。
+- [x] 同轴透射柱面与环曲面按 XZ 或 YZ 定义像方、近轴工作 F/#，逐结构在参考谱线求共同入瞳。工作台、澄光和报告保留方向。ZMX 逐结构导出固定直径，原生 FNUM 导入提示 YZ 约定。（imaging.py · _set_aperture / shared_aperture、static/app.js、zmx_configurations.py · export_aperture，未运行测试）
 - [x] 同轴透射柱面与环曲面用 Optiland 主光线参考球追迹 OPD、拟合 Zernike，支持波前 RMS 扫描、全视场像差和逐场逐色 WFE、ZERN 评价。（aberrations.py · wavefront / zernike、full_field.py、advanced_analysis.py、design.py，未运行测试）
 - [x] 同轴透射柱面与环曲面按两轴实际瞳点选取像面间距，计算惠更斯 PSF、MTF、离焦和视场扫描，导出采样依据和风险。（advanced_analysis.py · huygens_image / transfer_analysis、engineering.py、static/engineering.js，未运行测试）
 - [x] 同轴透射柱面与环曲面按边缘方向余弦分别标定双轴 FFT PSF/MTF，支持离焦、多色、圈入能量、几何 MTF 及 STREHL、MTFT/S、POLYT/S 评价。FFT 要求两轴标定有效且相邻通光点 OPD 差不超过半波。（imaging.py · fft_psf、aberrations.py、engineering.py、design.py、static/diagnostics.js，未运行测试）
@@ -469,6 +469,8 @@ ruff format --check opticcopilot tests
 - [x] 交互终端按工程标签保留手动会话，澄光任务独立启动并逐次审批输入、读屏、中断和退出。支持目录及前台进程延续、调整终端尺寸和选区加入对话。共用系统权限，断开或任务结束后不恢复进程。（terminal_session.py · Shell / AgentTerminal.execute，api.py · terminal_socket，agent.py · run_agent，static/terminal-session.js · projectTerminal，未运行测试）
 
 ### 待验证事项
+
+- [ ] 双轴孔径（未运行测试）。首面为光阑，Rx=50 mm、Ry=100 mm，n=1.5，平面出射。无限远 XZ/YZ 的焦距为 100/200 mm，像方 F/10 选 XZ、YZ 得直径 10、20 mm。物距 200 mm，XZ 近轴工作 F/10 得 20 mm，YZ 像方平行。绝对误差目标 1e-8 mm。核对非首参考色、前置柱面、X/Y 切换、结构 APER 四种单位和 ZMX 回读。
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 

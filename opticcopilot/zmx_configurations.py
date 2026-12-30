@@ -9,6 +9,15 @@ def _aperture(lens, scale):
     return lens.epd / scale if lens.aperture_type == "EPD" else lens.aperture_value
 
 
+def export_aperture(lens, scale):
+    if lens.uses_fno and lens.has_toroid:
+        from .imaging import reference_epd
+
+        return "EPD", reference_epd(lens) / scale
+    kind = {"workingFNO": "imageFNO", "objectCone": "objectNA"}.get(lens.aperture_type, lens.aperture_type)
+    return kind, _aperture(lens, scale)
+
+
 def import_configurations(header, rows, lens, scale):
     """MNUM 的当前结构已经体现在 SURF 中。先核对，再把其他列转为相对增量。"""
     count, active = map(int, header["MNUM"][:2])
@@ -103,7 +112,7 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
         for j, value in enumerate(values, 1):
             records.append(f'{key} {face} {j} {value:.16E} 0 {param} 0 {j} {row} 1 0 0 "" 0')
 
-    emit("APER", 0, [_aperture(state, scale) for state in states])
+    emit("APER", 0, [export_aperture(state, scale)[1] for state in states])
     for i, group in enumerate(zip(*(state.surfaces for state in states), strict=True), 1):
         if any(s.apertures != group[0].apertures for s in group):
             raise ValueError(f"S{i} 的孔径或遮光随结构改变，当前 ZMX 导出不能保留。")

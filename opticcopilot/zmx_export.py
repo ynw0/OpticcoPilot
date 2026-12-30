@@ -14,7 +14,7 @@ from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import Lens, glass_indices, require_coaxial, require_transmissive
 from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, XY_POLY_ORDER, ZmxUnit
-from .zmx_configurations import export_configurations
+from .zmx_configurations import export_aperture, export_configurations
 from .zmx_controls import TOROIDAL_PARAMS, export_controls
 from .zmx_merit import export_merit
 
@@ -133,11 +133,11 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
     requested_line = line
-    if lens.aperture_type == "workingFNO":
+    if lens.uses_fno:
         line = lens.working_fno_line
     if lens.field_type in ("paraxial_image_height", "real_image_height"):
-        if lens.aperture_type == "workingFNO" and line != lens.field_reference_line:
-            raise ValueError("ZMX 只有一个主波长。请统一像高与工作 F/# 参考波长，或先把视场换算到物方。")
+        if lens.uses_fno and not lens.has_toroid and line != lens.field_reference_line:
+            raise ValueError("ZMX 只有一个主波长。请统一像高与 F/# 参考波长，或先把视场换算到物方。")
         line = lens.field_reference_line
     scale = MM_PER_UNIT[unit]
     env = lens.environment
@@ -160,10 +160,10 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         ftyp_export_code = {"object_height": "1", "paraxial_image_height": "2", "real_image_height": "3"}[lens.field_type]
         opt_ftype = "object_height" if distance else "angle"
     y = y_exp
-    aperture = {"workingFNO":"imageFNO", "objectCone":"objectNA"}.get(lens.aperture_type, lens.aperture_type)
+    aperture, aperture_value = export_aperture(lens, scale)
     model = ZemaxDataModel(
         name=_one_line(lens.name),
-        aperture={aperture: lens.epd / scale if aperture == "EPD" else lens.aperture_value},
+        aperture={aperture: aperture_value},
         fields=dict(num_fields=len(y), type=opt_ftype, y=y,
                     weights=lens.field_weights or [1]*len(y)),
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
@@ -171,8 +171,11 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     )
     notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
     if line != requested_line:
-        reason = "工作 F/#" if lens.aperture_type == "workingFNO" else "视场像高"
+        reason = "视场像高" if lens.field_type.endswith("image_height") else "F/#"
         notes.append(f"为保留{reason}，主波长采用参考谱线 {lens.wavelengths[line]:g} nm。")
+    if lens.uses_fno and lens.has_toroid:
+        notes.append(f"FNUM 无方向字段。按 {lens.fno_axis.upper()}Z、{lens.wavelengths[lens.working_fno_line]:g} nm "
+                     f"逐结构换算为固定入瞳直径，基准 {aperture_value * scale:.10g} mm。修改结构后不会联动 F/#。")
     if lens.aperture_type == "objectCone" and lens.cone_sampling == "angle":
         notes.append("OBNA 保留物方半锥角。等角度采样仅保存在本地工程，重新导入 ZMX 时采用等立体角。")
     if env:

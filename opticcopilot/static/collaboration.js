@@ -577,7 +577,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     rows.push({category,label,key,face,text:label+"　"+JSON.stringify(a??null)+" → "+JSON.stringify(b??null)});
   }
   for (const [key, label] of [
-    ["name","镜头名称"],["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],["working_fno_line","工作 F/# 参考谱线（从 0 起）"],
+    ["name","镜头名称"],["epd", "入瞳 mm"], ["aperture_type","孔径定义"], ["aperture_value","孔径值"],["working_fno_line","F/# 参考谱线（从 0 起）"],["fno_axis","F/# 方向"],
     ["agf_absorption","AGF 体吸收"], ["environment","温压"], ["polarization","偏振"], ["field_weights","视场权重"],
     ["wavelength_weights","谱线权重"], ["aiming", "瞄准方式"], ["object_distance_mm", "物距 mm"],
     ["wavelengths", "波长 nm"], ["fields", "视场 °"], ["solves","参数求解"],
@@ -672,6 +672,7 @@ async function reviewCandidate() {
     ["agf_absorption","polarization","environment","aperture_type","aperture_value","field_weights","wavelength_weights"].some(
       k => JSON.stringify(baseline[k]) !== JSON.stringify(candidate[k])) ||
     (baseline.working_fno_line??0)!==(candidate.working_fno_line??0) ||
+    (baseline.fno_axis??"y")!==(candidate.fno_axis??"y") ||
     (baseline.cone_sampling??"solid_angle")!==(candidate.cone_sampling??"solid_angle") ||
     baseline.aiming !== candidate.aiming || baseline.epd !== candidate.epd
   )

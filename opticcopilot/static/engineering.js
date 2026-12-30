@@ -228,8 +228,9 @@ function workingFnoTables(data){
   const names={float_by_stop_size:"光阑浮动",EPD:"入瞳直径",objectNA:"物方 NA",objectCone:"物方锥角",
     imageFNO:"像方 F/#",workingFNO:"近轴工作 F/#"};
   const distance=data.object_distance_mm==null?"物距 ∞":"物距 "+data.object_distance_mm+" mm";
+  const target=data.fno_target==null?"":" "+data.fno_target+(data.fno_axis?" · "+data.fno_axis.toUpperCase()+"Z":"")+" @ "+data.aperture_reference_nm+" nm";
   return [
-    ["近轴 · "+span+" · "+names[data.aperture_type]+" · "+distance,
+    ["近轴 · "+span+" · "+names[data.aperture_type]+target+" · "+distance,
       ["方向","入瞳直径 mm","入瞳位置 mm","光阑投影直径 mm","有效焦距 mm","像方 F/#","边缘斜率","近轴工作 F/#"],
       ["x","y"].map(key=>{
         const a=data.axes[key];

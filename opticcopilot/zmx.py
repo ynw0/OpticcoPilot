@@ -528,6 +528,8 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
     if lens.has_toroid:
         notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。请用 EFLX、EFLY 指定方向焦距，用 RMSX、RMSY 控制线焦宽度。")
+        if lens.uses_fno:
+            notes.append("FNUM 未指定方向，按主波长 YZ 截面定义孔径。请在系统参数核对 F/# 方向和入瞳直径。")
     if lens.has_freeform:
         notes.append("已保留 XPOLYNOM / SZERNIKE / FZERNSAG 自由曲面及归一化半径；Zernike 有效域为单位圆盘 r ≤ 归一化半径。")
     if variables:

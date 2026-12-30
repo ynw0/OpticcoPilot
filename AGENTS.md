@@ -137,7 +137,11 @@ ruff format --check opticcopilot tests
 - [x] 同轴透射柱面和环曲面支持 X 旋转半径及 Y 向偶次系数的共享优化、参数扫描、制造误差、灵敏度、补偿、蒙特卡洛和单件复算。ZMX 读写 TOROIDAL 的 VPAR 1 至 8 及主波长整组 EFLX/EFLY 等式软目标。（design.py · Parameter / optimize / scan / sensitivity / tolerance / replay_trial、static/plans.js / configurations.js、zmx_controls.py / zmx_export.py / zmx_merit.py，未运行测试）
 - [x] 同轴透射柱面与环曲面按 XZ、YZ 分别计算近轴入瞳位置、直径和浮动光阑投影，近轴发射按物距投到统一参考面。迭代、稳健瞄准沿用 Optiland。（imaging.py · entrance_pupils、dual_pupil.py，未运行测试）
 - [x] 在工作台和澄光按谱线查两向像方、近轴工作 F/# 及各视场实光线工作 F/#，可查看五条光线和导出 CSV。（imaging.py · aperture_axes、pupil.py · working_fno、static/engineering.js，未运行测试）
-- [ ] 柱面与环曲面支持按指定方向输入像方或近轴工作 F/#，支持非旋转对称波前与衍射评价。
+- [ ] 柱面与环曲面支持按指定方向输入像方或近轴工作 F/#。
+- [x] 同轴透射柱面与环曲面用 Optiland 主光线参考球追迹 OPD、拟合 Zernike，支持波前 RMS 扫描、全视场像差和逐场逐色 WFE、ZERN 评价。（aberrations.py · wavefront / zernike、full_field.py、advanced_analysis.py、design.py，未运行测试）
+- [x] 同轴透射柱面与环曲面按两轴实际瞳点选取像面间距，计算惠更斯 PSF、MTF、离焦和视场扫描，导出采样依据和风险。（advanced_analysis.py · huygens_image / transfer_analysis、engineering.py、static/engineering.js，未运行测试）
+- [x] 同轴透射柱面与环曲面按边缘方向余弦分别标定双轴 FFT PSF/MTF，支持离焦、多色、圈入能量、几何 MTF 及 STREHL、MTFT/S、POLYT/S 评价。FFT 要求两轴标定有效且相邻通光点 OPD 差不超过半波。（imaging.py · fft_psf、aberrations.py、engineering.py、design.py、static/diagnostics.js，未运行测试）
+- [ ] 柱面与环曲面按物方锥角实际发射波前采样光线，核对有限共轭下的初始光程与瞳面积权重。
 - [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
 - [x] 复用 Optiland 0.7.0 支持 XY 多项式（Extended Polynomial）与 Zernike 自由曲面（Noll / Fringe / OSA），报告有效域（Zernike 单位圆盘与通光口径）及逐面交点残差/求交失败位置，接入面属性、XZ/YZ 表面截面、三维线框、实光线追迹、点列图及 ZMX XPOLYNOM/SZERNIKE/FZERNSAG 双向转换。（model.py · Surface.geometry / polynomial_matrix / local_geometry / validate_geometry / _toroidal_gap、imaging.py · _toroidal_mesh / trace、aberrations.py · trace_path / spot_matrix、spot_analysis.py、engineering.py · surface_data、zmx.py / zmx_export.py、static/app.js / workspace.js / desktop.js / diagnostics.js，未运行测试）
 - [ ] 支持网格矢高自由曲面（Grid Sag）及自由曲面系数优化变量。
@@ -205,6 +209,9 @@ ruff format --check opticcopilot tests
 ### 评价函数与优化引擎
 
 - [x] 按谱线和视场用 WFNO、SFNO、TFNO 评价实光线四边缘、弧矢和子午工作 F/#，同一工况共用追迹结果。支持需求表生成评价行。（design.py · _operand_values、pupil.py · working_field、merit_wizard.py、static/studies.js，未运行测试）
+- [x] 单结构 ZMX 按原生无附加参数的 WFNO 行读写轴上主波长工作 F/#，保留目标和等效权重。多工况、硬约束不自动改写。（zmx_merit.py · _decode / _encode，未运行测试）
+- [ ] 核对原始 SFNO、TFNO 记录的工况及参数顺序后接入 ZMX。
+- [x] WFE 使用当前搜索或复核的环数，STREHL 使用本次评价的 FFT 网格，逐行列出采样条件。（design.py · _operand_values，未运行测试）
 
 - [x] 评价函数支持实光线交点和方向余弦、RMS、MTF、波前、通光及几何约束。支持扫描、有界最小二乘、多起点、差分进化及联合复核。（design.py）
 - [x] 评价函数 YNIP 按指定面及谱线计算近轴 YNI，支持逐色展开、优化和单结构 ZMX 独立行进出。（design.py · _operand_values、zmx_merit.py、static/studies.js，未运行测试）
@@ -459,6 +466,9 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 双轴衍射退化到球面（未运行测试）。无限共轭，空气中 n = 1.5、厚 5 mm、前后面 Rx = Ry 分别为 +50、−50 mm，圆锥及多项式为零。首面光阑，EPD 2 mm，像距 49.15254237 mm（厚透镜近轴后焦距），550 nm 轴上。与同参数球面对照，OPD RMS、PV 差 ≤ 1e-5 λ，FFT 网格 128 及 256 下同一镜头 X/Y 的 50 lp/mm MTF 差 ≤ 1e-4，零频误差 ≤ 1e-10。再交换一组不等的 Rx/Ry，核对两向截面、频率标尺及能量图互换。
+- [ ] 惠更斯采样（未运行测试）。空气中 500 nm、参考球半径 100 mm、瞳点投影跨度 X/Y = 10/5 mm，方向余弦跨度除以波长为 200/100 lp/mm，自动间距应为 1.25 μm，绝对误差 ≤ 1e-8 μm。指定 3 μm 时应提示混叠并排除该位置的扫描极值。另与 OpticStudio 对照同场、同色、同焦面、同采样的 PSF、MTF 和 OPD，检查加密收敛、遮挡、半波越限和工作台 CSV。
+- [ ] WFNO 互转（未运行测试）。按 OpticStudio 样例 sc_asphere1.zmx 的 WFNO 行核对轴上主波长、目标 2.6、零权重，往返误差 ≤ 1e-12。另核对多波长非首主波、非零权重与量纲缩放、未指定工况的多场目标及硬约束保留。核对 WFE、STREHL 与相同环数、网格的独立窗口取值。
 - [ ] 双轴入瞳与工作 F/#（未运行测试）。空气中无限共轭，S1 仅 Rx = 50 mm，n = 1.5，厚 5 mm，S2 为平面浮动光阑，净半径 5 mm。按折射和平移矩阵，X 向 A = 29/30、Y 向 A = 1，B 均为 10/3 mm。应得 EPLx = 100/29、EPLy = 10/3、EPDx = 300/29、EPDy = 10 mm，像方与近轴工作 F/# 在 X 向为 29/3，Y 向无有限值。绝对误差 ≤ 1e-8（长度用 mm）。
 - [ ] 工作 F/# 实光线（未运行测试）。同轴空气平板模型，两面 n = 1，物距 100 mm，物方半锥角 30°，孔径足够大。四边缘 NA = 0.5，WFNO、SFNO、TFNO 均为 1，绝对误差 ≤ 1e-8。另核对有限物距环曲面、迭代瞄准、面遮挡与边缘失效的区别、OpticStudio 逐场对照、评价行复用、历史与 CSV。
 

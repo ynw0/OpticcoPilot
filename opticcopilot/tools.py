@@ -227,6 +227,7 @@ TOOLS = {
     "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最差 RMS，指定 frequency_lp_mm 改查最低 FFT MTF。"
                  "列出该工况的实光线、三级贡献和近轴 YNI。仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
     "engineering": (Engineering, "系统工程分析。surface 按面号输出矢高、斜率、曲率，柱面和环曲面分别输出 XZ、YZ 截面。"
+                    "同轴透射柱面和环曲面的惠更斯 PSF 与 MTF 按两轴估计带宽，检查 undersampled 和外圈能量。"
                     "working_fno 按 line（从 0 开始）算同轴透射系统两向入瞳、像方和近轴工作 F/#，并在每个视场忽略面孔径追迹主光线和四边缘，给出实光线工作 F/#。"
                     "cardinal_points 按 line 计算同轴透射系统 first_surface 至 last_surface（从 1 开始，含两端，默认全镜）的 XZ/YZ 近轴基点与光焦度。物方位置相对首面，像方相对末面，沿 +Z 为正。"
                     "object_cone 对有限物距物方半锥角按 line、field_deg 和 rings 追迹，"
@@ -235,7 +236,7 @@ TOOLS = {
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
     "full_field": (FullField, "二维全视场像差。逐点以实光线 OPD 联合拟合 Standard Zernike，报告离焦、初级像散与彗差的幅值和方向、指定项及残差。"
                    "field_deg 为 +Y 中心场，half_x/half_y 为半宽，无穷远用度、有限物距用物高 mm，0 取最大场。"
-                   "仅对有效点按系数分量取均值和相对值。单列最大场的赛德尔三级近似，单位 mm。"),
+                   "仅对有效点按系数分量取均值和相对值。旋转对称透射镜头单列最大场的赛德尔三级近似，单位 mm。"),
     "footprint": (Footprint, "光线足迹与全系统首次失效统计。surface 从 1 开始，用局部坐标。losses 按面和区域区分净半口径外、孔径遮光、无效交点及其他失光，margin_mm 只量到外圆。"),
     "through_focus": (FocusSeries, "实际移动像面复算离焦 RMS 和单色 T/S FFT MTF。正值远离末面。"),
     "wave_optics": (WaveOptics, "实光线主光线参考球，标量单色。interferogram 用基准或 configurations 中的两臂，"
@@ -306,7 +307,7 @@ TOOLS = {
     ),
     "analyze": (
         Analysis,
-        "同轴透射柱面或环曲面只做几何追迹，不指定 frequency 和畸变，paraxial_axes 分列 XZ/YZ 近轴量。"
+        "同轴透射柱面或环曲面不启用畸变，paraxial_axes 分列 XZ/YZ 近轴量。用 frequency 算双轴 FFT MTF，惠更斯积分用 engineering 的 huygens。"
         "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统（含同轴反射与折反射）指定频率时以完整瞳面网格（num_rays=grid、FFT=2×grid）计算 T/S 单色 FFT MTF，多波长时同步复用 PSF 返回全视场复色光衍射 MTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点的折叠/离轴系统仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
     ),
     "compare": (

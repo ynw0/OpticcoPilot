@@ -539,7 +539,7 @@ def _combine_rows(number, op, history):
     return f"{key}(#{op.row_a}, #{op.row_b})", operation[key](a, b), None
 
 
-def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
+def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid):
     from .aberrations import (
         Diffraction,
         Wavefront,
@@ -738,11 +738,17 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                 if basis.basis == "annular":
                     label += f" · ε={basis.obscuration:g}"
                 value = term["waves"]
-            elif key == "WFE":
-                spec = Wavefront(line=i, field_deg=angle, remove_tilt=True)
-                value = wavefront(lens, spec, False)["rms_waves"]
-            elif key == "STREHL":
-                value = diffraction(lens, Diffraction(line=i, field_deg=angle), False)["strehl"]
+            elif key in ("WFE", "STREHL"):
+                scope = (key, i, angle)
+                if scope not in analyses:
+                    if key == "WFE":
+                        spec = Wavefront(line=i, field_deg=angle, remove_tilt=True, rings=rings)
+                        analyses[scope] = wavefront(lens, spec, False)["rms_waves"]
+                    else:
+                        spec = Diffraction(line=i, field_deg=angle, grid=grid)
+                        analyses[scope] = diffraction(lens, spec, False)["strehl"]
+                value = analyses[scope]
+                label += f" / {rings} 环" if key == "WFE" else f" / 瞳面 {grid} × {grid}"
             elif key == "FLUX":
                 value = f["mean_intensity"]
             elif key == "PASS":
@@ -825,7 +831,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                 for p in (envelope["front"], envelope["back"]))
             values = [("实体镜组", envelope["mm"])]
         else:
-            values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings))
+            values = list(_operand_values(lens, rows, operand, combined, paths, analyses, rings, grid))
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         start = len(report)
@@ -916,12 +922,12 @@ class Limits(Model):
         if lens.has_toroid:
             if self.efl_mm is not None:
                 raise ValueError("柱面或环曲面请用 EFLX、EFLY 评价行指定方向焦距。")
-            if self.min_mtf is not None or self.max_distortion_pct is not None:
-                raise ValueError("柱面或环曲面不支持轴对称 MTF 和畸变限值。")
+            if self.max_distortion_pct is not None:
+                raise ValueError("柱面或环曲面不支持旋转对称畸变限值。")
             for i, op in enumerate(self.operands, 1):
-                if op.metric in WAVE_METRICS | MTF_METRICS | VIGNETTING_METRICS | {
+                if op.metric in WAVE_METRICS | VIGNETTING_METRICS | {
                     "EFL", "BFL", "FNO", "FOCUS_OFFSET", "DIST", "YNIP", "PUPX", "PUPY", "AIMERR",
-                    "ZERN", "WFE", "STREHL", "EDGE", "BOREGAP", "AXSPAN",
+                    "EDGE", "BOREGAP", "AXSPAN",
                 }:
                     raise ValueError(f"第 {i} 行 {op.metric} 不适用于柱面或环曲面。焦距用 EFLX/Y、BFLX/Y，间隙用 MINGAP。")
         if self.max_distortion_pct is not None and len(lens.fields) == 1:

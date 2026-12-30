@@ -14,7 +14,7 @@ from .advanced_analysis import (
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .cone import cone_report, trace_bundle
 from .imaging import (cardinal_points, chief_ray, coating_for, field_axis, normalized_field, optic, optical_surface_indices,
-                      polychromatic, shared_aperture, trace)
+                      polychromatic, require_wavefront, shared_aperture, trace)
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 from .pupil import PupilSampling, working_fno
@@ -52,7 +52,7 @@ class Engineering(Diffraction, PupilSampling):
     remove_tilt: bool = False
     huygens_pupil: int = Field(default=48, ge=8, le=256, description="惠更斯积分瞳面每轴采样点数")
     huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
-    huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面采样间距 μm，0 按各色工作 F/# 自动确定")
+    huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面间距 μm，0 按各色工作 F/# 自动确定，柱面与环曲面按两轴较高带宽确定")
     huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
     huygens_all_fields: bool = Field(default=False, description="惠更斯 MTF 频率曲线使用所有系统视场，关闭时仅计算 field_deg")
     rms_data: Literal["spot", "wavefront"] = "spot"
@@ -262,12 +262,14 @@ def psf_metrics(lens, spec, detail):
         if chief_ray(o, spec.field_deg) is None:
             raise ValueError("主光线未到达像面。")
         field = (0, normalized_field(o, spec.field_deg))
-        image, sampling = huygens_image(o, field, spec)
+        image, sampling = huygens_image(o, field, spec, lens)
         pitch = sampling["pixel_um"]
         note = (f"惠更斯积分 · 瞳面 {spec.huygens_pupil} × {spec.huygens_pupil}，"
                 f"像面 {spec.huygens_image} × {spec.huygens_image}，"
                 f"奈奎斯特频率 {sampling['nyquist_lp_mm']:.5g} lp/mm")
-        if sampling["undersampled"]:
+        if sampling.get("pupil_undersampled"):
+            note += "。瞳面相位采样不足，请加密瞳面网格后复核"
+        if sampling["nyquist_lp_mm"] < sampling["reference_cutoff_lp_mm"]:
             note += "。参考截止频率高于采样上限，存在混叠风险"
     else:
         data = diffraction(lens, spec, True)
@@ -471,8 +473,15 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             return working_fno(lens, spec.line)
         points = cardinal_points(lens, spec.line, spec.first_surface, spec.last_surface or len(lens.surfaces))
         return dict(points, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
+    wave = spec.kind in WAVE_KINDS | HUYGENS_SCANS | {
+        "huygens", "fft_sections", "poly_mtf", "mtf_field", "poly_focus_mtf", "mtf3d", "spectrum", "diffraction_energy"
+    } or (spec.kind == "rms_field" and spec.rms_data == "wavefront")
     if spec.kind not in ("object_cone", "surface"):
-        require_coaxial(lens, "同轴工程分析")
+        if wave:
+            require_wavefront(lens, "波前与衍射分析")
+        else:
+            require_coaxial(lens, "同轴工程分析", allow_toroidal=spec.kind in {
+                "rms_field", "geometric_mtf", "geometric_focus_mtf", "geometric_energy"})
         require_transmissive(lens, "工程分析")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("谱线或视场不在镜头数据中。")
@@ -575,6 +584,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             for angle, row in zip(lens.fields, result["pupil_peaks"], strict=True):
                 row["field_deg"] = angle
     progress("完成", 1, 1)
+    if wave and lens.has_toroid:
+        result["note"] = "同一主光线参考球，半径按 YZ 近轴出瞳确定。" + result.get("note", "")
     if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
         all_fields = spec.kind in ("huygens_field_mtf", "rms_field") or (
             spec.kind == "huygens_mtf" and spec.huygens_all_fields

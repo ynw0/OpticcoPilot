@@ -12,6 +12,9 @@ from .cone import trace_bundle
 from .design import Configuration, resolved_configurations
 from .imaging import (
     _UNSUPPORTED_PARAXIAL_MSG,
+    check_reference_sphere,
+    fft_psf,
+    require_wavefront,
     chief_intercept,
     chief_ray,
     distortion,
@@ -212,34 +215,16 @@ def axial_color(lens, line, rings):
 
 
 def diffraction(lens: Lens, spec: Diffraction, detail: bool):
-    from optiland.psf.fft import FFTPSF
-
-    require_coaxial(lens, "同轴 FFT 衍射 PSF/MTF 分析")
+    require_wavefront(lens, "同轴 FFT 衍射 PSF/MTF 分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立衍射参考球。")
-    psf = FFTPSF(system, field, "primary", num_rays=spec.grid, grid_size=spec.grid * 2)
-    image = np.asarray(psf.psf)
-    if not np.isfinite(image).all() or image.max() <= 0:
-        raise ValueError("当前视场没有有效的衍射点扩散函数。")
-    x, _ = psf.cross_section(axis="x", through="center")
-    y, _ = psf.cross_section(axis="y", through="center")
-    pitch = [float(x[1] - x[0]), float(y[1] - y[0])]
-    if not all(np.isfinite(v) and v > 0 for v in pitch):
-        raise ValueError("像面采样间距不可用。")
-    pupil = np.asarray(psf.get_data(field, system.primary_wavelength).intensity)
-    result = {
-        "pupil_arrived": int(np.count_nonzero(pupil > 0)),
-        "pupil_launched": int(pupil.size),
-        "pupil_grid": int(psf.num_rays),
-        "fft_grid": int(psf.grid_size),
-        "field_deg": spec.field_deg,
-        "wavelength_nm": lens.wavelengths[spec.line],
-        "strehl": float(np.asarray(psf.strehl_ratio()).item()),
-        "pixel_um": pitch,
-        "shape": list(image.shape),
-    }
+    result = fft_psf(system, field, spec.grid, lens)
+    image = result.pop("image")
+    result.pop("ideal_lsf")
+    result.update(field_deg=spec.field_deg, wavelength_nm=lens.wavelengths[spec.line], shape=list(image.shape),
+                  pixel_um=list(result["pixel_um"]))
     if detail:
         result["intensity"] = (image / image.max()).tolist()
     return result
@@ -272,6 +257,7 @@ def wavefront_pupil(system, field, rings, remove_tilt, distribution="hexapolar",
     all_values = np.asarray(data.opd)
     if not passed.any() or not np.isfinite(all_values[passed]).all():
         raise ValueError("当前视场无法获得有效波前。")
+    check_reference_sphere(data, passed)
     plane = None
     if remove_tilt:
         # 在实际参考球瞳坐标中只拟合一次，截面与全瞳共用同一平面。
@@ -298,6 +284,7 @@ def _sections(system, field, spec, px, py, all_values, passed, plane):
                     strategy="chief_ray", distribution="cross")
         cuts = cross.get_data(field, system.primary_wavelength)
         mask = np.asarray(cuts.intensity) > 0
+        check_reference_sphere(cuts, mask)
         residual = np.asarray(cuts.opd)
         if spec.remove_tilt:
             residual = residual - (plane[0] + plane[1]*np.asarray(cuts.pupil_x)
@@ -310,14 +297,14 @@ def _sections(system, field, spec, px, py, all_values, passed, plane):
 
 
 def wavefront(lens: Lens, spec: Wavefront, detail: bool):
-    require_coaxial(lens, "同轴波前光程差分析")
+    require_wavefront(lens, "同轴波前光程差分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
     if chief_ray(system, spec.field_deg) is None:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
     if spec.section_points is not None and spec.section_points % 2 == 0:
         raise ValueError("截面点数须为奇数，确保包含主光线。")
-    opd, _data, all_values, passed, plane = wavefront_pupil(
+    opd, data, all_values, passed, plane = wavefront_pupil(
         system, field, spec.rings, spec.remove_tilt
     )
     px = np.asarray(opd.distribution.x)
@@ -332,6 +319,9 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         "arrived": int(values.size),
         "launched": int(passed.size),
         "reference": "chief_ray_sphere",
+        "reference_radius_mm": data.radius,
+        "reference_center_mm": data.reference_center,
+        "pupil_reference": "YZ" if lens.has_toroid else "axial",
         "remove_tilt": spec.remove_tilt,
         "rings": spec.rings,
         "sections": sections,
@@ -644,7 +634,7 @@ class FocusSeries(Diffraction):
 def through_focus(lens: Lens, spec: FocusSeries):
     from .imaging import trace
 
-    require_coaxial(lens, "同轴离焦扫描")
+    require_wavefront(lens, "同轴离焦扫描")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
@@ -677,7 +667,7 @@ def through_focus(lens: Lens, spec: FocusSeries):
 
 def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     """同一谱线、拟合基与瞳面坐标。逐场重建实光线主光线参考球。"""
-    require_coaxial(lens, "同轴 Zernike 波前拟合")
+    require_wavefront(lens, "同轴 Zernike 波前拟合")
     if not isinstance(spec, ZernikeAnalysis):
         spec = ZernikeAnalysis(**spec.model_dump())
     single = spec.scan == "single"
@@ -703,7 +693,8 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
                   normalization={"fringe": "边缘径向值 1", "annular": "环形域单位 RMS"}.get(
                       spec.basis, "单位圆 RMS 归一"),
                   sampling="hexapolar" if spec.basis == "osa" else "gaussian_quad",
-                  rings=spec.rings, wavelength_nm=wave, reference="chief_ray_sphere", remove_tilt=spec.remove_tilt)
+                  rings=spec.rings, wavelength_nm=wave, reference="chief_ray_sphere", remove_tilt=spec.remove_tilt,
+                  pupil_reference="YZ" if lens.has_toroid else "axial")
     rows = []
     for index, angle in enumerate(angles):
         angle = float(angle)
@@ -719,9 +710,10 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
         try:
             if chief_intercept(system, field) is None:
                 raise ValueError("主光线未通过，无法建立参考球。")
-            _, _, values, passed, plane = wavefront_pupil(
+            _, data, values, passed, plane = wavefront_pupil(
                 system, field, spec.rings, spec.remove_tilt, pupil, weights if spec.basis != "osa" else None)
-            row.update(arrived=int(passed.sum()), launched=len(passed))
+            row.update(arrived=int(passed.sum()), launched=len(passed), reference_radius_mm=data.radius,
+                       reference_center_mm=data.reference_center)
             fit, fitted = fit_coefficients(matrix, weights, terms, values, passed, wave)
             row.update(fit)
             if selected:

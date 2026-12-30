@@ -4,7 +4,7 @@ import numpy as np
 
 from .aberrations import Diffraction, diffraction, wavefront_pupil
 from .cone import trace_bundle
-from .imaging import chief_intercept, field_axis, normalized_field, optic
+from .imaging import chief_intercept, field_axis, normalized_field, optic, pupil_phase_step
 from .jobs import progress
 from .model import Lens
 
@@ -102,6 +102,7 @@ def _wave_point(system, field, wave, spec):
             rms_waves=rms,
             rms_nm=rms * wave,
             pv_waves=float(np.ptp(valid)),
+            reference_radius_mm=data.radius,
             arrived=int(passed.sum()),
             launched=int(passed.size),
             flux=float(intensity.sum() / passed.size),
@@ -206,15 +207,35 @@ def wave_distribution(lens, spec):
     )
 
 
-def huygens_image(system, field, spec):
+def _toroidal_sampling(system, field, size):
+    """由实际积分瞳在主光线像点处的方向余弦跨度估计两个方向的局部带宽。"""
+    opd, data, _, passed, _ = wavefront_pupil(system, field, size, False, "uniform")
+    # 惠更斯球面子波到像点的相位梯度为方向余弦 / λ。强度的频率由两子波之差给出。
+    scale = 1000 / (system.primary_wavelength * data.radius)
+    cx, cy = (float(np.ptp(axis[passed]) * scale) for axis in (data.pupil_x, data.pupil_y))
+    if min(cx, cy) <= 0:
+        raise ValueError("通光瞳点未覆盖两个方向，无法确定二维惠更斯采样间距。")
+    return dict(reference_radius_mm=data.radius, cutoff_x_lp_mm=cx, cutoff_y_lp_mm=cy,
+                max_step_waves=pupil_phase_step(opd, data))
+
+
+def huygens_image(system, field, spec, lens):
     """Optiland integrates the actual exit pupil. Pitch is in mm internally."""
     from optiland.psf.huygens_fresnel import HuygensPSF
     from optiland.utils import get_working_FNO
 
+    pitch = spec.huygens_pitch_um / 1000 or None
+    sampling = {}
+    if lens.has_toroid:
+        sampling = _toroidal_sampling(system, field, spec.huygens_pupil)
+        cutoff = max(sampling["cutoff_x_lp_mm"], sampling["cutoff_y_lp_mm"])
+        # 沿用 Optiland 的两倍奈奎斯特采样，两个方向使用相同的物理像素间距。
+        if pitch is None:
+            pitch = 0.25 / cutoff
     psf = HuygensPSF(
         system, field, "primary", num_rays=spec.huygens_pupil,
         image_size=spec.huygens_image, strategy="chief_ray", remove_tilt=False,
-        pixel_pitch=spec.huygens_pitch_um / 1000 or None, oversample=2,
+        pixel_pitch=pitch, oversample=2,
     )
     image = np.asarray(psf.psf, dtype=float)
     pitch = float(psf.pixel_pitch)
@@ -225,20 +246,23 @@ def huygens_image(system, field, spec):
     if not arrived:
         raise ValueError("惠更斯积分没有有效出瞳采样。")
     nyquist = 0.5 / pitch
-    # 自动间距使用 Optiland 的 oversample=2。手动间距下单独计算参考截止频率。
-    cutoff = nyquist / 2
-    if spec.huygens_pitch_um:
-        fno = float(get_working_FNO(system, field, system.primary_wavelength))
-        cutoff = 1000 / (fno * system.primary_wavelength)
+    if not lens.has_toroid:
+        cutoff = nyquist / 2
+        if spec.huygens_pitch_um:
+            fno = float(get_working_FNO(system, field, system.primary_wavelength))
+            cutoff = 1000 / (fno * system.primary_wavelength)
+    if sampling:
+        sampling["pupil_undersampled"] = sampling["max_step_waves"] is None or sampling["max_step_waves"] > 0.5
     edge = image[[0, -1], :].sum() + image[1:-1, [0, -1]].sum()
     return image, {
+        **sampling,
         "integrator": type(psf).__name__,
         "pupil_grid": spec.huygens_pupil, "image_grid": spec.huygens_image,
         "pupil_arrived": arrived, "pupil_launched": int(pupil.size),
         "pixel_um": [pitch * 1000] * 2, "window_um": pitch * 1000 * spec.huygens_image,
         "edge_fraction": float(edge / image.sum()),
         "nyquist_lp_mm": nyquist, "reference_cutoff_lp_mm": float(cutoff),
-        "undersampled": bool(nyquist < cutoff),
+        "undersampled": bool(nyquist < cutoff or sampling.get("pupil_undersampled")),
         "frequency_step_lp_mm": 1 / (pitch * spec.huygens_image),
     }
 
@@ -302,7 +326,7 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
             )
             if diffraction_mode:
                 if huygens:
-                    image, report = huygens_image(system, field, spec)
+                    image, report = huygens_image(system, field, spec, lens)
                     source.update(report)
                 else:
                     report = diffraction(

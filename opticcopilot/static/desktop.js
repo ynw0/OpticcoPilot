@@ -787,8 +787,8 @@ function openAnalysis(view, plot="both", segment=null) {
   return guard(()=>prepareAnalysisWindow(view,plot,segment));
 }
 function prepareAnalysisWindow(view,plot,segment) {
-  if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal" || isFreeformSurface(s))){
-    status("柱面、环曲面及自由曲面暂不支持本地 FFT MTF。请用几何追迹、点列图或表面截面分析。",true);
+  if(plot==="mtf" && lens?.surfaces.some(isFreeformSurface)){
+    status("自由曲面暂不支持本地 FFT MTF。请用几何追迹、点列图或表面截面分析。",true);
     return;
   }
   const current=read();
@@ -812,7 +812,7 @@ function prepareAnalysisWindow(view,plot,segment) {
   }
 }
 function launchAnalysisWindow(view,plot) {
-  const {name,args,line,angle}=analysisRequest(view);
+  const {name,args,line,angle}=analysisRequest(view,plot);
   if(plot==="spots"){
     delete args.grid;
     delete args.frequency;

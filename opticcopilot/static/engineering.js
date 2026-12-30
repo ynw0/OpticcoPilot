@@ -123,7 +123,7 @@ function engineeringParams(view) {
   return args;
 }
 
-function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"), offset=0) {
+function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"), offset=0, pitch=null) {
   const figure = document.createElement("figure");
   const caption = document.createElement("figcaption");
   caption.textContent = title;
@@ -131,6 +131,7 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"),
   canvas.width = values[0].length;
   canvas.height = values.length;
   canvas.className = "psf";
+  if(pitch) canvas.style.aspectRatio = (canvas.width*pitch[0])/(canvas.height*pitch[1]);
   const ctx = canvas.getContext("2d");
   const image = ctx.createImageData(canvas.width,canvas.height);
   values.forEach((row,y) => row.forEach((v,x) => {
@@ -191,11 +192,16 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
     analysisTable(["积分","瞳面有效 / 采样","像面间距 μm","窗口宽 μm","边缘能量占比","参考截止 lp/mm","奈奎斯特 lp/mm"],
       [[s.integrator,s.pupil_arrived+" / "+s.pupil_launched,fmt(s.pixel_um[0],6),fmt(s.window_um,4),
         fmt(100*s.edge_fraction,4)+"%",fmt(s.reference_cutoff_lp_mm,3),fmt(s.nyquist_lp_mm,3)]],panel);
+    if(s.cutoff_x_lp_mm!=null){
+      opticalTable(panel,"双轴采样 · "+data.wavelength_nm+" nm · "+data.field_deg+"°",
+        ["参考球采样半径 mm","X 估计带宽 lp/mm","Y 估计带宽 lp/mm","相邻 OPD 最大差 λ","混叠风险"],
+        [[s.reference_radius_mm,s.cutoff_x_lp_mm,s.cutoff_y_lp_mm,s.max_step_waves,s.undersampled?"有":"无"]]);
+    }
   }
   if (data.image) {
-    densityMap("PSF · 对数显示 · 像素 " + data.pixel_um.map(v => fmt(v,5)).join(" × ") + " μm", data.image,true,1,panel);
+    densityMap("PSF · 对数显示 · 像素 " + data.pixel_um.map(v => fmt(v,5)).join(" × ") + " μm", data.image,true,1,panel,0,data.pixel_um);
     densityMap("二维 MTF · 线性 0–1 · 中心为零频 · 采样间隔 " +
-      data.frequency_pitch.map(v => fmt(v,3)).join(" × ") + " lp/mm", data.mtf2d,false,1,panel);
+      data.frequency_pitch.map(v => fmt(v,3)).join(" × ") + " lp/mm", data.mtf2d,false,1,panel,0,data.frequency_pitch);
   }
   if (data.spots_um) {
     const canvas = document.createElement("canvas");
@@ -439,14 +445,17 @@ function drawTransferAnalysis(panel,data) {
   const axis=field?"视场 °":"离焦 mm",unit=field?"°":" mm";
   const positionHeader=huygens&&!field?[axis,"视场 °"]:[axis];
   const positionRow=pos=>huygens&&!field?[pos,data.field_deg]:[pos];
+  const dual=huygens&&data.samples.some(r=>r.sources?.some(s=>s.cutoff_x_lp_mm!=null));
   const sourceHeader=[...positionHeader,"波长 nm","谱线权重","透过通量","有效权重","归一权重",
     "像面 X mm","像面 Y mm","偏移 X μm","偏移 Y μm","六角到达","六角发射","积分瞳到达","积分瞳采样","瞳面网格",
-    ...(huygens?["积分器","像面网格","像面间距 μm","窗口宽 μm","外圈能量占比","频率间隔 lp/mm","参考截止 lp/mm","混叠风险","入瞳 mm"]:["FFT 网格"]),
+    ...(huygens?["积分器","像面网格","像面间距 μm","窗口宽 μm","外圈能量占比","频率间隔 lp/mm","参考截止 lp/mm","混叠风险",dual?"Y 入瞳 mm":"入瞳 mm"]:["FFT 网格"]),
+    ...(dual?["参考球采样半径 mm","X 估计带宽 lp/mm","Y 估计带宽 lp/mm","相邻 OPD 最大差 λ"]:[]),
     "Nyquist X lp/mm","Nyquist Y lp/mm","异常原因"];
   const sourceRow=(s,pos)=>[...positionRow(pos),s.wavelength_nm,s.spectral_weight,s.flux,s.weight,s.normalized_weight,
     s.image_x_mm,s.image_y_mm,s.dx_um,s.dy_um,s.arrived,s.launched,s.pupil_arrived,s.pupil_launched,s.pupil_grid,
     ...(huygens?[s.integrator,s.image_grid,s.pixel_x_um,s.window_um,s.edge_fraction,s.frequency_step_lp_mm,
       s.reference_cutoff_lp_mm,s.undersampled==null?null:s.undersampled?"有":"无",s.epd_mm]:[s.fft_grid]),
+    ...(dual?[s.reference_radius_mm,s.cutoff_x_lp_mm,s.cutoff_y_lp_mm,s.max_step_waves]:[]),
     s.nyquist_x,s.nyquist_y,s.error??""];
   function sourceTable(rows,target) {
     analysisTable(sourceHeader,rows.map(row=>row.map(num)),target);
@@ -482,7 +491,8 @@ function drawTransferAnalysis(panel,data) {
     control("导出光谱与采样 CSV",()=>saveTableCsv(data.kind+"-光谱",sourceHeader,sources))));
   if(huygens){
     const warnings=samples.filter(r=>r.undersampled).length;
-    if(warnings)panel.append(reportElement("p",warnings+" 个位置的参考截止频率超过像面采样上限，可能混叠。请减小像面间距。"));
+    if(warnings)panel.append(reportElement("p",warnings+" 个位置有混叠风险，已排除出极值统计。"+
+      (dual?"相邻 OPD 差超过半波时请加密瞳面网格。":"")+"带宽超过采样上限时请减小像面间距。"));
     if(data.kind!=="huygens_mtf")panel.append(reportElement("p","外圈能量为最外一圈像素占窗口内能量的比例。增大像面点数可检查窗口截断影响。"));
   }
   function showReadings(i,target) {

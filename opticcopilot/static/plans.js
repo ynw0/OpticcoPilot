@@ -384,7 +384,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     ["frequency_lp_mm", "MTF 频率 lp/mm"],
     ["max_distortion_pct", "绝对畸变上限 %"],
   ];
-  const getLimits = rules.filter(([key])=>!toroidal||limits[key]!=null||["max_rms_um","min_ray_fraction"].includes(key)).map(([key, title]) => [
+  const getLimits = rules.filter(([key])=>!toroidal||limits[key]!=null||["max_rms_um","min_ray_fraction","min_mtf","frequency_lp_mm"].includes(key)).map(([key, title]) => [
     key,
     number(
       $("limits"),

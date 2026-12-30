@@ -651,7 +651,9 @@ function renderDiagnostic(view,data,args,display,panel){
     pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+data.field_deg+"°"),canvas);
     panel.append(
       pupil,
-      "主光线参考球 · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
+      "主光线参考球" + (data.pupil_reference==="YZ"?" · YZ 出瞳":"") +
+        (data.reference_radius_mm!=null?" · 采样半径 "+fmt(data.reference_radius_mm,5)+" mm":"") +
+        " · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
         " · 光程差蓝至红 ±" +
         fmt(amplitude, 5) +
         " λ · RMS " +
@@ -687,10 +689,11 @@ function renderDiagnostic(view,data,args,display,panel){
       ])), detail);
     panel.append(bar(control("导出 OPD 双轴截面 CSV",()=>saveTableCsv("OPD-双轴截面",
       ["波长 nm","视场 °","环数","截面点数设置","参考基准","去除倾斜与活塞",
-       "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射"],
+       "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射","出瞳基准","参考球采样半径 mm"],
       sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
         data.wavelength_nm,data.field_deg,data.rings,data.section_points,data.reference,data.remove_tilt,
         label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
+        data.pupil_reference,data.reference_radius_mm,
       ]))))));
     panel.append(detail);
   } else if (view === "psf") {
@@ -940,13 +943,15 @@ function analysisToolName(view) {
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
   throw Error("该分析类型缺少真实工具入口："+view);
 }
-function qualityArgs(design, useWindowSampling=true) {
+function qualityArgs(design, useWindowSampling=true, plot="both") {
   const args=currentAnalysis(), sampled=useWindowSampling?applyWindowSampling("quality",args):args;
+  if(plot==="mtf"&&design.surfaces.some(s=>s.surface_type==="toroidal"))
+    return {...sampled,with_distortion:false};
   return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
 }
-function analysisRequest(view) {
+function analysisRequest(view,plot) {
   const name=analysisToolName(view);
-  if(view==="quality")return {name,args:qualityArgs(read()),line:+$("line").value};
+  if(view==="quality")return {name,args:qualityArgs(read(),true,plot),line:+$("line").value};
   const line = Number($("line").value);
   const angle = Number($("angle").value);
   let args = { line };

@@ -14,7 +14,8 @@ _FACE = {prefix+suffix: (metric, relation)
 _RAYS = {"REAX": "REAX", "REAY": "REAY", "REAR": "REAR", "REAA": "REAA",
          "REAB": "REAB", "REAC": "REAC", "RAID": "AOI"}
 _CODES = {**_RAYS, "YNIP": "YNIP", "EFFL": "EFL", "EFLX": "EFLX", "EFLY": "EFLY",
-          "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD"}
+          "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD", "WFNO": "WFNO"}
+_PRIMARY = {"ISFN", "EPDI", "EFLX", "EFLY", "WFNO"}
 MERIT_KEYS = set(_CODES) | set(_FACE) | {"DMFS", "CONF"}
 
 
@@ -58,7 +59,12 @@ def _decode(lens, code, args, scale, primary):
         raise ValueError(f"含环曲面的镜头不能按单轴 {code} 评价")
     if code in ("EFLX", "EFLY") and (face != 1 or wave != len(lens.surfaces) or hx or hy or px or py):
         raise ValueError(f"{code} 仅映射第 1 面到末光学面的整组焦距")
-    if code in ("ISFN", "EPDI", "EFLX", "EFLY"):
+    if code == "WFNO":
+        # OpticStudio Samples / sc_asphere1.zmx 的 WFNO 没有面、视场、波长或瞳坐标参数。
+        if any((face, wave, hx, hy, px, py)):
+            raise ValueError("WFNO 仅映射无附加参数的轴上主波长工作 F/#")
+        params["field_deg"] = 0.0
+    if code in _PRIMARY:
         params["wavelength_nm"] = lens.wavelengths[primary]
     if code == "YNIP":
         if not 1 <= face <= len(lens.surfaces):
@@ -123,7 +129,9 @@ def _encode(lens, op, scale, primary):
         code = next((k for k, metric in _CODES.items() if metric == op.metric), None)
         if code is None or op.relation != "=":
             raise ValueError("没有等价的独立原生操作数")
-    if code in ("ISFN", "EPDI", "EFLX", "EFLY") and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
+    if code == "WFNO" and op.field_deg != 0 and (op.field_deg is not None or len(lens.fields) > 1):
+        raise ValueError("WFNO 需要限定为轴上视场 0°，不能把离轴或多场约束改为轴上目标")
+    if code in _PRIMARY and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
         raise ValueError("该操作数需要限定为当前主波长")
     factor = _factor(op.metric, scale)
     target = op.target/factor

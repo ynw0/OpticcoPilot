@@ -10,7 +10,7 @@ from scipy.ndimage import map_coordinates
 
 from .aberrations import SingleRay, _field, trace_path, wavefront_pupil
 from .design import Configuration, WaveSettings, resolved_configurations
-from .imaging import chief_intercept, optic
+from .imaging import chief_intercept, optic, phase_step
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 
@@ -39,16 +39,6 @@ class WaveOptics(WaveSettings):
 def _grid(values, valid):
     """图像行从负 Py 到正 Py。缺失点在 JSON 和 CSV 中留空。"""
     return np.where(valid, values, None).tolist()
-
-
-def _phase_step(waves, valid):
-    steps = []
-    for axis in (0, 1):
-        mask = np.moveaxis(valid, axis, 0)
-        adjacent = np.diff(np.moveaxis(waves, axis, 0), axis=0)[mask[:-1] & mask[1:]]
-        if adjacent.size:
-            steps.append(np.max(np.abs(adjacent)))
-    return float(max(steps)) if steps else None
 
 
 def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | None = None):
@@ -94,7 +84,7 @@ def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | Non
     intensity[y, x] = np.asarray(data.intensity)[passed]
     stats.update(epd_mm=float(np.asarray(system.paraxial.EPD()).item()),
                  arrived=len(x), launched=len(passed), rms_waves=float(np.sqrt(np.mean(values[passed]**2))),
-                 pv_waves=float(np.ptp(values[passed])), max_step_waves=_phase_step(w, intensity > 0))
+                 pv_waves=float(np.ptp(values[passed])), max_step_waves=phase_step(w, intensity > 0))
     return system, field, w, intensity, stats
 
 
@@ -149,7 +139,7 @@ def _interferogram(lens, spec):
                  common_points=int(valid.sum()), fringe_scale=spec.fringe_scale, tilt_x=spec.tilt_x,
                  tilt_y=spec.tilt_y, phase_waves=spec.phase_waves,
                  difference_rms_waves=float(np.sqrt(np.mean(diff[valid]**2))),
-                 difference_pv_waves=float(np.ptp(diff[valid])), max_step_waves=_phase_step(phase, valid))
+                 difference_pv_waves=float(np.ptp(diff[valid])), max_step_waves=phase_step(phase, valid))
     note = "两臂等强、归一化瞳完全重合，仅取共同通光区。"
     note += "计入主光线光程差，假定两臂起点同相。" if spec.include_opl else "各臂以主光线为零相位。"
     if spec.vertex_reference:

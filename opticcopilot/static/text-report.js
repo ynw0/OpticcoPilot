@@ -405,6 +405,8 @@ function formatOptilandText(entry, options = {}) {
       `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
       `RMS : ${textNum(d.rms_waves, 6)} λ   PV : ${textNum(d.pv_waves, 6)} λ   通光 : ${d.arrived}/${d.launched}`,
     ];
+    if(d.reference_radius_mm!=null)out.push("主光线参考球 · "+(d.pupil_reference==="YZ"?"YZ 出瞳 · ":"")+
+      "采样半径 "+textNum(d.reference_radius_mm)+" mm");
     for (const [label, part] of [["子午 Py (Px=0)", d.sections?.tangential], ["弧矢 Px (Py=0)", d.sections?.sagittal]]) {
       if (!part?.pupil?.length) continue;
       out.push("", `${label} (到达/发射 ${part.arrived}/${part.launched}):`);
@@ -482,6 +484,9 @@ function formatOptilandText(entry, options = {}) {
     for(const row of d.samples){
       lines.push("","视场 "+row.field_deg+"°");
       if(row.error){lines.push(row.error);continue;}
+      if(row.sources.some(s=>s.cutoff_x_lp_mm!=null))
+        lines.push(textTable(["波长 nm","采样半径 mm","X 带宽 lp/mm","Y 带宽 lp/mm","最大相邻 OPD 差 λ"],row.sources.map(s=>[
+          s.wavelength_nm,textNum(s.reference_radius_mm),textNum(s.cutoff_x_lp_mm),textNum(s.cutoff_y_lp_mm),textNum(s.max_step_waves)])));
       lines.push("共同采样上限 "+textNum(row.nyquist_lp_mm)+" lp/mm"+(row.undersampled?" · 存在混叠风险":""),
         textTable(["波长 nm","像面间距 μm","归一权重","异常原因"],row.sources.map(s=>[
           textWave(s.wavelength_nm),textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),

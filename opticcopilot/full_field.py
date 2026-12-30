@@ -7,9 +7,9 @@ import numpy as np
 from pydantic import Field
 
 from .aberrations import _system, seidel_contributions, wavefront_pupil
-from .imaging import chief_intercept
+from .imaging import chief_intercept, require_wavefront
 from .jobs import progress
-from .model import Lens, Model, require_coaxial
+from .model import Lens, Model
 from .zernike import ZernikeSettings, fit_coefficients, fit_grid
 
 
@@ -46,7 +46,7 @@ def _peaks(points, mode):
 
 
 def full_field(lens: Lens, spec: FullField):
-    require_coaxial(lens, "全视场波前像差")
+    require_wavefront(lens, "全视场波前像差")
     if spec.field_deg not in lens.fields or not lens.fields[-1]:
         raise ValueError("中心须为镜头已有视场，且全视场分析至少需要一个非零场。")
     if spec.term > spec.fit_terms:
@@ -86,7 +86,8 @@ def full_field(lens: Lens, spec: FullField):
                 if chief is None:
                     raise ValueError("主光线未到达像面，无法建立参考球。")
                 row["chief_mm"] = chief.tolist()
-                _, _, opd, passed, _ = wavefront_pupil(system, field, spec.rings, spec.remove_tilt, pupil, weights)
+                _, data, opd, passed, _ = wavefront_pupil(system, field, spec.rings, spec.remove_tilt, pupil, weights)
+                row["reference_radius_mm"] = data.radius
                 row.update(arrived=int(passed.sum()), launched=len(passed), valid_weight=float(weights[passed].sum()))
                 fit, _ = fit_coefficients(matrix, weights, terms, opd, passed, wave)
                 coefficients = fit.pop("coefficients")
@@ -116,7 +117,10 @@ def full_field(lens: Lens, spec: FullField):
                       peaks={mode: _peaks(valid, mode) for mode in ("absolute", "relative")},
                       max_residual={k: worst[k] for k in ("x", "y", "residual_waves", "condition")})
     # 三级贡献保持原设计最大场的有符号 mm，不能当作逐点 Zernike 波数。
-    if lens.has_mirrors:
+    if lens.has_toroid:
+        result["note"] += "参考球按 YZ 近轴出瞳确定。"
+        result["seidel_error"] = "柱面和环曲面不适用旋转对称赛德尔分解。"
+    elif lens.has_mirrors:
         result["seidel_error"] = "含反射面，仅报告实光线波前，未采用透射系统的三级分解。"
     else:
         try:

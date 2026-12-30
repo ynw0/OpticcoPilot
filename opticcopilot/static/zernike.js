@@ -136,24 +136,24 @@ function drawZernike(panel,data){
   const rows=data.fields??[data],scan=!!data.fields,valid=rows.filter(r=>!r.error);
   const num=v=>Number.isFinite(v)?Number(v.toPrecision(8)):"—";
   const title=data.convention+" · "+(data.terms??data.coefficients.length)+" 项 · "+data.wavelength_nm+" nm";
-  const summary=["视场 °","Hx","Hy","通过 / 发射","有效权重","OPD RMS λ","残差 RMS λ","残差 PV λ","条件数","失效原因"];
+  const summary=["视场 °","Hx","Hy","通过 / 发射","有效权重","OPD RMS λ","残差 RMS λ","残差 PV λ","条件数","参考球采样半径 mm","失效原因"];
   const summaryRow=r=>[r.field_deg,r.hx,r.hy,r.launched==null?"—":r.arrived+" / "+r.launched,
-    r.valid_weight,r.rms_waves,r.residual_waves,r.residual_pv_waves,r.condition,r.error??""];
+    r.valid_weight,r.rms_waves,r.residual_waves,r.residual_pv_waves,r.condition,r.reference_radius_mm,r.error??""];
   const columns=["j","径向阶 n","方位阶 m","系数 λ","系数 nm"];
   const coefficient=t=>[t.j,t.n,t.m,t.waves,t.nm??t.waves*data.wavelength_nm];
   const meta=[data.convention,data.terms??data.coefficients.length,data.normalization,data.obscuration??0,data.wavelength_nm,
-    data.scan??"single",data.sampling??"hexapolar",data.rings,data.remove_tilt,data.reference];
+    data.scan??"single",data.sampling??"hexapolar",data.rings,data.remove_tilt,data.reference,data.pupil_reference];
   function exportRows(){
     const values=rows.flatMap(r=>{
       const head=[...meta,...summaryRow(r)];
       return r.error?[[...head,...columns.map(()=>null)]]:r.coefficients.map(t=>[...head,...coefficient(t)]);
     });
     saveTableCsv("Zernike-"+(data.basis??"osa"),["编号标准","拟合项数","归一化","遮拦比","波长 nm","方向","采样","环数",
-      "去除倾斜与活塞","参考基准",...summary,...columns],values);
+      "去除倾斜与活塞","参考基准","出瞳基准",...summary,...columns],values);
   }
   panel.append(bar(title,control("导出 Zernike 系数 CSV",exportRows)));
   panel.append(bar(data.normalization??"单位圆 RMS 归一",data.basis==="annular"?"ε = "+data.obscuration:"",
-    data.sampling==="gaussian_quad"?"高斯求积":"六角环等权",data.rings+" 环","主光线参考球",
+    data.sampling==="gaussian_quad"?"高斯求积":"六角环等权",data.rings+" 环",data.pupil_reference==="YZ"?"主光线参考球 · YZ 出瞳":"主光线参考球",
     data.remove_tilt?"已去活塞和倾斜":"保留活塞和倾斜",scan?data.scan+" · "+data.field_sampling:""));
   if(!valid.length){analysisTable(summary,rows.map(summaryRow),panel);return;}
   const graph=document.createElement("div"),table=document.createElement("div"),picker=document.createElement("select");

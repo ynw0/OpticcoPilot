@@ -440,6 +440,47 @@ def chief_ray(system, angle, image_frame=None, propagation_sign=1, *, hx=0.0, hy
     return out
 
 
+def require_wavefront(lens, operation):
+    require_coaxial(lens, operation, allow_toroidal=True)
+    if lens.has_toroid:
+        require_transmissive(lens, operation)
+        if lens.aperture_type == "objectCone":
+            raise ValueError(f"{operation}尚不支持柱面或环曲面的物方锥角瞳采样。")
+
+
+def check_reference_sphere(data, passed):
+    # Optiland 0.7.0 对不相交的回投光线把判别式截为 0。核对实际瞳点，避免把最近点当交点。
+    radius = data.radius
+    if not np.isfinite(radius) or radius <= 0:
+        raise ValueError("主光线参考球没有有效采样半径。")
+    x, y, z = data.reference_center
+    distance = np.sqrt((data.pupil_x[passed]-x)**2 + (data.pupil_y[passed]-y)**2 + (data.pupil_z[passed]-z)**2)
+    misses = np.count_nonzero(~np.isclose(distance, radius, rtol=1e-9, atol=1e-8))
+    if misses:
+        raise ValueError(f"{misses} 条通光光线回投未落在参考球上，请核对像面与出瞳位置。")
+
+
+def phase_step(waves, valid):
+    steps = []
+    for axis in (0, 1):
+        mask = np.moveaxis(valid, axis, 0)
+        adjacent = np.diff(np.moveaxis(waves, axis, 0), axis=0)[mask[:-1] & mask[1:]]
+        if adjacent.size:
+            steps.append(np.max(np.abs(adjacent)))
+    return float(max(steps)) if steps else None
+
+
+def pupil_phase_step(analysis, data):
+    """按 Optiland UniformDistribution 的发射坐标还原网格，不跨遮挡取相位差。"""
+    size = analysis.num_rays
+    passed = data.intensity > 0
+    x, y = (np.rint((axis[passed]+1)*(size-1)/2).astype(int)
+            for axis in (analysis.distribution.x, analysis.distribution.y))
+    grid = np.full((size, size), np.nan)
+    grid[y, x] = data.opd[passed]
+    return phase_step(grid, np.isfinite(grid))
+
+
 def fft_axes(system, field, grid):
     """Optiland MTF 按像面 Y、X 方向依次返回频率轴和调制度，显式指定瞳面与 FFT 网格避免静默降采样。"""
     from optiland.mtf import FFTMTF
@@ -451,7 +492,7 @@ def fft_axes(system, field, grid):
             for j, axis in enumerate((m.freq_tang, m.freq_sag))]
 
 
-def _fft_psf_eval(system, field, grid):
+def fft_psf(system, field, grid, lens):
     """使用显式 num_rays=grid、grid_size=2*grid 计算 FFT PSF 及其像面间距与截止频率。"""
     from optiland.psf._fft_sampling import pupil_frequency_steps
     from optiland.psf.fft import FFTPSF
@@ -460,16 +501,21 @@ def _fft_psf_eval(system, field, grid):
     image = np.asarray(psf.psf, dtype=float)
     if not np.isfinite(image).all() or image.max() <= 0:
         raise ValueError("瞳面没有有效的衍射能量。")
-    x, _ = psf.cross_section(axis="x", through="center")
-    y, _ = psf.cross_section(axis="y", through="center")
-    dx_um, dy_um = float(x[1] - x[0]), float(y[1] - y[0])
-    if not (math.isfinite(dx_um) and dx_um > 0 and math.isfinite(dy_um) and dy_um > 0):
-        raise ValueError("像面采样间距不可用。")
+    data = psf.get_data(field, system.primary_wavelength)
+    sampling = {}
+    if lens.has_toroid:
+        check_reference_sphere(data, data.intensity > 0)
+        step = pupil_phase_step(psf, data)
+        if step is None or step > 0.5:
+            raise ValueError("FFT 通光瞳点不足或相邻 OPD 差超过半波，请加密瞳面网格。")
+        sampling = dict(max_step_waves=step, reference_radius_mm=data.radius, pupil_reference="YZ")
+    # Optiland 0.7 的切向和弧矢频率步长分别由 ±Y、±X 边缘方向余弦标定。
     step_y, step_x = pupil_frequency_steps(system, field, system.primary_wavelength, grid)
-    cutoff_t = float((grid - 1) * float(np.asarray(step_y).item()))
-    cutoff_s = float((grid - 1) * float(np.asarray(step_x).item()))
-    if not (math.isfinite(cutoff_t) and cutoff_t > 0 and math.isfinite(cutoff_s) and cutoff_s > 0):
-        raise ValueError("当前视场的衍射截止频率不可用。")
+    step_x, step_y = (float(np.asarray(v).item()) for v in (step_x, step_y))
+    for axis, step in (("X", step_x), ("Y", step_y)):
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError(f"{axis} 向边缘光线无法标定 FFT 像面间距，请使用惠更斯积分。")
+    dx_um, dy_um = (1000 / (psf.grid_size * v) for v in (step_x, step_y))
     g_size = image.shape[0]
     ideal_image = np.zeros((g_size, g_size), dtype=float)
     for pupil in psf.pupils:
@@ -480,10 +526,16 @@ def _fft_psf_eval(system, field, grid):
         ideal_image += np.abs(np.fft.fftshift(np.fft.fft2(padded))) ** 2
     ideal_lsf = (ideal_image.sum(axis=1), ideal_image.sum(axis=0))
     return {
+        **sampling,
         "image": image,
         "ideal_lsf": ideal_lsf,
+        "pupil_arrived": int(np.count_nonzero(data.intensity > 0)),
+        "pupil_launched": int(data.intensity.size),
+        "pupil_grid": int(psf.num_rays),
+        "fft_grid": int(psf.grid_size),
+        "strehl": float(np.asarray(psf.strehl_ratio()).item()),
         "pixel_um": (dx_um, dy_um),
-        "cutoff_lp_mm": (cutoff_t, cutoff_s),
+        "cutoff_lp_mm": ((grid-1)*step_y, (grid-1)*step_x),
         "nyquist_lp_mm": (500.0 / dy_um, 500.0 / dx_um),
     }
 
@@ -574,7 +626,7 @@ def trace(
     if with_distortion:
         require_coaxial(lens, "旋转对称畸变计算")
     if frequency is not None:
-        require_coaxial(lens, "同轴 FFT MTF 计算")
+        require_wavefront(lens, "同轴 FFT MTF 计算")
     lens = shared_aperture(lens)
     frames = surface_frames(lens)
     image_frame = frames[-1]
@@ -711,7 +763,7 @@ def trace(
                     continue
                 hx_f, hy_f = normalized_field_xy(o, f_idx)
                 try:
-                    psf_data = _fft_psf_eval(o, (hx_f, hy_f), grid)
+                    psf_data = fft_psf(o, (hx_f, hy_f), grid, lens)
                 except ValueError as exc:
                     raise ValueError(f"{row['field_deg']}°、{wave} nm，{exc}") from exc
                 if _psf_cache is not None:
@@ -928,7 +980,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
     """按共同像面坐标对各色 PSF 的复 OTF 作非相干叠加。"""
     from .jobs import progress
 
-    require_coaxial(lens, "同轴多色衍射 MTF")
+    require_wavefront(lens, "同轴多色衍射 MTF")
     lens = shared_aperture(lens)
     final_sign = propagation_signs(lens)[-1]
     f = np.asarray(frequencies, dtype=float)
@@ -952,7 +1004,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
         weight = flux * (lens.wavelength_weights[i] if lens.wavelength_weights else 1)
         if not np.isfinite(weight) or weight <= 0:
             raise ValueError(f"{wave:g} nm 透过通量无效。")
-        psf_data = _fft_psf_eval(o, (0.0, hy), grid)
+        psf_data = fft_psf(o, (0.0, hy), grid, lens)
         otf_t, otf_s = _otf_from_psf(
             psf_data["image"], psf_data["pixel_um"], f, offset, ideal_lsf=psf_data["ideal_lsf"]
         )

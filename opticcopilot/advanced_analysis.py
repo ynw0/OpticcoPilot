@@ -2,9 +2,10 @@
 
 import numpy as np
 
-from .aberrations import Diffraction, diffraction, wavefront_pupil
+from .aberrations import wavefront_pupil
 from .cone import trace_bundle
-from .imaging import chief_intercept, field_axis, normalized_field, optic, pupil_phase_step
+from .imaging import (_otf_from_psf, chief_intercept, fft_psf, field_axis, fixed_object_fields,
+                      normalized_field, normalized_field_xy, optic, pupil_phase_step, selected_field)
 from .jobs import progress
 from .model import Lens
 
@@ -139,8 +140,6 @@ def wave_distribution(lens, spec):
         "wavelength_weights": lens.wavelength_weights or [1.0] * len(waves),
     }
     if kind == "wave_rms_map":
-        if not lens.fields[-1]:
-            raise ValueError("二维场分布需要至少一个非零视场。")
         if spec.map_size % 2 != 1:
             raise ValueError("二维场分布网格必须为奇数点。")
         half = spec.map_size // 2
@@ -150,11 +149,9 @@ def wave_distribution(lens, spec):
             for i in range(-half, half + 1)
             if i * i + j * j <= half * half
         ]
-        extent = (
-            lens.object_distance_mm * np.tan(np.radians(lens.fields[-1]))
-            if lens.object_distance_mm
-            else lens.fields[-1]
-        )
+        extent = float(optic(lens, spec.line).fields.max_field)
+        if not extent:
+            raise ValueError("二维场分布需要至少一个非零视场。")
         for line, wave in enumerate(waves):
             system = optic(lens, line)
             for i, j in coords:
@@ -176,9 +173,10 @@ def wave_distribution(lens, spec):
             unit="mm" if lens.object_distance_mm else "°",
         )
     else:
+        base_lens = fixed_object_fields(lens)
         for dz in focus:
             try:
-                shifted = _shifted(lens, dz)
+                shifted = _shifted(base_lens, dz)
                 failure = None
             except ValueError as exc:
                 failure = str(exc)
@@ -193,7 +191,7 @@ def wave_distribution(lens, spec):
                     if failure is not None:
                         raise ValueError(failure)
                     system = optic(shifted, line)
-                    field = (0.0, normalized_field(system, spec.field_deg))
+                    field = selected_field(system, lens, spec.field_deg)
                     row.update(_wave_point(system, field, wave, spec))
                 except (ArithmeticError, ValueError) as exc:
                     row["error"] = str(exc)
@@ -267,7 +265,7 @@ def huygens_image(system, field, spec, lens):
     }
 
 
-def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, position_count=1):
+def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, position_count=1, field_index=None):
     """Generate ray samples and physical PSFs for common-image transfer."""
     huygens = spec.kind in HUYGENS_SCANS
     sources = []
@@ -278,7 +276,7 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
     for line in lines:
         wave = lens.wavelengths[line]
         if huygens:
-            progress(f"惠更斯积分 · {spec.field_deg:g}° · {wave:g} nm",
+            progress(f"惠更斯积分 · Y={spec.field_deg:g}{lens.field_unit} · {wave:g} nm",
                      position_index * len(lines) + len(sources), position_count * len(lines))
         source = {
             "wavelength_nm": wave,
@@ -297,7 +295,12 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
         try:
             system = optic(lens, line)
             source["epd_mm"] = float(np.asarray(system.paraxial.EPD()).item())
-            field = (0.0, normalized_field(system, spec.field_deg))
+            if field_index is not None:
+                field = normalized_field_xy(system, field_index)
+            elif spec.kind == "huygens_field_mtf" and spec.field_points:
+                field = (0., normalized_field(system, spec.field_deg))
+            else:
+                field = selected_field(system, lens, spec.field_deg)
             xy, power, launched = _rays(system, field, spec.rings, lens)
             flux = float(power.sum())
             source.update(
@@ -329,10 +332,8 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
                     image, report = huygens_image(system, field, spec, lens)
                     source.update(report)
                 else:
-                    report = diffraction(
-                        lens, Diffraction(line=line, field_deg=spec.field_deg, grid=spec.grid), True,
-                    )
-                    image = np.asarray(report["intensity"], dtype=float)
+                    report = fft_psf(system, field, spec.grid, lens)
+                    image = report["image"]
                     source["fft_grid"] = report["fft_grid"]
                 pitch = np.asarray(report["pixel_um"], dtype=float) / 1000
                 source.update(
@@ -369,13 +370,10 @@ def _transfer_axes(payload, frequency, diffraction_mode):
         w = source["normalized_weight"]
         if diffraction_mode:
             _, image, pitch, offset = item
-            for k, axis in enumerate(("S", "T")):
-                lsf = image.sum(axis=k)
-                positions = (np.arange(len(lsf)) - len(lsf) // 2) * pitch[k] + offset[k]
+            t, s = _otf_from_psf(image, pitch * 1000, frequency, offset)
+            for k, (axis, response) in enumerate((("S", s), ("T", t))):
                 valid[axis] &= frequency <= 0.5 / pitch[k]
-                otf[axis] += w * (
-                    np.exp(-2j * np.pi * np.outer(frequency, positions)) @ lsf
-                )
+                otf[axis] += w * response
         else:
             _, xy, weights = item
             for k, axis in enumerate(("S", "T")):
@@ -443,7 +441,8 @@ def _sampled_extrema(samples, frequency, by_field):
                 j, value = min(valid, key=lambda v: v[1])
             else:
                 j, value = max(valid, key=lambda v: (v[1], -abs(samples[v[0]]["dz_mm"])))
-            point.update(index=j, mtf=value, field_deg=samples[j]["field_deg"], dz_mm=samples[j]["dz_mm"],
+            point.update(index=j, mtf=value, field_deg=samples[j]["field_deg"], field_x=samples[j]["field_x"],
+                         field_unit=samples[j]["field_unit"], dz_mm=samples[j]["dz_mm"],
                          at_scan_limit=not by_field and j in (0, len(samples)-1))
         extrema.append(point)
     return extrema
@@ -485,17 +484,29 @@ def transfer_analysis(lens, spec, detail):
         else:
             positions = _focus_positions(spec)
             stage = "几何离焦 MTF" if geometric else "多色衍射离焦 MTF"
-        for position in positions:
+        system_fields = (spec.kind == "huygens_mtf" and spec.huygens_all_fields) or (
+            spec.kind == "huygens_field_mtf" and not spec.field_points)
+        base_lens = lens if by_field else fixed_object_fields(lens)
+        for index, position in enumerate(positions):
             if not huygens:
                 progress(stage, len(samples), len(positions))
             dz = 0.0 if by_field else float(position)
             angle = float(position) if by_field else spec.field_deg
-            row = {"dz_mm": dz, "field_deg": angle}
+            row = {"dz_mm": dz, "field_deg": angle, "field_unit": lens.field_unit}
             try:
-                shifted = _shifted(lens, dz)
+                if system_fields:
+                    field_index = index
+                elif by_field and spec.kind == "huygens_field_mtf":
+                    field_index = None
+                else:
+                    if lens.fields.count(angle) != 1:
+                        raise ValueError("单场 Y 值对应多个 X，请按全部系统视场计算。")
+                    field_index = lens.fields.index(angle)
+                row["field_x"] = lens.fields_x[field_index] if lens.fields_x and field_index is not None else 0.
+                shifted = _shifted(base_lens, dz)
                 local = spec.model_copy(update={"field_deg": angle}) if by_field else spec
                 sources, payload, error = _spectral_sources(
-                    shifted, local, not geometric, position_index=len(samples), position_count=len(positions),
+                    shifted, local, not geometric, position_index=index, position_count=len(positions), field_index=field_index,
                 )
                 row["sources"] = sources
                 if error:

@@ -71,12 +71,8 @@ def _trace_real_chief(lens: Lens, line: int, obj_x: float, obj_y: float) -> tupl
     if distance is None:
         if math.hypot(obj_x, obj_y) >= 89.5:
             raise ValueError("视场角超出有效半球范围。")
-        probe_fields = [obj_y]
-        probe_x = [obj_x] if obj_x != 0.0 else None
         probe_type = "angle"
     else:
-        probe_fields = [obj_y]
-        probe_x = [obj_x] if obj_x != 0.0 else None
         probe_type = "object_height"
 
     # 构造仅含 (0,0) 与当前试探点的最小镜头，确保 Optiland 正确建立最大视场归一化与瞄准。
@@ -114,7 +110,7 @@ def _solve_real_image_height(
     """用二维阻尼牛顿法反求达到目标实像高 (target_x, target_y) mm 所需的物方坐标，返回 (obj_x, obj_y, residual_mm)。"""
     x, y = float(init_x), float(init_y)
     distance = lens.object_distance_mm
-    eps_base = 1e-4 if distance is None else 1e-4
+    eps_base = 1e-4
 
     ix, iy = _trace_real_chief(lens, line, x, y)
     rx, ry = ix - target_x, iy - target_y
@@ -226,7 +222,7 @@ def convert_fields(lens: Lens, spec: FieldConversion) -> dict:
     if target == "object_height" and distance is None:
         raise ValueError("物高视场需要有限物距。")
 
-    resolved = resolve_object_fields(lens, spec.line)
+    resolved = resolve_object_fields(lens, lens.field_reference_line)
     obj_coords = resolved["coords"]
     source_points = lens.field_points()
 

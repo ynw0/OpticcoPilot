@@ -186,7 +186,7 @@ function render() {
       render();
     };
     label.style.color = palette(j);
-    label.append(input, " F" + (j+1) + " · " + f.field_deg + "°");
+    label.append(input, " F" + (j+1) + " · " + opticalFieldLabel(f));
     return label;
   }));
   drawQualityAnalysis(L);
@@ -239,7 +239,7 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
     const mf = mtfFields[j];
     const tr = table.insertRow();
     for (const v of [
-      f.field_deg + "°",
+      opticalFieldLabel(f),
       f.arrived + " / " + f.launched,
       fmt(f.mean_intensity * 100, 2) + "%",
       fmt(f.rms_um, 2),
@@ -266,7 +266,7 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   root.querySelector(".resultHighlights").replaceChildren(...resultHighlights("quality",L,undefined,mtfFields,mode).childNodes);
   const legend=root.querySelector(".plots .legend");
   legend.replaceChildren(...fs.map((f,i)=>{
-    const tag=reportElement("span","● "+f.field_deg+"°");tag.style.color=palette(i);return tag;
+    const tag=reportElement("span","● "+opticalFieldLabel(f));tag.style.color=palette(i);return tag;
   }));
   if (hasMtf) {
     const frequency=mtfFields[0].mtf.T.at_lp_mm;
@@ -294,7 +294,7 @@ function plots(fs,spots=$("spots"),mtf=$("mtf"),mtfFields=fs) {
     let center = 5 + width * (i + 0.5);
     a.fillStyle = palette(i);
     a.textAlign = "center";
-    a.fillText(f.field_deg + "°", center, 28);
+    a.fillText(opticalFieldLabel(f), center, 28);
     for (const [x, y] of f.spots_um)
       a.fillRect(center + x * scale - 1.4, 149 - y * scale - 1.4, 3, 3);
   });
@@ -320,7 +320,7 @@ function plots(fs,spots=$("spots"),mtf=$("mtf"),mtfFields=fs) {
     }
     b.fillStyle="#496278";
     b.fillRect(62,250,472,1);
-    fs.forEach((f,i)=>b.fillText(f.field_deg+"°",62+slot*(i+.5),275,slot-1));
+    fs.forEach((f,i)=>b.fillText(opticalFieldLabel(f),62+slot*(i+.5),275,slot-1));
     return;
   }
   const {max,frequency}=mtfAxis(mtfFields,mtf);
@@ -379,15 +379,15 @@ function drawSpotMatrix(data, panel) {
     (data.cone_sampling?" · "+coneSamplingLabel(data.cone_sampling)+" · 立体角加权":"")+
     " · "+data.rings+" 环 · 统一 X/Y 范围 ±"+Number(limit.toPrecision(5))+" μm · ΔY 为质心相对参考点的偏移";
   const csv=control("导出点列指标 CSV",()=>saveTableCsv("点列矩阵",
-    ["结构","离焦 mm","波长 nm","视场 °","参考","参考谱线 nm","工作 F/# 参考 nm","入瞳 mm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
-    spectralLines.flatMap(l=>l.fields.map(f=>[l.configuration,l.dz_mm,l.wavelength_nm,f.field_deg,
+    ["结构","离焦 mm","波长 nm","视场 X","视场 Y","单位","参考","参考谱线 nm","工作 F/# 参考 nm","入瞳 mm","质心 RMS μm","参考 RMS μm","偏移 X μm","偏移 Y μm","到达","发射","异常"],
+    spectralLines.flatMap(l=>l.fields.map(f=>[l.configuration,l.dz_mm,l.wavelength_nm,f.field_x??0,f.field_deg,f.field_unit??"°",
       reference,data.reference_nm,data.aperture_reference_nm,l.epd_mm,f.rms_um,f.reference_rms_um,f.centroid_offset_um?.[0],f.centroid_offset_um?.[1],
       f.arrived,f.launched,f.error]))));
   const table = document.createElement("table");
   table.className = "spot-matrix";
   table.style.setProperty("--fields",spectralLines[0].fields.length);
   const header = table.createTHead().insertRow();
-  for (const title of ["波长 / 视场", ...spectralLines[0].fields.map(f => f.field_deg + "°")]) {
+  for (const title of ["波长 / 视场", ...spectralLines[0].fields.map(opticalFieldLabel)]) {
     const th = document.createElement("th");
     th.scope = "col";
     th.textContent = title;
@@ -417,7 +417,7 @@ function drawSpotMatrix(data, panel) {
       const canvas = document.createElement("canvas");
       const resolution=spectralLines.length*line.fields.length<=36?3:1;
       canvas.width = canvas.height = plotSize*resolution;
-      canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + field.field_deg + "° 点列图 · "+reference);
+      canvas.setAttribute("aria-label", line.wavelength_nm + " nm，" + opticalFieldLabel(field) + " 点列图 · "+reference);
       const ctx = canvas.getContext("2d");
       ctx.scale(resolution,resolution);
       ctx.strokeStyle = "#a1b4bf";
@@ -473,16 +473,16 @@ function drawStandardSpot(data, panel) {
   }
   const series=f=>f.wavelengths??[{wavelength_nm:data.wavelength_nm,spots_mm:f.spots_mm,
     intensity:f.intensity,rms_um:f.rms_um,geo_um:f.geo_um,arrived:f.arrived,launched:f.launched}];
-  analysisTable(["视场 °","综合 RMS μm","GEO μm","到达/发射","图格外点数","参考 X mm","参考 Y mm","说明"],
-    data.fields.map(f=>[f.field_deg,fmt(f.rms_um,6),fmt(f.geo_um,6),
+  analysisTable(["视场","综合 RMS μm","GEO μm","到达/发射","图格外点数","参考 X mm","参考 Y mm","说明"],
+    data.fields.map(f=>[opticalFieldLabel(f),fmt(f.rms_um,6),fmt(f.geo_um,6),
       f.arrived+"/"+f.launched,f.outside_plot??"—",fmt(f.center_mm?.[0],6),fmt(f.center_mm?.[1],6),f.error??""]),panel);
-  analysisTable(["视场 °","波长 nm","权重","同参考 RMS μm","GEO μm","到达/发射"],
-    data.fields.flatMap(f=>series(f).map(w=>[f.field_deg,w.wavelength_nm,w.weight??1,
+  analysisTable(["视场","波长 nm","权重","同参考 RMS μm","GEO μm","到达/发射"],
+    data.fields.flatMap(f=>series(f).map(w=>[opticalFieldLabel(f),w.wavelength_nm,w.weight??1,
       fmt(w.rms_um,6),fmt(w.geo_um,6),w.arrived+"/"+w.launched])),panel);
   panel.append(bar(control("导出点列数据 CSV",()=>saveTableCsv("标准点列图",
-    ["波长 nm","视场 °","像面 X mm","像面 Y mm","相对参考 ΔX μm","相对参考 ΔY μm","相对强度"],
+    ["波长 nm","视场","像面 X mm","像面 Y mm","相对参考 ΔX μm","相对参考 ΔY μm","相对强度"],
     data.fields.flatMap(f=>series(f).flatMap(w=>(w.spots_mm??[]).map(([x,y],i)=>
-      [w.wavelength_nm,f.field_deg,x,y,f.center_mm?(x-f.center_mm[0])*1000:null,
+      [w.wavelength_nm,opticalFieldLabel(f),x,y,f.center_mm?(x-f.center_mm[0])*1000:null,
         f.center_mm?(y-f.center_mm[1])*1000:null,w.intensity[i]])))))));
   if(data.comparison_error) panel.append("OS Optics 未复算："+data.comparison_error);
   const comparisons=data.comparisons??(data.comparison?[data.comparison]:[]);

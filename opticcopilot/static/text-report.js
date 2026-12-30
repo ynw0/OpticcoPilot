@@ -111,7 +111,7 @@ function formatAnalyzeText(entry, options = {}) {
   const summaryRows = L.fields.map((f, j) => {
     const mf = mtfFields[j];
     const row = [
-      `${Number(f.field_deg).toFixed(2)}°`,
+      opticalFieldLabel(f),
       `${f.arrived}/${f.launched}`,
       `${textNum(f.mean_intensity * 100, 2)}%`,
       textNum(f.rms_um, 4),
@@ -224,7 +224,7 @@ function formatSingleRayText(entry) {
     "逐面实光线追迹数据",
     "",
     `镜头 : ${entry.lens?.name || "未命名"}`,
-    `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   光瞳 : (${d.px}, ${d.py})`,
+    `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${opticalFieldLabel(d)}   光瞳 : (${d.px}, ${d.py})`,
     `光程基准 : ${origin}`,
     "",
     textTable(
@@ -364,7 +364,7 @@ function formatOptilandText(entry, options = {}) {
       "离焦 MTF 与 RMS",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   频率 : ${d.frequency} lp/mm`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${opticalFieldLabel(d)}   频率 : ${d.frequency} lp/mm`,
       "",
       textTable(
         ["离焦 mm", "总长 mm", "通过/发射", "RMS μm", "MTF T", "MTF S", "备注"],
@@ -402,7 +402,7 @@ function formatOptilandText(entry, options = {}) {
       "波前光程差 (OPD)",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${opticalFieldLabel(d)}   去倾斜/活塞 : ${d.remove_tilt ? "是" : "否"}`,
       `RMS : ${textNum(d.rms_waves, 6)} λ   PV : ${textNum(d.pv_waves, 6)} λ   通光 : ${d.arrived}/${d.launched}`,
     ];
     if(d.reference_radius_mm!=null)out.push("主光线参考球 · "+(d.pupil_reference==="YZ"?"YZ 出瞳 · ":"")+
@@ -482,7 +482,7 @@ function formatOptilandText(entry, options = {}) {
       d.wavelengths_nm.map(textWave).join(" / ")+" nm · "+textPolLabel(d.polarization)+" · 通量采样 "+d.rings+" 环",
       "瞳面 "+d.pupil_grid+" × "+d.pupil_grid+" · 像面 "+d.image_grid+" × "+d.image_grid,d.note];
     for(const row of d.samples){
-      lines.push("","视场 "+row.field_deg+"°");
+      lines.push("","视场 "+opticalFieldLabel(row));
       if(row.error){lines.push(row.error);continue;}
       if(row.sources.some(s=>s.cutoff_x_lp_mm!=null))
         lines.push(textTable(["波长 nm","采样半径 mm","X 带宽 lp/mm","Y 带宽 lp/mm","最大相邻 OPD 差 λ"],row.sources.map(s=>[

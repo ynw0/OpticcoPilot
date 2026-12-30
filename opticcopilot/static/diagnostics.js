@@ -144,7 +144,7 @@ function renderDiagnostic(view,data,args,display,panel){
   if (view === "energy") {
     const field = data.fields.find(f => f.field_deg === fieldAngle);
     drawChart("几何包围能量比例 / 质心半径 μm", field.energy.radius_um,
-      [{name:field.field_deg + "°", y:field.energy.fraction}]);
+      [{name:opticalFieldLabel(field), y:field.energy.fraction}]);
     panel.append("R80 " + fmt(field.ee80_um) + " μm · 最大半径 " + fmt(field.geo_um) +
       " μm · 通光 " + field.arrived + " / " + field.launched);
     drawTable(["面", "面后介质", "折射率"],
@@ -201,7 +201,7 @@ function renderDiagnostic(view,data,args,display,panel){
             ? v.surface + " (反射面)"
             : v.surface;
     const signLabel = (v) => (v.propagation_sign == null ? "—" : v.propagation_sign > 0 ? "+1" : "-1");
-    panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
+    panel.append(bar(`${data.wavelength_nm} nm · ${opticalFieldLabel(data)} · P(${data.px}, ${data.py}) · 光程起点为${origin}`));
     panel.append("含全局/局部交点、法线与方向余弦；入射角相对法线，轴夹角相对 +Z 轴，光程带符号。");
     panel.append(bar(control("导出逐面光线 CSV",()=>{
       const stopped=data.path.find(v=>v.passed===false)?.surface;
@@ -265,7 +265,7 @@ function renderDiagnostic(view,data,args,display,panel){
     }
   } else if (view === "polarization_ray") {
     const s = data.summary;
-    panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 入射态 ${data.input_state} · 到达 ${data.arrived ? "是" : "否"}`));
+    panel.append(bar(`${data.wavelength_nm} nm · ${opticalFieldLabel(data)} · P(${data.px}, ${data.py}) · 入射态 ${data.input_state} · 到达 ${data.arrived ? "是" : "否"}`));
     if (s) {
       panel.append(bar(
         `总透射率 ${fmt(s.transmittance * 100, 3)}%`,
@@ -459,9 +459,9 @@ function renderDiagnostic(view,data,args,display,panel){
     ));
     panel.append(bar(
       `最大畸变 ${fmt(s.max_distortion_pct, 3)}%`,
-      `边角相对照度 ${fmt(s.corner_illumination_pct, 2)}%`,
+      `最大场相对照度 ${fmt(s.corner_illumination_pct, 2)}%`,
       `中心/边缘 Strehl ${fmt(s.center_strehl, 3)} / ${fmt(s.edge_strehl, 3)}`,
-      `对比度保持 ${fmt((s.contrast_retention ?? 0) * 100, 1)}%`,
+      `对比度保持 ${fmt(s.contrast_retention==null?null:s.contrast_retention*100, 1)}%`,
     ));
     panel.append(bar(control("下载模拟像面 PNG", () => {
       const a = document.createElement("a");
@@ -483,7 +483,7 @@ function renderDiagnostic(view,data,args,display,panel){
     panel.append(gridWrap);
     if (Array.isArray(data.psf_zones) && data.psf_zones.length) {
       drawTable(
-        ["视场 °", "相对视场", "Strehl", "PSF FWHM μm", "畸变 %", "相对照度 %"],
+        ["视场 °", "相对视场", "Strehl", "PSF X 半高宽 μm", "畸变 %", "相对照度 %"],
         data.psf_zones.map(z => [
           fmt(z.field_deg, 2), fmt(z.relative_field, 2), fmt(z.strehl, 4),
           fmt(z.fwhm_um, 2), fmt(z.distortion_pct, 3), fmt(z.relative_illumination_pct, 2),
@@ -493,18 +493,18 @@ function renderDiagnostic(view,data,args,display,panel){
   } else if (view === "fiber_coupling") {
     const s = data.summary || {};
     panel.append(bar(
-      `${data.wavelength_nm} nm · ${data.field_deg}° · F/${fmt(data.working_fno, 2)} · MFD ${fmt(data.mfd_um, 3)} μm（NA ${fmt(data.fiber_na, 4)}）`,
+      `${data.wavelength_nm} nm · ${opticalFieldLabel(data)} · F/${fmt(data.working_fno, 2)} · MFD ${fmt(data.mfd_um, 3)} μm（NA ${fmt(data.fiber_na, 4)}）`,
       `Strehl ${fmt(data.strehl, 4)}`,
     ));
     panel.append(bar(
       `接收耦合效率 ${fmt((s.receiver_efficiency ?? 0) * 100, 2)}%`,
       `系统总效率 ${fmt((s.system_efficiency ?? 0) * 100, 2)}%`,
       `插入损耗 ${s.insertion_loss_db == null ? "—" : fmt(s.insertion_loss_db, 3) + " dB"}`,
-      `1 dB 容差：Δx ±${fmt(s.tolerance_1db_decenter_x_um, 2)} μm · θx ±${fmt(s.tolerance_1db_tilt_x_deg, 2)}° · Δz ±${fmt(s.tolerance_1db_defocus_um, 2)} μm`,
+      `1 dB 半宽 · Δx / Δy ${fmt(s.tolerance_1db_decenter_x_um, 2)} / ${fmt(s.tolerance_1db_decenter_y_um, 2)} μm · θx / θy ${fmt(s.tolerance_1db_tilt_x_deg, 2)} / ${fmt(s.tolerance_1db_tilt_y_deg, 2)}° · Δz ${fmt(s.tolerance_1db_defocus_um, 2)} μm`,
     ));
     panel.append(bar(control("导出失调扫描 CSV", () => {
       const out = [];
-      for (const [axis, unit] of [["decenter_x_um", "μm"], ["decenter_y_um", "μm"], ["tilt_x_deg", "°"], ["defocus_um", "μm"]]) {
+      for (const [axis, unit] of [["decenter_x_um", "μm"], ["decenter_y_um", "μm"], ["tilt_x_deg", "°"], ["tilt_y_deg", "°"], ["defocus_um", "μm"]]) {
         for (const pt of (data.scans?.[axis] || [])) {
           out.push([axis, unit, pt.offset, pt.receiver_efficiency, pt.system_efficiency]);
         }
@@ -520,7 +520,7 @@ function renderDiagnostic(view,data,args,display,panel){
         { pts: data.scans?.decenter_x_um || [], color: "#2563eb", dash: [] },
         { pts: data.scans?.decenter_y_um || [], color: "#16a34a", dash: [5, 3] },
       ]},
-      { title: "角度倾斜 θx (°)", curves: [{ pts: data.scans?.tilt_x_deg || [], color: "#dc2626", dash: [] }] },
+      { title: "角度倾斜 θx / θy (°)", curves: [{ pts: data.scans?.tilt_x_deg || [], color: "#dc2626", dash: [] }, {pts:data.scans?.tilt_y_deg||[],color:"#16a34a",dash:[5,3]}] },
       { title: "轴向离焦 Δz (μm)", curves: [{ pts: data.scans?.defocus_um || [], color: "#9333ea", dash: [] }] },
     ];
     panels.forEach((cfg, idx) => {
@@ -648,7 +648,7 @@ function renderDiagnostic(view,data,args,display,panel){
     ctx.font="17px sans-serif";ctx.fillStyle="#254762";ctx.textAlign="center";
     for(const sign of [-1,0,1])ctx.fillText(Number((sign*amplitude).toPrecision(4))+" λ",260+sign*200,559,114);
     const pupil=document.createElement("figure");
-    pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+data.field_deg+"°"),canvas);
+    pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data)),canvas);
     panel.append(
       pupil,
       "主光线参考球" + (data.pupil_reference==="YZ"?" · YZ 出瞳":"") +
@@ -1006,9 +1006,8 @@ function analysisRequest(view,plot) {
       input_state: ["unpolarized","H","V","L45","L-45","RCP","LCP"].includes(polVal) ? polVal : "unpolarized",
     });
   } else if (view === "image_simulation") {
-    delete args.line;
     Object.assign(args, {
-      target: "usaf_bars",
+      line:null, sensor_half_height_mm:null, target: "usaf_bars",
       image_size_px: 256,
       psf_grid: 64,
       psf_zones: 3,
@@ -1020,6 +1019,8 @@ function analysisRequest(view,plot) {
     Object.assign(args, {
       field_deg: angle,
       grid: Math.min(256, Math.max(64, Number($("grid").value) || 128)),
+      mfd_um:null,fiber_na:null,decenter_x_um:0,decenter_y_um:0,tilt_x_deg:0,tilt_y_deg:0,defocus_um:0,
+      scan_decenter_um:10,scan_tilt_deg:5,scan_defocus_um:50,scan_points:21,
     });
   } else if (view === "element_drawing") {
     Object.assign(args, { element: 1, grade: "precision", include_pdf: true });
@@ -1093,7 +1094,7 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     drawChart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
       ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));
     drawChart("RMS μm / 离焦 mm", axis,
-      [{name:data.field_deg + "°", y:data.samples.map(v => v.rms_um ?? null)}]);
+      [{name:opticalFieldLabel(data), y:data.samples.map(v => v.rms_um ?? null)}]);
     drawTable(["离焦 mm", "首面至像面 mm", "通过 / 发射", "RMS μm", "MTF T", "MTF S"],
       data.samples.map(v => [fmt(v.dz_mm, 5), fmt(v.ttl_mm??null, 6), v.error || v.arrived + " / " + v.launched,
         fmt(v.rms_um), fmt(v.T, 5), fmt(v.S, 5)]));

@@ -15,10 +15,12 @@ from .imaging import (
     check_reference_sphere,
     fft_psf,
     require_wavefront,
+    selected_field as _field,
     chief_intercept,
     chief_ray,
     distortion,
     field_axis,
+    fixed_object_fields,
     normalized_field,
     optic,
     optical_surface_indices,
@@ -44,20 +46,20 @@ class Aberrations(Model):
 
 class Diffraction(Model):
     line: int = Field(default=0, ge=0)
-    field_deg: float = Field(default=0, ge=0, lt=90)
+    field_deg: float = Field(default=0, description="场点 Y，单位与镜头视场表相同")
     grid: Literal[64, 128, 256, 512] = 128
 
 
 class SingleRay(Model):
     line: int = Field(default=0, ge=0)
-    field_deg: float = Field(default=0, ge=0, lt=90)
+    field_deg: float = Field(default=0, description="场点 Y，单位与镜头视场表相同")
     px: float = Field(default=0, ge=-1, le=1)
     py: float = Field(default=0, ge=-1, le=1)
 
 
 class Wavefront(Model):
     line: int = Field(default=0, ge=0)
-    field_deg: float = Field(default=0, ge=0, lt=90)
+    field_deg: float = Field(default=0, description="场点 Y，单位与镜头视场表相同")
     rings: int = Field(default=15, ge=2, le=64)
     remove_tilt: bool = False
     section_points: int | None = Field(default=None, ge=3, le=513,
@@ -80,12 +82,6 @@ def _system(lens, line):
     if line >= len(lens.wavelengths):
         raise ValueError("谱线编号超出当前设计。")
     return optic(lens, line)
-
-
-def _field(system, lens, angle):
-    if angle not in lens.fields:
-        raise ValueError(f"镜头数据中没有 {angle:g}° 视场。")
-    return system.fields.get_field_coords()[lens.fields.index(angle)]
 
 
 def aberrations(lens: Lens, spec: Aberrations):
@@ -218,12 +214,12 @@ def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     require_wavefront(lens, "同轴 FFT 衍射 PSF/MTF 分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
-    if chief_ray(system, spec.field_deg) is None:
-        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立衍射参考球。")
+    if chief_intercept(system, field) is None:
+        raise ValueError(f"Y={spec.field_deg:g}{lens.field_unit} 主光线未通过，无法建立衍射参考球。")
     result = fft_psf(system, field, spec.grid, lens)
     image = result.pop("image")
-    result.pop("ideal_lsf")
-    result.update(field_deg=spec.field_deg, wavelength_nm=lens.wavelengths[spec.line], shape=list(image.shape),
+    result.update(field_deg=spec.field_deg, field_x=lens.field_points()[lens.fields.index(spec.field_deg)][0],
+                  field_unit=lens.field_unit, wavelength_nm=lens.wavelengths[spec.line], shape=list(image.shape),
                   pixel_um=list(result["pixel_um"]))
     if detail:
         result["intensity"] = (image / image.max()).tolist()
@@ -300,8 +296,8 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     require_wavefront(lens, "同轴波前光程差分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
-    if chief_ray(system, spec.field_deg) is None:
-        raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法建立波前参考球。")
+    if chief_intercept(system, field) is None:
+        raise ValueError(f"Y={spec.field_deg:g}{lens.field_unit} 主光线未通过，无法建立波前参考球。")
     if spec.section_points is not None and spec.section_points % 2 == 0:
         raise ValueError("截面点数须为奇数，确保包含主光线。")
     opd, data, all_values, passed, plane = wavefront_pupil(
@@ -313,6 +309,7 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     sections = _sections(system, field, spec, px, py, all_values, passed, plane)
     result = {
         "wavelength_nm": lens.wavelengths[spec.line],
+        "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0], "field_unit": lens.field_unit,
         "field_deg": spec.field_deg,
         "rms_waves": float(np.sqrt(np.mean(values**2))),
         "pv_waves": float(np.ptp(values)),
@@ -515,6 +512,7 @@ def trace_path(system, lens, spec):
             break
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
+        "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0], "field_unit": lens.field_unit,
         "field_deg": spec.field_deg, "px": spec.px, "py": spec.py,
         "coaxial": lens.is_coaxial,
         "has_mirrors": lens.has_mirrors,
@@ -638,7 +636,9 @@ def through_focus(lens: Lens, spec: FocusSeries):
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
         raise ValueError("所选谱线或视场不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
-    data = shared_aperture(lens).model_dump(exclude={"solves"})
+    if lens.fields.count(spec.field_deg) != 1:
+        raise ValueError("单场 Y 值对应多个 X，请用点列图矩阵扫描离焦。")
+    data = fixed_object_fields(shared_aperture(lens)).model_dump(exclude={"solves"})
     data["wavelengths"] = [lens.wavelengths[spec.line]]
     data["wavelength_weights"] = None
     for s, surface in zip(data["surfaces"], lens.surfaces, strict=True):
@@ -661,7 +661,8 @@ def through_focus(lens: Lens, spec: FocusSeries):
         except (ValueError, ArithmeticError) as exc:
             row["error"] = str(exc)
         samples.append(row)
-    return {"samples": samples, "field_deg": spec.field_deg,
+    return {"samples": samples, "field_deg": spec.field_deg, "field_unit": lens.field_unit,
+            "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0],
             "wavelength_nm": lens.wavelengths[spec.line], "frequency": spec.frequency}
 
 
@@ -707,6 +708,8 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
             h = float(normalized_field(system, angle)) * (-1 if spec.scan[0] == "-" else 1)
             field = (h, 0.) if spec.scan[1] == "X" else (0., h)
         row = dict(field_deg=angle, hx=float(field[0]), hy=float(field[1]))
+        if single:
+            row.update(field_x=lens.field_points()[lens.fields.index(angle)][0], field_unit=lens.field_unit)
         try:
             if chief_intercept(system, field) is None:
                 raise ValueError("主光线未通过，无法建立参考球。")
@@ -746,15 +749,14 @@ class SpotMatrix(Model):
     selected_configuration: str | None = Field(default=None, description="解析全部拾取后，仅输出基准和此结构")
 
 
-def _matrix_rays(system, lens, angle, rings, use_chief):
-    field = normalized_field(system, angle)
-    bundle = trace_bundle(system, lens, (0., field), rings)
+def _matrix_rays(system, lens, field, rings, use_chief):
+    bundle = trace_bundle(system, lens, field, rings)
     group = system.surfaces
     xy = np.column_stack((group.x[-1], group.y[-1]))
     power = bundle.power
     ok = (power > 0) & np.isfinite(power) & np.isfinite(xy).all(axis=1)
     xy = xy[ok]
-    cell = dict(field_deg=angle, launched=len(power), arrived=len(xy))
+    cell = dict(launched=len(power), arrived=len(xy))
     if not len(xy):
         cell["error"] = "无有效光线到达像面"
         return cell, None
@@ -764,7 +766,7 @@ def _matrix_rays(system, lens, angle, rings, use_chief):
                 rms_um=float(1000*np.sqrt(np.average(np.sum((xy-center)**2, axis=1), weights=weights))))
     if use_chief:
         try:
-            ray = system.trace_generic(0., field, 0., 0., system.primary_wavelength)
+            ray = system.trace_generic(*field, 0., 0., system.primary_wavelength)
         except (ValueError, ArithmeticError) as exc:
             cell["chief_error"] = str(exc)[:250]
             return cell, xy
@@ -797,7 +799,7 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
     extent = 0.
     for name, cfg in zip(names, [None, *configs], strict=True):
         try:
-            base = cfg.build(lens) if cfg else lens
+            base = fixed_object_fields(cfg.build(lens) if cfg else lens)
         except ValueError as exc:
             raise ValueError(f"结构 {name} 无效，{exc}") from exc
         for dz in spec.defocus_mm:
@@ -813,13 +815,14 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                 system = optic(current, i)
                 diameters.append(float(np.asarray(system.paraxial.EPD()).item()))
                 fields = []
-                for angle in current.fields:
+                for (x, y), field in zip(lens.field_points(), system.fields.get_field_coords(), strict=True):
                     progress(f"点列矩阵 · {name} · {wave:g} nm", count, total)
                     count += 1
                     try:
-                        cell, xy = _matrix_rays(system, current, angle, spec.rings, use_chief)
+                        cell, xy = _matrix_rays(system, current, field, spec.rings, use_chief)
                     except (ValueError, ArithmeticError) as exc:
-                        cell, xy = dict(field_deg=angle, error=str(exc)[:250]), None
+                        cell, xy = dict(error=str(exc)[:250]), None
+                    cell.update(field_deg=y, field_x=x, field_unit=lens.field_unit)
                     fields.append((cell, xy))
                 block.append(fields)
             for i, fields in enumerate(block):

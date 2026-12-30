@@ -135,6 +135,10 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     requested_line = line
     if lens.aperture_type == "workingFNO":
         line = lens.working_fno_line
+    if lens.field_type in ("paraxial_image_height", "real_image_height"):
+        if lens.aperture_type == "workingFNO" and line != lens.field_reference_line:
+            raise ValueError("ZMX 只有一个主波长。请统一像高与工作 F/# 参考波长，或先把视场换算到物方。")
+        line = lens.field_reference_line
     scale = MM_PER_UNIT[unit]
     env = lens.environment
     distance = lens.object_distance_mm / scale if lens.object_distance_mm else None
@@ -167,7 +171,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     )
     notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
     if line != requested_line:
-        notes.append(f"为保留工作 F/#，主波长采用孔径参考谱线 {lens.wavelengths[line]:g} nm。")
+        reason = "工作 F/#" if lens.aperture_type == "workingFNO" else "视场像高"
+        notes.append(f"为保留{reason}，主波长采用参考谱线 {lens.wavelengths[line]:g} nm。")
     if lens.aperture_type == "objectCone" and lens.cone_sampling == "angle":
         notes.append("OBNA 保留物方半锥角。等角度采样仅保存在本地工程，重新导入 ZMX 时采用等立体角。")
     if env:

@@ -8,16 +8,15 @@ from pydantic import Field
 from scipy.optimize.elementwise import find_root
 
 from .cone import trace_directions
-from .imaging import aperture_axes, normalized_field, optic
+from .imaging import aperture_axes, normalized_field, optic, selected_field
 from .jobs import progress
 from .model import Model, require_coaxial, require_transmissive
 
 
-def _working_field(system, lens, angle):
+def _working_field(system, lens, angle, field):
     """OpticStudio 19.4《工作 F/#》。像方为空气，主光线与四边缘的夹角分别取正弦。"""
     from optiland.utils import get_working_FNO
 
-    field = (0., normalized_field(system, angle))
     wave = system.primary_wavelength
     # Optiland 0.7.0 get_working_FNO 的记录次序为主光线、+Y、−Y、+X、−X。
     reference = None
@@ -66,12 +65,12 @@ def _working_field(system, lens, angle):
     return dict(field_deg=angle, x=x, y=y, working_fno=combined, rays=records, error="，".join(errors))
 
 
-def working_field(system, lens, angle):
+def working_field(system, lens, angle, field=None):
     """分析与评价行使用同一无面孔径模型，不允许实光线瞄准静默退回近轴基准。"""
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message="RealReferenceStrategy failed:.*")
         try:
-            return _working_field(system, lens, angle)
+            return _working_field(system, lens, angle, field if field is not None else selected_field(system, lens, angle))
         except (ValueError, ArithmeticError, UserWarning) as exc:
             return dict(field_deg=angle, x=None, y=None, working_fno=None, rays=[], error=str(exc))
 
@@ -82,8 +81,9 @@ def working_fno(lens, line):
     system = optic(lens, line, ignore_apertures=True)
     axes = aperture_axes(lens, line, system)
     rows = []
-    for angle in lens.fields:
-        rows.append(working_field(system, lens, angle))
+    for (x, y), field in zip(lens.field_points(), system.fields.get_field_coords(), strict=True):
+        row = working_field(system, lens, y, field)
+        rows.append(dict(row, field_x=x, field_unit=lens.field_unit))
         progress("工作 F/#", len(rows), len(lens.fields))
     return dict(kind="working_fno", wavelength_nm=lens.wavelengths[line], stop_surface=int(system.surfaces.stop_index),
                 aiming=lens.aiming, aperture_type=lens.aperture_type, object_distance_mm=lens.object_distance_mm,

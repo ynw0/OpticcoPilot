@@ -14,8 +14,8 @@ from scipy.ndimage import map_coordinates, rotate
 from scipy.signal import fftconvolve
 
 from .aberrations import _field, _system
-from .imaging import chief_ray, field_axis, normalized_field, optic, shared_aperture
-from .model import Lens, Model, propagation_signs, require_coaxial
+from .imaging import chief_intercept, chief_ray, fft_psf, field_axis, normalized_field, optic, shared_aperture
+from .model import Lens, Model, propagation_signs, require_coaxial, require_transmissive
 
 
 class ImageSimulation(Model):
@@ -145,93 +145,71 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
     return img
 
 
-def _resample_psf_to_sensor(psf_2d: np.ndarray, psf_pitch_um: tuple[float, float], sensor_pitch_um: float, max_radius_px: int = 19) -> np.ndarray:
-    """将 Optiland FFT PSF 精确重采样到像面传感器像素间距，保持能量守恒（sum = 1）。"""
-    h, w = psf_2d.shape
-    cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
-    dx_um, dy_um = psf_pitch_um
-    # 估算 PSF 有效包络半径，限制核大小在奇数 [3, 2*max_radius_px+1]
-    half_extent_um = min(cx * dx_um, cy * dy_um)
-    k_rad = int(min(max_radius_px, max(2, math.ceil(half_extent_um / max(sensor_pitch_um, 1e-6)))))
-    k_size = 2 * k_rad + 1
-    offs = np.arange(-k_rad, k_rad + 1, dtype=float) * sensor_pitch_um
-    oy, ox = np.meshgrid(offs, offs, indexing="ij")
-    sy = cy + oy / max(dy_um, 1e-9)
-    sx = cx + ox / max(dx_um, 1e-9)
-    kernel = map_coordinates(psf_2d, [sy, sx], order=1, mode="constant", cval=0.0)
-    kernel = np.maximum(kernel, 0.0)
-    total = float(kernel.sum())
-    if total <= 1e-15:
-        kernel = np.zeros((k_size, k_size), dtype=float)
-        kernel[k_rad, k_rad] = 1.0
-    else:
-        kernel /= total
-    return kernel
+def _resample_psf_to_sensor(image, pitch_um, sensor_pitch_um, size):
+    """按源像素与传感器像素的重叠面积分配能量，FFT 零点在 N//2。"""
+    ny, nx = image.shape
+    dx, dy = pitch_um
+    # 只舍弃不可能传入图内的光，保留截断损失。
+    radius = min(size - 1, math.ceil(max((nx+1)*dx, (ny+1)*dy) / (2*sensor_pitch_um)))
+    edges = (np.arange(-radius, radius+2) - .5) * sensor_pitch_um
+
+    def overlaps(n, pitch):
+        left = (np.arange(n) - n//2 - .5) * pitch
+        return np.diff(np.clip((edges[:, None] - left) / pitch, 0., 1.), axis=0)
+
+    kernel = overlaps(ny, dy) @ (image / image.sum()) @ overlaps(nx, dx).T
+    # 图像行号向下增长，光学坐标 +Y 向上。
+    return kernel[::-1]
 
 
-def _psf_fwhm_um(psf_2d: np.ndarray, pitch_um: float) -> float:
-    mid = psf_2d[psf_2d.shape[0] // 2, :]
-    peak = float(mid.max())
-    if peak <= 0:
-        return 0.0
-    above = np.flatnonzero(mid >= 0.5 * peak)
-    if len(above) < 2:
-        return float(pitch_um)
-    return float((above[-1] - above[0]) * pitch_um)
+def _psf_fwhm_um(image, pitch_um):
+    """峰值所在行的主瓣半高全宽，线性内插左右交点。"""
+    y, x = np.unravel_index(image.argmax(), image.shape)
+    row = image[y]
+    half = row[x] / 2
+    left = np.flatnonzero(row[:x] < half)
+    right = np.flatnonzero(row[x+1:] < half)
+    if not left.size or not right.size:
+        return None
+    a, b = left[-1], x+1+right[0]
+    xl = a + (half-row[a]) / (row[a+1]-row[a])
+    xr = b - (half-row[b]) / (row[b-1]-row[b])
+    return float((xr-xl) * pitch_um)
 
 
-def _convolve_spatially_varying(channel: np.ndarray, kernels: list[np.ndarray], zone_r_norm: list[float], rr_norm: np.ndarray, phi: np.ndarray) -> np.ndarray:
-    """按径向分区 + 方位旋转（4 个主方向平滑混合）执行空变 PSF 卷积。"""
-    nz = len(kernels)
-    if nz == 1:
-        return fftconvolve(channel, kernels[0], mode="same")
-
-    # 中心区（r=0）旋转对称，直接 1 次卷积；离轴区按 8 个方位角旋转 PSF 并平滑插值
-    n_az = 8
-    az_angles = np.linspace(0.0, 2.0 * math.pi, n_az, endpoint=False)
-    zone_imgs = []
-    for zi, kern in enumerate(kernels):
-        if zi == 0 or zone_r_norm[zi] <= 1e-6:
-            zone_imgs.append(fftconvolve(channel, kern, mode="same"))
-        else:
-            acc = np.zeros_like(channel)
-            w_sum = np.zeros_like(channel)
-            dphi = 2.0 * math.pi / n_az
-            for ang in az_angles:
-                # 像面主光线沿 +Y（φ=π/2），将核旋转 (φ - π/2) 对齐局部子午/弧矢方向
-                rot_deg = math.degrees(ang - math.pi / 2.0)
-                rk = rotate(kern, angle=rot_deg, reshape=False, order=1, mode="constant", cval=0.0)
-                rk = np.maximum(rk, 0.0)
-                s = float(rk.sum())
-                if s > 1e-15:
-                    rk /= s
-                diff = np.abs(np.arctan2(np.sin(phi - ang), np.cos(phi - ang)))
-                w = np.maximum(0.0, 1.0 - diff / dphi)
-                if np.any(w > 0):
-                    conv = fftconvolve(channel, rk, mode="same")
-                    acc += w * conv
-                    w_sum += w
-            zone_imgs.append(np.where(w_sum > 1e-12, acc / np.maximum(w_sum, 1e-12), zone_imgs[0]))
-
-    # 沿径向线性混合相邻分区
-    out = np.zeros_like(channel)
-    r_clamped = np.clip(rr_norm, zone_r_norm[0], zone_r_norm[-1])
-    for zi in range(nz - 1):
-        r0, r1 = zone_r_norm[zi], zone_r_norm[zi + 1]
-        if r1 <= r0:
+def _convolve_spatially_varying(channel, kernels, radii, radius_mm, phi):
+    """每个源像素按像高和方位分配到相邻 PSF，再累加各自的像面贡献。"""
+    result = np.zeros_like(channel)
+    azimuth = np.mod(phi, 2*math.pi) * (4/math.pi)
+    for j, kernel in enumerate(kernels):
+        weight = np.interp(radius_mm, radii, np.arange(len(radii)) == j)
+        source = channel * weight
+        if j == 0 or kernel.shape == (1, 1):
+            result += fftconvolve(source, kernel, mode="same")
             continue
-        mask = (r_clamped >= r0) & (r_clamped <= r1 if zi == nz - 2 else r_clamped < r1)
-        t = np.clip((r_clamped - r0) / (r1 - r0), 0.0, 1.0)
-        out = np.where(mask, (1.0 - t) * zone_imgs[zi] + t * zone_imgs[zi + 1], out)
-    return out
+        # 旋转前扩展到能容纳对角线的奇数方阵，中心保持在整像素。
+        padded = np.pad(kernel, math.ceil((math.sqrt(2)-1)*(kernel.shape[0]//2)))
+        for i in range(8):
+            delta = np.abs(azimuth - i)
+            part = source * np.maximum(0., 1. - np.minimum(delta, 8. - delta))
+            if not np.any(part):
+                continue
+            rotated = rotate(padded, i*45 - 90, reshape=False, order=1, mode="constant")
+            if rotated.sum() <= 0:
+                raise ValueError("旋转后的 PSF 没有有效能量。")
+            result += fftconvolve(part, rotated * (kernel.sum()/rotated.sum()), mode="same")
+    return result
 
 
 def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     """像面模拟：基于 Optiland 真实主光线畸变、相对照度与多区空变 FFT PSF 卷积生成模拟成像图。"""
     from optiland.analysis.relative_illumination import RelativeIllumination
-    from optiland.psf.fft import FFTPSF
+    from .fields import _paraxial_chief_scale
 
     require_coaxial(lens, "同轴像面模拟")
+    require_transmissive(lens, "同轴像面模拟")
+    if lens.field_type != "angle" or lens.has_2d_fields:
+        raise ValueError("径向像面模拟使用一维角度视场。请先在视场表换算到角度。")
     if spec.line is not None and spec.line >= len(lens.wavelengths):
         raise ValueError("所选谱线超出波长表。")
 
@@ -275,120 +253,80 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     x_mm = (xx - (n - 1) / 2.0) * (2.0 * half_h_mm / n)
     y_mm = ((n - 1) / 2.0 - yy) * (2.0 * half_h_mm / n)
     rr_mm = np.hypot(x_mm, y_mm)
-    rr_norm = rr_mm / max(full_height_mm, 1e-9)
     phi = np.arctan2(y_mm, x_mm)
-
-    zone_fracs = np.linspace(0.0, 1.0, spec.psf_zones).tolist()
-    zone_angles = [f * max_field for f in zone_fracs]
-
-    # 逐通道（去重计算相同波长）完成畸变、相对照度与空变 PSF 卷积
-    unique_lines = list(dict.fromkeys(ch_lines))
-    channel_cache: dict[int, tuple[np.ndarray, list[dict], float, float]] = {}
-
-    for li in unique_lines:
+    zone_angles = np.linspace(0., max_field, spec.psf_zones)
+    # 三个颜色通道共用参考色的理想像高，保留倍率色差。
+    object_coord = np.tan(np.radians(angles)) * (lens_eff.object_distance_mm or 1.)
+    ref_scale = abs(_paraxial_chief_scale(lens_eff, ref_line)[1])
+    ideal_h = ref_scale * object_coord
+    channel_cache = {}
+    planes = [None] * len(ch_lines)
+    for li in dict.fromkeys(ch_lines):
+        wave = lens_eff.wavelengths[li]
         sys_i = ref_sys if li == ref_line else optic(lens_eff, li)
         rays_i = ref_rays if li == ref_line else [chief_ray(sys_i, float(a), propagation_sign=final_sign) for a in angles]
-
-        # 1) 真实主光线高度与近轴参考高度（用于畸变映射）
-        real_h = np.array([abs(r["height_mm"]) if r is not None else np.nan for r in rays_i], dtype=float)
-        ok_h = np.isfinite(real_h)
-        if not ok_h.any():
-            raise ValueError(f"波长 {lens_eff.wavelengths[li]:g} nm 主光线追迹失败。")
-        # 近轴线性斜率由最小非零视场确定
-        nonzero_idx = np.flatnonzero(ok_h & (angles > 0))
-        slope = float(real_h[nonzero_idx[0]] / math.tan(math.radians(angles[nonzero_idx[0]]))) if len(nonzero_idx) else float(full_height_mm / max(max_field, 1e-6))
-        ideal_h = np.array([slope * math.tan(math.radians(a)) for a in angles], dtype=float)
-        dist_pct = np.where(ideal_h > 1e-9, (real_h - ideal_h) / ideal_h * 100.0, 0.0)
-        max_dist_pct = float(np.nanmax(np.abs(dist_pct))) if np.isfinite(dist_pct).any() else 0.0
-
-        # 2) 相对照度曲线
-        ri_data = RelativeIllumination(sys_i, num_fields=len(angles), num_pupil=24).data
-        ri_raw = np.asarray(ri_data["relative_illumination"][0], dtype=float)
-        ri_ok = np.asarray(ri_data["reliable"][0], dtype=bool) & np.isfinite(ri_raw)
-        if ri_ok.any():
-            ri_curve = np.interp(angles, angles[ri_ok], np.clip(ri_raw[ri_ok], 0.0, 1.0))
-        else:
-            ri_curve = np.ones_like(angles)
-        corner_ri_pct = float(ri_curve[-1] * 100.0)
-
-        # 3) 空变 FFT PSF 核
-        kernels = []
-        zone_meta = []
-        valid_zone_r = []
-        for z_frac, z_ang in zip(zone_fracs, zone_angles, strict=True):
-            hy = float(normalized_field(sys_i, z_ang)) if max_field > 0 else 0.0
-            try:
-                psf_obj = FFTPSF(sys_i, (0.0, hy), "primary", num_rays=spec.psf_grid, grid_size=spec.psf_grid * 2)
-                psf_2d = np.asarray(psf_obj.psf, dtype=float)
-                px_axis, _ = psf_obj.cross_section(axis="x", through="center")
-                py_axis, _ = psf_obj.cross_section(axis="y", through="center")
-                pitch_x = abs(float(px_axis[1] - px_axis[0]))
-                pitch_y = abs(float(py_axis[1] - py_axis[0]))
-                strehl = float(np.asarray(psf_obj.strehl_ratio()).item())
-                kern = _resample_psf_to_sensor(psf_2d, (pitch_x, pitch_y), sensor_pitch_um)
-                fwhm = _psf_fwhm_um(psf_2d, pitch_x)
-                kernels.append(kern)
-                valid_zone_r.append(z_frac)
-                zone_meta.append({
-                    "field_deg": float(z_ang),
-                    "relative_field": float(z_frac),
-                    "strehl": strehl,
-                    "fwhm_um": fwhm,
-                    "distortion_pct": float(np.interp(z_ang, angles[ok_h], dist_pct[ok_h])),
-                    "relative_illumination_pct": float(np.interp(z_ang, angles, ri_curve * 100.0)),
-                })
-            except Exception:
-                continue
-        if not kernels:
-            raise ValueError(f"波长 {lens_eff.wavelengths[li]:g} nm 无法计算有效 FFT PSF。")
-
-        # 取对应源图像通道
-        src_ch = source_img[:, :, 0] if is_color else source_img
-        if is_color:
-            ch_idx = ch_lines.index(li)
-            src_ch = source_img[:, :, ch_idx]
-
-        # Step A: 真实畸变反向映射（将输出像面 r_real 映射回理想像面 r_ideal）
-        if spec.include_distortion and ok_h.sum() >= 2:
-            r_real_valid = real_h[ok_h]
-            r_ideal_valid = ideal_h[ok_h]
-            order_r = np.argsort(r_real_valid)
-            r_src_mm = np.interp(rr_mm, r_real_valid[order_r], r_ideal_valid[order_r])
-            scale = np.where(rr_mm > 1e-12, r_src_mm / np.maximum(rr_mm, 1e-12), 1.0)
-            src_x_px = (n - 1) / 2.0 + (x_mm * scale) / (2.0 * half_h_mm / n)
-            src_y_px = (n - 1) / 2.0 - (y_mm * scale) / (2.0 * half_h_mm / n)
-            warped = map_coordinates(src_ch, [src_y_px, src_x_px], order=1, mode="nearest")
-        else:
-            warped = src_ch.copy()
-
-        # Step B: 相对照度衰减
+        for a, ray in zip(angles, rays_i, strict=True):
+            if ray is None:
+                raise ValueError(f"{wave:g} nm、{a:g}° 主光线未通过，无法建立像高映射。")
+        signed_h = np.array([r["height_mm"] for r in rays_i])
+        real_h = abs(signed_h)
+        if np.any(np.diff(real_h) <= 0) or np.any(signed_h[1:]*signed_h[-1] <= 0):
+            raise ValueError(f"{wave:g} nm 像高映射折返，无法唯一反求视场。")
+        local_scale = ref_scale if li == ref_line else abs(_paraxial_chief_scale(lens_eff, li)[1])
+        dist_pct = np.zeros_like(angles)
+        dist_pct[1:] = 100 * (real_h[1:] / (local_scale*object_coord[1:]) - 1.)
+        ri_curve = None
         if spec.include_illumination:
-            r_real_valid = real_h[ok_h]
-            ri_valid = ri_curve[ok_h]
-            order_r = np.argsort(r_real_valid)
-            ri_map = np.interp(rr_mm, r_real_valid[order_r], ri_valid[order_r])
-            warped = warped * ri_map
-
-        # Step C: 空变 FFT PSF 卷积
+            ri_data = RelativeIllumination(sys_i, num_fields=len(angles), num_pupil=24).data
+            ri_curve = np.asarray(ri_data["relative_illumination"][0], dtype=float)
+            good = np.asarray(ri_data["reliable"][0], dtype=bool) & np.isfinite(ri_curve)
+            if not good.all():
+                bad = angles[np.flatnonzero(~good)[0]]
+                raise ValueError(f"{wave:g} nm、{bad:g}° 相对照度不可靠，无法合成像面。")
+        image_h = real_h if spec.include_distortion else ideal_h
+        kernels, radii, zones = [], [], []
         if spec.include_psf:
-            sim_ch = _convolve_spatially_varying(warped, kernels, valid_zone_r, rr_norm, phi)
-        else:
-            sim_ch = warped
+            for angle in zone_angles:
+                field = (0., float(normalized_field(sys_i, angle)))
+                try:
+                    result = fft_psf(sys_i, field, spec.psf_grid, lens_eff)
+                    image, pitch = result["image"], result["pixel_um"]
+                    kernel = _resample_psf_to_sensor(image, pitch, sensor_pitch_um, n)
+                except (ValueError, ArithmeticError) as exc:
+                    raise ValueError(f"{wave:g} nm、{angle:g}° PSF 失效，{exc}") from exc
+                kernels.append(kernel if signed_h[-1] > 0 else kernel[::-1, ::-1])
+                radii.append(float(np.interp(angle, angles, image_h)))
+                zones.append(dict(field_deg=float(angle), relative_field=float(angle/max_field),
+                                  strehl=result["strehl"], fwhm_um=_psf_fwhm_um(image, pitch[0]),
+                                  distortion_pct=float(np.interp(angle, angles, dist_pct)),
+                                  relative_illumination_pct=None if ri_curve is None else float(100*np.interp(angle, angles, ri_curve))))
+        coords = None
+        if spec.include_distortion:
+            source_r = np.interp(rr_mm, real_h, ideal_h)
+            scale = np.divide(source_r, rr_mm, out=np.ones_like(rr_mm), where=rr_mm>0)
+            coords = [(n-1)/2 - y_mm*scale*1000/sensor_pitch_um, (n-1)/2 + x_mm*scale*1000/sensor_pitch_um]
+        illumination = np.interp(rr_mm, image_h, ri_curve) if ri_curve is not None else None
+        for channel, line in enumerate(ch_lines):
+            if li != line:
+                continue
+            plane = source_img[:, :, channel] if is_color else source_img
+            if coords is not None:
+                plane = map_coordinates(plane, coords, order=1, mode="constant", cval=0.)
+            if illumination is not None:
+                plane = plane * illumination
+            if spec.include_distortion or spec.include_illumination or spec.include_psf:
+                plane = np.where(rr_mm <= image_h[-1], plane, 0.)
+            if kernels:
+                plane = _convolve_spatially_varying(plane, kernels, radii, rr_mm, phi)
+            planes[channel] = np.clip(plane, 0., 1.)
+        channel_cache[li] = (zones, float(max(abs(dist_pct))), None if ri_curve is None else float(100*ri_curve[-1]))
 
-        channel_cache[li] = (np.clip(sim_ch, 0.0, 1.0), zone_meta, max_dist_pct, corner_ri_pct)
-
-    if is_color:
-        sim_img = np.stack([channel_cache[li][0] for li in ch_lines], axis=-1)
-    else:
-        sim_img = channel_cache[ch_lines[0]][0]
-
-    ref_zones = channel_cache[ref_line][1]
-    max_dist_pct = channel_cache[ref_line][2]
-    corner_ri_pct = channel_cache[ref_line][3]
-
-    src_std = float(np.std(source_img))
-    sim_std = float(np.std(sim_img))
-    contrast_retention = sim_std / src_std if src_std > 1e-9 else 1.0
+    sim_img = np.stack(planes, axis=-1) if is_color else planes[0]
+    ref_zones, max_dist_pct, corner_ri_pct = channel_cache[ref_line]
+    # 只在参考色覆盖的圆形视场内比较标准差，排除视场外的黑边。
+    inside = rr_mm <= (full_height_mm if spec.include_distortion else ideal_h[-1])
+    src_std = float(np.std(source_img[inside])) if inside.any() else 0.
+    contrast_retention = float(np.std(sim_img[inside])) / src_std if src_std > 0 else None
 
     return {
         "target": spec.target,
@@ -408,7 +346,7 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             "corner_illumination_pct": corner_ri_pct,
             "center_strehl": ref_zones[0]["strehl"] if ref_zones else None,
             "edge_strehl": ref_zones[-1]["strehl"] if ref_zones else None,
-            "contrast_retention": float(contrast_retention),
+            "contrast_retention": contrast_retention,
         },
         "psf_zones": ref_zones,
         "source_png_b64": _encode_png_b64(source_img),
@@ -459,29 +397,40 @@ def _fiber_overlap(
         img_energy = float(np.sum(np.abs(e_img) ** 2))
     if img_energy <= 1e-30:
         return 0.0
-    overlap = np.sum(e_img * np.conj(e_f))
-    eta = float((abs(overlap) ** 2) / (img_energy * e_f_energy))
+    overlap = np.sum(e_img * np.conj(e_f), axis=(-2, -1))
+    eta = float(np.sum(abs(overlap) ** 2) / (img_energy * e_f_energy))
     return float(min(1.0, max(0.0, eta)))
 
 
 def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
     """单模光纤耦合效率（对标 Zemax Single Mode Fiber Coupling）：复重叠积分 + 偏心/倾斜/离焦失调扫描。"""
     from optiland.psf.fft import FFTPSF
+    from .pupil import working_field
 
     require_coaxial(lens, "同轴单模光纤耦合效率分析")
     system = _system(lens, spec.line)
     field = _field(system, lens, spec.field_deg)
-    if chief_ray(system, spec.field_deg) is None:
+    if chief_intercept(system, field) is None:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法计算光纤耦合。")
 
     wave_um = lens.wavelengths[spec.line] / 1000.0
     psf = FFTPSF(system, field, "primary", num_rays=spec.grid, grid_size=spec.grid * 2)
 
-    # 复用 Optiland FFTPSF 生成的复瞳函数，计算精确复振幅像面场 E_img(x, y)
-    padded_pupils = psf._pad_pupils()
-    e_img = np.asarray(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(padded_pupils[0]))), dtype=complex)
-    if not np.isfinite(e_img).all() or float(np.sum(np.abs(e_img) ** 2)) <= 0:
+    # Optiland 的偶数均匀瞳以 (N-1)/2 为中心。ifftshift 后原点为 -1/2，
+    # 必须移除半样本线性相位，单看强度无法发现这一偏差。
+    pupils = np.asarray(psf._pad_pupils())
+    axes = (-2, -1)
+    amp = np.fft.fft2(np.fft.ifftshift(pupils, axes=axes), axes=axes)
+    freq = np.fft.fftfreq(psf.grid_size)
+    amp *= np.exp(-1j*np.pi*(freq[:, None] + freq))
+    img_energy = float(np.sum(abs(amp)**2))
+    if not math.isfinite(img_energy) or img_energy <= 0:
         raise ValueError("当前视场没有有效的衍射复振幅场。")
+    # 每个非相干输入态由 Optiland 依次返回 Ex、Ey、Ez。光纤接收两个横向基模，
+    # 各分量独立计算重叠功率，归一分母保留纵向能量。
+    if lens.polarization != "ignore":
+        amp = amp.reshape(-1, 3, psf.grid_size, psf.grid_size)[:, :2]
+    e_img = np.fft.fftshift(amp, axes=axes)
 
     # 坐标网格（单位 μm），以像面复振幅峰值/中心对齐
     x_axis, _ = psf.cross_section(axis="x", through="center")
@@ -495,12 +444,9 @@ def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
     # 估算工作 F/# 与圆瞳平均透过率
     pupil_data = psf.get_data(field, system.primary_wavelength)
     pupil_int = np.asarray(pupil_data.intensity, dtype=float).ravel()
-    pupil_trans = float(np.mean(pupil_int)) if pupil_int.size else 1.0
-    pupil_trans = float(min(1.0, max(0.0, pupil_trans)))
-
-    efl_mm = abs(float(system.paraxial.f2()))
-    epd_mm = float(lens.epd) if lens.epd else float(system.paraxial.EPD())
-    fno = efl_mm / max(epd_mm, 1e-9)
+    pupil_trans = float(np.mean(pupil_int))
+    working = working_field(optic(lens, spec.line, ignore_apertures=True), lens, spec.field_deg, field)
+    fno = working["working_fno"]
 
     # 确定单模光纤模场半径 w0（μm）
     if spec.mfd_um is not None:
@@ -510,13 +456,14 @@ def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
         w0_um = wave_um / (math.pi * float(spec.fiber_na))
         mode_source = "fiber_na"
     else:
-        # 衍射极限最优匹配：β = π·w0 / (2·λ·F/#) ≈ 1.121 => w0 ≈ 0.7136 * λ * F/#
+        if fno is None:
+            raise ValueError(working["error"] or "工作 F/# 无有限值，请指定接收端 MFD 或 NA。")
+        # 均匀圆瞳与高斯基模的最优匹配 exp(β²)=1+2β²，β=πw0/(2λF/#)。
         w0_um = 0.7136 * wave_um * fno
         mode_source = "optimal_match"
     mfd_um = 2.0 * w0_um
     fiber_na = wave_um / (math.pi * w0_um)
 
-    img_energy = float(np.sum(np.abs(e_img) ** 2))
     eta_recv = _fiber_overlap(
         e_img, xx_um, yy_um, w0_um, wave_um,
         dx_um=spec.decenter_x_um, dy_um=spec.decenter_y_um,
@@ -531,68 +478,39 @@ def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
     tilt_vals = np.linspace(-spec.scan_tilt_deg, spec.scan_tilt_deg, spec.scan_points)
     def_vals = np.linspace(-spec.scan_defocus_um, spec.scan_defocus_um, spec.scan_points)
 
-    scan_dx = [
-        {
-            "offset": float(v),
-            "receiver_efficiency": _fiber_overlap(
-                e_img, xx_um, yy_um, w0_um, wave_um,
-                dx_um=spec.decenter_x_um + float(v), dy_um=spec.decenter_y_um,
-                tilt_x_deg=spec.tilt_x_deg, tilt_y_deg=spec.tilt_y_deg,
-                defocus_um=spec.defocus_um, img_energy=img_energy,
-            ),
-        }
-        for v in dec_vals
-    ]
-    scan_dy = [
-        {
-            "offset": float(v),
-            "receiver_efficiency": _fiber_overlap(
-                e_img, xx_um, yy_um, w0_um, wave_um,
-                dx_um=spec.decenter_x_um, dy_um=spec.decenter_y_um + float(v),
-                tilt_x_deg=spec.tilt_x_deg, tilt_y_deg=spec.tilt_y_deg,
-                defocus_um=spec.defocus_um, img_energy=img_energy,
-            ),
-        }
-        for v in dec_vals
-    ]
-    scan_tx = [
-        {
-            "offset": float(v),
-            "receiver_efficiency": _fiber_overlap(
-                e_img, xx_um, yy_um, w0_um, wave_um,
-                dx_um=spec.decenter_x_um, dy_um=spec.decenter_y_um,
-                tilt_x_deg=spec.tilt_x_deg + float(v), tilt_y_deg=spec.tilt_y_deg,
-                defocus_um=spec.defocus_um, img_energy=img_energy,
-            ),
-        }
-        for v in tilt_vals
-    ]
-    scan_dz = [
-        {
-            "offset": float(v),
-            "receiver_efficiency": _fiber_overlap(
-                e_img, xx_um, yy_um, w0_um, wave_um,
-                dx_um=spec.decenter_x_um, dy_um=spec.decenter_y_um,
-                tilt_x_deg=spec.tilt_x_deg, tilt_y_deg=spec.tilt_y_deg,
-                defocus_um=spec.defocus_um + float(v), img_energy=img_energy,
-            ),
-        }
-        for v in def_vals
-    ]
-    for curve in (scan_dx, scan_dy, scan_tx, scan_dz):
-        for pt in curve:
-            pt["system_efficiency"] = pt["receiver_efficiency"] * pupil_trans
+    alignment = {key: getattr(spec, key) for key in
+                 ("decenter_x_um", "decenter_y_um", "tilt_x_deg", "tilt_y_deg", "defocus_um")}
+    scans = {}
+    for key, offsets in (("decenter_x_um", dec_vals), ("decenter_y_um", dec_vals),
+                         ("tilt_x_deg", tilt_vals), ("tilt_y_deg", tilt_vals), ("defocus_um", def_vals)):
+        curve = []
+        for v in offsets:
+            position = {**alignment, key: alignment[key] + v}
+            eta = _fiber_overlap(e_img, xx_um, yy_um, w0_um, wave_um, img_energy=img_energy,
+                                 dx_um=position["decenter_x_um"], dy_um=position["decenter_y_um"],
+                                 tilt_x_deg=position["tilt_x_deg"], tilt_y_deg=position["tilt_y_deg"],
+                                 defocus_um=position["defocus_um"])
+            curve.append(dict(offset=float(v), receiver_efficiency=eta, system_efficiency=eta*pupil_trans))
+        scans[key] = curve
 
     # 计算 1 dB 失调容差（半宽）
     def _tol_1db(curve: list[dict]) -> float | None:
-        peak = max((p["receiver_efficiency"] for p in curve), default=0.0)
+        values = np.array([p["receiver_efficiency"] for p in curve])
+        index = int(values.argmax())
+        peak = values[index]
         if peak <= 1e-12:
             return None
         thresh = peak * (10.0 ** (-0.1))  # -1 dB ≈ 79.43% of peak
-        above = [p["offset"] for p in curve if p["receiver_efficiency"] >= thresh]
-        if len(above) < 2:
+        left = np.flatnonzero(values[:index] < thresh)
+        right = np.flatnonzero(values[index+1:] < thresh)
+        if not left.size or not right.size:
             return None
-        return float(0.5 * (max(above) - min(above)))
+
+        def crossing(i, j):
+            return np.interp(thresh, [values[i], values[j]], [curve[i]["offset"], curve[j]["offset"]])
+
+        a, b = left[-1], index+1+right[0]
+        return float((crossing(b, b-1) - crossing(a, a+1)) / 2)
 
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
@@ -603,29 +521,18 @@ def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
         "waist_um": float(w0_um),
         "fiber_na": float(fiber_na),
         "mode_source": mode_source,
-        "working_fno": float(fno),
+        "working_fno": fno,
+        "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0],
+        "field_unit": lens.field_unit,
+        "polarization": lens.polarization,
         "strehl": float(np.asarray(psf.strehl_ratio()).item()),
         "summary": {
             "receiver_efficiency": eta_recv,
             "pupil_transmission": pupil_trans,
             "system_efficiency": eta_sys,
             "insertion_loss_db": loss_db,
-            "tolerance_1db_decenter_x_um": _tol_1db(scan_dx),
-            "tolerance_1db_decenter_y_um": _tol_1db(scan_dy),
-            "tolerance_1db_tilt_x_deg": _tol_1db(scan_tx),
-            "tolerance_1db_defocus_um": _tol_1db(scan_dz),
+            **{"tolerance_1db_" + key: _tol_1db(curve) for key, curve in scans.items()},
         },
-        "alignment": {
-            "decenter_x_um": spec.decenter_x_um,
-            "decenter_y_um": spec.decenter_y_um,
-            "tilt_x_deg": spec.tilt_x_deg,
-            "tilt_y_deg": spec.tilt_y_deg,
-            "defocus_um": spec.defocus_um,
-        },
-        "scans": {
-            "decenter_x_um": scan_dx,
-            "decenter_y_um": scan_dy,
-            "tilt_x_deg": scan_tx,
-            "defocus_um": scan_dz,
-        },
+        "alignment": alignment,
+        "scans": scans,
     }

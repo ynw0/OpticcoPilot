@@ -158,11 +158,15 @@ ruff format --check opticcopilot tests
 
 ### 像质、像差与波前
 
+- [x] 复查 b03c2a1、78eae26、07c4fb3。像高参考谱线由工作台设置并映射 ZMX PWAV。逐色和离焦复算保持物点，主追迹、点列矩阵、自动口径、工作 F/# 和惠更斯全场分析按 X/Y 取光线。两向像移均进入多色复 OTF。（fields.py、imaging.py · fixed_object_fields / analyze_lens、aberrations.py、advanced_analysis.py、pupil.py、zmx.py / zmx_export.py、static/app.js，未运行测试）
+- [ ] 扩展单场操作数和分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
+- [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
+
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）
 - [x] 标准点列图复用 Optiland 0.7.0 官方 SpotDiagram 实际采样和绘图 API，主光线或质心参考、六角环或奇数方格采样，保留绝对落点与 RMS/GEO。通过 OS Optics 0.18.0 公开 trace_system_pupil 直接追迹同处方、同波长、同实际入瞳/像面的光线（无穷远、近轴瞄准、受支持单色几何），逐光线配对落点和截光差异并导出。双高斯 25 mm EPD、546.074 nm、8 环、0/10/15° 每场 217 条，质心 RMS 16.405777/46.334995/83.907094 μm；两引擎最大实光线绝对落点差 5.33e-11 μm（同一输入瞳平面，不是独立瞳位置求解）；4 项回归及 Chromium 原生图/对照/CSV/报告/副窗验证。Zemax 实机对照仍待完成。（spot_analysis.py · standard_spot）
 - [x] 按标准多色点列图重新布局：每个视场独立图格，默认全部真实谱线共享主光线参考或按谱线权重求综合质心，区分波长/视场颜色及符号，保留横向色差、综合色及单色同参考 RMS/GEO、绝对像面落点；Optiland 0.7.0 DataMaterial 保留实际谱线 n/k（含膜层），同一主谱线入瞳，单次原生多波长 SpotDiagram 数据，Matplotlib 组合绘图；支持全部/单选波长和视场、可调六角/偶数或奇数方格/随机密度、图格宽度 μm、Airy 椭圆、OS 同瞳逐谱线复算、CSV/JSON/报告/副窗和 HTTP/MCP/澄光。原生 CookeTriplet 样例（examples/cooke_triplet_optiland.json，480/550/650 nm、0/14/20°、550 nm 参考、方格每轴 21 点）2817 个绝对像面落点逐点一致，原生像高 0/12.41979467/18.13602593 mm；设置和 Chromium 工作台流程测试。随机采样不冒称 Zemax 扰动；用户未提供 Zemax 处方/渐晕，未验证 Zemax RMS/GEO 全等。
 - [x] 单色 FFT PSF 与 MTF、几何 MTF、多色衍射 MTF、惠更斯 PSF 与截面、离焦分析及二维视场 RMS、通光和 MTF。（imaging.py、engineering.py、aberrations.py）
-- [x] 完整瞳面网格（num_rays=grid、FFT=2×grid）FFT PSF/MTF 与 `analyze` 全视场复色光衍射 MTF（复用缓存 PSF，≤250 lp/mm 按 1 lp/mm 平滑采样），主 FFT MTF 视图与独立实时窗支持复色/单色切换（多波长默认复色）；`_otf_from_psf` 已接入同光瞳零像差 `ideal_lsf` 单侧保形插值控制变量修正，消除有限 PSF 截断导致的 `f = 0⁺` 尖点圆顶效应。（imaging.py · _fft_psf_eval / _otf_from_psf / _mtf_frequency_grid / trace / analyze_lens / polychromatic、aberrations.py · diffraction、static/plots.js · drawQualityAnalysis / resolveMtfMode、static/analysis-view.js / app.js / desktop.js；先前版本曾完成 Cooke 550 nm 对照 OpticStudio 2026 R1（18 点最大绝对误差 0.0050）与 pytest/Chrome 校验；本次低频控制变量修正按默认规范未运行测试，待验证无像差镜头不超衍射极限及双高斯复色 1–5 lp/mm 表现）
+- [x] 完整瞳面网格（num_rays=grid、FFT=2×grid）FFT PSF/MTF，工作台可切换单色与复色。主追迹与离焦共用有限窗口 PSF 的归一化复 OTF，移除仅部分入口叠加的理想瞳插值修正。恢复零离焦一致性断言 atol=1e-10。旧版 Cooke 550 nm 对照记录仅适用于当时的实现。（imaging.py · fft_psf / _otf_from_psf、advanced_analysis.py · _transfer_axes、tests/test_advanced_analysis.py，未运行测试）
 - [x] 分析窗口底部 Zemax 风格「绘图 | 文本」标签切换，提供中文等宽对齐纯文本报告及复制/导出 TXT，覆盖主分析窗、副窗快照和独立实时分析窗（保留原有「原始数据」JSON 查看器）；已修复 ZMX 导入 `WAVM` 波长转换及文本/图表波长浮点尾数显示（如 `486.09999999999997` → `486.1 nm`）。（zmx.py · _prescription、static/text-report.js · textWave / formatAnalysisText / copyPlainTextReport / exportPlainTextReport、static/plots.js · drawQualityAnalysis、static/desktop.js · createAnalysisTextView / attachAnalysisTabs / keepAnalysis / createIndependentAnalysis / setupDesktop、static/index.html / workbench.css / diagnostics.js；先前版本已通过 HTTP/Chrome 158 校验；本次波长格式化改动按默认规范未运行测试，待验证旧工程存档及新导入 ZMX 显示）
 - [x] 当前结构、标称像面的全视场 × 全波长点列图矩阵，统一 X/Y 标尺，质心参考及逐格 RMS、到达/发射数。（imaging.py 现有 trace、static/plots.js、diagnostics.js；Python 3.12 下新增 API 回归 2 项通过；Chromium 实际工作台验证 1×3、2×3、改参失效、报告与副窗；全量 25 通过，2 项在原分支同样失败）
 - [x] 扩展点列矩阵到离焦、多重结构、独立或公共质心与主光线参考，显示横向色移并逐格报告缺失值。（aberrations.py · spot_matrix、static/plots.js，未运行测试）
@@ -189,17 +193,19 @@ ruff format --check opticcopilot tests
 - [x] 多色衍射与几何圈入能量、S/T 线扩散及局部均匀非相干线源能量。复用 Optiland 逐色真实光线和原生 FFT PSF，按谱线权重及透过通量加权，共同参考保留横向色差；支持指定参考谱线主光线/能量质心、圈半径和分箱、R50–R99、条带能量、入射归一圈内能量、FFT 有限窗口及像素守恒重分箱。扩展线源按像面等效宽度与局部点响应卷积，不冒称跨场扩展源。HTTP/MCP/澄光、工作台 CSV/JSON、报告和副窗。（energy_analysis.py · energy_analysis，真实 Cooke Triplet 480/550/650 nm、14°、FFT 64/六角 6 环、权重 1/3/2、100 μm 圈、25 μm 线源，直接原生 PSF/落点积分圈内比例至 1e-8、线扩散密度至 1e-9 /μm、参考切换和截光共 5 项回归；MCP stdio、Chromium 实际 Cooke/双高斯工作台设置、CSV、快照、HTML 报告、编辑失效验证；全量 100 项通过，含真实 ZAR 回归）
 - [x] 修复主光线函数迁移后能量分析仍导入旧入口导致的启动失败，复用 imaging.chief_intercept。（energy_analysis.py · energy_analysis，Uvicorn 启动、tests/test_energy_analysis.py 与 tests/test_ray_operands.py 共 9 项通过，含 14° 多色衍射与几何能量的主光线、质心参考。）
 - [ ] 扩展到二维扩展光源的跨视场、空间变化像质与探测器能量积分；局部均匀线源以外的分布待开发。
-- [ ] 以用户图像和实光线落点计算几何成像，支持空间变化 PSF、畸变、相对照度和探测器采样。
+- [ ] 以用户图像和逐条几何光线落点计算扩展目标成像，支持非径向空间变化与探测器响应。现有径向空变 FFT 卷积单独计列。
 - [ ] 实现部分相干扩展图像计算，记录光源分布、相干条件和采样间距。
 - [ ] 实现双目视场重叠、水平及垂直视差分析。
 - [ ] 实现渐进多焦镜片和自由曲面光瞳光焦度图、视场光焦度图及全场像差。
 
 ### 物理光学、光纤、偏振与膜系
 
+- [x] 修正 26cf702 的偶数瞳网格相位原点、偏振分量和实光线工作 F/#。1 dB 半宽仅在覆盖主峰两侧交点时报告。（image_fiber.py · fiber_coupling / _fiber_overlap，未运行测试）
+
 - [x] 已有近轴高斯束与同轴单模重叠计算、Jones 光瞳、膜系角度与波长扫描。（engineering.py）
 - [ ] 实现 POP 复振幅传播，处理自由空间、面相位、孔径截断与重采样，逐面显示强度、相位和功率。
 - [ ] 增加倾斜高斯束及光束文件读写，保留坐标、波长、束腰、复场和功率单位。
-- [ ] 从含像差的复场计算单模光纤耦合，支持横向偏移、倾斜和离焦。
+- [x] 由 Optiland 复瞳与高斯基模计算接收和系统效率。工作台设置 MFD 或 NA，扫描 X/Y 偏心、X/Y 倾斜和离焦，导出 CSV。（image_fiber.py、static/diagnostics.js / desktop.js，未运行测试）
 - [ ] 按模式或接收锥计算多模光纤耦合，明确采用的模型及适用范围。
 - [x] 实现逐面三维偏振光线追迹，复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、二向衰减、相位延迟、累计 Stokes 矢量、DOP、2×2 Jones 与 4×4 Mueller 矩阵，并接通工作台、CSV 导出与 ZOS-API `CreateNormPol` 对照。（polarization.py · polarization_ray_trace / jones_to_mueller、tools.py、api.py、zos_runner.py · trace_polarized_ray、zos_engine.py、static/index.html / diagnostics.js / analysis-view.js / workspace.js，未运行测试）
 - [ ] 扩展全瞳偏振相位像差图与偏振透射光扇。
@@ -466,6 +472,8 @@ ruff format --check opticcopilot tests
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
 
+- [ ] 同物点多色复算（未运行测试）。两条不同折射率谱线，按非首主波长给定像高，比较反求物点与各色实际发射，轴向离焦不应改变物点。包含 X、Y 各一非零场及两个同 Y 不同 X 场。相同网格、真实谱权重下主追迹、零离焦及二维频谱中心截面 MTF 差 ≤ 1e-10。用两等强点源相隔 10 μm 作解析参考，沿位移方向 50 lp/mm 的 MTF 为 0，正交方向为 1，误差 ≤ 1e-10。另核对低频与加密窗口的收敛差异。
+- [ ] 像面与光纤（未运行测试）。完整窗口内像元积分前后能量相对差 ≤ 1e-10，双谱线彩色图关闭全部退化项时各通道逐像素一致。均匀无像差圆瞳与高斯基模理论最佳接收效率 0.8145，128 点网格绝对差目标 ≤ 0.015。核对 H/V 对称性、倾斜零点、离焦和未跨过 1 dB 的空读数。
 - [ ] 双轴衍射退化到球面（未运行测试）。无限共轭，空气中 n = 1.5、厚 5 mm、前后面 Rx = Ry 分别为 +50、−50 mm，圆锥及多项式为零。首面光阑，EPD 2 mm，像距 49.15254237 mm（厚透镜近轴后焦距），550 nm 轴上。与同参数球面对照，OPD RMS、PV 差 ≤ 1e-5 λ，FFT 网格 128 及 256 下同一镜头 X/Y 的 50 lp/mm MTF 差 ≤ 1e-4，零频误差 ≤ 1e-10。再交换一组不等的 Rx/Ry，核对两向截面、频率标尺及能量图互换。
 - [ ] 惠更斯采样（未运行测试）。空气中 500 nm、参考球半径 100 mm、瞳点投影跨度 X/Y = 10/5 mm，方向余弦跨度除以波长为 200/100 lp/mm，自动间距应为 1.25 μm，绝对误差 ≤ 1e-8 μm。指定 3 μm 时应提示混叠并排除该位置的扫描极值。另与 OpticStudio 对照同场、同色、同焦面、同采样的 PSF、MTF 和 OPD，检查加密收敛、遮挡、半波越限和工作台 CSV。
 - [ ] WFNO 互转（未运行测试）。按 OpticStudio 样例 sc_asphere1.zmx 的 WFNO 行核对轴上主波长、目标 2.6、零权重，往返误差 ≤ 1e-12。另核对多波长非首主波、非零权重与量纲缩放、未指定工况的多场目标及硬约束保留。核对 WFE、STREHL 与相同环数、网格的独立窗口取值。

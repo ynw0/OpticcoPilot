@@ -838,6 +838,15 @@ const independentParameterControls={
   px:"px",py:"py",energy_reference:"energy_reference"
 };
 function independentParameterLabel(key,view) {
+  if(view==="fiber_coupling"||view==="image_simulation"){
+    const label={target:"靶标",image_size_px:"像面边长 px",psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",
+      include_psf:"空变 PSF",include_illumination:"相对照度",include_distortion:"畸变与倍率色差",
+      sensor_half_height_mm:"传感器半高 mm",mfd_um:"模场直径 μm",fiber_na:"光纤 NA（未填直径时）",
+      decenter_x_um:"X 偏心 μm",decenter_y_um:"Y 偏心 μm",tilt_x_deg:"X 倾斜 °",tilt_y_deg:"Y 倾斜 °",
+      defocus_um:"轴向离焦 μm",scan_points:"扫描点数",scan_decenter_um:"偏心半幅 μm",
+      scan_tilt_deg:"倾斜半幅 °",scan_defocus_um:"离焦半幅 μm"}[key];
+    if(label)return label;
+  }
   if(view==="huygens_mtf"){
     const label={frequency:"频率上限 lp/mm",huygens_all:"全部谱线",rings:"Optiland 通量采样环数",
       frequency_samples:"Optiland 频率点数",huygens_pupil:"Optiland 瞳面点数 / 轴",huygens_image:"Optiland 像面点数 / 轴"}[key];
@@ -905,7 +914,19 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     state.readers.push([key,()=>JSON.parse(input.value||"null")]);
     return input;
   }
-  if(analysisChoices[key]){
+  if(["mfd_um","fiber_na","sensor_half_height_mm"].includes(key)){
+    input=document.createElement("input");
+    input.type="number";input.step="any";input.placeholder="自动";input.value=value??"";
+    readValue=()=>input.value===""?null:input.valueAsNumber;
+  }else if((state.view==="image_simulation"&&["target","psf_grid"].includes(key))||
+           (state.view==="fiber_coupling"&&key==="grid")){
+    input=document.createElement("select");
+    const items=key==="target"?{usaf_bars:"分辨率条纹",grid:"网格",slanted_edge:"斜边"}:
+      key==="psf_grid"?{32:32,64:64,128:128}:{64:64,128:128,256:256};
+    for(const [id,title] of Object.entries(items))input.add(new Option(title,id));
+    input.value=value;
+    readValue=()=>key==="target"?input.value:Number(input.value);
+  }else if(analysisChoices[key]){
     input=document.createElement("select");
     for(const [id,title] of Object.entries(analysisChoices[key]))input.add(new Option(title,id));
     input.value=value;
@@ -923,7 +944,8 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     readValue=()=>input.value||null;
   }else if(choices){
     input=document.createElement("select");
-    const nullable=key==="mtfField"||state.view==="standard_spot"&&["line","field_deg"].includes(key);
+    const nullable=key==="mtfField"||state.view==="standard_spot"&&["line","field_deg"].includes(key)||
+      state.view==="image_simulation"&&key==="line";
     state.selectors.push({input,choices,nullable,initial:value});
     readValue=()=>readIndependentChoice(input,nullable);
   }else if(key==="selected_configuration"){
@@ -1022,13 +1044,14 @@ function independentRequest(state) {
 }
 function refreshIndependentChoices(state,current) {
   if(!current)return;
-  const axes=JSON.stringify([current.wavelengths,current.fields]);
+  const axes=JSON.stringify([current.wavelengths,current.fields,current.fields_x,current.field_type]);
   if(state.axes===axes)return;
   for(const selector of state.selectors){
     const {input,choices,nullable,initial}=selector;
     const value=state.axes==null?initial:input.value===""?null:input.value;
     const items=choices==="waves"?current.wavelengths.map((wave,i)=>[i,wave+" nm · "+i]):
-      current.fields.map(field=>[field,field+"°"]);
+      current.fields.map((field,i)=>[field,opticalFieldLabel({field_deg:field,
+        field_x:current.fields_x?.[i],field_unit:fieldUnit(current.field_type)})]);
     fillIndependentChoice(input,items,value,nullable);
   }
   state.axes=axes;
@@ -2052,6 +2075,7 @@ function switchSheet(tab) {
         args: { target_type, line: +$("line").value || 0 },
       });
       $("fieldType").value = res.target_type;
+      $("fieldReferenceLine").value = res.line;
       $("fields").value = res.fields.join(",");
       $("fieldsX").value = res.fields_x ? res.fields_x.join(",") : "";
       syncFieldTypeLabels();

@@ -663,6 +663,7 @@ class Lens(Model):
     field_type: Literal["angle", "object_height", "paraxial_image_height", "real_image_height"] = Field(
         default="angle", description="视场定义类型：视场角(°)、物高(mm)、近轴像高(mm)、实像高(mm)"
     )
+    field_reference_line: int = Field(default=0, ge=0, description="定义近轴或实像高的参考谱线，从 0 开始")
     fields: list[Finite] = Field(
         min_length=1, max_length=20
     )
@@ -730,6 +731,10 @@ class Lens(Model):
                 raise ValueError("权重数量必须与视场或波长数量相同。")
         if self.field_type == "object_height" and self.object_distance_mm is None:
             raise ValueError("物高视场需要有限物距。")
+        if self.field_type in ("angle", "object_height"):
+            self.field_reference_line = 0
+        elif self.field_reference_line >= len(self.wavelengths):
+            raise ValueError("像高参考谱线超出波长表。")
         if self.fields_x is not None and len(self.fields_x) != len(self.fields):
             raise ValueError("X 视场数量必须与 Y 视场数量相同。")
         points = self.field_points()

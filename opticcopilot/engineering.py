@@ -13,8 +13,9 @@ from .advanced_analysis import (
 )
 from .energy_analysis import ENERGY_KINDS, energy_analysis
 from .cone import cone_report, trace_bundle
-from .imaging import (cardinal_points, chief_ray, coating_for, field_axis, normalized_field, optic, optical_surface_indices,
-                      polychromatic, require_wavefront, shared_aperture, trace)
+from .imaging import (cardinal_points, chief_intercept, coating_for, field_axis,
+                      normalized_field, optic, optical_surface_indices, polychromatic, require_wavefront,
+                      selected_field, shared_aperture, trace)
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 from .pupil import PupilSampling, working_fno
@@ -225,7 +226,7 @@ def ray_distribution(lens, spec, detail):
         raise ValueError("前向散射只支持近轴入瞳瞄准、忽略偏振的理想透射系统。")
     kernel = ForwardScatter(spec) if scatter else None
     o = optic(lens, spec.line, scatter=(spec.surface, kernel) if scatter else None)
-    bundle = trace_bundle(o, lens, (0, normalized_field(o, spec.field_deg)), spec.rings)
+    bundle = trace_bundle(o, lens, selected_field(o, lens, spec.field_deg), spec.rings)
     group = o.surfaces
     x, y, w = np.asarray(group.x[-1]).ravel(), np.asarray(group.y[-1]).ravel(), bundle.power
     ok = (w > 0) & np.isfinite(x+y+w)
@@ -259,9 +260,9 @@ def ray_distribution(lens, spec, detail):
 def psf_metrics(lens, spec, detail):
     if spec.kind == "huygens":
         o = optic(lens, spec.line)
-        if chief_ray(o, spec.field_deg) is None:
+        field = selected_field(o, lens, spec.field_deg)
+        if chief_intercept(o, field) is None:
             raise ValueError("主光线未到达像面。")
-        field = (0, normalized_field(o, spec.field_deg))
         image, sampling = huygens_image(o, field, spec, lens)
         pitch = sampling["pixel_um"]
         note = (f"惠更斯积分 · 瞳面 {spec.huygens_pupil} × {spec.huygens_pupil}，"
@@ -483,8 +484,12 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             require_coaxial(lens, "同轴工程分析", allow_toroidal=spec.kind in {
                 "rms_field", "geometric_mtf", "geometric_focus_mtf", "geometric_energy"})
         require_transmissive(lens, "工程分析")
-    if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
+    all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map")
+                  or (spec.kind == "huygens_mtf" and spec.huygens_all_fields))
+    if spec.line >= len(lens.wavelengths) or (not all_fields and spec.field_deg not in lens.fields):
         raise ValueError("谱线或视场不在镜头数据中。")
+    if spec.kind in ("rms_field", "mtf_field", "huygens_field_mtf") and (lens.has_2d_fields or lens.field_type != "angle"):
+        raise ValueError("连续视场扫描需要一维角度。二维或高度场点请用惠更斯 MTF 的全部系统视场。")
     if spec.surface > len(lens.surfaces):
         raise ValueError("面号超出镜头数据。")
     if spec.kind in ("rms_field", "mtf_field") and "field_points" not in spec.model_fields_set:
@@ -512,7 +517,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         lens = shared_aperture(lens)
     if spec.kind == "object_cone":
         system = optic(lens, spec.line)
-        field = (0., normalized_field(system, spec.field_deg))
+        field = selected_field(system, lens, spec.field_deg)
         result = cone_report(system, lens, field, spec.rings, [0, *optical_surface_indices(lens)])
     elif spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)
@@ -540,8 +545,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         axis = np.linspace(0, spec.frequency, 101)
         data = polychromatic(lens, spec.field_deg, axis, spec.rings, spec.grid)
         result = {"note": "多色非相干成像 · 各谱线按设定权重与透过通量的乘积加权。以首条谱线的主光线为参考。超过任一谱线采样上限的位置留空。",
-                  "columns": ["波长 nm", "主光线偏移 μm", "通量", "合成权重", "入瞳直径 mm"],
-                  "rows": [[s["wavelength_nm"], s["dy_um"], s["flux"], s["weight"], s["epd_mm"]]
+                  "columns": ["波长 nm", "主光线 X 偏移 μm", "主光线 Y 偏移 μm", "通量", "合成权重", "入瞳直径 mm"],
+                  "rows": [[s["wavelength_nm"], s["dx_um"], s["dy_um"], s["flux"], s["weight"], s["epd_mm"]]
                            for s in data["sources"]],
                   "curves": [{"title": "多色 MTF / lp/mm", "x": axis.tolist(),
                               "series": [{"name": k, "y": v} for k,v in data["mtf"].items()]}]}
@@ -587,9 +592,6 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     if wave and lens.has_toroid:
         result["note"] = "同一主光线参考球，半径按 YZ 近轴出瞳确定。" + result.get("note", "")
     if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
-        all_fields = spec.kind in ("huygens_field_mtf", "rms_field") or (
-            spec.kind == "huygens_mtf" and spec.huygens_all_fields
-        )
         return dict(result, kind=spec.kind,
                     wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,
                     field_deg=None if all_fields else spec.field_deg)

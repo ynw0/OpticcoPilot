@@ -7,7 +7,7 @@ from pydantic import Field
 
 from .cone import cone_bundle, cone_marginals
 from .engines import os_project
-from .imaging import chief_ray, normalized_field, optic
+from .imaging import chief_intercept, normalized_field, optic
 from .jobs import progress
 from .model import Lens, Model, require_coaxial
 
@@ -15,7 +15,7 @@ from .model import Lens, Model, require_coaxial
 class StandardSpot(Model):
     line: int | None = Field(default=None, ge=0, description="null 表示全部波长")
     reference_line: int = Field(default=0, ge=0, description="多波长主光线参考谱线")
-    field_deg: float | None = Field(default=None, ge=0, lt=90)
+    field_deg: float | None = Field(default=None, description="视场表 Y 值，留空按每个 X/Y 场点追迹")
     reference: Literal["chief_ray", "centroid"] = "chief_ray"
     distribution: Literal["hexapolar", "uniform", "random"] = "hexapolar"
     sampling: int = Field(
@@ -282,7 +282,7 @@ def _plot_spots(result, spec):
             label = (
                 f"{series['wavelength_nm']:g} nm"
                 if spec.color_by == "wavelength"
-                else f"{row['field_deg']:g}°"
+                else f"({row['field_x']:g}, {row['field_deg']:g}){row['field_unit']}"
             )
             ax.scatter(
                 centered[:, 0],
@@ -340,7 +340,7 @@ def _plot_spots(result, spec):
             else "Image Y —"
         )
         ax.set_title(
-            f"Object field {row['field_deg']:g}°\n{metrics}\n{height}", fontsize=9
+            f"Object field ({row['field_x']:g}, {row['field_deg']:g}){row['field_unit']}\n{metrics}\n{height}", fontsize=9
         )
     for ax in axes[len(rows) :]:
         fig.delaxes(ax)
@@ -396,6 +396,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         for i, f in enumerate(lens.fields)
         if spec.field_deg is None or f == spec.field_deg
     ]
+    if spec.field_deg is not None and len(indices) > 1:
+        raise ValueError("多个场点具有相同 Y 值，请选择全部视场。")
     angles = [lens.fields[i] for i in indices]
     count = len(_coordinates(spec))
     if count * len(lines) * len(angles) > 2_000_000:
@@ -430,11 +432,12 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     )
     native = spot.data
     centers = spot.generate_chief_rays_centers(system.primary_wavelength)
+    coords = system.fields.get_field_coords()
     chiefs = [
         np.asarray(c, dtype=float)
-        if chief_ray(system, a) is not None and np.isfinite(c).all()
+        if chief_intercept(system, coords[index]) is not None and np.isfinite(c).all()
         else None
-        for c, a in zip(centers, angles, strict=True)
+        for c, index in zip(centers, indices, strict=True)
     ]
     airs = []
     if spec.airy_disk:
@@ -480,6 +483,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         row = {
             "field_deg": angle,
             "field_index": index,
+            "field_x": lens.field_points()[index][0], "field_unit": lens.field_unit,
             "center_mm": center.tolist() if center is not None else None,
             "launched": count * len(lines),
             "arrived": len(all_points),
@@ -577,6 +581,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         result["note"] = "物方光锥按立体角与谱线权重计算质心和 RMS。四向边缘光线未全部通过时不绘制艾里椭圆。"
     if spec.compare_os:
         try:
+            if lens.has_2d_fields or lens.field_type != "angle":
+                raise ValueError("OS 同瞳对照只支持一维角度视场。")
             if cone:
                 raise ValueError("OS 同瞳接口不支持有限物点的角度发射，未执行对照。")
             if spec.distribution == "random" or (

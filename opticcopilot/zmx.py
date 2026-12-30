@@ -478,7 +478,7 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     if errors:
         raise ValueError("\n".join(errors))
     lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, field_type=field_type,
-                fields=field, fields_x=fields_x,
+                fields=field, fields_x=fields_x, field_reference_line=primary,
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
                 wavelengths=waves, wavelength_weights=weights, surfaces=surfaces, solves=rules,
                 working_fno_line=primary,

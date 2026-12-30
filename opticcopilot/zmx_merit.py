@@ -29,7 +29,15 @@ def _fields(lens):
     # 物高视场归一化时，物距在分子分母中约去。
     heights = ([math.tan(math.radians(a)) for a in lens.fields]
                if lens.field_type == "angle" and lens.object_distance_mm is not None else lens.fields)
-    return [y/(heights[-1] or 1) for y in heights]
+    if lens.has_2d_fields:
+        raise ValueError("二维视场的逐光线操作数需要同时指定 Hx、Hy")
+    maximum = max(map(abs, heights)) or 1
+    return [y/maximum for y in heights]
+
+
+def _check_wfno_field(lens):
+    if (0., 0.) not in lens.field_points() or lens.fields.count(0.) != 1:
+        raise ValueError("WFNO 需要可唯一定位的轴上场点 (0, 0)")
 
 
 def _decode(lens, code, args, scale, primary):
@@ -60,6 +68,7 @@ def _decode(lens, code, args, scale, primary):
     if code in ("EFLX", "EFLY") and (face != 1 or wave != len(lens.surfaces) or hx or hy or px or py):
         raise ValueError(f"{code} 仅映射第 1 面到末光学面的整组焦距")
     if code == "WFNO":
+        _check_wfno_field(lens)
         # OpticStudio Samples / sc_asphere1.zmx 的 WFNO 没有面、视场、波长或瞳坐标参数。
         if any((face, wave, hx, hy, px, py)):
             raise ValueError("WFNO 仅映射无附加参数的轴上主波长工作 F/#")
@@ -129,8 +138,10 @@ def _encode(lens, op, scale, primary):
         code = next((k for k, metric in _CODES.items() if metric == op.metric), None)
         if code is None or op.relation != "=":
             raise ValueError("没有等价的独立原生操作数")
-    if code == "WFNO" and op.field_deg != 0 and (op.field_deg is not None or len(lens.fields) > 1):
-        raise ValueError("WFNO 需要限定为轴上视场 0°，不能把离轴或多场约束改为轴上目标")
+    if code == "WFNO":
+        _check_wfno_field(lens)
+        if op.field_deg != 0 and (op.field_deg is not None or len(lens.fields) > 1):
+            raise ValueError("WFNO 需要限定为轴上视场，不能把离轴或多场约束改为轴上目标")
     if code in _PRIMARY and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
         raise ValueError("该操作数需要限定为当前主波长")
     factor = _factor(op.metric, scale)

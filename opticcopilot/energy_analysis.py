@@ -3,7 +3,7 @@
 import numpy as np
 
 from .advanced_analysis import _spectral_sources
-from .imaging import chief_intercept, normalized_field, optic
+from .imaging import chief_intercept, optic, selected_field
 
 ENERGY_KINDS = {"diffraction_energy", "geometric_energy"}
 LEVELS = (0.5, 0.8, 0.9, 0.95, 0.99)
@@ -98,7 +98,7 @@ def energy_analysis(lens, spec):
         center = sum(s["normalized_weight"] * (w @ xy) for s, xy, w, _, _ in samples)
     else:
         system = optic(lens, spec.line)
-        chief = chief_intercept(system, (0.0, normalized_field(system, spec.field_deg)))
+        chief = chief_intercept(system, selected_field(system, lens, spec.field_deg))
         if chief is None:
             raise ValueError("参考谱线主光线未到达像面；可选择综合质心参考。")
         center = chief - origin

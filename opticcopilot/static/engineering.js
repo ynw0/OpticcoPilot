@@ -236,11 +236,11 @@ function workingFnoTables(data){
         return [key.toUpperCase()+"Z",a.epd_mm,a.epl_mm,a.projected_stop_mm,a.efl_mm,a.image_fno,a.marginal_slope,a.paraxial_working_fno];
       })],
     ["实光线 · "+span+" · "+textAimLabel(data.aiming),
-      ["视场 °","工作 F/# · X","工作 F/# · Y","工作 F/# · 四边缘","说明"],
-      data.fields.map(f=>[f.field_deg,f.x,f.y,f.working_fno,f.error])],
+      ["视场","工作 F/# · X","工作 F/# · Y","工作 F/# · 四边缘","说明"],
+      data.fields.map(f=>[opticalFieldLabel(f),f.x,f.y,f.working_fno,f.error])],
     ["光线明细 · "+span,
-      ["视场 °","光线","光阑 X mm","光阑 Y mm","像方 L","像方 M","像方 N","与主光线夹角 °","NA"],
-      data.fields.flatMap(f=>f.rays.map(r=>[f.field_deg,r.ray,...(r.stop_mm??[null,null]),
+      ["视场","光线","光阑 X mm","光阑 Y mm","像方 L","像方 M","像方 N","与主光线夹角 °","NA"],
+      data.fields.flatMap(f=>f.rays.map(r=>[opticalFieldLabel(f),r.ray,...(r.stop_mm??[null,null]),
         ...(r.lmn??[null,null,null]),r.angle_deg,r.na]))]
   ];
 }
@@ -251,7 +251,8 @@ function drawWorkingFno(data,panel){
   opticalTable(panel,...fields);
   if(data.fields.length>1){
     const rows=data.fields;
-    chart("工作 F/# 随视场变化 · °",rows.map(f=>f.field_deg),
+    const xy=rows.some(r=>r.field_x);
+    chart(xy?"工作 F/# · 视场序号":"工作 F/# 随视场变化 · "+(rows[0].field_unit??"°"),rows.map((f,i)=>xy?i+1:f.field_deg),
       [["X","x"],["Y","y"],["四边缘","working_fno"]].map(([name,key])=>({name,y:rows.map(f=>f[key])})),panel);
   }
   if(rays[2].length){
@@ -442,9 +443,10 @@ function drawTransferAnalysis(panel,data) {
   const num=v=>v==null?"—":typeof v==="number"?Number(v.toPrecision(7)):v;
   const freq=data.frequencies_lp_mm;
   const huygens=huygensScans.includes(data.kind),field=data.sweep==="field_deg";
-  const axis=field?"视场 °":"离焦 mm",unit=field?"°":" mm";
-  const positionHeader=huygens&&!field?[axis,"视场 °"]:[axis];
-  const positionRow=pos=>huygens&&!field?[pos,data.field_deg]:[pos];
+  const points=data.kind==="huygens_mtf", fieldUnit=data.samples?.[0]?.field_unit??"°";
+  const axis=points?"视场":field?"视场 "+fieldUnit:"离焦 mm",unit=field?fieldUnit:" mm";
+  const positionHeader=huygens&&!field?[axis,"视场"]:[axis];
+  const positionRow=pos=>huygens&&!field?[pos,opticalFieldLabel(data.samples[0])]:[pos];
   const dual=huygens&&data.samples.some(r=>r.sources?.some(s=>s.cutoff_x_lp_mm!=null));
   const sourceHeader=[...positionHeader,"波长 nm","谱线权重","透过通量","有效权重","归一权重",
     "像面 X mm","像面 Y mm","偏移 X μm","偏移 Y μm","六角到达","六角发射","积分瞳到达","积分瞳采样","瞳面网格",
@@ -477,7 +479,7 @@ function drawTransferAnalysis(panel,data) {
     sourceTable(data.sources.map(s=>sourceRow(s,0)),panel);
     return;
   }
-  const samples=data.samples,positions=samples.map(r=>field?r.field_deg:r.dz_mm);
+  const samples=data.samples,positions=samples.map(r=>points?opticalFieldLabel(r):field?r.field_deg:r.dz_mm);
   const spectrum=huygens?data.wavelengths_nm.join(" / "):"";
   const rows=samples.flatMap((r,j)=>freq.map((f,i)=>[...positionRow(positions[j]),f,r.mtf.T[i],r.mtf.S[i],
     ...(huygens?[spectrum,data.polarization,r.nyquist_lp_mm,r.undersampled==null?null:r.undersampled?"有":"无"]:[]),
@@ -505,7 +507,7 @@ function drawTransferAnalysis(panel,data) {
   sourceTable(sources,table);
   if(data.kind==="huygens_mtf"){
     chart("惠更斯 MTF · 空间频率 lp/mm",freq,samples.flatMap((r,j)=>["T","S"].map(k=>({
-      name:r.field_deg+"° "+k,y:r.mtf[k],color:palette(j),dashed:k==="S"
+      name:opticalFieldLabel(r)+" "+k,y:r.mtf[k],color:palette(j),dashed:k==="S"
     }))),panel,null,{axes:"频率 lp/mm → MTF"});
     mtfFrequencyReadout(panel,freq,showReadings);
     panel.append(table);

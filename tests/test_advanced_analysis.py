@@ -85,8 +85,7 @@ def test_polychromatic_focus_and_spatial_mtf_agree():
     f = focus["frequencies_lp_mm"]
     ref = polychromatic(lens, 5, f, 4, 64)
     for key in ("S", "T"):
-        # polychromatic() applies ideal_lsf control-variate correction near f=0+.
-        np.testing.assert_allclose(z0["mtf"][key], ref["mtf"][key], atol=1e-3)
+        np.testing.assert_allclose(z0["mtf"][key], ref["mtf"][key], atol=1e-10)
         assert z0["mtf"][key][0] == pytest.approx(1)
     assert sum(s["normalized_weight"] for s in z0["sources"]) == pytest.approx(1)
     assert z0["sources"][0]["normalized_weight"] == pytest.approx(2 / 3)

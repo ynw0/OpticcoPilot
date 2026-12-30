@@ -17,12 +17,12 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
     const missing=rows.length-valid.length;
     item(label,show(value(best))+" "+unit,condition(best)+(missing?" · 缺 "+missing+" 项":""));
   }
-  const fieldName=f=>f.field_deg+"°";
+  const fieldName=opticalFieldLabel;
   const current=[data.wavelength_nm!=null?data.wavelength_nm+" nm":"",data.field_deg!=null?fieldName(data):""].filter(Boolean).join(" · ");
   if(view==="working_fno"){
     const {x,y}=data.axes;
     item("入瞳直径 · X / Y",show(x.epd_mm)+" / "+show(y.epd_mm)+" mm",current+" · 光阑 S"+data.stop_surface);
-    const rows=data.fields.map(({field_deg,working_fno})=>({field_deg,working_fno}));
+    const rows=data.fields;
     if(rows.length===1)item("工作 F/#",rows[0].working_fno==null?"—":show(rows[0].working_fno),fieldName(rows[0])+" · 四边缘");
     else{
       statistic("最小工作 F/#","",rows,f=>f.working_fno,fieldName,true);
@@ -157,7 +157,7 @@ function registerMtf(canvas,fs){
   if(!fs[0]?.mtf){curveData.delete(canvas);return;}
   const {max}=mtfAxis(fs,canvas);
   registerCurve(canvas,[],fs.flatMap(f=>["T","S"].map(k=>({
-    name:f.field_deg+"° "+k,x:f.mtf[k].frequency,y:f.mtf[k].modulation
+    name:opticalFieldLabel(f)+" "+k,x:f.mtf[k].frequency,y:f.mtf[k].modulation
   }))),52/560,526/560,0,max,"频率 lp/mm → MTF");
 }
 

@@ -100,8 +100,13 @@ const FIELD_TYPE_META = {
 function fieldUnit(type = $("fieldType")?.value || "angle") {
   return (FIELD_TYPE_META[type] || FIELD_TYPE_META.angle).unit;
 }
+function opticalFieldLabel(field) {
+  const unit=field.field_unit??"°";
+  return (field.field_x?"("+field.field_x+", "+field.field_deg+")":field.field_deg)+unit;
+}
 function syncFieldTypeLabels() {
   const u = fieldUnit();
+  $("fieldReferenceLabel").hidden=!$("fieldType").value.endsWith("_image_height");
   if ($("fieldYLabel")) $("fieldYLabel").textContent = "Y 视场 " + u;
   if ($("fieldXLabel")) $("fieldXLabel").textContent = "X 视场 " + u;
 }
@@ -146,7 +151,7 @@ function refreshSystem() {
   const reference=$("workingFnoLine");
   $("workingFnoLabel").hidden=$("apertureType").value!=="workingFNO";
   $("coneLabel").hidden=$("apertureType").value!=="objectCone";
-  for(const select of [reference,$("line")]){
+  for(const select of [reference,$("fieldReferenceLine"),$("line")]){
     const prior=select.value;
     select.replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
     if(prior && +prior<select.length)select.value=prior;
@@ -386,6 +391,7 @@ function editor() {
   updateSolvedCells(lens);
   refreshSystem();
   $("workingFnoLine").value=lens.working_fno_line??0;
+  $("fieldReferenceLine").value=lens.field_reference_line??0;
   variableLabels();
   highlight();
   $("undo").disabled = !previous.length;
@@ -478,6 +484,7 @@ function read() {
     object_distance_mm: $("objectDistance").value === "" ? null : $("objectDistance").valueAsNumber,
     wavelengths: list($("waves").value),
     field_type: $("fieldType").value || "angle",
+    field_reference_line: $("fieldType").value.endsWith("_image_height") ? +$("fieldReferenceLine").value : 0,
     fields: list($("fields").value),
     fields_x: (() => {
       const raw = $("fieldsX").value.trim();
@@ -711,6 +718,7 @@ function finishRun(name, body, r) {
   if (name === "analyze") {record.display_line=Number($("line").value);markLiveAnalysisCurrent(record);updateWindowSamplingStatus(body.args);}
 }
 $("mode").onchange = $("source").onchange = updateMode;
+$("fieldReferenceLine").onchange=()=>{resetResults();refreshSolves();};
 if ($("fieldType")) {
   $("fieldType").onchange = () => {
     syncFieldTypeLabels();

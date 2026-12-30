@@ -354,6 +354,14 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 面型定义参考 OpticStudio 19.4 帮助第 259 页 Toroidal。矢高、迭代求交和法线沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ToroidalGeometry` 与 `NewtonRaphsonGeometry`。同轴面间净距在第一象限以 65 个半径、33 个方位取样，再用 SciPy 细化局部极小值。窄小干涉区仍可能漏检。
 - 同轴透射系统的追迹摘要和镜头表「系统摘要」分列 XZ、YZ 焦距和入瞳。`analyze` 每条谱线的 `paraxial_axes.x/y` 给出方向近轴量，外层 `epd_mm` 为 Y 向值。光阑前有柱面或环曲面时，近轴瞄准按两个入瞳的位置和直径发射。迭代和稳健瞄准仍由 Optiland 解实际光阑交点。暂不支持旋转对称畸变及用单个 F/# 定义这类系统的孔径。
 
+**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。主追迹、点列矩阵和惠更斯 MTF 的「全部系统视场」保留同 Y 不同 X 的场点。旧单场参数 `field_deg` 以视场表 Y 值定位，重名时请用全场分析。连续角度扫描使用一维视场。
+
+多色 FFT MTF 对各色真实 PSF 投影的复 OTF 计入 X、Y 主光线像移，再按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
+
+**像面模拟**　在分析窗口设置靶标、单色或 RGB、传感器半高、采样和分区数。仅适用于一维角度视场的旋转对称透射镜头。按主光线像高映射，复用 Optiland 相对照度和各区 FFT PSF，按传感器像元面积累计能量。启用退化项时，视场外没有输入光。RGB 为长、中、短波的通道示意，双波长时 R、G 共用长波，不能用于比色。工具 `image_simulation` 的 `target=custom` 可传入 PNG/JPEG 的 `source_image_b64`。
+
+**单模光纤耦合**　在分析窗口设置模场直径或 NA，均留空时按均匀圆瞳最佳高斯匹配估算。按 Optiland 复瞳计算接收效率，系统效率再乘瞳面透过率。偏振计算分开累计两个横向分量的耦合功率。扫描两轴偏心、两轴倾斜及离焦时，1 dB 半宽取峰值两侧阈值交点间距的一半，缺少任一侧时留空。该模型采用高斯基模，尚未核对实测光纤。
+
 **同轴透射柱面与环曲面的波前与衍射**
 
 - **光程差与 Zernike**　Optiland 0.7.0 追迹各场、各色实际光线。两轴共用以主光线像点为球心、按 YZ 近轴出瞳确定的参考球，像方远心时沿用引擎的无限半径极限。OPD 截面和 Zernike 表给出采样半径。物方锥角暂不支持此类镜头的波前与衍射计算。
@@ -769,7 +777,8 @@ export OPTIC_MODEL=qwen-local
 | `field_weights`、`wavelength_weights` | 正权重列表，长度与对应轴相同，默认等权。用于默认加权 RMS 目标。多色 MTF 也使用谱线权重 |
 | `environment` | 可选 `temperature_c` 和 `pressure_atm`，只修正有热色散数据的目录材料。数值折射率保持不变，无结构热膨胀模型 |
 | `polarization` | 默认 `ignore`。无偏振用 `unpolarized`，另支持 `H`、`V`、`L+45`、`L-45`、`RCP`、`LCP` |
-| `fields` | 物方半视场角，单位为度，从 0 开始递增 |
+| `field_type`、`fields`、`fields_x` | 视场类型、Y 列和可选 X 列。角度 `angle` 用度，物高 `object_height`、近轴像高 `paraxial_image_height`、实像高 `real_image_height` 用 mm。物高要求有限物距 |
+| `field_reference_line` | 像高定义的参考谱线序号，从 0 开始，默认首条。按此谱线确定物点，其余各色按同一物点追迹。ZMX 使用 PWAV，和工作 F/# 不同参考谱线时应先换算到物方 |
 | `wavelengths` | 真空波长数组，nm |
 | `comment` | 镜面备注，最多 160 个字符，不参与光学计算 |
 | `radius`、`conic` | 有符号的曲率半径，mm。曲率中心位于顶点右侧时取正。平面用 `null`，界面留空。圆锥系数默认为 0 |

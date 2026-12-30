@@ -1,6 +1,7 @@
 """顺序光学系统（透射、反射、折反射与折叠光路）。长度用 mm，波长用 nm，视场为物方半角。"""
 
 import math
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Literal
@@ -133,8 +134,11 @@ class SpiderRegion(ApertureRegion):
 Region = Annotated[CircularRegion | HalfWidthRegion | PolygonRegion | SpiderRegion, Field(discriminator="shape")]
 
 
+POLY_KEY_RE = re.compile(r"^[xX](\d+)[yY](\d+)$")
+
+
 class Surface(Model):
-    surface_type: Literal["standard", "toroidal", "coordinate_break"] = "standard"
+    surface_type: Literal["standard", "toroidal", "polynomial", "zernike", "coordinate_break"] = "standard"
     comment: str = Field(default="", max_length=160)
     radius: float | None = None
     radius_x: float | None = Field(default=None, description="Toroidal 的有符号旋转半径 mm，空为 X 平直。radius 为 Y 基圆半径")
@@ -170,6 +174,23 @@ class Surface(Model):
     a6: float = 0
     a8: float = 0
     a10: float = 0
+    norm_radius: Positive | None = Field(
+        default=None,
+        description="自由曲面归一化半径 mm（XY 多项式可选，Zernike 留空默认取净半口径 clear）",
+    )
+    poly_coeffs: dict[str, float] = Field(
+        default_factory=dict,
+        description="XY 多项式系数（键为 x{i}y{j}，如 x2y0、x1y1；设 norm_radius 时为归一化坐标系数 mm，否则为物理坐标系数 mm^(1-i-j)）",
+    )
+    zernike_type: Literal["noll", "fringe", "standard"] = Field(
+        default="noll",
+        description="Zernike 排序：noll 对应 Zemax Standard (SZERNIKE)，fringe 对应 Fringe (FZERNSAG)，standard 对应 OSA/ANSI",
+    )
+    zernike_coeffs: list[float] = Field(
+        default_factory=list,
+        max_length=66,
+        description="Zernike 矢高系数列表（单位 mm），按 zernike_type 顺序从第 1 项起排列",
+    )
 
     @field_validator("n", mode="before")
     @classmethod
@@ -183,6 +204,33 @@ class Surface(Model):
     def _flat_x(cls, value):
         return None if value == 0 else value
 
+    @field_validator("poly_coeffs")
+    @classmethod
+    def _normalize_poly_coeffs(cls, value):
+        cleaned = {}
+        for raw_key, coeff in (value or {}).items():
+            m = POLY_KEY_RE.match(str(raw_key).strip())
+            if not m:
+                raise ValueError(f"XY 多项式系数键 {raw_key!r} 格式无效，请使用 x{{i}}y{{j}}（如 x2y0、x1y1）。")
+            i, j = int(m.group(1)), int(m.group(2))
+            if i + j > 10:
+                raise ValueError(f"XY 多项式项 {raw_key} 阶次 {i+j} 超过上限 10 阶。")
+            if not math.isfinite(coeff):
+                raise ValueError(f"XY 多项式项 {raw_key} 系数必须为有限实数。")
+            if coeff != 0:
+                cleaned[f"x{i}y{j}"] = float(coeff)
+        return cleaned
+
+    @field_validator("zernike_coeffs")
+    @classmethod
+    def _validate_zernike_coeffs(cls, value):
+        coeffs = [float(v) for v in (value or [])]
+        if any(not math.isfinite(v) for v in coeffs):
+            raise ValueError("Zernike 矢高系数必须为有限实数。")
+        while coeffs and coeffs[-1] == 0.0:
+            coeffs.pop()
+        return coeffs
+
     @property
     def is_coordinate_break(self):
         return self.surface_type == "coordinate_break"
@@ -190,6 +238,37 @@ class Surface(Model):
     @property
     def is_toroidal(self):
         return self.surface_type == "toroidal"
+
+    @property
+    def is_polynomial(self):
+        return self.surface_type == "polynomial"
+
+    @property
+    def is_zernike(self):
+        return self.surface_type == "zernike"
+
+    @property
+    def is_freeform(self):
+        return self.surface_type in ("polynomial", "zernike")
+
+    @property
+    def effective_norm_radius(self):
+        return self.norm_radius if self.norm_radius is not None else self.clear
+
+    def polynomial_matrix(self) -> list[list[float]]:
+        if not self.poly_coeffs:
+            return [[0.0]]
+        parsed = []
+        for key, coeff in self.poly_coeffs.items():
+            m = POLY_KEY_RE.match(key)
+            parsed.append((int(m.group(1)), int(m.group(2)), float(coeff)))
+        max_i = max(i for i, _, _ in parsed)
+        max_j = max(j for _, j, _ in parsed)
+        matrix = [[0.0] * (max_j + 1) for _ in range(max_i + 1)]
+        norm = self.norm_radius
+        for i, j, coeff in parsed:
+            matrix[i][j] = coeff / (norm ** (i + j)) if norm is not None else coeff
+        return matrix
 
     @property
     def y_coefficients(self):
@@ -223,18 +302,30 @@ class Surface(Model):
             return dict(surface_type="toroidal", radius_x=self.radius_x or np.inf,
                         radius_y=self.radius or np.inf, toroidal_coeffs_poly_y=self.y_coefficients,
                         tol=1e-10)
+        if self.is_polynomial:
+            return dict(surface_type="polynomial", coefficients=self.polynomial_matrix(), tol=1e-10)
+        if self.is_zernike:
+            return dict(surface_type="zernike", coefficients=list(self.zernike_coeffs) or [0.0],
+                        zernike_type=self.zernike_type, norm_radius=float(self.effective_norm_radius or 1.0),
+                        tol=1e-10)
         if any(self.asphere[::2]):
             return {"surface_type": "odd_asphere", "coefficients": [0.0, 0.0, *self.asphere]}
         if any(self.asphere):
             return {"surface_type": "even_asphere", "coefficients": [0.0, *self.asphere[1::2]]}
         return {"surface_type": "standard"}
 
-    def toroidal_geometry(self):
+    def local_geometry(self):
         """在局部坐标系复用与顺序追迹相同的 Optiland 几何工厂。"""
         from optiland.coordinate_system import CoordinateSystem
         from optiland.surfaces.factories.geometry_factory import GeometryFactory
 
-        return GeometryFactory.create(cs=CoordinateSystem(), conic=self.conic, **self.geometry())
+        kw = self.geometry()
+        if not self.is_toroidal:
+            kw["radius"] = self.radius or np.inf
+        return GeometryFactory.create(cs=CoordinateSystem(), conic=self.conic, **kw)
+
+    def toroidal_geometry(self):
+        return self.local_geometry()
 
     def index(self, line: int):
         if self.n is None or isinstance(self.n, str):
@@ -250,7 +341,12 @@ class Surface(Model):
         return slope
 
     def sag(self, height):
-        """局部 YZ 截面。环曲面在其他方位必须调用引擎的 sag(x, y)。"""
+        """局部 YZ 截面。环曲面与自由曲面在其他方位必须调用引擎的 sag(x, y)。"""
+        if self.is_freeform:
+            geom = self.local_geometry()
+            if isinstance(height, np.ndarray):
+                return np.asarray(geom.sag(np.zeros_like(height, dtype=float), height), dtype=float)
+            return float(np.asarray(geom.sag(0.0, float(height))).item())
         r2 = height**2
         delta = r2**2 * (self.a4 + r2 * (self.a6 + r2 * (self.a8 + r2 * self.a10)))
         delta += abs(height)**3 * (self.a3 + r2 * (self.a5 + r2 * (self.a7 + r2 * self.a9)))
@@ -584,6 +680,10 @@ class Lens(Model):
         return any(s.is_toroidal for s in self.surfaces)
 
     @property
+    def has_freeform(self):
+        return any(s.is_freeform for s in self.surfaces)
+
+    @property
     def has_mirrors(self):
         return any(s.is_mirror for s in self.surfaces)
 
@@ -647,13 +747,19 @@ class Lens(Model):
         mirrors = self.has_mirrors
         if len(self.surfaces) < 2 and not mirrors:
             raise ValueError("纯透射系统至少需要 2 个光学面；单面反射镜请将介质设为 mirror。")
-        if (not coaxial or self.has_toroid) and self.aperture_type in ("imageFNO", "workingFNO"):
-            raise ValueError("偏轴或含柱面、环曲面的系统不支持单一像方 F/# 或工作 F/#，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
+        if (not coaxial or self.has_toroid or self.has_freeform) and self.aperture_type in ("imageFNO", "workingFNO"):
+            raise ValueError("偏轴或含柱面、环曲面、自由曲面的系统不支持单一像方 F/# 或工作 F/#，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
         signs = _propagation_signs(self.surfaces)
         for i, s in enumerate(self.surfaces):
             direction = signs[i]
             if not s.is_toroidal and (s.radius_x is not None or s.a2 or s.a12 or s.a14):
                 raise ValueError(f"第 {i+1} 面的 X 旋转半径及 A2、A12、A14 仅用于环曲面。")
+            if not s.is_freeform and (s.norm_radius is not None or s.poly_coeffs or s.zernike_coeffs):
+                raise ValueError(f"第 {i+1} 面的自由曲面归一化半径、XY 多项式或 Zernike 系数仅用于自由曲面。")
+            if s.is_polynomial and (any(s.asphere) or s.zernike_coeffs):
+                raise ValueError(f"第 {i+1} 面为 XY 多项式自由曲面，不能同时设置径向非球面 A3–A10 或 Zernike 系数。")
+            if s.is_zernike and (any(s.asphere) or s.poly_coeffs):
+                raise ValueError(f"第 {i+1} 面为 Zernike 自由曲面，不能同时设置径向非球面 A3–A10 或 XY 多项式系数。")
             next_is_cb = i + 1 < len(self.surfaces) and self.surfaces[i + 1].is_coordinate_break
             if s.is_coordinate_break:
                 if s.is_mirror:
@@ -703,10 +809,10 @@ class Lens(Model):
                     raise ValueError(f"第 {i+1} 面不是坐标断点，不能设置坐标返回。")
         if sum(s.stop for s in self.surfaces) != 1:
             raise ValueError("请指定一个光阑面。")
-        if (not coaxial or mirrors or self.has_toroid) and self.solves:
+        if (not coaxial or mirrors or self.has_toroid or self.has_freeform) and self.solves:
             for rule in self.solves:
-                if self.has_toroid and not isinstance(rule, (Pickup, MaterialPickup)):
-                    raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解不适用于柱面或环曲面系统。")
+                if (self.has_toroid or self.has_freeform) and not isinstance(rule, (Pickup, MaterialPickup)):
+                    raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解不适用于柱面、环曲面或自由曲面系统。")
                 if not coaxial and not isinstance(rule, (Pickup, MaterialPickup)):
                     raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解仅支持同轴系统，含偏心、倾斜或坐标断点时请先解除。")
                 if mirrors and not isinstance(rule, (Pickup, ParaxialFocus)):
@@ -781,6 +887,8 @@ class Lens(Model):
                 raise ValueError(f"第 {i + 1} 面在指定口径内无有效面型。")
             if s.is_toroidal:
                 _validate_toroid(s, i+1)
+            if s.is_zernike and s.norm_radius is not None and s.clear > s.norm_radius + 1e-12:
+                raise ValueError(f"第 {i + 1} 面为 Zernike 自由曲面，净半口径 {s.clear:g} mm 超出归一化半径有效域 {s.norm_radius:g} mm。")
             if s.mech is not None and s.mech < s.clear - 1e-12:
                 raise ValueError(f"第 {i + 1} 面机械半直径 {s.mech:g} mm 小于净半口径 {s.clear:g} mm。")
         if any(self.surfaces[-1].index(i) != 1 for i in range(len(self.wavelengths))):
@@ -814,11 +922,13 @@ def propagation_signs(lens: Lens) -> list[int]:
     return _propagation_signs(lens.surfaces)
 
 
-def require_coaxial(lens: Lens, operation: str, *, allow_toroidal=False):
+def require_coaxial(lens: Lens, operation: str, *, allow_toroidal=False, allow_freeform=False):
     if not lens.is_coaxial:
         raise ValueError(f"{operation}仅支持同轴系统，当前镜头包含偏心、倾斜或坐标断点。")
     if lens.has_toroid and not allow_toroidal:
         raise ValueError(f"{operation}尚不支持柱面或环曲面。请使用几何追迹、点列图或表面截面分析。")
+    if lens.has_freeform and not allow_freeform:
+        raise ValueError(f"{operation}尚不支持 XY 多项式或 Zernike 自由曲面。请使用几何追迹、点列图、单光线追迹或表面截面分析。")
 
 
 def require_transmissive(lens: Lens, operation: str):
@@ -860,7 +970,7 @@ def _apply_local_transform(origin, rotation, surface: Surface):
 @dataclass(frozen=True)
 class SurfaceFrame:
     surface: int | Literal["image"]
-    surface_type: Literal["standard", "toroidal", "coordinate_break", "image"]
+    surface_type: Literal["standard", "toroidal", "polynomial", "zernike", "coordinate_break", "image"]
     origin: np.ndarray
     rotation: np.ndarray
     before_rotation: np.ndarray
@@ -961,8 +1071,8 @@ def _toroidal_gap(first, last, lo, hi):
     def profile(s):
         if s is None:
             return lambda r, a: 0.
-        if s.is_toroidal:
-            geometry = s.toroidal_geometry()
+        if s.is_toroidal or s.is_freeform:
+            geometry = s.local_geometry()
             def sag(r, a):
                 h = np.minimum(r, s.clear)
                 return geometry.sag(h*np.cos(a), h*np.sin(a))
@@ -975,25 +1085,28 @@ def _toroidal_gap(first, last, lo, hi):
         r, a = ra
         return back(r, a)-front(r, a)
 
-    radius, angle = np.meshgrid(np.linspace(lo, hi, 65), np.linspace(0, np.pi/2, 33))
+    full_azimuth = any(s and s.is_freeform for s in (first, last))
+    max_angle = 2.0 * np.pi if full_azimuth else np.pi / 2
+    angle_steps = 65 if full_azimuth else 33
+    radius, angle = np.meshgrid(np.linspace(lo, hi, 65), np.linspace(0, max_angle, angle_steps))
     grid = delta((radius, angle))
     if not np.isfinite(grid).all():
-        raise ValueError("公共通光口径内存在无效环曲面矢高。")
+        raise ValueError("公共通光口径内存在无效非旋转对称矢高。")
     # 分开细化不同的局部低点，平坦的连通区域只取一处。保留边缘原始采样值。
     groups, count = label(grid == minimum_filter(grid, size=3))
     best = (math.inf, 0.)
     for i in minimum_position(grid, groups, np.arange(1, count+1)):
         seed = [radius[i], angle[i]]
-        result = minimize(delta, seed, bounds=[(lo, hi), (0., np.pi/2)], method="L-BFGS-B")
+        result = minimize(delta, seed, bounds=[(lo, hi), (0., max_angle)], method="L-BFGS-B")
         if not result.success or not math.isfinite(result.fun):
-            raise ValueError(f"环曲面间隔极小值搜索未收敛，{result.message}")
+            raise ValueError(f"非旋转对称面间隔极小值搜索未收敛，{result.message}")
         best = min(best, (grid[i], radius[i]), (result.fun, result.x[0]))
     return float(best[1]), float(best[0])
 
 
 def minimum_sag_difference(first, last, lo, hi, *, samples=0):
     """返回使后面矢高减前面矢高最小的半径和矢高差。None 表示平面，口径外等高。"""
-    if any(s and s.is_toroidal for s in (first, last)):
+    if any(s and (s.is_toroidal or s.is_freeform) for s in (first, last)):
         return _toroidal_gap(first, last, lo, hi)
     def value(r):
         a = first.sag(min(r, first.clear)) if first else 0
@@ -1060,7 +1173,7 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
 
 def minimum_gap(lens: Lens, surface: int):
     """相邻面公共通光口径内搜索轴向间隙极小值。末面与平面像面比较。"""
-    require_coaxial(lens, "同轴最小轴向间隙计算", allow_toroidal=True)
+    require_coaxial(lens, "同轴最小轴向间隙计算", allow_toroidal=True, allow_freeform=True)
     current = lens.surfaces[surface - 1]
     following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
     radius = min(current.clear, following.clear) if following else current.clear

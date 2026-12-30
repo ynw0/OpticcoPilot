@@ -448,14 +448,14 @@ def trace_path(system, lens, spec):
             in_norm = 0.0 if None in incoming else math.hypot(*incoming)
             if not in_norm:
                 raise ValueError(f"面 {surf_id} 的入射方向无效。")
-            if surface and surface.is_toroidal:
+            if surface and (surface.is_toroidal or surface.is_freeform):
                 # 引擎法线朝局部 -Z，逐面数据统一朝 +Z。使用这条光线的真实局部交点。
                 geom = surfaces[opt_i].geometry
                 hit = SimpleNamespace(x=np.asarray(local_coords[0]), y=np.asarray(local_coords[1]))
                 local_normal_vec = -np.asarray(geom.surface_normal(hit), dtype=float).reshape(3)
                 residual = float(geom.sag(hit.x, hit.y))-local_coords[2]
                 if not np.isfinite(local_normal_vec).all() or not math.isfinite(residual):
-                    raise ValueError(f"第 {surf_id} 面的环曲面交点或法线无效。")
+                    raise ValueError(f"第 {surf_id} 面的非旋转对称交点或法线无效（可能超出有效域）。")
             else:
                 local_normal_vec = _local_normal(surface, local_coords[0], local_coords[1])
             local_normal = [float(v) for v in local_normal_vec]
@@ -513,11 +513,15 @@ def trace_path(system, lens, spec):
                 "passed": passed,
             }
         )
-        if passed and surface and surface.is_toroidal:
+        if passed and surface and (surface.is_toroidal or surface.is_freeform):
             rows[-1]["sag_residual_mm"] = residual
         if not passed:
-            rows[-1]["error"] = (loss_reasons(surface, np.array([local_coords[0]]), np.array([local_coords[1]]))[0]
-                                 if None not in local_coords else "交点无效")
+            if None in local_coords:
+                rows[-1]["error"] = "自由曲面求交失败或超出有效域" if surface and surface.is_freeform else "交点无效"
+            elif surface and surface.is_zernike and surface.effective_norm_radius and math.hypot(local_coords[0], local_coords[1]) > surface.effective_norm_radius + 1e-12:
+                rows[-1]["error"] = f"超出 Zernike 归一化有效域 (r > {surface.effective_norm_radius:g} mm)"
+            else:
+                rows[-1]["error"] = loss_reasons(surface, np.array([local_coords[0]]), np.array([local_coords[1]]))[0]
             break
     return {
         "wavelength_nm": lens.wavelengths[spec.line],
@@ -778,7 +782,7 @@ def _matrix_rays(system, lens, angle, rings, use_chief):
 
 
 def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
-    require_coaxial(lens, "同轴点列图矩阵", allow_toroidal=True)
+    require_coaxial(lens, "同轴点列图矩阵", allow_toroidal=True, allow_freeform=True)
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出范围。")
     if len(set(spec.defocus_mm)) != len(spec.defocus_mm):

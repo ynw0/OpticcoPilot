@@ -1691,13 +1691,27 @@ function surfaceProperties() {
   const panel = info("第 " + (selected+1) + " 面 · 面型、孔径、坐标与膜系");
   const form = document.createElement("form");
   form.innerHTML = `<div class="bar">
-    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="toroidal">柱面 / 环曲面 · Toroidal</option><option value="coordinate_break">坐标断点</option></select></label>
+    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="toroidal">柱面 / 环曲面 · Toroidal</option><option value="polynomial">XY 多项式 · Extended Polynomial</option><option value="zernike">Zernike 自由曲面 · Zernike Sag</option><option value="coordinate_break">坐标断点</option></select></label>
     <label id="mirrorLabel"><input type="checkbox" name="is_mirror"> 反射面 (MIRROR)</label>
     <label><span id="baseCurvature">顶点曲率</span> 1/mm <input name="curvature" type="number" step="any" required></label>
     <label>X 旋转半径 mm <input name="radius_x" type="number" step="any" placeholder="∞"></label>
     <label>圆锥系数 <input name="conic" type="number" step="any" required></label>
   </div>
   <p id="toroidHint" class="hint">镜头表半径为 Y 基圆半径。X 留空或填 0 得到沿 X 延伸的柱面。Y 曲率及偶次项全为零时只在 X 方向弯曲。各项按局部 Y 的幂次计，A2 会改变顶点曲率。</p>
+  <div id="freeformPanel">
+    <div class="bar">
+      <label>归一化半径 mm <input name="norm_radius" type="number" min="0.000001" step="any" placeholder="留空按口径或物理坐标"></label>
+      <label id="zernikeTypeLabel">Zernike 排序 <select name="zernike_type"><option value="noll">Noll · Zemax Standard (SZERNIKE)</option><option value="fringe">Fringe · Zemax Fringe (FZERNSAG)</option><option value="standard">OSA / ANSI</option></select></label>
+    </div>
+    <div id="polyPanel">
+      <label style="display:block">XY 多项式系数（如 x2y0=1e-4, x0y2=-1e-4, x2y1=5e-6）<textarea name="poly_coeffs" rows="2" style="width:100%" placeholder="x2y0=1e-4, x0y2=-1e-4"></textarea></label>
+      <p class="hint">设归一化半径时系数按 u=x/R, v=y/R 计（单位 mm，对齐 Zemax XPOLYNOM）；留空则按物理坐标 x^i·y^j 计，最高 10 阶。</p>
+    </div>
+    <div id="zernikePanel">
+      <label style="display:block">Zernike 矢高系数 mm（按所选排序从第 1 项起，逗号分隔）<textarea name="zernike_coeffs" rows="2" style="width:100%" placeholder="0, 0, 0, 0.001, -0.0005"></textarea></label>
+      <p class="hint">有效域为单位圆盘 r ≤ 归一化半径（留空默认取净半口径），最多 66 项。</p>
+    </div>
+  </div>
   <div class="bar" id="coefficients"></div>
   <div class="bar" id="aperturePanel">
     <label>口径模式 <select name="clear_mode"><option value="fixed">固定净半口径 (fixed)</option><option value="auto">自动口径 (auto)</option></select></label>
@@ -1726,11 +1740,15 @@ function surfaceProperties() {
   panel.append(form);
   const f = form.elements;
   const regions = surfaceApertureEditor($("surfaceRegions"),s);
-  f.kind.value = s.surface_type === "toroidal" ? "toroidal" : s.surface_type === "coordinate_break" ? "coordinate_break" :
+  f.kind.value = ["toroidal", "polynomial", "zernike", "coordinate_break"].includes(s.surface_type) ? s.surface_type :
     asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
-  if(s.surface_type !== "toroidal" && f.kind.value !== "coordinate_break" && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
+  if(!["toroidal", "polynomial", "zernike", "coordinate_break"].includes(s.surface_type) && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
   f.radius_x.value=s.radius_x??"";
+  f.norm_radius.value = s.norm_radius ?? "";
+  f.zernike_type.value = s.zernike_type ?? "noll";
+  f.poly_coeffs.value = Object.entries(s.poly_coeffs ?? {}).map(([k, v]) => `${k}=${v}`).join(", ");
+  f.zernike_coeffs.value = (s.zernike_coeffs ?? []).join(", ");
   f.is_mirror.checked = isMirrorSurface(s);
   f.curvature.value = s.radius == null ? 0 : 1/s.radius;
   f.conic.value = s.conic ?? 0;
@@ -1779,7 +1797,18 @@ function surfaceProperties() {
     f.is_mirror.disabled = isCB || !!ruleFor(current, selected + 1, "n");
     f.curvature.disabled = f.curvature.parentNode.hidden = isCB;
     const toroidal=f.kind.value==="toroidal";
+    const isPoly=f.kind.value==="polynomial";
+    const isZernike=f.kind.value==="zernike";
+    const isFreeform=isPoly || isZernike;
     f.radius_x.disabled=f.radius_x.parentNode.hidden=$("toroidHint").hidden=!toroidal;
+    $("freeformPanel").hidden = !isFreeform;
+    f.norm_radius.disabled = !isFreeform;
+    $("zernikeTypeLabel").hidden = !isZernike;
+    f.zernike_type.disabled = !isZernike;
+    $("polyPanel").hidden = !isPoly;
+    f.poly_coeffs.disabled = !isPoly;
+    $("zernikePanel").hidden = !isZernike;
+    f.zernike_coeffs.disabled = !isZernike;
     $("baseCurvature").textContent=toroidal?"Y 基圆曲率":"顶点曲率";
     f.conic.disabled = f.conic.parentNode.hidden = isCB;
     $("aperturePanel").hidden = isCB;
@@ -1787,7 +1816,7 @@ function surfaceProperties() {
     f.clear_mode.disabled = isCB;
     f.mech.disabled = isCB;
     for (const key of coeffKeys) {
-      f[key].disabled = f[key].parentNode.hidden = isCB || f.kind.value === "standard" ||
+      f[key].disabled = f[key].parentNode.hidden = isCB || isFreeform || f.kind.value === "standard" ||
         (!toroidal && !asphericKeys.includes(key)) ||
         ((toroidal || f.kind.value === "even") && +key.slice(1)%2 === 1);
     }
@@ -1827,8 +1856,39 @@ function surfaceProperties() {
       error.textContent="此面有求解控制的非球面项，请选择可显示该项的面型。";
       return;
     }
-    s.surface_type = isCB ? "coordinate_break" : f.kind.value==="toroidal"?"toroidal":"standard";
+    const isPoly = f.kind.value === "polynomial";
+    const isZernike = f.kind.value === "zernike";
+    let parsedPoly = {};
+    if (isPoly) {
+      const raw = f.poly_coeffs.value.trim();
+      if (raw) {
+        for (const item of raw.split(/[\n,;]+/)) {
+          const token = item.trim();
+          if (!token) continue;
+          const m = token.match(/^([xX]\d+[yY]\d+)\s*[:=]\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$/); 
+          if (!m) { error.textContent = `XY 多项式项「${token}」格式无效，请使用 x2y0=1e-4。`; return; }
+          parsedPoly[m[1].toLowerCase()] = Number(m[2]);
+        }
+      }
+    }
+    let parsedZernike = [];
+    if (isZernike) {
+      const raw = f.zernike_coeffs.value.trim();
+      if (raw) {
+        for (const item of raw.split(/[\s,;]+/)) {
+          if (!item) continue;
+          const v = Number(item);
+          if (!Number.isFinite(v)) { error.textContent = `Zernike 系数「${item}」不是有效数字。`; return; }
+          parsedZernike.push(v);
+        }
+      }
+    }
+    s.surface_type = isCB ? "coordinate_break" : ["toroidal", "polynomial", "zernike"].includes(f.kind.value) ? f.kind.value : "standard";
     s.radius_x = f.radius_x.disabled ? null : f.radius_x.valueAsNumber || null;
+    s.norm_radius = (isPoly || isZernike) && f.norm_radius.value.trim() !== "" ? f.norm_radius.valueAsNumber : null;
+    s.poly_coeffs = isPoly ? parsedPoly : {};
+    s.zernike_type = isZernike ? f.zernike_type.value : "noll";
+    s.zernike_coeffs = isZernike ? parsedZernike : [];
     for(const key of coeffKeys)s[key]=f[key].disabled?0:f[key].valueAsNumber;
     s.apertures = isCB ? [] : regions.readRegions();
     s.decenter_x_mm = usesReturn ? 0 : f.decenter_x_mm.valueAsNumber;
@@ -1872,7 +1932,7 @@ function surfaceProperties() {
     form.inert=true;
     try {
       const validateLens=current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface)
-        || (current.surfaces.length>=2 && current.surfaces.some(s=>s.surface_type==="toroidal"));
+        || (current.surfaces.length>=2 && current.surfaces.some(s=>s.surface_type==="toroidal" || isFreeformSurface(s)));
       if(s.apertures.length && !validateLens)await regions.show();
       const result=validateLens ? await request("validate",current) : current;
       if(!form.isConnected || !$("workspaceInfo").open) return;

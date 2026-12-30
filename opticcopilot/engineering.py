@@ -70,6 +70,33 @@ def curve(title, x, **series):
 
 def surface_data(s):
     h = np.linspace(-s.clear, s.clear, 161)
+    if s.is_freeform:
+        geometry = s.local_geometry()
+        zero = np.zeros_like(h)
+        zx = np.asarray(geometry.sag(h, zero), dtype=float)
+        zy = np.asarray(geometry.sag(zero, h), dtype=float)
+        if not (np.isfinite(zx).all() and np.isfinite(zy).all()):
+            raise ValueError("自由曲面在净半口径内存在无效矢高（超出有效域或奇异）。")
+        sx = np.gradient(zx, h)
+        sy = np.gradient(zy, h)
+        kx = np.gradient(sx, h) / np.hypot(1.0, sx) ** 3
+        ky = np.gradient(sy, h) / np.hypot(1.0, sy) ** 3
+        if s.is_zernike:
+            order_name = {"noll": "Noll (Zemax Standard)", "fringe": "Fringe", "standard": "OSA/ANSI"}[s.zernike_type]
+            note = f"Zernike 自由曲面（{order_name}，有效域 r ≤ {s.effective_norm_radius:g} mm，{len(s.zernike_coeffs)} 项）。XZ/YZ 截面由 Optiland 矢高求值并数值求导。"
+        else:
+            norm_note = f"归一化半径 {s.norm_radius:g} mm" if s.norm_radius is not None else "物理坐标"
+            note = f"XY 多项式自由曲面（{norm_note}，{len(s.poly_coeffs)} 个非零项，通光口径 r ≤ {s.clear:g} mm）。XZ/YZ 截面由 Optiland 矢高求值并数值求导。"
+        return dict(
+            note=note,
+            curves=[
+                curve("矢高 mm / 坐标 mm", h, XZ=zx, YZ=zy),
+                curve("斜率 / 坐标 mm", h, XZ=sx, YZ=sy),
+                curve("截面曲率 1/mm / 坐标 mm", h, XZ=kx, YZ=ky),
+            ],
+            columns=["坐标 mm", "XZ 矢高 mm", "YZ 矢高 mm", "XZ 斜率", "YZ 斜率", "XZ 曲率 1/mm", "YZ 曲率 1/mm"],
+            rows=np.column_stack((h, zx, zy, sx, sy, kx, ky))[::4].tolist(),
+        )
     c = 1 / s.radius if s.radius else 0
     q = np.sqrt(1 - (1 + s.conic) * (h*c)**2)
     slope = s.sag_slope(h)

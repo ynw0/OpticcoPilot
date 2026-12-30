@@ -197,6 +197,10 @@ function surfaceCoordFields(s = {}) {
     surface_type: s.surface_type ?? "standard",
     radius_x: s.radius_x ?? null,
     a2:s.a2??0, a12:s.a12??0, a14:s.a14??0,
+    norm_radius: s.norm_radius ?? null,
+    poly_coeffs: s.poly_coeffs ?? {},
+    zernike_type: s.zernike_type ?? "noll",
+    zernike_coeffs: s.zernike_coeffs ?? [],
     decenter_x_mm: s.decenter_x_mm ?? 0,
     decenter_y_mm: s.decenter_y_mm ?? 0,
     tilt_x_deg: s.tilt_x_deg ?? 0,
@@ -223,8 +227,11 @@ function isLensCoaxial(design) {
       s.tilt_z_deg,
   );
 }
+function isFreeformSurface(s) {
+  return s?.surface_type === "polynomial" || s?.surface_type === "zernike";
+}
 function supportsAxialAnalysis(design) {
-  return isLensCoaxial(design) && !design.surfaces.some(s=>s.surface_type==="toroidal");
+  return isLensCoaxial(design) && !design.surfaces.some(s=>s.surface_type==="toroidal" || isFreeformSurface(s));
 }
 function surfaceKindLabel(s) {
   if (s.surface_type === "coordinate_break")
@@ -233,6 +240,16 @@ function surfaceKindLabel(s) {
     const flatY=s.radius==null && !["a2","a4","a6","a8","a10","a12","a14"].some(k=>s[k]);
     const name=s.radius_x==null ? (flatY?"环曲·平面":"柱面·Y") : flatY ? "柱面·X" : "环曲面";
     return isMirrorSurface(s)?name+"镜":name;
+  }
+  if (s.surface_type === "polynomial") {
+    const base = isMirrorSurface(s) ? "XY多项式镜" : "XY多项式";
+    const tilted = s.decenter_x_mm || s.decenter_y_mm || s.tilt_x_deg || s.tilt_y_deg || s.tilt_z_deg;
+    return tilted ? base + "·偏倾" : base;
+  }
+  if (s.surface_type === "zernike") {
+    const base = isMirrorSurface(s) ? "Zernike镜" : "Zernike";
+    const tilted = s.decenter_x_mm || s.decenter_y_mm || s.tilt_x_deg || s.tilt_y_deg || s.tilt_z_deg;
+    return tilted ? base + "·偏倾" : base;
   }
   const aspheric = asphericKeys.some((k) => s[k]);
   const base = isMirrorSurface(s) ? (aspheric ? "非球面镜" : "反射镜") : (aspheric ? "非球面" : "标准");
@@ -333,6 +350,7 @@ function editor() {
         el.value = s[key] ?? "";
         if (isCB && key !== "gap" && key !== "n") el.disabled = true;
         if (s.surface_type==="toroidal" && /^a[3579]$/.test(key)) el.disabled=true;
+        if (isFreeformSurface(s) && asphericKeys.includes(key)) el.disabled=true;
       }
       const cell = tr.insertCell();
       cell.append(el);

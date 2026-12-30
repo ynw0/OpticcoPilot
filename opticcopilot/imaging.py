@@ -548,11 +548,11 @@ def _toroidal_mesh(lens):
     mesh = {}
     angles = np.linspace(0., 2*np.pi, 97)[:, None]
     for i, surface in enumerate(lens.surfaces, 1):
-        if surface.is_toroidal:
+        if surface.is_toroidal or surface.is_freeform:
             r = np.linspace(0., surface.clear, 21)
-            z = surface.toroidal_geometry().sag(np.cos(angles)*r, np.sin(angles)*r)
+            z = surface.local_geometry().sag(np.cos(angles)*r, np.sin(angles)*r)
             if not np.isfinite(z).all():
-                raise ValueError(f"第 {i} 面线框存在无效矢高。")
+                raise ValueError(f"第 {i} 面线框存在无效矢高（超出有效域或奇异）。")
             mesh[i] = z.tolist()
     return mesh
 
@@ -580,7 +580,7 @@ def trace(
     image_frame = frames[-1]
     final_sign = propagation_signs(lens)[-1]
     want_curves = bool(detail or include_mtf_curves)
-    mesh = _toroidal_mesh(lens) if detail and lens.has_toroid else None
+    mesh = _toroidal_mesh(lens) if detail and (lens.has_toroid or lens.has_freeform) else None
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
@@ -742,7 +742,7 @@ def trace(
                         curve_m = np.clip(np.abs(curve_otf[axis_idx]), 0.0, 1.0)
                         item.update(frequency=curve_f.tolist(), modulation=curve_m.tolist())
                     row["mtf"][label] = item
-        paraxial = first_order(lens, line) if coaxial and not lens.has_toroid else {"efl_mm": None, "bfl_mm": None, "abcd": None}
+        paraxial = first_order(lens, line) if coaxial and not lens.has_toroid and not lens.has_freeform else {"efl_mm": None, "bfl_mm": None, "abcd": None}
         output = dict(
             wavelength_nm=wave, epd_mm=epd, coaxial=coaxial, has_mirrors=lens.has_mirrors,
             **paraxial, fields=fields,
@@ -752,14 +752,27 @@ def trace(
             output["fft_grid"] = grid * 2
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
-        if lens.has_toroid and coaxial and not lens.has_mirrors:
+        elif lens.has_freeform:
+            output["paraxial_note"] = "含 XY 多项式或 Zernike 自由曲面，不输出同轴旋转对称近轴焦距和 ABCD 矩阵。"
+            output["freeform_domains"] = [
+                {
+                    "surface": idx,
+                    "surface_type": s.surface_type,
+                    "clear_mm": float(s.clear),
+                    "norm_radius_mm": float(s.effective_norm_radius) if s.effective_norm_radius is not None else None,
+                    "domain": f"单位圆盘 r ≤ {s.effective_norm_radius:g} mm" if s.is_zernike else f"通光口径 r ≤ {s.clear:g} mm",
+                }
+                for idx, s in enumerate(lens.surfaces, 1)
+                if s.is_freeform
+            ]
+        if lens.has_toroid and coaxial and not lens.has_mirrors and not lens.has_freeform:
             try:
                 output["paraxial_axes"] = aperture_axes(lens, line, o)
             except ValueError as exc:
                 output["paraxial_note"] = f"方向近轴量未通过核对，{exc}"
             else:
                 output["paraxial_note"] = "XZ、YZ 分列近轴焦距、入瞳和 F/#。单值入瞳为 Y 向。"
-        elif lens.has_toroid and coaxial:
+        elif lens.has_toroid and coaxial and not lens.has_freeform:
             output["paraxial_note"] = "柱面或环曲面含反射光路，未计算方向基点。"
         if not coaxial or lens.has_mirrors or mesh:
             output["frames"] = [f.to_dict() for f in frames]

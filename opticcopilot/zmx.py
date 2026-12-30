@@ -72,7 +72,7 @@ def _parse(text):
     lines = text.splitlines()
     image_line = next((i for i in range(len(lines), 0, -1)
                        if lines[i-1].lstrip()[:5].upper().strip() == "SURF"), len(lines))
-    non_merit = surface_keys | global_keys | RECORDS | {"POPS", "PARM", "BLNK"}
+    non_merit = surface_keys | global_keys | RECORDS | {"POPS", "PARM", "XDAT", "BLNK"}
     tail = False
     for line, raw in enumerate(lines, 1):
         words = raw.split()
@@ -134,9 +134,12 @@ def _parse(text):
             waves[slot] = args
         elif key == "PARM":
             current.setdefault("parameters", []).append(args)
-        elif key == "XDAT" and current.get("TYPE", [""])[0].upper() == "TOROIDAL":
-            if int(args[0]) != 2 and _number(args, 1):
-                raise ValueError(f"第 {line} 行 TOROIDAL 带有 Zernike 扩展，无法只用基底替代。")
+        elif key == "XDAT":
+            if current.get("TYPE", [""])[0].upper() == "TOROIDAL":
+                if int(args[0]) != 2 and _number(args, 1):
+                    raise ValueError(f"第 {line} 行 TOROIDAL 带有 Zernike 扩展，无法只用基底替代。")
+            else:
+                current.setdefault("xdat", []).append(args)
         elif key in global_keys or key in surface_keys:
             target = header if key in global_keys else current
             if key in target:
@@ -303,9 +306,48 @@ def _toroidal(row, scale):
                 **{f"a{2*i}": a*scale**(1-2*i) for i, a in enumerate(terms, 1)})
 
 
+def _xy_poly_terms(max_degree=10):
+    terms = []
+    for d in range(1, max_degree + 1):
+        for i in range(d, -1, -1):
+            terms.append((i, d - i))
+    return terms
+
+
+XY_POLY_ORDER = _xy_poly_terms(10)
+
+
+def _freeform(kind, row, scale):
+    xdat = {}
+    for record in row.get("xdat", []):
+        slot = int(record[0])
+        xdat[slot] = _number(record, 1)
+    norm_r = xdat.get(2, 0.0) * scale
+    if norm_r <= 0:
+        raise ValueError(f"{kind} 缺少正的归一化半径 XDAT 2。")
+    if kind == "XPOLYNOM":
+        poly_coeffs = {}
+        for slot, val in sorted(xdat.items()):
+            if slot < 3 or not val:
+                continue
+            idx = slot - 3
+            if idx >= len(XY_POLY_ORDER):
+                raise ValueError(f"XPOLYNOM 的 XDAT {slot} 超出支持的 10 阶上限。")
+            i, j = XY_POLY_ORDER[idx]
+            poly_coeffs[f"x{i}y{j}"] = val * scale
+        return dict(surface_type="polynomial", norm_radius=norm_r, poly_coeffs=poly_coeffs)
+    zernike_type = "noll" if kind == "SZERNIKE" else "fringe"
+    max_slot = max((slot for slot, val in xdat.items() if slot >= 3 and val), default=2)
+    count = max_slot - 2
+    if count > 66:
+        raise ValueError(f"{kind} 非零项数 {count} 超出支持的 66 项上限。")
+    coeffs = [xdat.get(k + 2, 0.0) * scale for k in range(1, count + 1)]
+    return dict(surface_type="zernike", norm_radius=norm_r, zernike_type=zernike_type, zernike_coeffs=coeffs)
+
+
 def _surface(row, sources, primary, previous, archive_id, scale, glass):
     kind = row["TYPE"][0].upper()
-    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL"):
+    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL", "XPOLYNOM", "SZERNIKE", "FZERNSAG"):
         raise ValueError(f"不支持面型 {kind}。")
     if len(row.get("HIDE", [])) >= 6 and _number(row["HIDE"], 5):
         raise ValueError("文件包含被忽略的面。")
@@ -327,6 +369,8 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
             surface["mech"] = max(mcsd, clear_mm)
     if kind == "TOROIDAL":
         surface.update(_toroidal(row, scale))
+    elif kind in ("XPOLYNOM", "SZERNIKE", "FZERNSAG"):
+        surface.update(_freeform(kind, row, scale))
     else:
         for record in row.get("parameters", []):
             v = _number(record, 1)
@@ -484,6 +528,8 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
     if lens.has_toroid:
         notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。请用 EFLX、EFLY 指定方向焦距，用 RMSX、RMSY 控制线焦宽度。")
+    if lens.has_freeform:
+        notes.append("已保留 XPOLYNOM / SZERNIKE / FZERNSAG 自由曲面及归一化半径；Zernike 有效域为单位圆盘 r ≤ 归一化半径。")
     if variables:
         notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")
     for item in controls:

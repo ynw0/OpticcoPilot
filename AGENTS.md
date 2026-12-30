@@ -139,7 +139,8 @@ ruff format --check opticcopilot tests
 - [x] 在工作台和澄光按谱线查两向像方、近轴工作 F/# 及各视场实光线工作 F/#，可查看五条光线和导出 CSV。（imaging.py · aperture_axes、pupil.py · working_fno、static/engineering.js，未运行测试）
 - [ ] 柱面与环曲面支持按指定方向输入像方或近轴工作 F/#，支持非旋转对称波前与衍射评价。
 - [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
-- [ ] 支持 XY 多项式、Zernike 和网格矢高自由曲面，报告有效域和求交失败位置。
+- [x] 复用 Optiland 0.7.0 支持 XY 多项式（Extended Polynomial）与 Zernike 自由曲面（Noll / Fringe / OSA），报告有效域（Zernike 单位圆盘与通光口径）及逐面交点残差/求交失败位置，接入面属性、XZ/YZ 表面截面、三维线框、实光线追迹、点列图及 ZMX XPOLYNOM/SZERNIKE/FZERNSAG 双向转换。（model.py · Surface.geometry / polynomial_matrix / local_geometry / validate_geometry / _toroidal_gap、imaging.py · _toroidal_mesh / trace、aberrations.py · trace_path / spot_matrix、spot_analysis.py、engineering.py · surface_data、zmx.py / zmx_export.py、static/app.js / workspace.js / desktop.js / diagnostics.js，未运行测试）
+- [ ] 支持网格矢高自由曲面（Grid Sag）及自由曲面系数优化变量。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。
 - [ ] 支持菲涅尔分区表面、衍射面和全息面，追迹指定级次并核算各级能量。
 - [x] 支持矩形、椭圆、多边形、中心遮拦、环形和支架，按面局部偏心与旋转组合通光和遮光。面属性预览、顺序追迹、有效入瞳、单光线与镜面足迹共用 Optiland 实体孔径。按视场和面号记录首次失效原因、导出 CSV，澄光读取逐面统计。ZMX 支持单个圆环、矩形、椭圆及对应遮光、支架与偏心，外圆仍限制通光。（apertures.py · physical_aperture / loss_reasons、imaging.py · optic、pupil.py · _trace、aberrations.py · footprint、static/apertures.js / diagnostics.js、zmx.py / zmx_export.py，未运行测试）

@@ -13,7 +13,7 @@ from .catalogs import BUILTIN_CATALOG_PREFIX, entry
 from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import Lens, glass_indices, require_coaxial, require_transmissive
 from .zemax_data import coatings, film_stack, film_table
-from .zmx import MM_PER_UNIT, ZmxUnit
+from .zmx import MM_PER_UNIT, XY_POLY_ORDER, ZmxUnit
 from .zmx_configurations import export_configurations
 from .zmx_controls import TOROIDAL_PARAMS, export_controls
 from .zmx_merit import export_merit
@@ -128,7 +128,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
     from optiland.physical_apertures.radial import RadialAperture
 
-    require_coaxial(lens, "当前 ZMX 导出", allow_toroidal=True)
+    require_coaxial(lens, "当前 ZMX 导出", allow_toroidal=True, allow_freeform=True)
     require_transmissive(lens, "当前 ZMX 导出")
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
@@ -185,8 +185,15 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         if i in steps:
             geom = (dict(surface_type="odd_asphere", coefficients=[0, 0, *s.asphere]) if steps[i] == 1
                     else dict(surface_type="even_asphere", coefficients=[0, *s.asphere[1::2]]))
-        kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE",
-                "toroidal":"TOROIDAL"}[geom["surface_type"]]
+        if s.is_freeform:
+            if s.is_zernike and s.zernike_type == "standard":
+                raise ValueError(f"第 {i} 面采用 OSA/ANSI 排序的 Zernike，ZMX 原生仅支持 Noll (SZERNIKE) 与 Fringe (FZERNSAG)。")
+            if s.is_polynomial and s.poly_coeffs.get("x0y0", 0.0):
+                raise ValueError(f"第 {i} 面 XY 多项式包含常数项 x0y0，ZMX XPOLYNOM 仅支持 1 阶及以上项。")
+            kind = "STANDARD"
+        else:
+            kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE",
+                    "toroidal":"TOROIDAL"}[geom["surface_type"]]
         row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
                    DIAM=s.clear/scale, CONI=s.conic)
         if s.is_toroidal:
@@ -203,9 +210,10 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             row["CLAP"] = native_region(region, scale)
         elif s.clear_mode == "fixed":
             row["CLAP"] = RadialAperture(s.clear/scale)
-        for j, coefficient in enumerate(geom.get("coefficients", []), 1):
-            power = 2*j if kind == "EVENASPH" else j
-            row[f"PARM_{j}"] = coefficient * scale**(power-1)
+        if not s.is_freeform:
+            for j, coefficient in enumerate(geom.get("coefficients", []), 1):
+                power = 2*j if kind == "EVENASPH" else j
+                row[f"PARM_{j}"] = coefficient * scale**(power-1)
         try:
             if env and not isinstance(s.n, str) and any(s.index(k) != 1 for k in range(len(lens.wavelengths))):
                 raise ValueError("固定折射率介质没有 TD 热色散，不能导出启用温压修正的等价材料。")
@@ -260,6 +268,10 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             record = f'  CURV {args[0]} {face["radius"]} ""'
         elif key == "GLAS" and "n" in face:
             record = "  GLAS "+" ".join([args[0], face["n"], *args[3:]])
+        elif key == "TYPE" and 1 <= index <= len(lens.surfaces) and lens.surfaces[index-1].is_freeform:
+            s = lens.surfaces[index-1]
+            zmx_type = "XPOLYNOM" if s.is_polynomial else ("SZERNIKE" if s.zernike_type == "noll" else "FZERNSAG")
+            record = f"  TYPE {zmx_type}"
         elif key == "DIAM" and 1 <= index <= len(lens.surfaces):
             s = lens.surfaces[index-1]
             flag = "0" if s.clear_mode == "auto" else "1"
@@ -294,6 +306,26 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                 lines.append(f"  CONI {s.conic:.16E}")
                 if "conic" in face:
                     lines.append("  "+face["conic"])
+            if s.is_polynomial:
+                norm_r_mm = s.norm_radius if s.norm_radius is not None else s.clear
+                terms = {}
+                for term_idx, (pi, pj) in enumerate(XY_POLY_ORDER, 1):
+                    val = s.poly_coeffs.get(f"x{pi}y{pj}", 0.0)
+                    if val:
+                        c_zmx = (val / scale) if s.norm_radius is not None else (val * (norm_r_mm ** (pi + pj)) / scale)
+                        terms[term_idx] = c_zmx
+                max_term = max(terms, default=1)
+                lines.append(f"  XDAT 1 {max_term} 0 0 0")
+                lines.append(f"  XDAT 2 {norm_r_mm / scale:.16E} 0 0 0")
+                for slot in range(1, max_term + 1):
+                    lines.append(f"  XDAT {slot + 2} {terms.get(slot, 0.0):.16E} 0 0 0")
+            elif s.is_zernike:
+                norm_r_mm = s.effective_norm_radius
+                max_term = max(len(s.zernike_coeffs), 1)
+                lines.append(f"  XDAT 1 {max_term} 0 0 0")
+                lines.append(f"  XDAT 2 {norm_r_mm / scale:.16E} 0 0 0")
+                for slot, val in enumerate(s.zernike_coeffs, 1):
+                    lines.append(f"  XDAT {slot + 2} {val / scale:.16E} 0 0 0")
             for parameter, code in face.items():
                 if parameter.startswith("a") and not getattr(s, parameter):
                     column = TOROIDAL_PARAMS.index(parameter)+1 if s.is_toroidal else int(parameter[1:])//steps[index]

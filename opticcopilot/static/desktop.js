@@ -787,8 +787,8 @@ function openAnalysis(view, plot="both", segment=null) {
   return guard(()=>prepareAnalysisWindow(view,plot,segment));
 }
 function prepareAnalysisWindow(view,plot,segment) {
-  if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal")){
-    status("柱面与环曲面暂不支持本地 FFT MTF。请用几何追迹查看 X、Y 方向 RMS。",true);
+  if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal" || isFreeformSurface(s))){
+    status("柱面、环曲面及自由曲面暂不支持本地 FFT MTF。请用几何追迹、点列图或表面截面分析。",true);
     return;
   }
   const current=read();

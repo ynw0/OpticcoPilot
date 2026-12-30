@@ -254,7 +254,7 @@ function renderDiagnostic(view,data,args,display,panel){
           const isMir = typeof fr.surface === "number" && isMirrorSurface(currentLens.surfaces[fr.surface - 1]);
           return [
             fr.surface === "image" ? "像面" : fr.surface,
-            fr.surface_type === "coordinate_break" ? "坐标断点" : fr.surface_type === "image" ? "像面" : isMir ? "反射面" : "标准",
+            fr.surface_type === "coordinate_break" ? "坐标断点" : fr.surface_type === "image" ? "像面" : fr.surface_type === "polynomial" ? (isMir ? "XY多项式镜" : "XY多项式") : fr.surface_type === "zernike" ? (isMir ? "Zernike镜" : "Zernike") : isMir ? "反射面" : "标准",
             triple(fr.origin_mm, 5).join(", "),
             triple(fr.axes?.x, 6).join(", "),
             triple(fr.axes?.y, 6).join(", "),

@@ -68,9 +68,11 @@ from .zos_lde import LdeSelection
 # 规划只允许查询和数值分析。新增工具需明确评估后再加入。
 PLAN_TOOLS = {
     "ask_user", "update_plan", "read_record", "load_toolset", "requirements_validate", "glass_catalog", "match_glasses", "solve_report", "zemax_library", "glasses",
-    "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "diagnose", "engineering",
-    "field_survey", "footprint", "auto_apertures", "through_focus", "zernike", "full_field", "standard_spot", "spot_matrix",
+    "merit", "merit_wizard", "optimization_targets", "professional_report", "version_compare", "scan", "sensitivity", "inverse_sensitivity", "zoom_sweep", "diagnose", "engineering",
+    "field_survey", "footprint", "auto_apertures", "convert_fields", "through_focus", "zernike", "full_field", "standard_spot", "spot_matrix",
     "wavefront", "wave_optics", "aberrations", "diffraction", "single_ray", "ghosts", "analyze", "compare",
+    "polarization_ray", "polarization_pupil_map", "polarization_transmission", "image_simulation", "fiber_coupling",
+    "element_drawing", "sag_table", "export_dxf",
     "illuminate", "search", "inspect_lens", "reference",
 }
 
@@ -993,6 +995,27 @@ def tool_content(name, data):
     if name == "wave_optics" and "maps" in data:
         visible = {k: v for k, v in data.items() if k != "maps"}
         visible["map_names"] = list(data["maps"])
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "element_drawing" and ("svg" in data or "pdf_b64" in data):
+        visible = {k: v for k, v in data.items() if k not in ("svg", "pdf_b64")}
+        visible["notice"] = "SVG 与 PDF 原始数据已保留在工作台记录中，可直接预览或下载。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "export_dxf" and ("dxf_text" in data or "dxf_b64" in data):
+        visible = {k: v for k, v in data.items() if k not in ("dxf_text", "dxf_b64")}
+        visible["notice"] = "DXF 原始文件已保留在工作台记录中，可直接下载。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "sag_table" and "csv" in data:
+        visible = {k: v for k, v in data.items() if k != "csv"}
+        visible["notice"] = "CSV 文本已省略，完整表格见 tables 或工作台导出。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "image_simulation" and ("source_png_b64" in data or "simulated_png_b64" in data):
+        visible = {k: v for k, v in data.items() if k not in ("source_png_b64", "simulated_png_b64")}
+        visible["notice"] = "原始与模拟图像已保留在工作台记录中。"
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    if name == "polarization_pupil_map" and "samples" in data:
+        visible = {k: v for k, v in data.items() if k != "samples"}
+        visible["sample_count"] = len(data["samples"])
+        visible["notice"] = "全瞳逐点数据已省略，汇总统计见 summary，明细可用 read_record 回查。"
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "full_field" and "points" in data:
         visible = {k: v for k, v in data.items() if k not in ("points", "seidel")}

@@ -12,11 +12,13 @@ const metrics = {
   PUPX:"X 光瞳像差峰值 %", PUPY:"Y 光瞳像差峰值 %",
   ZERN:"Zernike 系数 λ", OPL:"累计光程 mm", AOI:"入射角 °", TCOB:"物方远心偏差 °", TCIM:"像方远心偏差 °",
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
+  RMSX:"X 方向 RMS μm", RMSY:"Y 方向 RMS μm",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
   MECS:"MECS 弧矢剪切 MTF", MECT:"MECT 子午剪切 MTF", MECA:"MECA 平均剪切 MTF", FOUC:"FOUC 阴影 RMS 差",
   MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
   CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "末面至无穷远物近轴焦点 mm", IMGDIST:"指定面顶点至像面 mm",
+  EFLX:"X 有效焦距 mm", EFLY:"Y 有效焦距 mm", BFLX:"X 后焦距 mm", BFLY:"Y 后焦距 mm",
   FOCUS_OFFSET:"近轴像面偏差 mm（正值在像面后）", FNO: "光圈数",
   CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "公共半径处边厚 mm", MINGAP: "最小轴向间隙 mm",
   BOREGAP:"镜筒单边间隙 mm", SPACER:"平隔圈可用厚度 mm", MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
@@ -195,7 +197,7 @@ function operandEditor(current, operands, number, select) {
         if (chief || key === "AIMERR") input.value = "0";
       }
       wave.disabled = combined || ["IMGDIST","CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
-      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"].includes(key);
+      angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "EFLX", "EFLY", "BFLX", "BFLY", "FOCUS_OFFSET", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !contrast && !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
       const spacer=key==="SPACER";
@@ -480,7 +482,13 @@ function studyResult(name, data, entry=null) {
     : "以下为原设计的复核数据"));
   if (b.configurations) configurationReport(a,b);
   else if (b.operands.length) operandReport(a,b);
-  else panel.append(" · 默认目标为 RMS 半径均方值（μm²）");
+  else {
+    const axis=b.requirements?.rms_axis??"radial";
+    const label=axis==="radial"?"径向":axis.toUpperCase()+" 方向";
+    panel.append(bar(label+"加权 RMS · "+(data.before?fmt(Math.sqrt(a.merit),5)+" → ":"")+
+      fmt(Math.sqrt(b.merit),5)+" μm · 评价值单位 μm²"));
+    if(axis!=="radial"||b.lines[0].paraxial_axes)showLines(b,panel);
+  }
 }
 
 function sampleState(row) {

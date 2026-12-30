@@ -77,10 +77,13 @@ function reviewZmx(report, name) {
   const rays = document.createElement("details");
   const heading = document.createElement("summary");
   heading.textContent = "Optiland 实光线 · 六角采样 " + report.rings + " 环";
-  const rayColumns=["λ nm","视场 °","入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm"];
+  const axes=report.lines.some(line=>line.paraxial_axes);
+  const rayColumns=["λ nm","视场 °",axes?"发射基准 mm":"入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm",
+    ...(axes?["EFL X mm","EFL Y mm","BFL X mm","BFL Y mm"]:[])];
   const rayRows=report.lines.flatMap(line=>line.fields.map(field=>[
     line.wavelength_nm,field.field_deg,line.epd_mm,line.efl_mm,field.image_height_mm,
-    field.rms_um,field.arrived,field.launched,field.mean_intensity,field.rms_x_um,field.rms_y_um
+    field.rms_um,field.arrived,field.launched,field.mean_intensity,field.rms_x_um,field.rms_y_um,
+    ...(axes?["efl_mm","bfl_mm"].flatMap(k=>[line.paraxial_axes?.x[k],line.paraxial_axes?.y[k]]):[])
   ]));
   rays.append(heading,bar(control("导出实光线 CSV",()=>saveTableCsv(next.name+"-实光线",rayColumns,rayRows))));
   analysisTable(rayColumns,rayRows.map(row=>row.map((v,i)=>i===6||i===7?v:fmt(v,i===8?6:4))),rays);

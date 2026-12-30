@@ -9,7 +9,10 @@ from .model import (
 
 
 def _axial(lens, rule):
-    a, b, c, d = transfer_matrix(lens, lens.wavelengths.index(rule.wavelength_nm))
+    return axial_exit(lens, *transfer_matrix(lens, lens.wavelengths.index(rule.wavelength_nm)))
+
+
+def axial_exit(lens, a, b, c, d):
     # 空气中的轴上物点，首面参考高度归一为 1 mm。末面像方为空气，出射斜率为约化斜率乘传播符号。
     slope = 1/lens.object_distance_mm if lens.object_distance_mm else 0.0
     final_sign = propagation_signs(lens)[-1]

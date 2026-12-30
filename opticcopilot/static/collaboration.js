@@ -649,6 +649,14 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   $("changes").append(summary, details);
 }
 
+function focusLabel(line){
+  if(line.paraxial_axes)return ["x","y"].map(k=>{
+    const f=line.paraxial_axes[k].efl_mm;
+    return "EFL "+k.toUpperCase()+" "+(f==null?"无焦或近无焦":fmt(f,5)+" mm");
+  }).join(" · ");
+  return "EFL "+fmt(line.efl_mm,5)+" mm";
+}
+
 async function reviewCandidate() {
   const baseline = read();
   const args = qualityArgs(supportsAxialAnalysis(baseline)?candidate:baseline,false);
@@ -673,16 +681,10 @@ async function reviewCandidate() {
   const rows = [];
   before.lines.forEach((line, i) => {
     const other = after.lines[i];
-    const focal=row=>row.paraxial_axes?["x","y"].map(key=>{
-      const axis=row.paraxial_axes[key];
-      return key.toUpperCase()+"Z "+(axis.afocal?"无焦或近无焦":fmt(axis.efl_mm)+" mm");
-    }).join(" / "):fmt(row.efl_mm)+" mm";
     rows.push(
       line.wavelength_nm +
-        " nm · EFL " +
-        focal(line) +
-        " → " +
-        focal(other) + " · 发射基准入瞳 " + fmt(line.epd_mm) + " → " + fmt(other.epd_mm) +
+        " nm · "+focusLabel(line)+" → "+focusLabel(other)+
+        " · 入瞳基准 " + fmt(line.epd_mm) + " → " + fmt(other.epd_mm) +
         " mm",
     );
     line.fields.forEach((field, j) => {

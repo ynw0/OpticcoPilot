@@ -13,12 +13,13 @@ _FACE = {prefix+suffix: (metric, relation)
          for prefix, metric in _DIMENSIONS.items() for suffix, relation in _RELATIONS.items()}
 _RAYS = {"REAX": "REAX", "REAY": "REAY", "REAR": "REAR", "REAA": "REAA",
          "REAB": "REAB", "REAC": "REAC", "RAID": "AOI"}
-_CODES = {**_RAYS, "YNIP": "YNIP", "EFFL": "EFL", "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD"}
+_CODES = {**_RAYS, "YNIP": "YNIP", "EFFL": "EFL", "EFLX": "EFLX", "EFLY": "EFLY",
+          "TOTR": "TTL", "ISFN": "FNO", "EPDI": "EPD"}
 MERIT_KEYS = set(_CODES) | set(_FACE) | {"DMFS", "CONF"}
 
 
 def _factor(metric, scale):
-    if metric in ("GAP", "TTL", "YNIP", "EFL", "EPD", "REAX", "REAY", "REAR"):
+    if metric in ("GAP", "TTL", "YNIP", "EFL", "EFLX", "EFLY", "EPD", "REAX", "REAY", "REAR"):
         return scale
     return 1/scale if metric == "CURV" else 1.0
 
@@ -53,7 +54,11 @@ def _decode(lens, code, args, scale, primary):
         params.update(surface=face, relation=relation)
     else:
         metric = _CODES[code]
-    if code in ("ISFN", "EPDI"):
+    if lens.has_toroid and code in ("EFFL", "ISFN", "YNIP"):
+        raise ValueError(f"含环曲面的镜头不能按单轴 {code} 评价")
+    if code in ("EFLX", "EFLY") and (face != 1 or wave != len(lens.surfaces) or hx or hy or px or py):
+        raise ValueError(f"{code} 仅映射第 1 面到末光学面的整组焦距")
+    if code in ("ISFN", "EPDI", "EFLX", "EFLY"):
         params["wavelength_nm"] = lens.wavelengths[primary]
     if code == "YNIP":
         if not 1 <= face <= len(lens.surfaces):
@@ -118,7 +123,7 @@ def _encode(lens, op, scale, primary):
         code = next((k for k, metric in _CODES.items() if metric == op.metric), None)
         if code is None or op.relation != "=":
             raise ValueError("没有等价的独立原生操作数")
-    if code in ("ISFN", "EPDI") and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
+    if code in ("ISFN", "EPDI", "EFLX", "EFLY") and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
         raise ValueError("该操作数需要限定为当前主波长")
     factor = _factor(op.metric, scale)
     target = op.target/factor
@@ -128,6 +133,9 @@ def _encode(lens, op, scale, primary):
         raise ValueError("目标值或权重超出输出单位可表示范围")
     waves, fields = [0], [0]
     face = op.surface or 0
+    if code in ("EFLX", "EFLY"):
+        # 此处两整数列是 Surf1、Surf2，波长固定为主波长。
+        face, waves = 1, [len(lens.surfaces)]
     if code in _RAYS or code in ("EFFL", "YNIP"):
         waves = [i for i, w in enumerate(lens.wavelengths, 1) if op.wavelength_nm in (None, w)]
     if code in _RAYS:

@@ -41,8 +41,10 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
         const {x,y}=data.paraxial_axes;
         const f=a=>a.afocal?"无焦或近无焦":show(a.efl_mm)+" mm";
         item("有效焦距 · XZ / YZ",f(x)+" / "+f(y),current+" · 同轴近轴");
-      }else if(rows[0]?.rms_x_um!=null){
+      }else if(rows[0]?.rms_x_um!=null && data.paraxial_note){
         item("方向焦距","—",data.paraxial_note);
+      }else if(data.efl_mm!=null){
+        item("有效焦距",show(data.efl_mm)+" mm",current+" · 同轴近轴");
       }else{
         item("同轴 FFT MTF","—",data.paraxial_note??"未指定频率");
       }

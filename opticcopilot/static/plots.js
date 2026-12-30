@@ -200,7 +200,7 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   const mode=resolveMtfMode(polyData, requestedMode);
   const mtfFields=mode==="poly"?polyData.fields:fs;
   const hasMtf=Boolean(mtfFields?.[0]?.mtf);
-  const axes=Number.isFinite(fs[0]?.rms_x_um);
+  const axes=!hasMtf && Number.isFinite(fs[0]?.rms_x_um);
   const root=table.closest(".qualityBody");
   const specSelect=root?.querySelector(".mtfSpectrum");
   const specLabel=root?.querySelector(".mtfSpectrumLabel");

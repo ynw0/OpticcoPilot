@@ -713,7 +713,7 @@ function projectFiles() {
           "MTF T",
           "MTF S",
           "RMS X μm", "RMS Y μm",
-          ...(directional?["XZ 有效焦距 mm","XZ 后焦距 mm","YZ 有效焦距 mm","YZ 后焦距 mm"]:[]),
+          ...(directional?["XZ 有效焦距 mm","XZ 后焦距 mm","YZ 有效焦距 mm","YZ 后焦距 mm","XZ 近轴像距 mm","YZ 近轴像距 mm"]:[]),
         ],
       ];
       for (const line of lines) {
@@ -732,7 +732,8 @@ function projectFiles() {
             f.mtf?.S.value,
             f.rms_x_um, f.rms_y_um,
             ...(directional?[line.paraxial_axes?.x.efl_mm,line.paraxial_axes?.x.bfl_mm,
-              line.paraxial_axes?.y.efl_mm,line.paraxial_axes?.y.bfl_mm]:[]),
+              line.paraxial_axes?.y.efl_mm,line.paraxial_axes?.y.bfl_mm,
+              line.paraxial_axes?.x.image_distance_mm,line.paraxial_axes?.y.image_distance_mm]:[]),
           ]);
         }
       }

@@ -1748,12 +1748,12 @@ function switchSheet(tab) {
     add(["瞄准",$("aiming").selectedOptions[0].text,"物距 mm",$("objectDistance").value || "∞"]);
     if (!lines.length) panel.append("点击追迹计算有效焦距、后焦距与实际入瞳。");
     else if(lines.some(row=>row.paraxial_axes)){
-      add(["波长 nm","方向","有效焦距 mm","后焦距 mm"]);
+      add(["波长 nm","方向","有效焦距 mm","后焦距 mm","当前物距近轴像距 mm"]);
       for(const row of lines){
         if(!row.paraxial_axes){add([row.wavelength_nm,row.paraxial_note]);continue;}
         for(const [key,label] of [["x","XZ"],["y","YZ"]]){
           const axis=row.paraxial_axes[key];
-          add([row.wavelength_nm,label,axis.afocal?"无焦或近无焦":fmt(axis.efl_mm,6),fmt(axis.bfl_mm,6)]);
+          add([row.wavelength_nm,label,axis.afocal?"无焦或近无焦":fmt(axis.efl_mm,6),fmt(axis.bfl_mm,6),fmt(axis.image_distance_mm,6)]);
         }
       }
     }else {

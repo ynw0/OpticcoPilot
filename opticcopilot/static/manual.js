@@ -4,6 +4,62 @@ let activeAnalysis;
 let reportPages = [];
 const handLimits = () => JSON.parse(savedPlans.get("optimize") || "{}").limits ?? {};
 
+function quickFocusDialog(){
+  const current=read(), n=current.surfaces.length, gap=current.surfaces.at(-1).gap;
+  if(!isLensCoaxial(current)||current.surfaces.some(isMirrorSurface))throw Error("快速聚焦仅适用于同轴透射系统。");
+  if(ruleFor(current,n,"gap"))throw Error("像距由求解控制，请先解除求解或改用源参数优化。");
+  const plan=JSON.parse(savedPlans.get("optimize")??"{}");
+  const panel=info("快速聚焦 · S"+n+" 至像面");
+  const form=document.createElement("form");
+  form.innerHTML=`<div class="bar">
+    <label>目标 <select name="objective">
+      <option value="plan">联合调焦 · 当前评价方案</option><option value="radial">径向 RMS</option>
+      <option value="x">仅 X · 竖直线焦</option><option value="y">仅 Y · 水平线焦</option>
+    </select></label><span>当前像距 ${gap} mm</span></div>
+    <p></p><div class="bar">
+    <label>下限 mm <input name="lower" type="number" required step="any"></label>
+    <label>上限 mm <input name="upper" type="number" required step="any"></label>
+    <label>通光比例下限 <input name="fraction" type="number" step="any" required max="1"></label>
+    <button class="primary">计算候选</button></div>`;
+  panel.append(form);
+  const {objective,lower,upper,fraction}=form.elements;
+  const limits=plan.limits??{};
+  // 快速聚焦只动共享像距。保留各结构的当前增量和拾取，冻结局部变量。
+  for(const config of limits.configurations??[])for(const offset of config.offsets??[]){
+    delete offset.lower;
+    delete offset.upper;
+  }
+  fraction.value=limits.min_ray_fraction??1;
+  objective.value=plan.limits?"plan":"radial";
+  objective.onchange=()=>{
+    const joint=objective.value==="plan";
+    fraction.parentElement.hidden=fraction.disabled=joint;
+    form.querySelector("p").textContent=joint?
+      "沿用当前评价表和约束，固定各结构增量，仅调整共享像距。":
+      "仅计算基准结构，按视场和波长权重最小化相对质心的 RMS。独立于评价表，保留原方案。";
+    const focus=lines[+$("line").value || 0]?.paraxial_axes?.[objective.value]?.image_distance_mm;
+    const center=focus>0?focus:gap;
+    lower.value=Math.max(Math.min(gap,center)*0.5,Math.min(gap,center)-1);
+    upper.value=Math.max(gap,center)+1;
+  };
+  objective.onchange();
+  form.onsubmit=event=>{
+    event.preventDefault();
+    guard(()=>{
+      const lo=lower.valueAsNumber, hi=upper.valueAsNumber;
+      if(!(0<lo && lo<=gap && gap<=hi && lo<hi))throw Error("像距区间须为正、递增且包含当前值。");
+      const joint=objective.value==="plan";
+      if(!joint && !(fraction.valueAsNumber>0))throw Error("通光比例下限须大于 0。");
+      $("workspaceInfo").close();
+      return run("optimize",{
+        variables:[{surface:n,parameter:"gap",lower:lo,upper:hi}],search_rings:plan.search_rings,
+        limits:joint?limits:{rms_axis:objective.value,min_ray_fraction:fraction.valueAsNumber,
+          verification_rings:limits.verification_rings}
+      });
+    });
+  };
+}
+
 function tuneSurface() {
   const original = read();
   const surface = original.surfaces[selected];
@@ -18,9 +74,8 @@ function tuneSurface() {
     <button id="applyTune" class="primary" disabled>应用此值并追迹</button>`;
   const key = $("tuneKey"), slider = $("tuneRange"), val = $("tuneValue");
   const message = $("tuneScores"), apply = $("applyTune");
-  const options = {radius:"曲率半径",gap:"厚度",clear:"通光半径",conic:"圆锥系数"};
-  for (const k of [...Object.keys(options), ...asphericKeys])
-    if (surface[k] != null && !ruleFor(original,selected+1,k)) key.add(new Option(options[k] ?? k.toUpperCase(),k));
+  for (const [k,label] of designParams(surface))
+    if (surface[k] != null && !ruleFor(original,selected+1,k)) key.add(new Option(label,k));
   if(!key.length) { panel.replaceChildren("此面没有可独立调整的参数。"); return; }
   let serial = 0;
   const merit = lens => request("tool/merit",{lens,args:limits});
@@ -34,6 +89,8 @@ function tuneSurface() {
       const v = val.valueAsNumber;
       if (!Number.isFinite(v) || v < +slider.min || v > +slider.max)
         throw Error("请将数值设在滑块区间内。");
+      if(["radius","radius_x"].includes(key.value)&&surface[key.value]*v<=0)
+        throw Error("半径调整不可跨零。");
       current.surfaces[selected][key.value] = v;
       const [before,after] = await Promise.all([base,merit(current)]);
       if (my !== serial) return;
@@ -43,8 +100,11 @@ function tuneSurface() {
         const old=(before.configurations ?? [before])[k];
         if (state.name) text.push(state.name+" · "+fmt(old.merit,6)+" → "+fmt(state.merit,6));
         state.lines.forEach((line,i)=>line.fields.forEach((f,j)=>{
+          const prior=old.lines[i].fields[j];
           text.push(line.wavelength_nm+" nm · "+f.field_deg+"°  RMS "+
-            fmt(old.lines[i].fields[j].rms_um)+" → "+fmt(f.rms_um)+" μm");
+            fmt(prior.rms_um)+" → "+fmt(f.rms_um)+" μm"+
+            (line.paraxial_axes?"   X "+fmt(prior.rms_x_um)+" → "+fmt(f.rms_x_um)+
+              "   Y "+fmt(prior.rms_y_um)+" → "+fmt(f.rms_y_um)+" μm":""));
         }));
       });
       message.textContent = [...text,...after.violations].join("\n");

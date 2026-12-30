@@ -38,11 +38,20 @@ function result(name, r) {
   if (name === "optimize") {
     const report = [
       "评价函数 " + fmt(r.before.merit, 6) + " → " + fmt(r.after.merit, 6),
-      "综合 RMS 半径（"+r.after.rings+" 环复核）",
+      "径向 RMS 半径（"+r.after.rings+" 环复核）",
       fmt(r.before.rms_um) + " → " + fmt(r.after.rms_um) + " μm",
       r.improved ? "候选设计符合已设要求" : "未找到更好的合格方案，保留原设计",
       ...r.after.violations,
     ];
+    const axis=r.after.requirements?.rms_axis;
+    if(axis && axis!=="radial")report.unshift(axis.toUpperCase()+" 方向加权 RMS "+
+      fmt(Math.sqrt(r.before.merit),5)+" → "+fmt(Math.sqrt(r.after.merit),5)+" μm");
+    const variable=r.variable_order?.[0];
+    if(r.variable_order?.length===1 && variable.configuration==="基准" && variable.parameter==="gap" && variable.surface===record.lens.surfaces.length){
+      const old=record.lens.surfaces.at(-1).gap, gap=r.candidate?.surfaces.at(-1).gap??old;
+      report.unshift("像距 "+fmt(old,6)+" → "+fmt(gap,6)+" mm · Δ "+fmt(gap-old,6)+" mm"+
+        (r.improved && (gap===variable.lower||gap===variable.upper)?" · 已达搜索边界":""));
+    }
     if (r.hammer && r.selected_start) report.unshift("搜索入选方案 · 起点 "+r.selected_start);
     if (["orthogonal","dls","hammer"].includes(r.method)) {
       report.push(`${r.method === "hammer" ? "本地 Hammer" : r.method === "dls" ? "DLS" : "正交下降"} · 搜索 ${r.evaluations} 次 · 无效 ${r.invalid} 次 · 复核 ${r.verification_evaluations} 次`,
@@ -66,10 +75,7 @@ function result(name, r) {
         const before = r.before.lines[i];
         report.push(
           "",
-          line.wavelength_nm +
-            " nm · 候选有效焦距 " +
-            fmt(line.efl_mm, 4) +
-            " mm",
+          line.wavelength_nm+" nm · 候选 "+focusLabel(line),
         );
         line.fields.forEach((field, j) =>
           report.push(

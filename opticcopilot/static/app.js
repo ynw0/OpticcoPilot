@@ -656,7 +656,8 @@ function finishRun(name, body, r) {
     lines = r.lines;
     polyMtf = r.polychromatic_mtf ?? null;
     if (!$("analysis").hidden && $("analysis").dataset.plot !== "mtf" && $("analysis").dataset.plot !== "spots")
-      openWindow("analysis",r.lines[0].fields[0]?.rms_x_um!=null?"点列图与方向 RMS":"点列图与 FFT MTF");
+      openWindow("analysis",r.lines[0].fields[0]?.mtf?"点列图与 FFT MTF":
+        r.lines[0].fields[0]?.rms_x_um!=null?"点列图与方向 RMS":"点列图");
     if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
     updateSelectors(lens);
     render();
@@ -735,26 +736,7 @@ $("run").onclick = () => guard(async () => {
   if(await run()!==false)openWindow("optics",$("layoutType").selectedOptions[0].text);
 });
 $("compare").onclick = () => guard(() => run("compare"));
-$("focus").onclick = () =>
-  guard(() => {
-    const l = read(),
-      n = l.surfaces.length,
-      g = l.surfaces.at(-1).gap;
-    if(ruleFor(l,n,"gap")) throw Error("像距由求解控制，请先解除求解或改用源参数优化。");
-    const plan=JSON.parse(savedPlans.get("optimize")??"{}");
-    return run("optimize", {
-      limits: plan.limits??{},
-      search_rings: plan.search_rings,
-      variables: [
-        {
-          surface: n,
-          parameter: "gap",
-          lower: Math.max(g * 0.5, g - 1),
-          upper: g + 1,
-        },
-      ],
-    });
-  });
+$("focus").onclick = () => guard(quickFocusDialog);
 $("launch").onclick = () =>
   guard(() => {
     const mode = $("mode").value,

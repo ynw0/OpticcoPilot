@@ -133,7 +133,9 @@ ruff format --check opticcopilot tests
 - [x] 支持反射面、折反射及折叠光路，正确处理传播方向、介质顺序和光程。（model.py · Surface.is_mirror / Lens.has_mirrors / propagation_signs / require_transmissive / _matrix / first_order / minimum_gap / validate_geometry、optical_solves.py · _axial / solve_image、imaging.py · optic / chief_ray / trace / polychromatic、aberrations.py · trace_path / field_survey / yni_contributions、engines.py / zmx_export.py / zoom.py / diagnosis.py / engineering.py / pupil.py / wave_optics.py / reporting.py / design.py / tools.py、static/app.js / workspace.js / diagnostics.js / plots.js / space.js / solves.js / workbench.css；Python 3.12 全量 pytest 273 通过 / 1 跳过，含 tests/test_mirrors.py 6 项：单抛物面镜解析焦距/矢高净距/矢量反射/恒定光程与衍射极限 MTF、经典卡塞格林双镜四类孔径与零球差恒定光程、N-BK7 曼金折反射镜介质回传与拾取/近轴焦点求解/多色 MTF、45° 折叠镜与透镜双约定（Zemax 负厚度与翻转局部 +Z）全局交点/方向/光程等价（误差 < 1e-11）、90° 离轴抛物面镜解析聚焦与带符号恒定光程（误差 < 1e-10），以及全部纯透射限定模块与 HTTP 422 显式拒绝；全部前端脚本通过 node --check，修改文件 Ruff 零新增告警。未运行 Chromium 交互实操或授权 OpticStudio 对照；仅支持理想反射面 coating="ideal"，反射膜系、反射系统优化/公差/工程分析及 ZMX MIRROR 互转另行开发）
 - [x] 支持双向柱面与环曲面，按 Toroidal 的 Y 基圆及 A2 至 A14 偶次系数和 X 旋转半径，复用 Optiland 0.7.0 求交、矢高和法线。接入面属性、逐面交点残差、XZ/YZ 截面曲率与 CSV、实光线点列和方向 RMS、三维线框、顺序 ZMX 固定面型参数转换。面间隙用第一象限网格和 SciPy 局部极小值搜索，不能证明不存在更窄的干涉。（model.py · Surface.geometry / _validate_toroid / _toroidal_gap、imaging.py · optic / trace、aberrations.py · trace_path、engineering.py · surface_data、static/workspace.js / space.js、zmx.py / zmx_export.py，未运行测试）
 - [x] 同轴透射处方按面段和谱线输出 XZ/YZ 近轴焦距、焦面、主面、反主面、节点与反节点。将 Optiland 几何斜率矩阵换算为约化斜率，与本地逐面矩阵核对，分方向处理无焦。接入追迹摘要、分析窗口、镜头表选区、CSV、澄光与 HTTP/MCP。（model.py · cardinal_axis / _matrix、imaging.py · cardinal_points / trace、engineering.py · cardinal_points 分支、static/engineering.js · drawCardinalPoints。按用户要求未运行测试。待核对单个柱面折射界面，n=1 到 1.5、Ry=50 mm、Rx 无限、A₂=0，解析预期 XZ 无焦，YZ 像方焦距 150 mm、主面均在顶点、两节点均在 +50 mm，绝对误差 ≤1e-8 mm。另待核对胶合子组、非零 A₂、工作台历史与 OpticStudio。）
-- [ ] 扩展柱面与环曲面的双轴入瞳瞄准、像方 F/#、线焦评价、像质优化与公差。当前只用 Y 子午近轴量作为引擎发射基准。
+- [x] 同轴透射镜头按径向、X、Y 质心 RMS 快速聚焦，保留联合调焦。用双轴基点矩阵计算当前物距的近轴像距，实光线按视场和波长加权评价。支持 RMSX、RMSY、整组 EFLX、EFLY、BFLX、BFLY，区分实际光斑与近轴焦面。（imaging.py · trace / cardinal_points、optical_solves.py · axial_exit、design.py · Limits / _operand_values / _single_summary / _solve、static/manual.js / studies.js / desktop.js、agent.py，未运行测试）
+- [x] 同轴透射柱面和环曲面支持 X 旋转半径及 Y 向偶次系数的共享优化、参数扫描、制造误差、灵敏度、补偿、蒙特卡洛和单件复算。ZMX 读写 TOROIDAL 的 VPAR 1 至 8 及主波长整组 EFLX/EFLY 等式软目标。（design.py · Parameter / optimize / scan / sensitivity / tolerance / replay_trial、static/plans.js / configurations.js、zmx_controls.py / zmx_export.py / zmx_merit.py，未运行测试）
+- [ ] 扩展柱面与环曲面的双轴入瞳瞄准、像方及工作 F/#、非旋转对称波前与衍射评价。当前只用 Y 子午近轴量作为引擎发射基准。
 - [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
 - [ ] 支持 XY 多项式、Zernike 和网格矢高自由曲面，报告有效域和求交失败位置。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。
@@ -443,6 +445,8 @@ ruff format --check opticcopilot tests
 ### 待验证事项
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
+
+- [ ] 方向聚焦与优化。空气中 X 向平凸柱面镜，首面 Rx = 50 mm、Ry 无穷大，n = 1.5、厚 5 mm、后面平面。按单折射面光焦度和玻璃内平移解析计算，EFLX = 100 mm，BFLX = 96⅔ mm，Y 无焦。物距 200 mm 时 X、Y 近轴像距分别为 196⅔ 和 −203⅓ mm，目标绝对误差 ≤ 1e−8 mm。交换轴向，核对无焦目标报错和参考平面。以独立像距扫描的加权质心 RMS 极小点对照快速聚焦，检查边界、通光比例、各色各场非等权、RMSX/Y 逐行值与同瞳实光线一致性。复核 X 半径和 Y 偶次项的扫描、优化、±σ、补偿、固定种子逐件重放及工程重开。对照 OpticStudio 19.4 的主波长 EFLX/Y、四种长度单位和零系数 VPAR 往返，包括局部面组和非主波长不映射。
 
 - [ ] 核对柱面与环曲面。片高 5 mm、半径 ±50 mm 的两向柱面应有一轴曲率 0、另一轴 ±0.02 mm⁻¹。等半径无圆锥和高阶项时与标准球面交叉比对。检查顶点 Y 曲率 1/Ry+2A2、法线方向及归一化、交点残差和 RMS² = RMSx² + RMSy²。常规双精度样例的交点残差目标 ≤ 1e-8 mm，截面曲率绝对误差目标 ≤ 1e-10 mm⁻¹。涵盖负旋转半径、临界口径、斜向面间干涉、选面、工程重开、三维切面、澄光和四种单位 ZMX 往返。与 OpticStudio 在同场同色同瞳下核对 Cylinder.zmx 的线焦和通过数，分开记录净口径裁切差异。
 

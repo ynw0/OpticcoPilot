@@ -183,6 +183,7 @@ TOOLS = {
     "merit": (
         Limits,
         (
+            "RMSX、RMSY 为实光线相对质心的方向 RMS（μm），EFLX、EFLY、BFLX、BFLY 为整组方向焦距（mm）。"
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
             "IMGDIST 从指定 surface 顶点量至像面，含保护窗。BFL 从最后一面量至平行光近轴焦点。"
             "FOCUS_OFFSET 为当前物距的近轴像面减实际像面，正值在传感器之后，单位 mm。"
@@ -282,6 +283,7 @@ TOOLS = {
     ),
     "optimize": (
         Optimization,
+        "同轴透射系统可对末面 gap 设正数范围快速聚焦。无评价行时 limits.rms_axis 选 radial、x 或 y，按视场与波长权重计算方向质心 RMS 的均方值。"
         "在给定边界内优化并加密复算。variables 设置共享变量，结构 offsets 指定 lower 与 upper 后作为独立变量。采用时同时保存 candidate 和 candidate_plan。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。method=dls 使用有界阻尼最小二乘，initial_damping 控制初始阻尼，difference_step 为变量区间的差分比例。预算含差分和拒步，至少为变量总数加 2。method=orthogonal 为无导数正交下降，direction_step 和 direction_tolerance 按变量区间归一化。method=hammer 使用本地多起点扰动、拉丁超立方与 DLS 重优化，starts 最少 2，默认 6，hammer_radius 按变量区间归一。runs 记录各起点的停止原因和试步，Hammer 的 alternative 是该起点复核合格的设计，仅 improved 表示改善。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。"
         "trajectory 按起点和阶段记录实际变量、最差 RMS 工况、失败原因和入选复核点。",
     ),

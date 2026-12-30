@@ -254,7 +254,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       item.surface,
       "面号",
     );
-    const parameter = select(row.insertCell(),surfaceParams,item.parameter,"参数");
+    const parameter = designParameter(row.insertCell(),current,surface,item.parameter,select);
     const value = row.insertCell();
     const keys = optimizing ? ["lower","upper"] : ["sigma","bias"];
     const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),!optimizing));
@@ -317,6 +317,10 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     $(id).onclick = () => {
       const existing = Array.from($("variables").rows, row => row.parameters());
       current.surfaces.forEach((s,i) => {
+        if(parameter==="radius" && s.radius_x!=null && !existing.some(x=>x.surface===i+1 && x.parameter==="radius_x")){
+          const delta=Math.abs(s.radius_x)*0.1;
+          addRow({surface:i+1,parameter:"radius_x",lower:s.radius_x-delta,upper:s.radius_x+delta});
+        }
         const v = s[parameter];
         if (v == null || controlled(i+1,parameter) || existing.some(x => x.surface === i+1 && x.parameter === parameter)) return;
         const delta = Math.abs(v)*0.1;
@@ -328,16 +332,22 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
   $("addVariable").onclick = () =>
     addRow({ surface: selected + 1, parameter: "gap" });
   $("limits").replaceChildren();
+  const axisLabel=document.createElement("label");
+  axisLabel.textContent="无评价行时的加权 RMS";
+  $("limits").append(axisLabel);
+  const rmsAxis=select(axisLabel,[["radial","径向"],["x","仅 X"],["y","仅 Y"]],limits.rms_axis??"radial","默认 RMS 目标");
+  const toroidal=current.surfaces.some(s=>s.surface_type==="toroidal");
+  if(toroidal)$("limits").append("方向焦距与线宽约束请在评价表选择 EFLX/Y、BFLX/Y、RMSX/Y。");
   const rules = [
     ["efl_mm", "目标焦距 mm"],
     ["efl_tolerance_mm", "焦距公差 ±mm"],
-    ["max_rms_um", "全视场 RMS 上限 μm"],
+    ["max_rms_um", "径向 RMS 上限 μm"],
     ["min_ray_fraction", "通光比例下限 0–1"],
     ["min_mtf", "T/S MTF 下限"],
     ["frequency_lp_mm", "MTF 频率 lp/mm"],
     ["max_distortion_pct", "绝对畸变上限 %"],
   ];
-  const getLimits = rules.map(([key, title]) => [
+  const getLimits = rules.filter(([key])=>!toroidal||limits[key]!=null||["max_rms_um","min_ray_fraction"].includes(key)).map(([key, title]) => [
     key,
     number(
       $("limits"),
@@ -373,6 +383,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       seed: seed(),
       limits: {
         ...limits,
+        rms_axis: operands.length?"radial":rmsAxis.value,
         verification_rings: verificationRings.valueAsNumber,
         configurations: getConfigs(),
         operands,

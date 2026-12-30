@@ -8,6 +8,7 @@ from .design import Optimization, initial
 
 
 RECORDS = {"PZUP", "PKUP", "PPAR", "VDSZ", "VCON", "VPAR", "MAZH", "EDGE"}
+TOROIDAL_PARAMS = ("radius_x", "a2", "a4", "a6", "a8", "a10", "a12", "a14")
 
 
 def _asphere(row, number):
@@ -63,6 +64,13 @@ def _decode(key, args, i, rows, scale, primary):
             return "gap", "paraxial_focus", dict(wavelength_nm=primary)
         return "gap", "ray_height", dict(wavelength_nm=primary, py=zone, target_mm=height)
     elif key == "VPAR":
+        if rows[i]["TYPE"][0].upper() == "TOROIDAL":
+            column = int(args[0])
+            if not 1 <= column <= len(TOROIDAL_PARAMS):
+                raise ValueError(f"无法映射环曲面第 {column} 列变量。")
+            if column == 1 and not any(int(p[0]) == 1 and float(p[1]) for p in rows[i].get("parameters", [])):
+                return "radius_x", "fixed", "X 方向平直，无法作为有限半径变量"
+            return TOROIDAL_PARAMS[column-1], "variable", {}
         return _asphere(rows[i], int(args[0])), "variable", {}
     else:
         return {"VCON": "conic", "VDSZ": "gap"}[key], "variable", {}
@@ -122,12 +130,13 @@ def export_controls(lens, variables, line, scale, notes, configurations):
     primary = lens.wavelengths[line]
     initial(lens, variables)
     # 拾取两端须使用相同列号。联动面只有偶次项时沿用 EVENASPH，零值变量也保留列。
-    terms = [r for r in (*lens.solves, *variables) if r.parameter.startswith("a")]
+    terms = [r for r in lens.solves if r.parameter.startswith("a")]
+    terms.extend(v for v in variables if v.parameter.startswith("a") and not lens.surfaces[v.surface-1].is_toroidal)
     faces = {r.surface for r in terms}
     faces.update(r.source for r in terms if getattr(r, "kind", None) == "pickup")
     for i in faces:
         if lens.surfaces[i-1].is_toroidal:
-            raise ValueError(f"S{i} 的环曲面系数变量或拾取暂不能写入 ZMX。")
+            raise ValueError(f"S{i} 的环曲面系数拾取暂不能写入 ZMX。")
     odd = (any(int(r.parameter[1:]) % 2 for r in terms)
            or any(any(lens.surfaces[i-1].asphere[::2]) for i in faces)
            or any(o.surface in faces and o.parameter in ("a3", "a5", "a7", "a9")
@@ -165,7 +174,9 @@ def export_controls(lens, variables, line, scale, notes, configurations):
     if variables:
         for variable in variables:
             i, key = variable.surface, variable.parameter
-            if key.startswith("a"):
+            if lens.surfaces[i-1].is_toroidal and key in TOROIDAL_PARAMS:
+                controls[i][key] = f"VPAR {TOROIDAL_PARAMS.index(key)+1}"
+            elif key.startswith("a"):
                 controls[i][key] = f"VPAR {int(key[1:])//step}"
             elif key == "clear":
                 notes.append(f"S{i} 通光半径变量仅导出当前口径。")

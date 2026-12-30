@@ -216,8 +216,8 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
     return o
 
 
-def cardinal_points(lens: Lens, line: int, first: int, last: int):
-    """同轴透射面段的两主截面。仅修改此处私有模型的近轴半径。"""
+def cardinal_points(lens: Lens, line: int, first: int, last: int, *, system=None):
+    """同轴透射面段的两主截面。可传入本谱线已结束追迹的私有模型，最后切至 X 半径。"""
     require_coaxial(lens, "光学基点", allow_toroidal=True)
     require_transmissive(lens, "光学基点")
     if not 1 <= first <= last <= len(lens.surfaces):
@@ -225,7 +225,8 @@ def cardinal_points(lens: Lens, line: int, first: int, last: int):
     group = lens.surfaces[first-1:last]
     n_in = lens.surfaces[first-2].index(line) if first > 1 else 1.0
     n_out = group[-1].index(line)
-    system = optic(lens, line)
+    if system is None:
+        system = optic(lens, line)
 
     def section(axis):
         try:
@@ -507,7 +508,7 @@ def trace(
             }
             if lens.aperture_type == "objectCone":
                 row.update(cone_sampling=lens.cone_sampling, passed_weight=float(weights.sum()))
-            if lens.has_toroid:
+            if coaxial or lens.has_toroid:
                 row.update(rms_x_um=float(np.sqrt(np.average(dx**2, weights=weights))*1000),
                            rms_y_um=float(np.sqrt(np.average(dy**2, weights=weights))*1000))
             if not coaxial:
@@ -609,15 +610,21 @@ def trace(
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
         if lens.has_toroid and coaxial and not lens.has_mirrors:
+            from .optical_solves import axial_exit
+
             try:
-                points = cardinal_points(lens, line, 1, len(lens.surfaces))
+                # 本谱线的实光线已全部追完，直接取同一模型做两向近轴核对。
+                points = cardinal_points(lens, line, 1, len(lens.surfaces), system=o)
             except ValueError as exc:
                 output["paraxial_note"] = f"方向基点未通过核对，{exc}"
             else:
-                output["paraxial_axes"] = {
-                    axis: {k: data[k] for k in ("efl_mm", "bfl_mm", "power_dpt", "abcd", "afocal")}
-                    for axis, data in points["axes"].items()
-                }
+                output["paraxial_axes"] = {}
+                for axis, data in points["axes"].items():
+                    focus = {k: data[k] for k in ("efl_mm", "bfl_mm", "power_dpt", "abcd", "afocal")}
+                    abcd = focus["abcd"]
+                    height, slope = axial_exit(lens, *abcd[0], *abcd[1])
+                    focus["image_distance_mm"] = None if abs(slope) < 1e-14 else -height/slope
+                    output["paraxial_axes"][axis] = focus
                 output["paraxial_note"] = "XZ、YZ 分别计算近轴焦距。入瞳按 Y 向发射基准取值，未单独求解 X 向入瞳。"
         elif lens.has_toroid and coaxial:
             output["paraxial_note"] = "柱面或环曲面含反射光路，未计算方向基点。"

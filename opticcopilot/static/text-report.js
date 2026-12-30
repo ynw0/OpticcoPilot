@@ -90,6 +90,11 @@ function formatAnalyzeText(entry, options = {}) {
   } else if (Number.isFinite(L.epd_mm)) {
     out.push(`EPD = ${textNum(L.epd_mm, 6)} mm　${L.paraxial_note??""}`);
   }
+  for(const [axis,p] of Object.entries(L.paraxial_axes??{})){
+    out.push(axis.toUpperCase()+" 方向 · EFL "+(p.efl_mm==null?"无焦":textNum(p.efl_mm,6)+" mm")+
+      "   BFL "+textNum(p.bfl_mm,6)+" mm   当前物距近轴像距 "+textNum(p.image_distance_mm,6)+" mm",
+      "ABCD (mm)   "+p.abcd.flat().map(v=>v.toPrecision(10)).join("   "));
+  }
   if (hasMtf) {
     out.push("空间频率 : 周期/mm");
     out.push("模值大小是相对于 1.0.");

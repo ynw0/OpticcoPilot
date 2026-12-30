@@ -5,9 +5,27 @@ const surfaceParams = [
   ...Array.from({length:8},(_,i)=>["a"+(i+3),"A"+(i+3)])
 ];
 
-function parameterPicker(container,current,item,select) {
+function designParams(s) {
+  if(s?.surface_type!=="toroidal")return surfaceParams;
+  return [["radius","Y 基圆半径 mm"],["radius_x","X 旋转半径 mm"],
+    ...surfaceParams.slice(1,4),...[2,4,6,8,10,12,14].map(n=>["a"+n,"Y · A"+n])];
+}
+function designParameter(container,current,surface,value,select) {
+  const choices=()=>designParams(current.surfaces[+surface.value-1]);
+  const key=select(container,choices(),value,"参数");
+  surface.addEventListener("change",()=>{
+    const previous=key.value;
+    const params=choices();
+    key.replaceChildren(...params.map(([k,name])=>new Option(name,k)));
+    key.value=params.some(([k])=>k===previous)?previous:"gap";
+  });
+  return key;
+}
+
+function parameterPicker(container,current,item,select,compensator=false) {
   const surface=select(container,current.surfaces.map((_,i)=>[i+1,"面 "+(i+1)]),item.surface,"面号");
-  const key=select(container,surfaceParams,item.parameter,"参数");
+  const key=compensator?designParameter(container,current,surface,item.parameter,select):
+    select(container,surfaceParams,item.parameter,"参数");
   return ()=>({surface:+surface.value,parameter:key.value});
 }
 
@@ -138,7 +156,7 @@ function editCompensation(current,plan,number,select,action) {
   keep.append(save,"保留逐件数据与 CSV");
   const options=bar();
   const c=plan.compensator ?? {surface:current.surfaces.length,parameter:"gap",steps:4};
-  const parameter=parameterPicker(options,current,c,select);
+  const parameter=parameterPicker(options,current,c,select,true);
   const span=number(options,"调节范围 ±",c.span,true), steps=number(options,"单侧步数",c.steps,true,true);
   const description=document.createElement("p");
   description.textContent="组号 0 独立抽样；同组号共用随机量（负号反向）。";
@@ -192,11 +210,13 @@ function configurationReport(before,after,panel=$("diagnostic")) {
   };
   pick.onchange();
 }
-const lineColumns=["λ nm","视场 °","EFL mm","入瞳 mm","RMS μm","到达","发射","通量","畸变 %","lp/mm","MTF T","MTF S"];
+const lineColumns=["λ nm","视场 °","EFL mm","入瞳 mm","RMS μm","到达","发射","通量","畸变 %","lp/mm","MTF T","MTF S",
+  "RMS X μm","RMS Y μm","EFL X mm","EFL Y mm","BFL X mm","BFL Y mm"];
 function lineRows(s) {
   return s.lines.flatMap(l=>l.fields.map(f=>[l.wavelength_nm,f.field_deg,l.efl_mm,l.epd_mm,
     f.rms_um,f.arrived,f.launched,f.mean_intensity,f.distortion_pct,f.mtf?.T.at_lp_mm,
-    f.mtf?.T.value,f.mtf?.S.value]));
+    f.mtf?.T.value,f.mtf?.S.value,f.rms_x_um,f.rms_y_um,
+    ...["efl_mm","bfl_mm"].flatMap(k=>["x","y"].map(axis=>l.paraxial_axes?l.paraxial_axes[axis][k]:l[k]))]));
 }
 function showLines(s,detail) {
   analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);

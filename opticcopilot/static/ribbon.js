@@ -169,7 +169,7 @@ const ribbonTabs = [
         "变量编辑:tune:+optimize", "优化向导:tune:meritWizard"
       ],
       手动调优: [
-        "联合调焦:focus:focus", "滑块调整:tune:tune",
+        "快速聚焦:focus:focus", "滑块调整:tune:tune",
         "非球面化收益:graph:asphereStudy",
         "玻璃替换:glass:replaceGlass", "候选档案:page:candidateArchive"
       ],

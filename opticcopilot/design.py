@@ -39,14 +39,19 @@ from .zernike import ZernikeSettings
 
 class Parameter(Model):
     surface: int = Field(ge=1)
-    parameter: SurfaceParameter
+    parameter: SurfaceParameter | Literal["radius_x", "a2", "a12", "a14"]
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
             raise ValueError("面号超出当前设计。")
         if lens.is_solved(self.surface, self.parameter):
             raise ValueError(f"S{self.surface}.{self.parameter} 由求解控制，请改动源参数或解除求解。")
-        v = getattr(lens.surfaces[self.surface - 1], self.parameter)
+        s = lens.surfaces[self.surface - 1]
+        if self.parameter in ("radius_x", "a2", "a12", "a14") and not s.is_toroidal:
+            raise ValueError(f"S{self.surface}.{self.parameter} 仅适用于柱面或环曲面。")
+        if s.is_toroidal and self.parameter in ("a3", "a5", "a7", "a9"):
+            raise ValueError(f"S{self.surface} 环曲面不含奇次系数。")
+        v = getattr(s, self.parameter)
         if v is None:
             raise ValueError("平面没有有限曲率半径。")
         return v
@@ -58,6 +63,7 @@ class Variable(Parameter):
 
 
 class Offset(Parameter):
+    parameter: SurfaceParameter
     delta: float = Field(description="相对基准的增量，拾取时为附加偏移")
     group_end: int | None = Field(default=None, ge=2, description="刚性镜组末面，surface 为首面，正向移向像方")
     lower: float | None = None
@@ -250,10 +256,12 @@ RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm
 TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 VIGNETTING_METRICS = {"VCX", "VCY", "VDX", "VDY", "VIGN"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
+AXIS_FOCALS = {"EFLX", "EFLY", "BFLX", "BFLY"}
+SPOT_KEYS = {"RMS": "rms_um", "RMSX": "rms_x_um", "RMSY": "rms_y_um", "R80": "ee80_um", "GEO": "geo_um"}
 OPERAND_UNITS = {
-    **dict.fromkeys((*SIZE_METRICS, "EFL", "BFL", "FOCUS_OFFSET", "EPD", "CHIEF", "CHRD", "YNIP",
+    **dict.fromkeys((*SIZE_METRICS, *AXIS_FOCALS, "EFL", "BFL", "FOCUS_OFFSET", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
-    **dict.fromkeys(("RMS", "R80", "GEO", "AIMERR"), "μm"),
+    **dict.fromkeys((*SPOT_KEYS, "AIMERR"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
     **dict.fromkeys(("DIST", "PUPX", "PUPY"), "%"),
     "CURV": "mm⁻¹", "WFE": "λ", "ZERN": "λ",
@@ -286,6 +294,7 @@ MTF_METRICS = CONTRAST_METRICS | {"MTFT", "MTFS", "POLYT", "POLYS"}
 
 class Operand(BoreFields):
     metric: Literal[
+        "RMSX", "RMSY", "EFLX", "EFLY", "BFLX", "BFLY",
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
@@ -375,7 +384,7 @@ class Operand(BoreFields):
             raise ValueError("仅 MINEDGE 和 SPACER 可以指定内半径。")
         if self.metric in FACE_METRICS | SIZE_METRICS and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in FACE_METRICS | SIZE_METRICS | {"EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"} and self.field_deg is not None:
+        if self.metric in FACE_METRICS | SIZE_METRICS | AXIS_FOCALS | {"EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"} and self.field_deg is not None:
             raise ValueError("结构和近轴量不指定视场。")
         if self.hard and not self.weight:
             raise ValueError("零权重仅监视，不能设为硬约束。")
@@ -487,6 +496,16 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
             continue
         if key == "EPD":
             yield f"{display(wave)} nm", line["epd_mm"]
+            continue
+        if key in AXIS_FOCALS:
+            # 旋转对称镜头共用同一个近轴结果。
+            if lens.has_toroid and "paraxial_axes" not in line:
+                raise ValueError(f"{display(wave)} nm · {key} 无法评价，{line['paraxial_note']}")
+            focus = line["paraxial_axes"][key[-1].lower()] if lens.has_toroid else line
+            value = focus["efl_mm" if key.startswith("EFL") else "bfl_mm"]
+            if value is None:
+                raise ValueError(f"{display(wave)} nm · {key[-1]} 方向无焦或近无焦，无法评价 {key}。")
+            yield f"{display(wave)} nm / {key[-1]} 方向", value
             continue
         if key == "FOCUS_OFFSET":
             from .model import ParaxialFocus
@@ -621,7 +640,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
             elif key == "PASS":
                 value = f["arrived"] / f["launched"]
             else:
-                value = f[{"RMS": "rms_um", "R80": "ee80_um", "GEO": "geo_um"}[key]]
+                value = f[SPOT_KEYS[key]]
             yield label, value
 
 
@@ -653,7 +672,9 @@ def _operand_report(lens, rows, operands, rings, grid=128):
         elif operand.metric == "MINGAP":
             gap = minimum_gap(lens, operand.surface)
             extra["height_mm"] = gap["height_mm"]
-            extra["source_scope"] = f"半径 {gap['height_mm']:.10g} mm / 129 点与区间极值"
+            method = ("双轴网格与局部极值" if any(s.is_toroidal for s in lens.surfaces[operand.surface-1:operand.surface+1])
+                      else "129 点与区间极值")
+            extra["source_scope"] = f"半径 {gap['height_mm']:.10g} mm / {method}"
             values = [(f"面 {operand.surface}", gap["mm"])]
         elif operand.metric in THICKNESS_METRICS:
             thickness = minimum_thickness(lens, operand.surface, rim=operand.metric == "MINEDGE",
@@ -727,6 +748,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
 
 
 class Limits(Model):
+    rms_axis: Literal["radial", "x", "y"] = Field(default="radial", description="无操作数时的加权质心 RMS 目标方向。全局和逐视场 RMS 上限仍约束径向半径")
     verification_rings: int = Field(default=12, ge=2, le=64, description="评价函数及优化复核的六角瞳采样环数")
     configurations: list[Configuration] = Field(default_factory=list, max_length=30)
     operands: list[Operand] = Field(default_factory=list, max_length=MAX_OPERANDS)
@@ -746,6 +768,8 @@ class Limits(Model):
 
     @model_validator(mode="after")
     def validate_limits(self):
+        if self.operands and self.rms_axis != "radial":
+            raise ValueError("已有评价行时请用 RMSX 或 RMSY 指定方向，不再设置默认目标 rms_axis。")
         resolved_configurations(self.configurations)
         names = {"基准", *(c.name.strip() for c in self.configurations)}
         units = {}
@@ -781,6 +805,17 @@ class Limits(Model):
         return states
 
     def check_fields(self, lens: Lens, configuration="基准"):
+        if lens.has_toroid:
+            if self.efl_mm is not None:
+                raise ValueError("柱面或环曲面请用 EFLX、EFLY 评价行指定方向焦距。")
+            if self.min_mtf is not None or self.max_distortion_pct is not None:
+                raise ValueError("柱面或环曲面不支持轴对称 MTF 和畸变限值。")
+            for i, op in enumerate(self.operands, 1):
+                if op.metric in WAVE_METRICS | MTF_METRICS | VIGNETTING_METRICS | {
+                    "EFL", "BFL", "FNO", "FOCUS_OFFSET", "DIST", "YNIP", "PUPX", "PUPY", "AIMERR",
+                    "ZERN", "WFE", "STREHL", "EDGE", "BOREGAP", "AXSPAN",
+                }:
+                    raise ValueError(f"第 {i} 行 {op.metric} 不适用于柱面或环曲面。焦距用 EFLX/Y、BFLX/Y，间隙用 MINGAP。")
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
             raise ValueError("畸变约束至少需要一个离轴视场。")
         glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN", "SPACER"} for op in self.operands) else []
@@ -865,7 +900,7 @@ class Optimization(Model):
                 continue
             if not p.lower <= x0 <= p.upper or p.lower >= p.upper:
                 raise ValueError(f"第 {p.surface} 面 {p.parameter} 初值须在有效的上下界内。")
-            if p.parameter == "radius" and p.lower <= 0 <= p.upper:
+            if p.parameter in ("radius", "radius_x") and p.lower <= 0 <= p.upper:
                 raise ValueError("曲率半径的区间不能跨越零。")
         return shared
 
@@ -1027,7 +1062,7 @@ class InvalidConfiguration(ValueError):
 
 
 def summary(lens, limits, rings=None, *, observation=None, grid=128, report=False):
-    require_coaxial(lens, "同轴评价函数与指标核查")
+    require_coaxial(lens, "同轴评价函数与指标核查", allow_toroidal=True)
     require_transmissive(lens, "评价函数与指标核查")
     if rings is None:
         rings = limits.verification_rings
@@ -1066,10 +1101,17 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
     active = {i: op for i, op in enumerate(limits.operands, 1) if op.configuration in (None, configuration)}
     values = _evaluate(lens, limits, active.values(), rings, observation, grid=grid, report=report)
     operands = _operand_report(lens, values, active, rings, grid)
-    rms = [f["rms_um"] for v in values for f in v["fields"]]
+    fields = [f for v in values for f in v["fields"]]
+    rms = [f["rms_um"] for f in fields]
     weights = np.outer(lens.wavelength_weights or [1]*len(values),
                        lens.field_weights or [1]*len(lens.fields)).ravel()
     weighted = float(np.average(np.square(rms), weights=weights))
+    if limits.operands:
+        merit = sum(row["contribution"] for row in operands)
+    elif limits.rms_axis == "radial":
+        merit = weighted
+    else:
+        merit = float(np.average([f[f"rms_{limits.rms_axis}_um"]**2 for f in fields], weights=weights))
     return {
         "lines": values,
         "rings": rings,
@@ -1077,8 +1119,7 @@ def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=F
         "violations": assess(values, limits, operands),
         "soft_residual_count": sum(not r["hard"] and r["residual"] != 0 for r in operands),
         "operands": operands,
-        "merit": (sum(row["contribution"] for row in operands)
-                  if limits.operands else weighted),
+        "merit": merit,
         "weighted_rms_um": math.sqrt(weighted),
         "rms_um": float(np.sqrt(np.mean(np.square(rms)))),
     }
@@ -1125,7 +1166,7 @@ def optimize(lens: Lens, plan: Optimization, *, record_trace=True):
 
     from . import compute_pool, jobs
 
-    require_coaxial(lens, "同轴优化")
+    require_coaxial(lens, "同轴优化", allow_toroidal=True)
     require_transmissive(lens, "优化")
     plan.limits.check_fields(lens)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
@@ -1320,6 +1361,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
 
     def single_residual(report, local, factor):
         target, tolerance = local.efl_mm, local.efl_tolerance_mm
+        spot = "rms_um" if local.rms_axis == "radial" else f"rms_{local.rms_axis}_um"
         values = report["lines"]
         result = [r["residual"] * (100 if r["hard"] else factor) for r in report["operands"]]
         for line_no, v in enumerate(values):
@@ -1331,7 +1373,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
                           * (lens.field_weights[field_no] if lens.field_weights else 1))
                 result.extend(
                     [
-                        *([] if local.operands else [factor * math.sqrt(weight) * f["rms_um"] / plan.rms_scale_um]),
+                        *([] if local.operands else [factor * math.sqrt(weight) * f[spot] / plan.rms_scale_um]),
                         1e3
                         * max(
                             0.0, local.min_ray_fraction - f["arrived"] / f["launched"]
@@ -1609,7 +1651,7 @@ def _adjust(lens, limits, compensator, rings, replay=False):
         if shift:
             progress("补偿器搜索", len(trials), len(points))
             try:
-                if compensator.parameter == "radius" and center*(center+shift) <= 0:
+                if compensator.parameter in ("radius", "radius_x") and center*(center+shift) <= 0:
                     raise ValueError("补偿后的半径跨越零。")
                 variant = modified(lens, [compensator], [center + shift])
             except ValueError as exc:
@@ -1646,7 +1688,7 @@ def _trial(lens, plan, x, errors, index, replay=False):
     try:
         values = x + errors
         for d, a, b in zip(plan.deviations, x, values, strict=True):
-            if d.parameter == "radius" and a*b <= 0:
+            if d.parameter in ("radius", "radius_x") and a*b <= 0:
                 raise ValueError(f"面 {d.surface} 制造后的曲率半径跨越零。")
         piece = modified(lens, plan.deviations, values)
     except ValueError as exc:
@@ -1682,7 +1724,7 @@ def tolerance_inputs(lens, plan):
 
 
 def replay_trial(lens: Lens, spec: TrialReplay):
-    require_coaxial(lens, "同轴公差单件复算")
+    require_coaxial(lens, "同轴公差单件复算", allow_toroidal=True)
     require_transmissive(lens, "公差单件复算")
     lens = manufacturing_lens(lens)
     plan = spec.plan
@@ -1699,7 +1741,7 @@ def replay_trial(lens: Lens, spec: TrialReplay):
 
 
 def tolerance(lens: Lens, plan: Tolerance):
-    require_coaxial(lens, "同轴公差分析")
+    require_coaxial(lens, "同轴公差分析", allow_toroidal=True)
     require_transmissive(lens, "公差分析")
     nominal = lens
     lens = manufacturing_lens(lens)
@@ -1766,7 +1808,7 @@ class Scan(Model):
 def _sample(lens, parameter, value, limits, compensator=None):
     row = {"value": float(value)}
     try:
-        if isinstance(parameter, Deviation) and parameter.parameter == "radius" and parameter.read(lens)*value <= 0:
+        if isinstance(parameter, Deviation) and parameter.parameter in ("radius", "radius_x") and parameter.read(lens)*value <= 0:
             raise ValueError("扰动半径跨越零。")
         variant = modified(lens, [parameter], [value])
     except ValueError as exc:
@@ -1785,12 +1827,12 @@ def _sample(lens, parameter, value, limits, compensator=None):
 
 
 def scan(lens: Lens, spec: Scan):
-    require_coaxial(lens, "同轴参数扫描")
+    require_coaxial(lens, "同轴参数扫描", allow_toroidal=True)
     require_transmissive(lens, "参数扫描")
     v = spec.variable
     v.read(lens)
     spec.limits.check_fields(lens)
-    if v.lower >= v.upper or v.parameter == "radius" and v.lower <= 0 <= v.upper:
+    if v.lower >= v.upper or v.parameter in ("radius", "radius_x") and v.lower <= 0 <= v.upper:
         raise ValueError("扫描范围必须递增，曲率半径不可跨零。")
     samples = []
     for i, x in enumerate(np.linspace(v.lower, v.upper, spec.points)):
@@ -1802,7 +1844,7 @@ def scan(lens: Lens, spec: Scan):
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
-    require_coaxial(lens, "同轴灵敏度分析")
+    require_coaxial(lens, "同轴灵敏度分析", allow_toroidal=True)
     require_transmissive(lens, "灵敏度分析")
     lens = manufacturing_lens(lens)
     center = tolerance_inputs(lens, spec)

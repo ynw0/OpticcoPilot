@@ -1,6 +1,7 @@
 """对接 OpenAI 兼容工具调用。候选保留在独立工作副本中。"""
 
 import json
+import math
 import os
 import re
 from collections.abc import Callable
@@ -182,6 +183,11 @@ def _trace_extrema(line):
                                     for axis, row in line["paraxial_axes"].items()}
     if "paraxial_note" in line:
         result["paraxial_note"] = line["paraxial_note"]
+    if "rms_x_um" in fields[0]:
+        for axis in ("x", "y"):
+            key = f"rms_{axis}_um"
+            worst = max(fields, key=lambda f: f[key])
+            result[f"max_{key}"] = {"field_deg": worst["field_deg"], "value": worst[key]}
     result.update(field_count=len(fields), max_rms=max(fields, key=lambda f: f["rms_um"]),
                   lowest_throughput=min(fields, key=lambda f: f["arrived"] / f["launched"]))
     if mtf:
@@ -290,6 +296,9 @@ def _brief(data):
             "soft_residual_count": block.get("soft_residual_count"),
             "largest_contributions": sorted(rows, key=lambda r: -r["contribution"])[:8],
         }
+        axis = block.get("requirements", {}).get("rms_axis")
+        if axis in ("x", "y"):
+            report[stage].update(rms_axis=axis, weighted_axis_rms_um=math.sqrt(block["merit"]))
         if block.get("configurations"):
             report[stage]["configurations"] = [
                 {k: c[k] for k in ("name", "weight", "merit", "weighted_rms_um")} |
@@ -767,7 +776,10 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "仅用 Y 向 a2 至 a14 偶次项。engineering 的 surface 返回 XZ 与 YZ 截面。用 single_ray 查看交点残差。"
         "查同轴透射镜组基点用 engineering(kind=cardinal_points)，首末面 first_surface、last_surface 从 1 开始，line 从 0 开始。"
         "按 axes.x 和 axes.y 分别读焦距与基点，afocal 时不报有限焦距。基点是近轴量，不能作为实光线最佳焦面。"
-        "此时 analyze 不传 frequency、不启用畸变，分别读 rms_x_um 与 rms_y_um。不能用单一焦距、轴对称优化或 OS 同瞳复算。"
+        "此时 analyze 不传 frequency、不启用畸变。同轴时读 paraxial_axes.x/y，空焦距表示无焦或近无焦，EPD 仅是 Y 向发射基准。"
+        "同轴透射镜头可在 merit、optimize、tolerance 用 RMSX/Y 约束相对质心的 X/Y 宽度 μm，用 EFLX/Y、BFLX/Y 约束整组方向焦距 mm。"
+        "快速聚焦只调末面 gap，无评价行时 limits.rms_axis 选 x 或 y，分别压窄竖线或横线。检查通光率和另一向 RMS。"
+        "rms_um、weighted_rms_um 和 max_rms_um 始终是径向量。环曲面支持 radius_x 变量和公差，不能用单一焦距或 OS 同瞳复算。"
         "镜面 apertures 按顺序组合后受 clear 外圆约束。用 footprint 查看逐面首次失效原因，区分遮光区域、无效交点与其他失光。"
         "有限物距 objectCone 用 engineering 的 object_cone 查实际发射角和权重。区分到达条数比、通过立体角比例 passed_weight 和通量 flux。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"

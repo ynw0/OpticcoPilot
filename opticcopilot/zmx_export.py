@@ -15,7 +15,7 @@ from .model import Lens, glass_indices, require_coaxial, require_transmissive
 from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, ZmxUnit
 from .zmx_configurations import export_configurations
-from .zmx_controls import export_controls
+from .zmx_controls import TOROIDAL_PARAMS, export_controls
 from .zmx_merit import export_merit
 
 
@@ -250,8 +250,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             lines.append("  "+face["gap"])
         if key == "CONI" and "conic" in face:
             lines.append("  "+face["conic"])
-        if key == "PARM" and index in steps:
-            parameter = f"a{int(args[0])*steps[index]}"
+        if key == "PARM" and face and (index in steps or lens.surfaces[index-1].is_toroidal):
+            column = int(args[0])
+            parameter = TOROIDAL_PARAMS[column-1] if lens.surfaces[index-1].is_toroidal else f"a{column*steps[index]}"
             if parameter in face:
                 lines.append("  "+face[parameter])
         if key == "UNIT":
@@ -272,7 +273,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                     lines.append("  "+face["conic"])
             for parameter, code in face.items():
                 if parameter.startswith("a") and not getattr(s, parameter):
-                    lines.extend([f"  PARM {int(parameter[1:])//steps[index]} 0", "  "+code])
+                    column = TOROIDAL_PARAMS.index(parameter)+1 if s.is_toroidal else int(parameter[1:])//steps[index]
+                    lines.extend([f"  PARM {column} 0", "  "+code])
     merit_records, merit_rows = export_merit(lens, operands, scale, line, configurations, notes)
     raw = _text(lines + merit_records + config_records)
     if model.glass_catalogs:

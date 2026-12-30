@@ -470,8 +470,8 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
             notes.append(f"S{i} 的偏心或异径 FLAP 按文件当前半径导入，调整净半口径时不联动。")
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
     if lens.has_toroid:
-        notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。可按方向查看几何 RMS，当前本地轴对称优化不适用。")
-    elif variables:
+        notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。请用 EFLX、EFLY 指定方向焦距，用 RMSX、RMSY 控制线焦宽度。")
+    if variables:
         notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")
     for item in controls:
         if item["reason"]:

@@ -181,9 +181,9 @@ function formatStandardSpotText(entry) {
     ...(d.cone_sampling?["物方光锥   "+coneSamplingLabel(d.cone_sampling)+"   立体角加权"]:[]),
     "",
     textTable(
-      ["视场 °", "综合RMS μm", "GEO μm", "到达/发射", "参考X mm", "参考Y mm", "备注"],
+      ["视场", "综合RMS μm", "GEO μm", "到达/发射", "参考X mm", "参考Y mm", "备注"],
       (d.fields ?? []).map(f => [
-        textNum(f.field_deg, 2), textNum(f.rms_um, 6), textNum(f.geo_um, 6),
+        opticalFieldLabel(f), textNum(f.rms_um, 6), textNum(f.geo_um, 6),
         `${f.arrived}/${f.launched}`, textNum(f.center_mm?.[0], 6), textNum(f.center_mm?.[1], 6), f.error ?? "",
       ]),
       [true, true, true, true, true, true, false],
@@ -191,9 +191,9 @@ function formatStandardSpotText(entry) {
     "",
     "逐波长指标：",
     textTable(
-      ["视场 °", "波长 nm", "权重", "RMS μm", "GEO μm", "到达/发射"],
+      ["视场", "波长 nm", "权重", "RMS μm", "GEO μm", "到达/发射"],
       (d.fields ?? []).flatMap(f => (f.wavelengths ?? []).map(w => [
-        textNum(f.field_deg, 2), textNum(w.wavelength_nm, 3), textNum(w.weight ?? 1, 3),
+        opticalFieldLabel(f), textNum(w.wavelength_nm, 3), textNum(w.weight ?? 1, 3),
         textNum(w.rms_um, 6), textNum(w.geo_um, 6), `${w.arrived}/${w.launched}`,
       ])),
       [true, true, true, true, true, true],
@@ -320,9 +320,9 @@ function formatAnalysisText(entry, options = {}) {
   if(comp.message)lines.push(comp.message);
   if(comp.readback_note)lines.push(comp.readback_note);
   if(comp.single_ray)lines.push(formatGenericText(comp.single_ray));
-  if(comp.rows?.length)lines.push(textTable(["视场 °","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
-    comp.rows.map((r,i)=>[r.field_deg,textWave(r.wavelength_nm),r.arrived,r.launched,textNum(r.rms_um),
-      textNum(r.geo_um),textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
+  if(comp.rows?.length)lines.push(textTable(["视场","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
+    comp.rows.map((r,i)=>[opticalFieldLabel(r),textWave(r.wavelength_nm),r.arrived,r.launched,textNum(r.rms_um),
+      textNum(r.geo_um),comp.comparison_rows?.[i]?.reason??textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
   const tables=zemaxTables(comp);
   if(comp.native_analysis?.huygens_mtf)lines.push(zemaxHuygensConditions(comp));
   else if(zemaxFieldLabel(comp))lines.push("视场 "+zemaxFieldLabel(comp));

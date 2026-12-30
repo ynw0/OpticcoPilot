@@ -963,7 +963,7 @@ function analysisRequest(view,plot) {
     Object.assign(args, engineeringParams(view));
   } else if (view==="standard_spot") {
     Object.assign(args,{line:$("spotWave").value===""?null:+$("spotWave").value,
-      field_deg:$("spotField").value===""?null:+$("spotField").value,
+      field_number:$("spotField").value===""?null:+$("spotField").value,
       reference_line:+$("spotRefWave").value,reference:$("spotReference").value,
       distribution:$("spotDistribution").value,sampling:$("spotSampling").valueAsNumber,
       color_by:$("spotColor").value,symbols:$("spotSymbols").checked,plot_scale_um:$("spotScale").valueAsNumber,
@@ -1069,8 +1069,8 @@ function updateSelectors(current) {
     const previous = $(id).value, previousIndex=$(id).selectedIndex;
     $(id).replaceChildren(
       ...(["spotWave","spotField"].includes(id)?[new Option("所有","")]:[]),
-      ...values.map((v, i) => new Option(id==="angle"?systemFieldLabel(current,i):v + unit,
-        ["line","spotWave","spotRefWave"].includes(id) ? i : v)),
+      ...values.map((v, i) => new Option(["angle","spotField"].includes(id)?systemFieldLabel(current,i):v + unit,
+        id==="spotField"?i+1:["line","spotWave","spotRefWave"].includes(id) ? i : v)),
     );
     if(id==="angle"&&previousIndex>=0&&previousIndex<values.length)$(id).selectedIndex=previousIndex;
     else if ([...$(id).options].some((o) => o.value === previous))

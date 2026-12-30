@@ -162,6 +162,9 @@ ruff format --check opticcopilot tests
 - [x] FFT、惠更斯 PSF、MTF 和离焦分析按场号选取同 Y 不同 X 的场点。窗口、图文、CSV、记录和澄光摘要保留场号与坐标。FFT 文本保留双轴各自频点。（model.py · Lens.field_index / field_info，aberrations.py、advanced_analysis.py、engineering.py、static/desktop.js、static/text-report.js，未运行测试）
 - [x] 原生 PSF、MTF 和离焦分析传递 OpticStudio 场号，处方回读核对 X、Y、视场类型和导出的主波长。（zos_engine.py · _run_zemax_for_tool，zos_compare.py · prescription_reference，zos_runner.py · expected_readback / _readback，未运行测试）
 - [ ] 复核二维选场。按同 Y、不同 X 的独立场号与全场结果逐点核对，覆盖场点坐标修改、旧会话恢复、单场及全场切换和像高参考谱线。在授权 Windows 上核对原生分析场号与处方回读，改变单个 X 后交互扩展应指出差异。
+- [x] 标准点列图按场号选取二维单场或全部系统场点，图、表、文本、CSV 和历史记录保留场号与坐标。（spot_analysis.py · StandardSpot.field_indices / standard_spot、static/desktop.js / diagnostics.js / plots.js / text-report.js / workspace.js，未运行测试）
+- [x] Zemax 点列按完整视场表的径向或矩形归一化发射，按场号、谱线配对，发射数或到达数不同时标明原因并留空差值。（zos_engine.py · _zemax_field_coords / _zemax_batch_spots / _attach_deltas、static/analysis-view.js · drawZemaxSpots，未运行测试，未在授权 Windows 联调）
+- [ ] 核对标准点列的单场与全场。同 Y 不同 X、角度与高度场、非首参考色下，按相同六角或方格采样比较落点及 RMS，核对旧会话和 CSV。在授权 OpticStudio 对照径向及矩形归一化、零跨度轴、主光线和加权质心，确认不同到达数不输出 ΔRMS。
 - [ ] 扩展单场操作数和其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
 

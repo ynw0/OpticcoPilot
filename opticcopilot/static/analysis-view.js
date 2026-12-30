@@ -522,20 +522,26 @@ function zemaxTables(comp){
   return out;
 }
 function drawZemaxSpots(comp,card){
-  const rows=comp.rows,angles=[...new Set(rows.map(r=>r.field_deg))];
+  const rows=comp.rows,groups=new Map();
+  for(const row of rows){
+    const key=row.field_number??row.field_deg;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  const fields=[...groups.values()];
   const figure=document.createElement("figure"),canvas=document.createElement("canvas");
   const scale=comp.args?.plot_scale_um||2.2*Math.max(...rows.map(r=>r.geo_um??0));
   if(scale>0){
-    const cols=Math.min(3,angles.length);
-    canvas.width=cols*320;canvas.height=Math.ceil(angles.length/cols)*330;
+    const cols=Math.min(3,fields.length);
+    canvas.width=cols*320;canvas.height=Math.ceil(fields.length/cols)*330;
     const ctx=canvas.getContext("2d");
-    angles.forEach((angle,i)=>{
+    fields.forEach((fieldRows,i)=>{
       ctx.save();ctx.translate((i%cols)*320+160,Math.floor(i/cols)*330+168);
       ctx.strokeStyle="#aec0d4";ctx.strokeRect(-136,-136,272,272);
-      ctx.font="16px sans-serif";ctx.textAlign="center";ctx.fillText(angle+"°",0,-144);
+      ctx.font="16px sans-serif";ctx.textAlign="center";ctx.fillText(opticalFieldLabel(fieldRows[0]),0,-144,300);
       ctx.beginPath();ctx.rect(-136,-136,272,272);ctx.clip();
-      for(const r of rows){
-        if(r.field_deg!==angle||!r.center_mm)continue;
+      for(const r of fieldRows){
+        if(!r.center_mm)continue;
         ctx.fillStyle=palette(r.line);
         for(const [x,y] of r.spots_mm){
           const k=272000/scale;
@@ -545,14 +551,18 @@ function drawZemaxSpots(comp,card){
       ctx.restore();
     });
     figure.append(reportElement("figcaption","Zemax 点列图 · 图格宽 "+fmt(scale,3)+" μm"),canvas);
-    for(const r of rows.filter(r=>r.field_deg===angles[0])){
+    for(const r of fields[0]){
       const label=reportElement("span"," ● "+r.wavelength_nm+" nm　");
       label.style.color=palette(r.line);figure.append(label);
     }
     card.append(figure);
   }
-  if(!comp.comparison_rows?.length)opticalTable(card,"Zemax 点列",["视场 °","波长 nm","到达 / 发射","RMS μm","GEO μm"],
-    rows.map(r=>[r.field_deg,r.wavelength_nm,r.arrived+" / "+r.launched,textNum(r.rms_um),textNum(r.geo_um)]));
+  if(!comp.comparison_rows?.length)opticalTable(card,"Zemax 点列",["视场","波长 nm","到达 / 发射","RMS μm","GEO μm"],
+    rows.map(r=>[opticalFieldLabel(r),r.wavelength_nm,r.arrived+" / "+r.launched,textNum(r.rms_um),textNum(r.geo_um)]));
+  if(rows.some(r=>r.spots_mm?.length))card.append(control("导出 Zemax 点列 CSV",()=>saveTableCsv("Zemax 点列",
+    ["波长 nm","场号","视场 X","视场 Y","视场单位","Hx","Hy","像面 X mm","像面 Y mm","参考 X mm","参考 Y mm"],
+    rows.flatMap(r=>r.spots_mm.map(([x,y])=>[r.wavelength_nm,r.field_number,r.field_x,r.field_deg,r.field_unit??"°",
+      r.hx,r.hy,x,y,r.center_mm?.[0],r.center_mm?.[1]])))));
 }
 function drawZemaxAnalysis(comp,card){
   if(comp.rows?.length)drawZemaxSpots(comp,card);
@@ -643,13 +653,13 @@ function renderEngineComparison(comp, host=null) {
     const table = document.createElement("table");
     table.className = "engineCompareTable";
     const thead = document.createElement("thead");
-    thead.innerHTML = "<tr><th>波长 nm</th><th>视场 °</th><th>Optiland RMS μm</th><th>Zemax RMS μm</th><th>ΔRMS μm</th><th>到达 (Optiland / Z)</th></tr>";
+    thead.innerHTML = "<tr><th>波长 nm</th><th>视场</th><th>Optiland RMS μm</th><th>Zemax RMS μm</th><th>ΔRMS μm</th><th>到达 (Optiland / Z)</th></tr>";
     const tbody = document.createElement("tbody");
     for (const r of comp.comparison_rows) {
       const tr = document.createElement("tr");
       const delta = !comp.prescription_checked || r.delta_rms_um == null ? "—" : (r.delta_rms_um >= 0 ? "+" : "") + fmt(r.delta_rms_um, 4);
       for (const value of [
-        fmt(r.wavelength_nm, 2),fmt(r.field_deg, 2),
+        fmt(r.wavelength_nm, 2),opticalFieldLabel(r),
         r.native_rms_um == null ? "—" : fmt(r.native_rms_um, 3),
         r.zemax_rms_um == null ? "—" : fmt(r.zemax_rms_um, 3),
         r.reason || delta, (r.native_arrived ?? "—") + " / " + (r.zemax_arrived ?? "—")
@@ -660,7 +670,7 @@ function renderEngineComparison(comp, host=null) {
     const scroll = document.createElement("div");
     scroll.className = "engineCompareRows";
     scroll.append(table);
-    card.append(scroll, reportElement("small","ΔRMS = Zemax − Optiland。到达数不同时，两侧各自统计有效落点。"));
+    card.append(scroll, reportElement("small","ΔRMS = Zemax − Optiland。"));
     if (comp.mtf_note) card.append(reportElement("p","FFT MTF 未完成，"+comp.mtf_note));
   } else if (comp.single_ray) {
     const sr = comp.single_ray;

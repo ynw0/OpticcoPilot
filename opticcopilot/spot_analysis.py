@@ -7,7 +7,7 @@ from pydantic import Field
 
 from .cone import cone_bundle, cone_marginals
 from .engines import os_project
-from .imaging import chief_intercept, normalized_field, optic
+from .imaging import chief_intercept, normalized_field_xy, optic
 from .jobs import progress
 from .model import Lens, Model, require_coaxial
 
@@ -15,7 +15,8 @@ from .model import Lens, Model, require_coaxial
 class StandardSpot(Model):
     line: int | None = Field(default=None, ge=0, description="null 表示全部波长")
     reference_line: int = Field(default=0, ge=0, description="多波长主光线参考谱线")
-    field_deg: float | None = Field(default=None, description="视场表 Y 值，留空按每个 X/Y 场点追迹")
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始。优先于 field_deg，两者留空表示全场")
+    field_deg: float | None = Field(default=None, description="旧接口，仅用于能唯一定位场点的 Y 值")
     reference: Literal["chief_ray", "centroid"] = "chief_ray"
     distribution: Literal["hexapolar", "uniform", "random"] = "hexapolar"
     sampling: int = Field(
@@ -27,6 +28,11 @@ class StandardSpot(Model):
     airy_disk: bool = False
     compare_os: bool = False
     include_points: bool = False
+
+    def field_indices(self, lens: Lens) -> list[int]:
+        if self.field_number is None and self.field_deg is None:
+            return list(range(len(lens.fields)))
+        return [lens.field_index(self.field_deg, self.field_number)]
 
 
 def _sample_count(spec):
@@ -41,6 +47,8 @@ def _sample_count(spec):
 def _coordinates(spec):
     from optiland.distribution import create_distribution
 
+    if spec.distribution == "uniform" and spec.sampling < 3:
+        raise ValueError("方格每轴至少 3 点。")
     distribution = create_distribution(spec.distribution)
     distribution.generate_points(_sample_count(spec))
     return np.column_stack((distribution.x, distribution.y))
@@ -71,7 +79,7 @@ def _sensor_hit(ray):
     return hits[0]
 
 
-def _os_comparison(lens, spec, system, coordinates, detail, angles):
+def _os_comparison(lens, spec, system, coordinates, detail, indices):
     """Reuse OS Optics' declared-pupil trace, with exactly the same launch conditions."""
     import math
     from importlib.metadata import version
@@ -104,14 +112,12 @@ def _os_comparison(lens, spec, system, coordinates, detail, angles):
             },
         }
     ]
-    if len(coordinates) * len(angles) > 12000:
-        raise ValueError("跨引擎逐光线对照一次最多 12000 条，请降低采样数量。")
     result = []
-    for number, angle in enumerate(angles):
-        progress("OS Optics 同瞳逐光线对照", number, len(angles))
+    for number, index in enumerate(indices):
+        angle = lens.fields[index]
+        progress("OS Optics 同瞳逐光线对照", number, len(indices))
         system.trace(
-            0,
-            normalized_field(system, angle),
+            *normalized_field_xy(system, index),
             wave / 1000,
             spec.sampling,
             spec.distribution,
@@ -187,7 +193,7 @@ def _os_comparison(lens, spec, system, coordinates, detail, angles):
         os_rms, os_geo = _radii(other[other_ok], center(other, other_ok))
         differences = np.linalg.norm(own[both] - other[both], axis=1) * 1000
         row = {
-            "field_deg": angle,
+            **lens.field_info(index),
             "launched": len(coordinates),
             "optiland_arrived": int(own_ok.sum()),
             "os_arrived": int(other_ok.sum()),
@@ -264,6 +270,7 @@ def _plot_spots(result, spec):
     )
     handles = {}
     for ax, row in zip(axes, rows):
+        field_label = f"F{row['field_number']} ({row['field_x']:g}, {row['field_deg']:g}){row['field_unit']}"
         for series in row["wavelengths"]:
             points = np.asarray(series["spots_mm"]).reshape(-1, 2)
             if row["center_mm"] is not None:
@@ -282,7 +289,7 @@ def _plot_spots(result, spec):
             label = (
                 f"{series['wavelength_nm']:g} nm"
                 if spec.color_by == "wavelength"
-                else f"({row['field_x']:g}, {row['field_deg']:g}){row['field_unit']}"
+                else field_label
             )
             ax.scatter(
                 centered[:, 0],
@@ -335,13 +342,11 @@ def _plot_spots(result, spec):
             else "No valid reference / rays"
         )
         height = (
-            f"Image Y {row['center_mm'][1]:.5f} mm"
+            f"Image ({row['center_mm'][0]:.5f}, {row['center_mm'][1]:.5f}) mm"
             if row["center_mm"] is not None
-            else "Image Y —"
+            else "Image —"
         )
-        ax.set_title(
-            f"Object field ({row['field_x']:g}, {row['field_deg']:g}){row['field_unit']}\n{metrics}\n{height}", fontsize=9
-        )
+        ax.set_title(f"{field_label}\n{metrics}\n{height}", fontsize=9)
     for ax in axes[len(rows) :]:
         fig.delaxes(ax)
     reference = (
@@ -387,20 +392,9 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     reference_line = spec.reference_line if spec.line is None else spec.line
     if max(*lines, reference_line) >= len(lens.wavelengths):
         raise ValueError("谱线编号超出当前设计。")
-    if spec.field_deg is not None and spec.field_deg not in lens.fields:
-        raise ValueError("请选择当前镜头定义的视场。")
-    if spec.distribution == "uniform" and spec.sampling < 3:
-        raise ValueError("方格每轴至少 3 点。")
-    indices = [
-        i
-        for i, f in enumerate(lens.fields)
-        if spec.field_deg is None or f == spec.field_deg
-    ]
-    if spec.field_deg is not None and len(indices) > 1:
-        raise ValueError("多个场点具有相同 Y 值，请选择全部视场。")
-    angles = [lens.fields[i] for i in indices]
+    indices = spec.field_indices(lens)
     count = len(_coordinates(spec))
-    if count * len(lines) * len(angles) > 2_000_000:
+    if count * len(lines) * len(indices) > 2_000_000:
         raise ValueError("点列图超过 200 万条采样光线，请降低密度或选择单波长/视场。")
 
     cone = lens.aperture_type == "objectCone"
@@ -425,20 +419,12 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     system = optic(lens, reference_line, all_wavelengths=len(lines) > 1)
     spot = diagram(
         system,
-        fields="all" if spec.field_deg is None else indices[0],
+        fields=indices[0] if len(indices) == 1 else "all",
         num_rings=_sample_count(spec),
         distribution=spec.distribution,
         reference="chief_ray",
     )
     native = spot.data
-    centers = spot.generate_chief_rays_centers(system.primary_wavelength)
-    coords = system.fields.get_field_coords()
-    chiefs = [
-        np.asarray(c, dtype=float)
-        if chief_intercept(system, coords[index]) is not None and np.isfinite(c).all()
-        else None
-        for c, index in zip(centers, indices, strict=True)
-    ]
     airs = []
     if spec.airy_disk:
         rx, ry = spot.airy_disc_x_y(system.primary_wavelength)
@@ -447,7 +433,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     rows = []
     extent = 0.0
-    for i, (index, angle) in enumerate(zip(indices, angles, strict=True)):
+    for i, index in enumerate(indices):
         samples = []
         for j, line in enumerate(lines):
             data = native[i][j]
@@ -470,7 +456,9 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
             samples.append((line, points, intensity, ray_weights))
         all_points = np.concatenate([p for _, p, _, _ in samples])
         all_weights = np.concatenate([w for _, _, _, w in samples])
-        chief = chiefs[i]
+        chief = None
+        if spec.reference == "chief_ray" or spec.airy_disk:
+            chief = chief_intercept(system, spot.fields[i].coord)
         center = (
             chief
             if spec.reference == "chief_ray"
@@ -481,9 +469,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
             )
         )
         row = {
-            "field_deg": angle,
+            **lens.field_info(index),
             "field_index": index,
-            "field_x": lens.field_points()[index][0], "field_unit": lens.field_unit,
             "center_mm": center.tolist() if center is not None else None,
             "launched": count * len(lines),
             "arrived": len(all_points),
@@ -594,7 +581,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                     "OS 同瞳复算要求确定性采样；主光线参考时方格需含瞳中心（奇数每轴点数）。"
                 )
             coords = _coordinates(spec)
-            if count * len(lines) * len(angles) > 12000:
+            if count * len(lines) * len(indices) > 12000:
                 raise ValueError("跨引擎逐光线对照一次最多 12000 条，请降低采样数量。")
             result["comparisons"] = [
                 _os_comparison(
@@ -603,7 +590,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                     system,
                     coords,
                     detail or spec.include_points,
-                    angles,
+                    indices,
                 )
                 for line in lines
             ]

@@ -62,6 +62,28 @@ def _field_y(lens, angle):
     return angle / maximum
 
 
+def _zemax_field_coords(system, lens):
+    """BatchRayTrace 的 Hx、Hy 以当前 OpticStudio 整张视场表归一化。"""
+    fields = system.SystemData.Fields
+    if fields.NumberOfFields != len(lens.fields):
+        raise ValueError("OpticStudio 视场数与当前处方不一致，无法按场号追迹。")
+    points = []
+    for number in range(1, fields.NumberOfFields + 1):
+        field = fields.GetField(number)
+        if field.Ignore:
+            raise ValueError(f"OpticStudio 已忽略 F{number}，请先核对视场表。")
+        points.append((field.X, field.Y))
+    xy = np.asarray(points, dtype=float)
+    mode = str(fields.Normalization)
+    if mode == "Radial":
+        scale = np.linalg.norm(xy, axis=1).max()
+    elif mode == "Rectangular":
+        scale = np.abs(xy).max(axis=0)
+    else:
+        raise ValueError(f"不支持的 OpticStudio 视场归一化方式 {mode}。")
+    return np.divide(xy, scale, out=np.zeros_like(xy), where=scale != 0).tolist()
+
+
 def _zemax_batch_spots(system, lens, spec, line_idx):
     standard = isinstance(spec, StandardSpot)
     sampling = spec if standard else StandardSpot(sampling=spec.rings)
@@ -71,20 +93,21 @@ def _zemax_batch_spots(system, lens, spec, line_idx):
         raise ValueError("归一化瞳追迹与物方光锥采样不同，无法对照。")
     pupil = _coordinates(sampling).tolist()
     lines = range(len(lens.wavelengths)) if sampling.line is None else [sampling.line]
-    fields = lens.fields if sampling.field_deg is None else [sampling.field_deg]
+    indices = sampling.field_indices(lens)
+    coords = _zemax_field_coords(system, lens)
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     rows = []
-    for angle in fields:
-        hy = _field_y(lens, angle)
+    for index in indices:
+        hx, hy = coords[index]
         samples = {}
         for li in lines:
-            rays = zos_runner.trace_rays(system, pupil, 0.0, hy, li + 1)
+            rays = zos_runner.trace_rays(system, pupil, hx, hy, li + 1)
             samples[li] = [r["xy"] for r in rays if "xy" in r]
 
         # 标准点列中各谱线共用参考点。常规追迹则每条谱线单独取质心。
         center = None
         if standard and spec.reference == "chief_ray":
-            chief = zos_runner.trace_rays(system, [(0.0, 0.0)], 0.0, hy, line_idx + 1)
+            chief = zos_runner.trace_rays(system, [(0.0, 0.0)], hx, hy, line_idx + 1)
             center = chief[0].get("xy")
         elif standard and any(samples.values()):
             # 各谱线发射数相同，截光后每个有效落点保留所属谱线的权重。
@@ -93,15 +116,17 @@ def _zemax_batch_spots(system, lens, spec, line_idx):
             center = np.average(points, axis=0, weights=w).tolist()
 
         for li, points in samples.items():
-            coords = np.asarray(points)
-            centroid = coords.mean(axis=0) if points else None
+            hits = np.asarray(points)
+            centroid = hits.mean(axis=0) if points else None
             if not standard:
                 center = centroid.tolist() if points else None
-            rms, geo = _radii(coords, center)
+            rms, geo = _radii(hits, center)
             rows.append({
                 "line": li,
                 "wavelength_nm": lens.wavelengths[li],
-                "field_deg": angle,
+                **lens.field_info(index),
+                "hx": hx,
+                "hy": hy,
                 "launched": len(pupil),
                 "arrived": len(points),
                 "rms_um": rms,
@@ -297,17 +322,17 @@ def _attach_deltas(name: str, native_result: dict, zos_payload: dict) -> dict:
         return zos_payload
     if name == "analyze":
         native_map = {
-            (li, line["wavelength_nm"], f["field_deg"]): f
+            (li, line["wavelength_nm"], f["field_number"]): f
             for li, line in enumerate(native_result["lines"]) for f in line["fields"]
         }
     else:
         native_map = {
-            (wave["line"], wave["wavelength_nm"], f["field_deg"]): wave
+            (wave["line"], wave["wavelength_nm"], f["field_number"]): wave
             for f in native_result["fields"] for wave in f["wavelengths"]
         }
     enriched = []
     for row in zos_payload["rows"]:
-        key = (row["line"], row["wavelength_nm"], row["field_deg"])
+        key = (row["line"], row["wavelength_nm"], row["field_number"])
         nat = native_map.get(key, {})
         n_rms, z_rms = nat.get("rms_um"), row["rms_um"]
         reason = None
@@ -317,12 +342,13 @@ def _attach_deltas(name: str, native_result: dict, zos_payload: dict) -> dict:
             reason = "本地无对应谱线和视场"
         elif row["launched"] != nat["launched"]:
             reason = "发射数不同"
+        elif row["arrived"] != nat["arrived"]:
+            reason = "到达像面的光线数不同"
         elif n_rms is None or z_rms is None:
             reason = "无有效落点或参考点"
         enriched.append({
-            "line": row["line"],
-            "wavelength_nm": row["wavelength_nm"],
-            "field_deg": row["field_deg"],
+            **{k: row[k] for k in ("line", "wavelength_nm", "field_number", "field_x",
+                                    "field_deg", "field_type", "field_unit")},
             "native_rms_um": n_rms,
             "zemax_rms_um": z_rms,
             "delta_rms_um": None if reason else z_rms - n_rms,

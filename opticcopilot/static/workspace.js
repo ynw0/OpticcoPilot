@@ -507,7 +507,8 @@ function showRecords() {
       }));
       if (item.name==="standard_spot") row.append(control("查看标准点列图",()=>{
         const p=info("历史标准点列图 · "+item.lens.name+" · "+time);
-        drawStandardSpot(item.result,p);
+        p.append(control("返回记录",showRecords));
+        drawArchivedCalculation(item,p);
       }));
       if (item.name==="spot_matrix") row.append(control("查看点列矩阵",()=>{
         const matrix=info("历史点列矩阵 · "+item.lens.name+" · "+time);

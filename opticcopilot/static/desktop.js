@@ -385,9 +385,9 @@ function snapshotConditions(record, analysisName) {
     waves.push(l.wavelengths[a.line]);
   const show = v=>v==null||v===""?"未记录":typeof v==="object"?JSON.stringify(v):String(v);
   const withUnit=(values,unit)=>values.length?values.join(" / ")+" "+unit:"未记录";
-  const fieldRows=r.source==="zemax"?(zos.field_points??[zos]):
-    r.field_number!=null?[r]:asList(r.lines?.[0]?.fields??r.samples);
-  const numbered=fieldRows.filter(f=>f?.field_number!=null).map(opticalFieldLabel);
+  const fieldRows=r.source==="zemax"?(zos.field_points??zos.rows??[zos]):
+    record.name==="standard_spot"?asList(r.fields):r.field_number!=null?[r]:asList(r.lines?.[0]?.fields??r.samples);
+  const numbered=entries(fieldRows.filter(f=>f?.field_number!=null).map(opticalFieldLabel));
   const displayedNumber=record.analysis_window?.display?.mtfFieldNumber;
   const displayField=record.display_field??record.analysis_window?.display_field;
   const fieldUnitLabel=fieldUnit(l.field_type??"angle");
@@ -405,6 +405,7 @@ function snapshotConditions(record, analysisName) {
     ["huygens_pupil","积分瞳点数 / 轴"],["huygens_image","像面点数 / 轴"],["huygens_pitch_um","间距 μm（0 自动）"],
     ["field_points","视场点数（0 原场点）"],["energy_bins","能量分箱"],["remove_tilt","去倾斜"],
   ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
+  const referenceNm=r.reference_nm??(record.name==="standard_spot"?zos?.reference_nm:null);
   const reference = [
     r.reference??a.reference??a.energy_reference,
     r.kind==="interferogram"&&r.beam_a==null?"测量臂为理想球面波":null,
@@ -413,7 +414,7 @@ function snapshotConditions(record, analysisName) {
     r.comparison?.reference_name?("实测阴影 "+r.comparison.reference_name):null,
     r.kind==="vignetting"?"光阑 S"+r.stop+" · "+r.aiming+" · 入瞳 Z "+r.pupil_z_mm+" mm":null,
     l.aperture_type==="objectCone"&&l.cone_sampling?"物方半锥角 "+l.aperture_value+"° · 几何采样 "+coneSamplingLabel(l.cone_sampling):null,
-    r.reference_nm!=null?"参考波长 "+r.reference_nm+" nm":
+    referenceNm!=null?"参考波长 "+referenceNm+" nm":
       Number.isInteger(a.reference_line)&&l.wavelengths?.[a.reference_line]!=null?
         "参考波长 "+l.wavelengths[a.reference_line]+" nm":null,
     r.reference_xy_mm!=null?"像面参考坐标 mm "+show(r.reference_xy_mm):null,
@@ -957,7 +958,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     readValue=()=>input.value||null;
   }else if(choices){
     input=document.createElement("select");
-    const nullable=key==="mtfFieldNumber"||state.view==="standard_spot"&&["line","field_deg"].includes(key)||
+    const nullable=key==="mtfFieldNumber"||state.view==="standard_spot"&&["line","field_number"].includes(key)||
       state.view==="image_simulation"&&key==="line";
     state.selectors.push({input,choices,nullable,initial:value});
     readValue=()=>readIndependentChoice(input,nullable);
@@ -1406,7 +1407,7 @@ function createIndependentAnalysis(spec,current=read()) {
   }else{
     const params=view==="interferogram"?{...pupilDefaults,...args}:args;
     for(const [key,value] of Object.entries(params)){
-      if(key==="field_deg"&&numberedFieldViews.has(view)){
+      if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
         if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
       }else addIndependentParameter(state,key,value);
     }

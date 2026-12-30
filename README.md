@@ -225,7 +225,7 @@ HTTP 使用 `POST /api/tool/reverse_elements`，MCP 工具同名。传入 `lens`
 
 **标准点列图独立核对**：勾选 OS Optics 同瞳复算，使用 OS Optics 公开 `trace_system_pupil` 接口追迹与 Optiland 相同的实际入瞳直径、瞳面位置、归一化瞳坐标、处方、谱线、物方场角与像面，不从另一个镜头的图形推断。逐视场返回两引擎 RMS/GEO、光线到达数、截光差异、配对最大绝对落点差；可导出逐光线 CSV/JSON。不支持的条件（例如有限物距、非近轴瞄准、不能转为 OS 原生处方的面型）单独报告，Optiland 原生图仍保留。此对照并非独立入瞳位置求解或能量/鬼像复算，也不等同于 Windows 上 Zemax 联调。双高斯 EPD 25 mm、546.074 nm、六角 8 环、质心参考时三场 RMS 为 16.405777、46.334995、83.907094 μm，217 条/场均到达，实际最大绝对落点差约 5.33×10⁻¹¹ μm（数值浮点误差范围）。改选主光线参考后两离轴 RMS 分别为 48.697550、85.123993 μm。不同处方、参考点、采样环数与像距所得点列图不可直接相比。内置样例来自专利缩放处方，并非任何软件所有同名双高斯样例的等价输入。
 
-HTTP/MCP/澄光共用 `standard_spot`。默认 `line=null`、`field_deg=null`，全部波长叠加在各自视场格中；选单波长时传谱线索引，选单视场时传已定义角度。多色主光线参考由 `reference_line` 指定；`reference=centroid` 使用全部所选波长、谱线权重和有效光线的综合质心。各色不能独立重置坐标，否则横向色差会被隐藏。综合色 RMS/GEO 和各色相对同参考 RMS/GEO 均保留。
+标准点列图的「计算视场」可选全部或一个系统场号。图、表、文本和落点 CSV 保留场号、X、Y 和单位，同 Y 不同 X 的场点分格显示。HTTP/MCP/澄光共用 `standard_spot`，默认全场、全波长。单场用 `field_number`（从 1 开始），单波长用 `line`（从 0 开始）。场号优先，旧参数 `field_deg` 仅在 Y 唯一时可用。各色共用 `reference_line` 指定的主光线或 `reference=centroid` 指定的谱线加权质心，保留综合色及各色相对同一参考的 RMS/GEO。
 
 `distribution` 可选 hexapolar/uniform/random；`sampling` 为六角环数、方格每轴点数（允许偶数），或随机等效六角环密度。随机使用 Optiland 原生随机瞳点，不宣称等同 Zemax 的扰动算法。图格与 RMS/GEO 单位 μm，`color_by=wavelength/field`、`symbols`、`plot_scale_um`（0 自动，全宽）、`airy_disk` 可调。使用 Optiland 原生 DataMaterial 装载已有各谱线的 n/k，统一主谱线的孔径与入瞳；SpotDiagram 一次组织全部视场与波长。物方锥角时通过 Optiland 0.7.0 的 SpotData 接入按角度发射的实光线，Airy 椭圆使用光锥四向边缘的实光线方向，任一边缘光线被截时不绘制。HTTP 返回图和明细；MCP/澄光用 `include_points=true` 获取各色绝对落点和配对坐标；界面支持 CSV/JSON、报告和副窗。
 
@@ -357,7 +357,7 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 **二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
 
 - `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。
-- 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。ZOS-API 逐光线对照仍限一维角度场。
+- 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。分析窗口的 Zemax 点列支持二维场，独立逐光线对照和 OS Optics 同瞳复算仍限一维角度场。
 
 多色 FFT MTF 对各色真实 PSF 投影的复 OTF 计入 X、Y 主光线像移，再按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
 
@@ -1479,7 +1479,7 @@ API：`POST /api/zar?extension=zar` 原始字节；ZIP 使用 `extension=zip`；
 - **保存与恢复**　「保存」和「载入」保留本机同类分析的参数和两个开关，不保存实测图像。「重置」恢复开窗时的设置。工作会话按窗口分别记录两个开关，载入时不自动重算。
 - **绘图与文本**　窗口底部切换图形与数值报告。可从文本页复制、另存文本，也可从工具栏导出 JSON 和 PNG、保留只读快照或加入报告。会话归档保留每个窗口的设置、布局和历史结果。
 - **分析引擎**　在 **设置 → 分析引擎** 设置默认值，在窗口工具栏选择 **Optiland 原生引擎**、**Zemax 引擎** 或 **Optiland + Zemax**。选择 Zemax 单独运行时直接展示 OpticStudio 返回值，失败时显示原因。两者并用时分别标明来源，Zemax 失败仍可查看已完成的 Optiland 结果。没有 ZOS-API 对应实现的窗口只启用 Optiland。编辑器布局和设计操作继续使用本地计算。
-- **点列**　沿用 Optiland 0.7.0 的六角或方格瞳点，通过 ZOSPy 2.2.0 的 `BatchRayTraceNormUnpol` 取得实际交点。常规追迹逐谱线取质心，标准点列按主光线或所选谱线的加权质心计算。两边各自剔除截光和失效光线，按谱线序号、波长、视场和发射数匹配，列出到达数和 ΔRMS（Zemax 减 Optiland）。到达数不同可能影响差值。随机点列及物方光锥不提供此项对照。
+- **点列**　复用 Optiland 0.7.0 的六角或方格瞳点和 ZOSPy 2.2.0 的 `BatchRayTraceNormUnpol`。按 OpticStudio 全部场点和径向或矩形归一化设置换算 Hx、Hy，单场追迹也使用全表尺度。Zemax 落点 CSV 同时记录 Hx、Hy。常规追迹逐谱线取质心，标准点列共用主光线或谱线加权质心。按场号、谱线序号和波长匹配。处方已核对、发射数和到达数分别一致且两侧 RMS 有效时给出 ΔRMS（Zemax 减 Optiland）。随机点列和物方光锥不提供此项对照。
 - **FFT MTF**　选择复色或单色、视场、采样和频率上限。Optiland 结果可设置读数频率和瞳面环数。Zemax 使用原生 FFT MTF，可设置衍射极限、偏振、虚线和工程主波长。工程主波长用于处方导出及核对，独立于分析谱线。
 - **惠更斯 MTF**　Optiland 0.7.0 使用 `HuygensPSF` 逐色积分，Zemax 通过 ZOSPy 2.2.0 调用 `HuygensMTF`，要求有焦像空间和 cycles/mm。两侧共用视场、谱线、频率上限和指定的像面间距（μm，0 由各引擎自动选择）。瞳面和像面网格各自设置。读数、文本和 CSV 保留各引擎的实际频点。
 - **RMS 随视场**　用 Optiland 在指定 ±X 或 ±Y 方向追迹。0 点使用系统视场，2 至 100 点等间隔扫描归一化视场。光斑 RMS 以几何质心或主光线为参考，单位 μm。波前 RMS 沿用主光线参考球 OPD，可去除倾斜和活塞，单位 λ。选择全部波长时逐谱线绘制，不合成多色 RMS。无有效光线的采样点留空并记录原因。

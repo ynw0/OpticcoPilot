@@ -362,7 +362,7 @@ function snapshotConditions(record, analysisName) {
   const entries = values => [...new Set(values.filter(v=>v!=null))];
   const asList = v => Array.isArray(v)?v:v==null?[]:[v];
   const fields = entries([
-    ...asList(r.field_deg), ...asList(record.name==="zernike"&&r.fields?null:a.field_deg),
+    ...asList(r.field_deg), ...asList(a.huygens_all_fields||record.name==="zernike"&&r.fields?null:a.field_deg),
     ...asList(r.samples).map(row=>row?.field_deg),
     ...asList(r.fields).map(f=>typeof f==="number"?f:f?.field_deg),
     ...asList(r.lines).flatMap(line=>asList(line.fields).map(f=>f?.field_deg)),
@@ -372,8 +372,8 @@ function snapshotConditions(record, analysisName) {
     ...asList(r.lines).map(line=>line?.wavelength_nm),
   ]);
   if(zos?.status==="ok"&&r.source==="zemax"){
-    fields.push(...entries([zos.field_deg,...(zos.rows??[]).map(row=>row.field_deg)]));
-    waves.push(...entries([zos.wavelength_nm,...(zos.rows??[]).map(row=>row.wavelength_nm)]));
+    fields.push(...entries([zos.field_deg,...asList(zos.fields_deg),...(zos.rows??[]).map(row=>row.field_deg)]));
+    waves.push(...entries([zos.wavelength_nm,...asList(zos.wavelengths_nm),...(zos.rows??[]).map(row=>row.wavelength_nm)]));
     if(zos.fft_mtf||zos.native_analysis?.ray_fan){
       if(!fields.length)fields.push(...(zos.options?.field_deg==null?l.fields:[zos.options.field_deg]));
       if(!waves.length)waves.push(...(zos.options?.wavelength==null?l.wavelengths:[l.wavelengths[zos.options.wavelength]]));
@@ -838,6 +838,11 @@ const independentParameterControls={
   px:"px",py:"py",energy_reference:"energy_reference"
 };
 function independentParameterLabel(key,view) {
+  if(view==="huygens_mtf"){
+    const label={frequency:"频率上限 lp/mm",huygens_all:"全部谱线",rings:"Optiland 通量采样环数",
+      frequency_samples:"Optiland 频率点数",huygens_pupil:"Optiland 瞳面点数 / 轴",huygens_image:"Optiland 像面点数 / 轴"}[key];
+    if(label)return label;
+  }
   if(view==="cardinal_points"&&key==="last_surface")return "末面";
   if(view==="full_field"&&key==="field_deg")return "网格中心场";
   const labels={
@@ -980,8 +985,9 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
   return input;
 }
 
-function independentArgs(state) {
-  return Object.fromEntries(state.readers.map(([key,get])=>[key,get()]));
+function independentArgs(state,visibleOnly=false) {
+  return Object.fromEntries(state.readers.filter(([key])=>!visibleOnly||!state.fields[key]?.parentElement.hidden)
+    .map(([key,get])=>[key,get()]));
 }
 function independentDisplay(state) {
   const fields=state.fields;
@@ -996,7 +1002,7 @@ function independentDisplay(state) {
   };
 }
 function independentRequest(state) {
-  const display=independentDisplay(state),args=independentArgs(state),engine=activeComputeEngine(state.win);
+  const display=independentDisplay(state),args=independentArgs(state,state.view==="huygens_mtf"),engine=activeComputeEngine(state.win);
   const engine_options={plot:state.win.dataset.plot};
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
@@ -1240,6 +1246,11 @@ function setupWindowSettings(state,details,spec){
     for(const key of state.zosKeys)show(key,engine!=="native");
     if(fields.primary_line)show("primary_line",engine!=="native"&&fields.primary_line.options.length>1);
     if(state.view==="huygens")for(const key of ["huygens_pupil","huygens_image","huygens_pitch_um"])show(key,engine!=="zemax");
+    if(state.view==="huygens_mtf"){
+      show("line",!fields.huygens_all.checked);
+      show("field_deg",!fields.huygens_all_fields.checked);
+      for(const key of ["rings","frequency_samples","huygens_pupil","huygens_image"])show(key,engine!=="zemax");
+    }
     if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
     if(state.view==="opd")show("section_points",engine!=="zemax");
     if(state.view==="zernike"){
@@ -1373,7 +1384,8 @@ function createIndependentAnalysis(spec,current=read()) {
   const psf={image_delta:0,normalize:false,use_polarization:false};
   let zos=({opd:{zos_grid:128},zernike:{zos_grid:128},fans:{use_dashes:false},
     through_focus:{use_polarization:false,use_dashes:false},psf,fft_sections:psf,
-    huygens:{zos_grid:128,image_grid:128,...psf}})[view]??{};
+    huygens:{zos_grid:128,image_grid:128,...psf},
+    huygens_mtf:{zos_grid:128,image_grid:128,use_polarization:false,use_dashes:true}})[view]??{};
   if(view==="quality"&&plot!=="spots"&&args.frequency){
     for(const [key,value] of Object.entries({mtfMode:"poly",mtfField:null,maximum_frequency:0}))
       addIndependentParameter(state,key,value,true);

@@ -170,7 +170,7 @@ function zBtn(label, title, cls, onClick) {
   return b;
 }
 
-const zemaxViews=new Set(["quality","standard_spot","ray","fans","psf","opd","zernike","through_focus","fft_sections","huygens"]);
+const zemaxViews=new Set(["quality","standard_spot","ray","fans","psf","opd","zernike","through_focus","fft_sections","huygens","huygens_mtf"]);
 function setupAnalysisViewport(win) {
   const body = win.querySelector(".windowBody");
   if (!body || win.querySelector(".zemaxToolbar")) return;
@@ -482,6 +482,13 @@ function setupGraphViewer(){
 
 
 // ZOSPy 的表格以行索引、列名、数值矩阵返回，绘图和文本共用同一组坐标。
+function zemaxHuygensConditions(comp){
+  const s=comp.native_analysis.huygens_mtf.settings;
+  return [(comp.fields_deg??[comp.field_deg]).join(" / ")+"°",
+    (comp.wavelengths_nm??[comp.wavelength_nm]).join(" / ")+" nm",
+    "瞳面 "+s.pupil_sampling,"像面 "+s.image_sampling,
+    "间距 "+(s.image_delta?s.image_delta+" μm":"自动"),s.use_polarization?"使用偏振":"忽略偏振"].join(" · ");
+}
 function zemaxTables(comp){
   const out=[];
   const add=(title,frame,grid=false)=>{
@@ -489,7 +496,7 @@ function zemaxTables(comp){
     const labels=frame.columns.map(c=>Array.isArray(c)?c.join(" · "):String(c));
     out.push({title,labels,x:frame.index,values:frame.data,grid});
   };
-  const names={fft_mtf:"FFT MTF · lp/mm",focus_mtf:"离焦 MTF · mm",wavefront:"波前 · λ",
+  const names={fft_mtf:"FFT MTF · lp/mm",huygens_mtf:"惠更斯 MTF · lp/mm",focus_mtf:"离焦 MTF · mm",wavefront:"波前 · λ",
     fft_psf:"FFT PSF",huygens_psf:"惠更斯 PSF",ray_fan:"光线像差扇形图",zernike:"Zernike 标准系数"};
   for(const [type,result] of Object.entries(comp.fft_mtf?{fft_mtf:comp.fft_mtf}:comp.native_analysis??{})){
     const data=result.data,title=names[type]??type;
@@ -548,6 +555,14 @@ function drawZemaxAnalysis(comp,card){
       for(const row of values)for(const v of row)if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}
       if(!Number.isFinite(lo)){card.append(reportElement("p",title+" 无有效采样点"));continue;}
       densityMap(title+" · "+lo.toPrecision(5)+" 至 "+hi.toPrecision(5),values,false,hi-lo||1,card,lo);
+    }else if(comp.native_analysis?.huygens_mtf){
+      const dashed=comp.options.use_dashes;
+      chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
+        color:palette(dashed?Math.floor(i/2):i),dashed:dashed&&i%2===1})),card,null,{axes:"频率 lp/mm → MTF"});
+      mtfFrequencyReadout(card,x,(i,target)=>analysisTable(["原生曲线","MTF"],
+        labels.map((label,j)=>[label,textNum(values[i][j],7)]),target));
+      card.append(control("导出 Zemax MTF CSV",()=>saveTableCsv("Zemax-Huygens-MTF",
+        ["频率 lp/mm",...labels],values.map((row,i)=>[x[i],...row]))));
     }else{
       chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
         dashed:comp.options?.use_dashes&&i%2===1})),card);
@@ -594,7 +609,9 @@ function renderEngineComparison(comp, host=null) {
       card.append(reportElement("small","下方依次显示 Zemax 和 Optiland 结果。"));
     }
     if (comp.readback_note) card.append(reportElement("p",comp.readback_note));
-    if(comp.native_analysis){
+    if(comp.native_analysis?.huygens_mtf){
+      card.append(reportElement("p",zemaxHuygensConditions(comp)));
+    }else if(comp.native_analysis){
       const note={zernike:"单视场 Zernike 标准系数",focus_mtf:"离焦 FFT MTF",huygens_psf:"惠更斯 PSF",
         fft_psf:"FFT PSF",wavefront:"波前图",ray_fan:"全视场光线扇"};
       const op=Object.keys(comp.native_analysis)[0];

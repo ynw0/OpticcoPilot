@@ -336,8 +336,9 @@ function formatAnalysisText(entry, options = {}) {
     comp.rows.map((r,i)=>[r.field_deg,r.wavelength_nm,r.arrived,r.launched,textNum(r.rms_um),
       textNum(r.geo_um),textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
   const tables=zemaxTables(comp);
+  if(comp.native_analysis?.huygens_mtf)lines.push(zemaxHuygensConditions(comp));
   for(const {title,labels,x,values,grid} of tables){
-    lines.push("",title,textTable([grid?"Y / X":"坐标",...labels],
+    lines.push("",title,textTable([grid?"Y / X":comp.native_analysis?.huygens_mtf?"频率 lp/mm":"坐标",...labels],
       values.map((row,i)=>[x[i],...row.map(v=>v==null?"—":v.toPrecision(8))])));
   }
   if(!tables.length&&comp.native_analysis)lines.push(formatGenericText(comp.native_analysis));
@@ -469,6 +470,22 @@ function formatOptilandText(entry, options = {}) {
       "",
       d.note,
     ].join("\n");
+  }
+  if(name==="engineering"&&entry.result.kind==="huygens_mtf"){
+    const d=entry.result;
+    const lines=["惠更斯 MTF · "+entry.lens.name,
+      d.wavelengths_nm.join(" / ")+" nm · "+textPolLabel(d.polarization)+" · 通量采样 "+d.rings+" 环",
+      "瞳面 "+d.pupil_grid+" × "+d.pupil_grid+" · 像面 "+d.image_grid+" × "+d.image_grid,d.note];
+    for(const row of d.samples){
+      lines.push("","视场 "+row.field_deg+"°");
+      if(row.error){lines.push(row.error);continue;}
+      lines.push("共同采样上限 "+textNum(row.nyquist_lp_mm)+" lp/mm"+(row.undersampled?" · 存在混叠风险":""),
+        textTable(["波长 nm","像面间距 μm","归一权重","异常原因"],row.sources.map(s=>[
+          s.wavelength_nm,textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),
+        textTable(["频率 lp/mm","子午 T","弧矢 S"],d.frequencies_lp_mm.map((f,i)=>[
+          Number(f.toPrecision(9)),textNum(row.mtf.T[i],8),textNum(row.mtf.S[i],8)])));
+    }
+    return lines.join("\n");
   }
   if(name==="engineering"&&entry.result.columns&&entry.result.rows){
     const d=entry.result;

@@ -25,7 +25,7 @@ _ANALYSES = {
     "aberrations": "ray_fan",
     "through_focus": "focus_mtf",
 }
-_ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf"}
+_ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf", "huygens_mtf": "huygens_mtf"}
 ZEMAX_CAPABLE_TOOLS = frozenset({
     "analyze", "standard_spot", "single_ray", "engineering", *_ANALYSES,
 })
@@ -196,7 +196,8 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     raise ValueError("OpticStudio 工程中没有该视场。")
                 selected = NativeSettings(
                     operation=op, field=lens.fields.index(angle) + 1, wavelength=line + 1,
-                    grid=getattr(spec, "grid", options.grid) if op != "huygens_psf" else options.grid, frequency=getattr(spec, "frequency", 50.0),
+                    grid=options.grid if op in ("huygens_psf", "huygens_mtf") else getattr(spec, "grid", options.grid),
+                    frequency=getattr(spec, "frequency", 50.0),
                 )
                 payload["field_deg"] = angle
                 payload["wavelength_nm"] = lens.wavelengths[line]
@@ -211,6 +212,20 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 elif op == "ray_fan":
                     extra.update(number_of_rays=(spec.points-1)//2, field="All", use_dashes=options.use_dashes)
                     payload["field_deg"] = None
+                elif op == "huygens_mtf":
+                    if system.SystemData.Aperture.AFocalImageSpace or str(system.SystemData.Units.MTFUnits) != "CyclesPerMillimeter":
+                        raise ValueError("惠更斯 MTF 需要有焦像空间，且 OpticStudio 的 MTF 单位为 cycles/mm。")
+                    extra.update(image_sampling=f"{options.image_grid}x{options.image_grid}",
+                                 image_delta=spec.huygens_pitch_um, use_polarization=options.use_polarization,
+                                 use_dashes=options.use_dashes)
+                    if spec.huygens_all_fields:
+                        extra["field"] = "All"
+                        payload["field_deg"] = None
+                        payload["fields_deg"] = lens.fields
+                    if spec.huygens_all:
+                        extra["wavelength"] = "All"
+                        payload["wavelength_nm"] = None
+                        payload["wavelengths_nm"] = lens.wavelengths
                 elif op in ("fft_psf", "huygens_psf"):
                     extra.update(image_delta=options.image_delta, normalize=options.normalize,
                                  use_polarization=options.use_polarization)

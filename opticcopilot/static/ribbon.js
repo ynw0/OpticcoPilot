@@ -140,7 +140,7 @@ const ribbonTabs = [
         { label: "MTF 与能量", glyph: "graph", items: [
           "RMS 随视场:graph:/rms_field", "MTF 随视场:graph:/mtf_field",
           "离焦 MTF / RMS:graph:/through_focus", "圈入能量 (衍射):graph:/diffraction_energy",
-          "几何包围能量:graph:/geometric_energy", "惠更斯 PSF/MTF:psf:/huygens",
+          "几何包围能量:graph:/geometric_energy", "惠更斯 PSF:psf:/huygens", "惠更斯 MTF:graph:/huygens_mtf",
           "惠更斯离焦 MTF:graph:/huygens_focus_mtf", "惠更斯视场 MTF:graph:/huygens_field_mtf"
         ]},
         { label: "像差与波前", glyph: "wave", items: [

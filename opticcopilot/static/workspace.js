@@ -325,6 +325,8 @@ function drawArchivedCalculation(item,target) {
       drawPupilBoundary(graph,data);
     else if(item.name==="engineering"&&["cardinal_points","working_fno"].includes(data.kind))
       drawDiagnostic(data.kind,data,item.args,{target:graph,lens:item.lens});
+    else if(item.name==="engineering"&&data.kind==="huygens_mtf")
+      drawEngineering(data,graph,"惠更斯 MTF");
     else if(item.name==="engineering"&&data.kind==="object_cone")
       drawCone(graph,data);
     else if(item.name==="footprint"&&data.fields)
@@ -335,6 +337,10 @@ function drawArchivedCalculation(item,target) {
   }catch(error){
     graph.replaceChildren("无法按现有绘图入口显示：",error.message,"。原始结果仍可查看。");
   }
+}
+function huygensRecordButton(item,label){
+  const title="惠更斯 MTF · "+label;
+  return control("查看"+title,()=>drawArchivedCalculation(item,info(title)));
 }
 function showOfflineCalculation(entry) {
   const {item}=entry, panel=info("离线计算记录 · "+item.name);
@@ -460,6 +466,8 @@ function showRecords() {
       if (item.name==="asphere_study")
         row.append(control("非球面化收益",()=>candidateStudyPanel(item.result)));
       for(const action of item.result?.actions??[]){
+        if(action.name==="engineering"&&action.result?.kind==="huygens_mtf")
+          row.append(huygensRecordButton(action,"v"+action.input_revision));
         if(action.name==="wave_optics"&&action.result?.maps)
           row.append(control("波前分析 · v"+action.input_revision,()=>drawWaveOptics(info("澄光 · 波前分析"),action.result)));
         if(action.name==="zernike"&&action.result?.convention)
@@ -511,6 +519,8 @@ function showRecords() {
         p.append(control("返回记录",showRecords));
         surveyPlots("footprint",item.result,item.args,p);
       }));
+      if(item.name==="engineering"&&(item.result.kind==="huygens_mtf"||item.result.engine_comparison?.native_analysis?.huygens_mtf))
+        row.append(huygensRecordButton(item,time));
       if (item.name==="engineering" && ["cardinal_points","working_fno"].includes(item.result.kind)){
         const title=engineeringGroups["光线与场"][item.result.kind];
         row.append(control("查看"+title,()=>{

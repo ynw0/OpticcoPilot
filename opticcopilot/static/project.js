@@ -759,7 +759,7 @@ function projectFiles() {
         detector, scatter:detector, polarization:detector, split:detector,
         field: analysis && !["spot","report","surface","transmission"].includes(op),
         wavelength: analysis && !["report","surface","transmission"].includes(op),
-        frequency: op === "focus_mtf",
+        frequency: op === "focus_mtf" || op === "huygens_mtf",
         grid: analysis && !["spot","ray_fan","pupil_map","surface"].includes(op),
       };
       el.disabled = el.parentElement.hidden = op === "catalog" || !enabled[el.name];

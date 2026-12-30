@@ -377,7 +377,7 @@ def _brief(data):
                       summary=data["summary"], sources=data["sources"], note=data["note"])
     if data.get("kind") == "huygens":
         report.update(kind=data["kind"], sampling=data["sampling"], note=data["note"])
-    if data.get("kind") in ("huygens_focus_mtf", "huygens_field_mtf"):
+    if data.get("kind") in ("huygens_mtf", "huygens_focus_mtf", "huygens_field_mtf"):
         samples = data["samples"]
         axis = data["sweep"]
         report.update(kind=data["kind"], sweep=axis, field_deg=data["field_deg"],
@@ -1178,7 +1178,7 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
         full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study", "reverse_elements")
-                or (name == "engineering" and result.get("kind") in ("object_cone", "working_fno")))
+                or (name == "engineering" and result.get("kind") in ("object_cone", "working_fno", "huygens_mtf")))
         text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
@@ -1687,7 +1687,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name in ("full_field", "footprint") or (
-                        name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points", "working_fno")
+                        name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points", "working_fno", "huygens_mtf")
                     ):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)

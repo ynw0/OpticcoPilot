@@ -278,7 +278,9 @@ def _native_analysis(system, path, settings, **options):
     selected = {"field": settings.field, "wavelength": settings.wavelength}
     sampled = dict(selected, sampling=grid, **options)
     huygens = dict(selected, pupil_sampling=grid, image_sampling=grid)
-    if op == "huygens_psf":
+    if op == "huygens_mtf":
+        huygens["maximum_frequency"] = settings.frequency
+    if op in ("huygens_psf", "huygens_mtf"):
         huygens.update(options)
     analyses = {
         "fft_mtf": lambda: a.mtf.FFTMTF(**sampled),

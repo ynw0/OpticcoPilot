@@ -54,14 +54,15 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null, style 
   legend.className = "legend";
   ctx.save();
   if(style.scaleMax>0){ctx.beginPath();ctx.rect(130,30,729,278);ctx.clip();}
-  series.forEach(({ y, name, x: samples = x, dashed=false }, i) => {
+  series.forEach(({ y, name, x: samples = x, dashed=false, color }, i) => {
+    const ink=color??palette(i);
     const label = document.createElement("span");
-    label.style.color = palette(i);
+    label.style.color = ink;
     const missing = y.filter((v) => v == null).length;
     label.textContent =
-      "● " + name + (missing ? " · 缺 " + missing + " 点" : "");
+      (dashed?"┄ ":"● ") + name + (missing ? " · 缺 " + missing + " 点" : "");
     legend.append(label);
-    ctx.strokeStyle = palette(i);
+    ctx.strokeStyle = ink;
     ctx.setLineDash(dashed||style.dashed?[8,5]:[]);
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -70,7 +71,7 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null, style 
       if (j && y[j - 1] != null) ctx.lineTo(X(samples[j]), Y(v));
       else {
         ctx.moveTo(X(samples[j]), Y(v));
-        ctx.fillStyle = palette(i);
+        ctx.fillStyle = ink;
         ctx.fillRect(X(samples[j]) - 2, Y(v) - 2, 4, 4);
       }
     });
@@ -93,7 +94,7 @@ function chart(title, x, series, target = $("diagnostic"), cursor = null, style 
     }
   }
   box.append(legend);
-  registerCurve(canvas,x,series,132/900,857/900,left,right);
+  registerCurve(canvas,x,series,132/900,857/900,left,right,style.axes);
 }
 
 function analysisTable(columns, rows, target=$("diagnostic")) {

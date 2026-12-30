@@ -217,6 +217,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="reverse_elements"&&action.result.reversed_lens)
         target.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
+      if(action.name==="engineering"&&action.result.kind==="huygens_mtf")
+        target.append(huygensRecordButton(action,"v"+action.input_revision));
       if(action.name==="engineering"&&["cardinal_points","working_fno"].includes(action.result.kind)){
         const title=engineeringGroups["光线与场"][action.result.kind]+" · v"+action.input_revision;
         target.append(control("查看"+title,()=>{

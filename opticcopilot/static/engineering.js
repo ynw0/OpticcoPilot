@@ -11,7 +11,8 @@ const engineeringGroups = {
     wave_rms_spectrum:"波前 RMS 随波长", wave_rms_focus:"波前 RMS 离焦", wave_rms_map:"波前 RMS 二维场分布",
   },
   "衍射与传递": {
-    fft_sections:"FFT 截面、线扩散、边缘扩散与能量", huygens:"惠更斯 PSF、MTF 与能量",
+    fft_sections:"FFT 截面、线扩散、边缘扩散与能量", huygens:"惠更斯 PSF、截面与能量",
+    huygens_mtf:"惠更斯 MTF",
     huygens_focus_mtf:"惠更斯离焦 MTF", huygens_field_mtf:"惠更斯 MTF 随视场",
     poly_mtf:"多色衍射 MTF", geometric_mtf:"几何 MTF",
     diffraction_energy:"多色衍射圈入能量", geometric_energy:"多色几何圈入能量与线扩散",
@@ -25,7 +26,7 @@ const engineeringGroups = {
 };
 const engineeringViews = new Set(Object.values(engineeringGroups).flatMap(group => Object.keys(group)));
 const energyViews = new Set(["diffraction_energy","geometric_energy"]);
-const huygensScans=["huygens_focus_mtf","huygens_field_mtf"];
+const huygensScans=["huygens_mtf","huygens_focus_mtf","huygens_field_mtf"];
 const huygensViews=["huygens",...huygensScans];
 const engineeringInputs = {
   last_surface:["cardinal_points","末面（0 表示最后一面）",0],
@@ -34,6 +35,7 @@ const engineeringInputs = {
   huygens_image:[huygensViews,"像面点数 / 轴",96],
   huygens_pitch_um:[huygensViews,"像面间距 μm（0 自动）",0],
   huygens_all:[huygensScans,"全部谱线（取消后用工作谱线）",true],
+  huygens_all_fields:["huygens_mtf","全部系统视场",true],
   field_points:["huygens_field_mtf","视场点数（0 原场点）",0],
   ...Object.fromEntries(Object.entries(pupilControls).map(([key,[title,value]])=>[key,["vignetting",title,value]])),
   energy_radius_um:[[...energyViews],"圈半径 / 显示半宽 μm（0 自动）",0],
@@ -88,7 +90,7 @@ function engineeringOptions(view) {
   for (const [id,[kind]] of Object.entries(engineeringInputs))
     $(id).parentElement.hidden = Array.isArray(kind) ? !kind.includes(view) : kind !== view;
   if (!engineeringViews.has(view)) return;
-  $("angle").hidden = !energyViews.has(view) && !["object_cone","poly_mtf","fft_sections","huygens","huygens_focus_mtf","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
+  $("angle").hidden = !energyViews.has(view) && !["object_cone","poly_mtf","fft_sections","huygens","huygens_mtf","huygens_focus_mtf","geometric_mtf","jones","angle_height","scatter","wave_rms_spectrum","wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","mtf3d"].includes(view);
   $("footLabel").hidden = !["glass_dispersion","internal_transmission","coating_angle","coating_spectrum","surface","angle_height","scatter"].includes(view);
   const focus = ["wave_rms_focus","poly_focus_mtf","geometric_focus_mtf","huygens_focus_mtf"].includes(view);
   $("spanLabel").hidden = !focus && view !== "focus_spots";
@@ -421,6 +423,15 @@ function drawWaveDistribution(panel, data) {
   panel.append(details);
 }
 
+function mtfFrequencyReadout(panel,frequencies,render) {
+  const select=document.createElement("select"),readings=document.createElement("div");
+  frequencies.forEach((f,i)=>select.add(new Option(Number(f.toPrecision(8))+" lp/mm",i)));
+  select.selectedIndex=frequencies.length-1;
+  select.onchange=()=>{readings.replaceChildren();render(select.selectedIndex,readings);};
+  panel.append(bar("读数频率",select),readings);
+  select.onchange();
+}
+
 function drawTransferAnalysis(panel,data) {
   const num=v=>v==null?"—":typeof v==="number"?Number(v.toPrecision(7)):v;
   const freq=data.frequencies_lp_mm;
@@ -466,13 +477,29 @@ function drawTransferAnalysis(panel,data) {
   const method=huygens?"惠更斯 · 瞳面 "+data.pupil_grid+" · 像面 "+data.image_grid+" · "+spectrum+" nm":
     data.kind==="geometric_focus_mtf"?"几何":"FFT "+data.grid;
   panel.append(bar(data.rings+" 环 · "+method,
-    control(field?"导出视场 MTF CSV":"导出离焦 MTF CSV",()=>saveTableCsv(data.kind,
+    control(data.kind==="huygens_mtf"?"导出 MTF CSV":field?"导出视场 MTF CSV":"导出离焦 MTF CSV",()=>saveTableCsv(data.kind,
       [...positionHeader,"频率 lp/mm","MTF T","MTF S",...(huygens?["谱线 nm","偏振","采样上限 lp/mm","混叠风险"]:[]),"异常原因"],rows)),
     control("导出光谱与采样 CSV",()=>saveTableCsv(data.kind+"-光谱",sourceHeader,sources))));
   if(huygens){
     const warnings=samples.filter(r=>r.undersampled).length;
     if(warnings)panel.append(reportElement("p",warnings+" 个位置的参考截止频率超过像面采样上限，可能混叠。请减小像面间距。"));
-    panel.append(reportElement("p","外圈能量为最外一圈像素占窗口内能量的比例。增大像面点数可检查窗口截断影响。"));
+    if(data.kind!=="huygens_mtf")panel.append(reportElement("p","外圈能量为最外一圈像素占窗口内能量的比例。增大像面点数可检查窗口截断影响。"));
+  }
+  function showReadings(i,target) {
+    analysisTable([axis,"子午 T","弧矢 S","上限 lp/mm","采样状态"],samples.map((p,k)=>[
+      num(positions[k]),num(p.mtf.T[i]),num(p.mtf.S[i]),num(p.nyquist_lp_mm),
+      p.error??(freq[i]>p.nyquist_lp_mm?"超出频段":p.undersampled?"混叠风险":"频段内")]),target);
+  }
+  const table=document.createElement("details");
+  table.append(reportElement("summary",(field?"全部视场":"全部离焦位置")+"的光谱权重、通光与像移"));
+  sourceTable(sources,table);
+  if(data.kind==="huygens_mtf"){
+    chart("惠更斯 MTF · 空间频率 lp/mm",freq,samples.flatMap((r,j)=>["T","S"].map(k=>({
+      name:r.field_deg+"° "+k,y:r.mtf[k],color:palette(j),dashed:k==="S"
+    }))),panel,null,{axes:"频率 lp/mm → MTF"});
+    mtfFrequencyReadout(panel,freq,showReadings);
+    panel.append(table);
+    return;
   }
   const pick=document.createElement("select"),frequency=document.createElement("select");
   positions.forEach((pos,i)=>pick.add(new Option(num(pos)+unit,i)));
@@ -496,18 +523,14 @@ function drawTransferAnalysis(panel,data) {
       }else sweepPlot.append(i===0?"零频为归一化参考。":"当前频率没有可比较的有效样点。");
       const readings=document.createElement("details");
       readings.append(reportElement("summary",num(freq[i])+" lp/mm · 逐点 MTF 与采样状态"));
-      analysisTable([axis,"子午 T","弧矢 S","上限 lp/mm","采样状态"],samples.map((p,k)=>[
-        num(positions[k]),num(p.mtf.T[i]),num(p.mtf.S[i]),num(p.nyquist_lp_mm),
-        p.error??(freq[i]>p.nyquist_lp_mm?"超出频段":p.undersampled?"混叠风险":"频段内")]),readings);
+      showReadings(i,readings);
       sweepPlot.append(readings);
     }
     if(r.error)sourcesPanel.append(r.error);
     sourceTable((r.sources??[]).map(s=>sourceRow(s,positions[j])),sourcesPanel);
   }
   pick.onchange=frequency.onchange=draw;draw();
-  const table=document.createElement("details"),summary=document.createElement("summary");
-  summary.textContent=(field?"全部视场":"全部离焦位置")+"的光谱权重、通光与像移";table.append(summary);
-  sourceTable(sources,table);panel.append(table);
+  panel.append(table);
 }
 
 

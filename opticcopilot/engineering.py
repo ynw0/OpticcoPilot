@@ -27,7 +27,7 @@ class Engineering(Diffraction, PupilSampling):
         "pupil", "vignetting", "angle_height", "jones", "seidel", "yni", "axial_color", "yybar", "focus_spots",
         "mtf_field", "rms_field", "wave_field", "field_map", "object_cone", "cardinal_points", "working_fno",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
-        "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
+        "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_mtf", "huygens_focus_mtf", "huygens_field_mtf",
         "diffraction_energy", "geometric_energy",
     ]
     surface: int = Field(default=1, ge=1)
@@ -54,6 +54,7 @@ class Engineering(Diffraction, PupilSampling):
     huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
     huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面采样间距 μm，0 按各色工作 F/# 自动确定")
     huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
+    huygens_all_fields: bool = Field(default=False, description="惠更斯 MTF 频率曲线使用所有系统视场，关闭时仅计算 field_deg")
     rms_data: Literal["spot", "wavefront"] = "spot"
     rms_reference: Literal["centroid", "chief_ray"] = "centroid"
     orientation: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
@@ -548,9 +549,12 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
                 row["field_deg"] = angle
     progress("完成", 1, 1)
     if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
+        all_fields = spec.kind in ("huygens_field_mtf", "rms_field") or (
+            spec.kind == "huygens_mtf" and spec.huygens_all_fields
+        )
         return dict(result, kind=spec.kind,
                     wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,
-                    field_deg=None if spec.kind in ("huygens_field_mtf", "rms_field") else spec.field_deg)
+                    field_deg=None if all_fields else spec.field_deg)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)
 

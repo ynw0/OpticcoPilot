@@ -9,7 +9,7 @@ from .jobs import progress
 from .model import Lens
 
 WAVE_KINDS = {"wave_rms_spectrum", "wave_rms_focus", "wave_rms_map"}
-HUYGENS_SCANS = {"huygens_focus_mtf", "huygens_field_mtf"}
+HUYGENS_SCANS = {"huygens_mtf", "huygens_focus_mtf", "huygens_field_mtf"}
 TRANSFER_KINDS = {"poly_focus_mtf", "geometric_focus_mtf", "mtf3d"} | HUYGENS_SCANS
 
 
@@ -450,9 +450,11 @@ def transfer_analysis(lens, spec, detail):
     else:
         frequency = np.linspace(0, spec.frequency, spec.frequency_samples)
         samples = []
-        by_field = spec.kind == "huygens_field_mtf"
+        by_field = spec.kind in ("huygens_mtf", "huygens_field_mtf")
         huygens = spec.kind in HUYGENS_SCANS
-        if by_field:
+        if spec.kind == "huygens_mtf":
+            positions = lens.fields if spec.huygens_all_fields else [spec.field_deg]
+        elif by_field:
             positions = field_axis(lens, spec.field_points) if spec.field_points else lens.fields
             if len(positions) < 2:
                 raise ValueError("惠更斯随视场 MTF 需要至少一个非零视场。")

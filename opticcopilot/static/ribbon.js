@@ -196,7 +196,7 @@ const ribbonTabs = [
         "复制约束:page:@transferLimits", "灵敏度/RSS:graph:+sensitivity", "逆灵敏度:graph:+inverse", "蒙特卡洛:hist:doTolerance"
       ],
       输出: [
-        "计算记录:clock:recordsBtn", "多图报告:grid:@reportLayout"
+        "计算记录:clock:recordsBtn", "多图报告:grid:@reportLayout", "ISO 工程图:page:/element_drawing", "矢高表:grid:/sag_table", "2D DXF:export:/export_dxf"
       ]
     }
   },

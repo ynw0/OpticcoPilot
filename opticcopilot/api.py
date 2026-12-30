@@ -748,7 +748,7 @@ def delete_checkpoint(key: str):
 
 
 @app.post("/api/jobs/{name}")
-def start_job(name: Literal["analyze", "aberrations", "diffraction", "wavefront", "field_survey", "footprint", "single_ray", "polarization_ray", "polarization_pupil_map", "polarization_transmission", "image_simulation", "fiber_coupling",
+def start_job(name: Literal["analyze", "aberrations", "diffraction", "wavefront", "field_survey", "footprint", "single_ray", "polarization_ray", "polarization_pupil_map", "polarization_transmission", "image_simulation", "fiber_coupling", "element_drawing", "sag_table", "export_dxf",
                             "merit_wizard", "diagnose", "reverse_elements", "candidate_study", "asphere_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "inverse_sensitivity", "tolerance_wizard", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
                             "through_focus", "zernike", "full_field", "wave_optics", "substitute", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):

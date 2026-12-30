@@ -54,6 +54,7 @@ from .wave_optics import WaveOptics, wave_optics
 from .optical_solves import solve_report
 from .polarization import PolarizationPupilMap, PolarizationRay, PolarizationTransmission, polarization_pupil_map, polarization_ray_trace, polarization_transmission
 from .image_fiber import FiberCoupling, ImageSimulation, fiber_coupling, image_simulation
+from .drawing import ElementDrawing, ExportDxf, SagTable, element_drawing, export_dxf, sag_table
 from .reverse_elements import ReverseElements, reverse_elements
 from .optimization_targets import OptimizationTargets, optimization_targets
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, Positive, glass_indices
@@ -283,6 +284,18 @@ TOOLS = {
         FiberCoupling,
         "单模光纤耦合效率（对标 Zemax Single Mode Fiber Coupling）：复用 Optiland FFTPSF 复振幅场与高斯基模做二维复重叠积分，输出接收效率、系统效率、插入损耗（dB）及横向偏心/倾斜/轴向离焦失调曲线与 1 dB 容差。",
     ),
+    "element_drawing": (
+        ElementDrawing,
+        "ISO 10110 镜片元件工程图（对标 Zemax ISO Element Drawing）：按元件编号生成含剖面轮廓、外径/中心厚/边缘厚、曲率半径、镀膜及 ISO 10110 公差栏（0/–5/）的矢量 SVG 与 PDF。",
+    ),
+    "sag_table": (
+        SagTable,
+        "光学面矢高表（对标 Zemax Sag Table）：计算指定面或全部光学面在不同径向高度的精确矢高、最佳拟合球面（BFS）半径、非球面偏离量（μm）与局部斜率（°），并输出可下载 CSV。",
+    ),
+    "export_dxf": (
+        ExportDxf,
+        "2D DXF 轮廓导出：复用 ezdxf 导出标准 R2010 毫米单位 2D DXF（含光轴、镜片闭合轮廓、净口径刻度与可选 Optiland 实光线），支持全系统截面或单片元件轮廓。",
+    ),
     "ghosts": (
         GhostSpec,
         "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
@@ -448,6 +461,12 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return image_simulation(lens, params)
     if name == "fiber_coupling":
         return fiber_coupling(lens, params)
+    if name == "element_drawing":
+        return element_drawing(lens, params)
+    if name == "sag_table":
+        return sag_table(lens, params)
+    if name == "export_dxf":
+        return export_dxf(lens, params)
     if name == "diffraction":
         return diffraction(lens, params, detail)
     if name == "auto_apertures":

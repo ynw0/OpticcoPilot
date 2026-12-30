@@ -558,6 +558,75 @@ function renderDiagnostic(view,data,args,display,panel){
     const fig = document.createElement("figure");
     fig.append(reportElement("figcaption", "单模光纤失调灵敏度曲线（系统耦合效率）"), canvas);
     panel.append(fig);
+  } else if (view === "element_drawing") {
+    const g = data.geometry || {};
+    panel.append(bar(
+      `元件 #${data.element}/${data.total_elements}（面 ${data.surfaces?.join("–")}）· ${data.is_cemented ? "胶合件" : "单片"} · ${data.iso10110?.label ?? data.grade}`,
+      `Ø ${fmt(g.diameter_mm, 3)} mm · CT ${fmt(g.center_thickness_mm, 3)} mm · ET ${fmt(g.edge_thickness_mm, 3)} mm`,
+    ));
+    const dlBar = bar(
+      control("下载工程图 SVG", () => {
+        const blob = new Blob([data.svg || ""], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = `element_${data.element}_iso10110.svg`; a.click();
+        URL.revokeObjectURL(url);
+      }),
+    );
+    if (data.pdf_b64) {
+      dlBar.append(control("下载工程图 PDF", () => {
+        const a = document.createElement("a");
+        a.href = "data:application/pdf;base64," + data.pdf_b64;
+        a.download = `element_${data.element}_iso10110.pdf`;
+        a.click();
+      }));
+    }
+    panel.append(dlBar);
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "border:1px solid #cbd5e1;border-radius:4px;overflow:auto;background:#fff;padding:6px;margin:8px 0;";
+    wrap.innerHTML = data.svg || "";
+    const svgEl = wrap.querySelector("svg");
+    if (svgEl) { svgEl.style.width = "100%"; svgEl.style.height = "auto"; svgEl.style.maxWidth = "842px"; }
+    panel.append(wrap);
+  } else if (view === "sag_table") {
+    const tables = data.tables || [];
+    panel.append(bar(
+      `矢高表 · ${data.lens_name} · 共 ${data.surface_count} 个光学面 · ${data.use_mechanical ? "至机械半直径" : "至净半口径"}`,
+      control("下载全部矢高表 CSV", () => {
+        const blob = new Blob(["﻿" + (data.csv || "")], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = "sag_table.csv"; a.click();
+        URL.revokeObjectURL(url);
+      }),
+    ));
+    drawTable(
+      ["面", "面型", "曲率半径 mm", "圆锥常数 k", "最大半径 mm", "边缘矢高 mm", "最佳拟合球面 R_BFS mm", "最大非球面偏离 μm"],
+      tables.map(t => [
+        "S" + t.surface, t.surface_type, t.radius_mm == null ? "∞" : fmt(t.radius_mm, 4),
+        fmt(t.conic, 4), fmt(t.r_max_mm, 4), fmt(t.sag_at_edge_mm, 6),
+        t.best_fit_sphere_mm == null ? "∞" : fmt(t.best_fit_sphere_mm, 4), fmt(t.max_asphere_departure_um, 4),
+      ]),
+    );
+    if (tables.length) {
+      const first = tables[0];
+      panel.append(bar(`S${first.surface} 详细矢高点列（前 ${first.rows.length} 点）`));
+      drawTable(
+        ["径向高度 r (mm)", "矢高 sag (mm)", "BFS 矢高 (mm)", "非球面偏离 (μm)", "局部斜率 (°)"],
+        first.rows.map(r => [fmt(r.r_mm, 4), fmt(r.sag_mm, 6), fmt(r.bfs_sag_mm, 6), fmt(r.asphere_departure_um, 4), fmt(r.slope_deg, 4)]),
+      );
+    }
+  } else if (view === "export_dxf") {
+    const b = data.bounds_mm || {};
+    panel.append(bar(
+      `2D DXF 轮廓 · ${data.scope === "system" ? "全系统" : "单片元件"} · ${data.element_count} 个元件 · ${data.entity_count} 个 CAD 图元`,
+      `Z [${fmt(b.z_min, 2)}, ${fmt(b.z_max, 2)}] mm · Y [${fmt(b.y_min, 2)}, ${fmt(b.y_max, 2)}] mm`,
+    ));
+    panel.append(bar(control("下载 " + (data.filename || "profile.dxf"), () => {
+      const blob = new Blob([data.dxf_text || ""], { type: "application/dxf;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = data.filename || "profile.dxf"; a.click();
+      URL.revokeObjectURL(url);
+    })));
+    panel.append(bar("包含图层：" + (data.layers || []).join(" · ")));
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
     canvas.width = 520;canvas.height = 570;
@@ -863,6 +932,9 @@ function analysisToolName(view) {
   if(view==="polarization_transmission")return "polarization_transmission";
   if(view==="image_simulation")return "image_simulation";
   if(view==="fiber_coupling")return "fiber_coupling";
+  if(view==="element_drawing")return "element_drawing";
+  if(view==="sag_table")return "sag_table";
+  if(view==="export_dxf")return "export_dxf";
   if(view==="psf")return "diffraction";
   if(view==="opd")return "wavefront";
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
@@ -944,6 +1016,13 @@ function analysisRequest(view) {
       field_deg: angle,
       grid: Math.min(256, Math.max(64, Number($("grid").value) || 128)),
     });
+  } else if (view === "element_drawing") {
+    Object.assign(args, { element: 1, grade: "precision", include_pdf: true });
+  } else if (view === "sag_table") {
+    delete args.line;
+    Object.assign(args, { points: 25, use_mechanical: false });
+  } else if (view === "export_dxf") {
+    Object.assign(args, { scope: "system", samples_per_surface: 65, include_rays: true });
   } else if (view === "psf") {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });
   } else if (view === "opd" || view === "zernike" || view === "full_field") {

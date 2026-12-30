@@ -254,7 +254,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       item.surface,
       "面号",
     );
-    const parameter = designParameter(row.insertCell(),current,surface,item.parameter,select);
+    const parameter = optimizing ? designParameter(row.insertCell(),current,surface,item.parameter,select) : toleranceParameter(row.insertCell(),current,surface,item.parameter,select,false);
     const value = row.insertCell();
     const keys = optimizing ? ["lower","upper"] : ["sigma","bias"];
     const inputs = keys.map(k => number(row.insertCell(),"",item[k] ?? (k==="bias"?0:undefined),!optimizing));
@@ -266,7 +266,9 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       group = number(row.insertCell(),"",item.group ?? 0,true,true);
     }
     const refresh = () => {
-      const n = current.surfaces[Number(surface.value) - 1]?.[parameter.value];
+      const p = parameter.value;
+      if (["wedge_x_mm","wedge_y_mm","index_nd","abbe_vd_pct"].includes(p)) { value.textContent = "0"; return; }
+      const n = current.surfaces[Number(surface.value) - 1]?.[p];
       value.textContent = n == null ? "平面" : String(n);
     };
     refresh();

@@ -5,10 +5,36 @@ const surfaceParams = [
   ...Array.from({length:8},(_,i)=>["a"+(i+3),"A"+(i+3)])
 ];
 
+const decenterTiltParams = [
+  ["decenter_x_mm","面偏心 X mm"], ["decenter_y_mm","面偏心 Y mm"],
+  ["tilt_x_deg","面倾斜 X °"], ["tilt_y_deg","面倾斜 Y °"], ["tilt_z_deg","面旋转 Z °"],
+];
+const engineeringTolParams = [
+  ...decenterTiltParams,
+  ["wedge_x_mm","X 楔形/跳动 mm"], ["wedge_y_mm","Y 楔形/跳动 mm"],
+  ["index_nd","折射率熔炼 Δnd"], ["abbe_vd_pct","阿贝数熔炼 ΔVd %"],
+];
 function designParams(s) {
   if(s?.surface_type!=="toroidal")return surfaceParams;
   return [["radius","Y 基圆半径 mm"],["radius_x","X 旋转半径 mm"],
     ...surfaceParams.slice(1,4),...[2,4,6,8,10,12,14].map(n=>["a"+n,"Y · A"+n])];
+}
+function toleranceParams(s) {
+  return [...designParams(s), ...engineeringTolParams];
+}
+function compensatorParams(s) {
+  return [...designParams(s), ...decenterTiltParams];
+}
+function toleranceParameter(container,current,surface,value,select,forComp=false) {
+  const choices=()=>forComp?compensatorParams(current.surfaces[+surface.value-1]):toleranceParams(current.surfaces[+surface.value-1]);
+  const key=select(container,choices(),value,"参数");
+  surface.addEventListener("change",()=>{
+    const previous=key.value;
+    const params=choices();
+    key.replaceChildren(...params.map(([k,name])=>new Option(name,k)));
+    key.value=params.some(([k])=>k===previous)?previous:"gap";
+  });
+  return key;
 }
 function designParameter(container,current,surface,value,select) {
   const choices=()=>designParams(current.surfaces[+surface.value-1]);
@@ -24,7 +50,7 @@ function designParameter(container,current,surface,value,select) {
 
 function parameterPicker(container,current,item,select,compensator=false) {
   const surface=select(container,current.surfaces.map((_,i)=>[i+1,"面 "+(i+1)]),item.surface,"面号");
-  const key=compensator?designParameter(container,current,surface,item.parameter,select):
+  const key=compensator?toleranceParameter(container,current,surface,item.parameter,select,true):
     select(container,surfaceParams,item.parameter,"参数");
   return ()=>({surface:+surface.value,parameter:key.value});
 }
@@ -147,27 +173,62 @@ function editConfigurations(current, configs, number, select, action) {
 function editCompensation(current,plan,number,select,action) {
   const panel=$("compensation");
   panel.hidden=false;
+  const existing = plan.compensators?.length ? plan.compensators : (plan.compensator ? [plan.compensator] : []);
   const enable=document.createElement("input"),save=document.createElement("input");
   enable.type=save.type="checkbox";
-  enable.checked=!!plan.compensator || action==="compensator";
+  enable.checked=existing.length>0 || action==="compensator";
   save.checked=plan.keep_samples ?? true;
   const choice=document.createElement("label"), keep=document.createElement("label");
-  choice.append(enable,"启用装调补偿");
+  choice.append(enable,"启用装调补偿（支持多补偿器有界调节）");
   keep.append(save,"保留逐件数据与 CSV");
-  const options=bar();
-  const c=plan.compensator ?? {surface:current.surfaces.length,parameter:"gap",steps:4};
-  const parameter=parameterPicker(options,current,c,select,true);
-  const span=number(options,"调节范围 ±",c.span,true), steps=number(options,"单侧步数",c.steps,true,true);
+  const list=document.createElement("div");
+  const addBtn=control("＋ 添加补偿器",()=>addComp({surface:current.surfaces.length,parameter:"gap",span:0.5,steps:4}));
+  function addComp(c) {
+    const row=bar();
+    const parameter=parameterPicker(row,current,c,select,true);
+    const spanVal=c.span ?? (c.lower!=null && c.upper!=null && Math.abs(c.lower+c.upper)<1e-12 ? c.upper : undefined);
+    const span=number(row,"对称 ±",spanVal,false);
+    const lo=number(row,"下限",spanVal==null?c.lower:undefined,false);
+    const hi=number(row,"上限",spanVal==null?c.upper:undefined,false);
+    const res=number(row,"分辨率",c.resolution,false);
+    const steps=number(row,"步数",c.steps??4,true,true);
+    const cfgInput=document.createElement("input");
+    cfgInput.type="text"; cfgInput.size=8; cfgInput.placeholder="全结构共享";
+    cfgInput.value=c.configuration??"";
+    const cfgLabel=document.createElement("label");
+    cfgLabel.append("结构 ",cfgInput);
+    row.append(cfgLabel,control("移除",()=>row.remove()));
+    row.readComp=()=>{
+      const base=parameter();
+      const sVal=span(), lVal=lo(), uVal=hi(), rVal=res(), stVal=steps();
+      const cfg=cfgInput.value.trim()||null;
+      const item={...base,steps:stVal};
+      if(sVal!=null) item.span=sVal;
+      else { item.lower=lVal; item.upper=uVal; }
+      if(rVal!=null) item.resolution=rVal;
+      if(cfg) item.configuration=cfg;
+      return item;
+    };
+    list.append(row);
+  }
+  (existing.length ? existing : [{surface:current.surfaces.length,parameter:"gap",span:0.5,steps:4}]).forEach(addComp);
   const description=document.createElement("p");
-  description.textContent="组号 0 独立抽样；同组号共用随机量（负号反向）。";
+  description.textContent="组号 0 独立抽样；同组号共用随机量（负号反向）。多补偿器按行程边界与分辨率联合装调；结构留空为工件共享调节。";
+  const options=document.createElement("div");
+  options.append(list,bar(addBtn));
   panel.replaceChildren(bar(choice,keep),options,description);
   enable.onchange=()=>{
     options.hidden=!enable.checked;
-    for (const el of options.querySelectorAll("select,input")) el.disabled=!enable.checked;
+    for (const el of options.querySelectorAll("select,input,button")) el.disabled=!enable.checked;
   };
   enable.onchange();
-  return ()=>({keep_samples:save.checked,
-    compensator:enable.checked ? {...parameter(),span:span(),steps:steps()} : null});
+  return ()=>{
+    if(!enable.checked) return {keep_samples:save.checked,compensator:null,compensators:[]};
+    const items=Array.from(list.children,r=>r.readComp());
+    if(items.length===1 && items[0].span!=null && !items[0].configuration && items[0].resolution==null)
+      return {keep_samples:save.checked,compensator:items[0],compensators:[]};
+    return {keep_samples:save.checked,compensator:null,compensators:items};
+  };
 }
 
 function configurationReport(before,after,panel=$("diagnostic")) {
@@ -274,11 +335,19 @@ function toleranceReport(data,entry) {
       !limits.configurations?.some(c=>[c.efl_mm,c.max_rms_um,c.min_mtf,c.max_distortion_pct].some(v=>v!=null)))
     panel.append(bar("本次仅按几何有效性与通光比例判定，未设置像质硬约束。"));
   if (data.wilson95) panel.append("　Wilson 95% 区间 "+data.wilson95.map(x=>fmt(x*100,2)+"%").join(" – "));
-  if (entry.args.compensator) {
+  const hasComp = !!entry.args.compensator || !!(entry.args.compensators?.length);
+  if (hasComp) {
     panel.append(bar("未调节时合格 "+data.raw_passed+" 件，未知 "+data.raw_unknown+
       " 件。补偿后由超差转为合格 "+data.rescued+" 件。存在未确定调节点的样本 "+data.incomplete_searches+" 件。"));
     if (data.adjustments) analysisTable(["所选调节量","工件数"],
       data.adjustments.values.map((v,i)=>[v.toPrecision(6),data.adjustments.counts[i]]));
+    if (data.compensator_summary?.length) analysisTable(
+      ["补偿器","适用结构","行程","分辨率","最小","中位","最大","标准差"],
+      data.compensator_summary.map(c=>[
+        `S${c.surface}.${c.parameter}`, c.configuration??"共享", `[${c.bounds[0]}, ${c.bounds[1]}]`,
+        c.resolution??"连续", fmt(c.min,6), fmt(c.median,6), fmt(c.max,6), fmt(c.std,6),
+      ]),
+    );
   }
   if (data.histogram) chart("累计频率 / 评价函数分组上界",data.histogram.edges.slice(1),
     [{name:"有数值的样本",y:data.histogram.cdf}]);
@@ -300,7 +369,7 @@ function toleranceReport(data,entry) {
   if (!data.samples) return;
   const labels=entry.args.deviations.map(d=>"S"+d.surface+" "+d.parameter+" Δ");
   const header=["样本","原状态","状态","补偿量","原评价值","评价值","RMS μm","未知调节点",...labels,"首项超限或错误"];
-  const fields=r=>[r.sample,r.raw_state,r.state,r.shift,r.raw_merit,r.merit,r.rms_um,r.missing_positions,...r.errors,r.reason||r.error];
+  const fields=r=>[r.sample,r.raw_state,r.state,r.shifts?.length?r.shifts.map(v=>+v.toPrecision(5)).join(" / "):r.shift,r.raw_merit,r.merit,r.rms_um,r.missing_positions,...r.errors,r.reason||r.error];
   const csv=control("导出逐件 CSV",()=>saveTableCsv(entry.lens.name+"-公差",header,data.samples.map(fields)));
   const filter=document.createElement("select");
   for (const [key,title] of Object.entries({all:"全部",pass:"合格",fail:"超差",invalid:"几何无效",unknown:"未确定"}))

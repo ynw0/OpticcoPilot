@@ -6,7 +6,7 @@ from typing import Literal
 
 import numpy as np
 from pydantic import Field, model_validator
-from scipy.optimize import differential_evolution, least_squares
+from scipy.optimize import differential_evolution, least_squares, minimize
 
 from .assembly import (
     BoreFields,
@@ -20,6 +20,7 @@ from .assembly import (
 from .dls import damped_least_squares
 from .imaging import optic, polychromatic, shared_aperture, trace
 from .jobs import preview_lens, progress
+from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import (
     Glass,
     Lens,
@@ -234,11 +235,52 @@ def resolved_configurations(configs):
     return [c.model_copy(update={"offsets": [rows[c.name.strip(), o.key] for o in c.offsets]}) for c in configs]
 
 
+DECENTER_TILT_PARAMS = ("decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg")
+WEDGE_PARAMS = ("wedge_x_mm", "wedge_y_mm")
+MELT_PARAMS = ("index_nd", "abbe_vd_pct")
+NON_COAXIAL_TOL_PARAMS = DECENTER_TILT_PARAMS + WEDGE_PARAMS
+ToleranceParameter = (
+    SurfaceParameter
+    | Literal[
+        "radius_x", "a2", "a12", "a14",
+        "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg",
+        "wedge_x_mm", "wedge_y_mm", "index_nd", "abbe_vd_pct",
+    ]
+)
+CompensatorParameter = (
+    SurfaceParameter
+    | Literal["radius_x", "a2", "a12", "a14", "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg"]
+)
+
+
 class Deviation(Parameter):
+    parameter: ToleranceParameter
     sigma: Positive
     distribution: Literal["normal", "uniform", "triangular"] = "normal"
     group: int = Field(default=0, ge=-1000, le=1000, description="0 独立，相同绝对组号共用一次抽样，负号反向")
     bias: float = 0
+
+    def read(self, lens):
+        if self.surface > len(lens.surfaces):
+            raise ValueError("面号超出当前设计。")
+        s = lens.surfaces[self.surface - 1]
+        if s.is_coordinate_break:
+            raise ValueError(f"S{self.surface} 为坐标断点，暂不支持作为公差扰动面。")
+        if self.parameter in WEDGE_PARAMS:
+            if s.clear is None or s.clear <= 0:
+                raise ValueError(f"S{self.surface} 缺少有效净半口径，无法按跳动量换算楔形倾角。")
+            return 0.0
+        if self.parameter == "index_nd":
+            if s.is_mirror or s.n is None or (isinstance(s.n, (int, float)) and s.n == 1):
+                raise ValueError(f"S{self.surface} 后为空气或反射面，不能设置折射率熔炼误差 index_nd。")
+            return 0.0
+        if self.parameter == "abbe_vd_pct":
+            if s.is_mirror or s.n is None or isinstance(s.n, (int, float)):
+                raise ValueError(f"S{self.surface} 不是色散玻璃介质，不能设置阿贝数熔炼误差 abbe_vd_pct。")
+            return 0.0
+        if self.parameter in DECENTER_TILT_PARAMS:
+            return float(getattr(s, self.parameter))
+        return super().read(lens)
 
 
 class FieldRmsLimit(Model):
@@ -958,17 +1000,75 @@ class Optimization(Model):
 
 
 class Compensator(Parameter):
-    span: Positive = Field(description="以制造后参数为中心，两侧各允许的调节量")
+    parameter: CompensatorParameter
+    span: Positive | None = Field(default=None, description="以制造后参数为中心，两侧各允许的对称调节量（与 lower/upper 二选一）")
+    lower: float | None = Field(default=None, description="相对制造后参数的调节下限（可非对称，须 ≤ 0）")
+    upper: float | None = Field(default=None, description="相对制造后参数的调节上限（可非对称，须 ≥ 0）")
     steps: int = Field(default=4, ge=1, le=32, description="单侧等距步数")
+    resolution: Positive | None = Field(default=None, description="装调分辨率（最小步进量，留空表示连续可调）")
+    configuration: str | None = Field(default=None, min_length=1, max_length=60, description="留空为全结构共享调节，指定结构名则仅在该结构调节")
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        has_asym = self.lower is not None or self.upper is not None
+        if self.span is None and not has_asym:
+            raise ValueError("补偿器必须指定对称行程 span，或同时指定 lower 与 upper。")
+        if self.span is not None and has_asym:
+            raise ValueError("补偿器不能同时指定 span 与 lower/upper。")
+        if has_asym:
+            if self.lower is None or self.upper is None:
+                raise ValueError("非对称补偿器须同时指定 lower 和 upper。")
+            if not (self.lower < self.upper and self.lower <= 0 <= self.upper):
+                raise ValueError("补偿器调节范围必须满足 lower ≤ 0 ≤ upper 且 lower < upper。")
+        if self.resolution is not None:
+            lo, hi = self.bounds_pair
+            if self.resolution > (hi - lo) + 1e-12:
+                raise ValueError("补偿器分辨率不能大于总调节行程。")
+        return self
+
+    @property
+    def bounds_pair(self) -> tuple[float, float]:
+        if self.span is not None:
+            return (-float(self.span), float(self.span))
+        return (float(self.lower), float(self.upper))
+
+    def quantize(self, shift: float) -> float:
+        lo, hi = self.bounds_pair
+        clamped = min(hi, max(lo, float(shift)))
+        if self.resolution is None:
+            return clamped
+        snapped = round(clamped / self.resolution) * self.resolution
+        return min(hi, max(lo, snapped))
+
+    def read(self, lens):
+        if self.surface > len(lens.surfaces):
+            raise ValueError("面号超出当前设计。")
+        if self.parameter in DECENTER_TILT_PARAMS:
+            s = lens.surfaces[self.surface - 1]
+            if s.is_coordinate_break:
+                raise ValueError(f"S{self.surface} 为坐标断点，不能直接作为偏心/倾斜补偿器。")
+            return float(getattr(s, self.parameter))
+        return super().read(lens)
 
 
 class Sensitivity(Model):
     deviations: list[Deviation] = Field(min_length=1, max_length=40)
     limits: Limits = Field(default_factory=Limits)
     compensator: Compensator | None = None
+    compensators: list[Compensator] = Field(default_factory=list, max_length=8)
+
+    def active_compensators(self) -> list[Compensator]:
+        if self.compensators:
+            return list(self.compensators)
+        return [self.compensator] if self.compensator is not None else []
 
     @model_validator(mode="after")
     def check_groups(self):
+        if self.compensator is not None and self.compensators:
+            raise ValueError("请勿同时指定单个 compensator 和多个 compensators。")
+        comps = self.active_compensators()
+        if len({(c.surface, c.parameter, c.configuration) for c in comps}) != len(comps):
+            raise ValueError("同一结构下的同一补偿器参数不能重复指定。")
         groups = {}
         for d in self.deviations:
             if d.group and groups.setdefault(abs(d.group), d.distribution) != d.distribution:
@@ -1003,12 +1103,13 @@ def _evaluate(lens, limits, ops, rings, observation=None, *, grid=128, report=Fa
     freqs = sorted({o.frequency_lp_mm for o in ops if o.metric in ("MTFT", "MTFS")})
     if observation is not None and observation not in freqs:
         freqs.append(observation)
+    coaxial = lens.is_coaxial and not lens.has_toroid and not lens.has_freeform
     return trace(
         lens, rings=rings, grid=grid,
         frequency=limits.frequency_lp_mm or observation or (freqs[0] if freqs else None),
         extra_frequencies=freqs,
         with_chief=report or any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
-        with_distortion=report or limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
+        with_distortion=(coaxial and report) or limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
     )
 
 
@@ -1027,11 +1128,11 @@ def assess(results, limits, operands=()):
     ]
     for line in results:
         wave = line["wavelength_nm"]
-        if (
-            limits.efl_mm is not None
-            and abs(line["efl_mm"] - limits.efl_mm) > limits.efl_tolerance_mm
-        ):
-            failures.append(f"{wave} nm 焦距超差")
+        if limits.efl_mm is not None:
+            if line["efl_mm"] is None:
+                raise ValueError("非同轴或非旋转对称样本无单一近轴焦距，不能使用同轴 efl_mm 硬约束。")
+            if abs(line["efl_mm"] - limits.efl_mm) > limits.efl_tolerance_mm:
+                failures.append(f"{wave} nm 焦距超差")
         for f in line["fields"]:
             label = f"{wave} nm / {f['field_deg']}°"
             ratio = _distortion_ratio(f, limits)
@@ -1065,8 +1166,48 @@ def initial(lens, params):
 
 def modified(lens, params, values):
     data = lens.model_dump()
+    melt_nd: dict[int, float] = {}
+    melt_vd_pct: dict[int, float] = {}
     for p, x in zip(params, values, strict=True):
-        data["surfaces"][p.surface - 1][p.parameter] = float(x)
+        idx = p.surface - 1
+        val = float(x)
+        if p.parameter == "wedge_x_mm":
+            clear = lens.surfaces[idx].clear
+            data["surfaces"][idx]["tilt_y_deg"] = float(data["surfaces"][idx].get("tilt_y_deg", 0.0)) + math.degrees(math.atan(val / (2.0 * clear)))
+        elif p.parameter == "wedge_y_mm":
+            clear = lens.surfaces[idx].clear
+            data["surfaces"][idx]["tilt_x_deg"] = float(data["surfaces"][idx].get("tilt_x_deg", 0.0)) + math.degrees(math.atan(val / (2.0 * clear)))
+        elif p.parameter == "index_nd":
+            melt_nd[idx] = melt_nd.get(idx, 0.0) + val
+        elif p.parameter == "abbe_vd_pct":
+            melt_vd_pct[idx] = melt_vd_pct.get(idx, 0.0) + val
+        else:
+            data["surfaces"][idx][p.parameter] = val
+    env = lens.environment
+    for idx in sorted(set(melt_nd) | set(melt_vd_pct)):
+        s = lens.surfaces[idx]
+        n_list = [float(s.index(k)) for k in range(len(lens.wavelengths))]
+        if idx in melt_vd_pct:
+            pct = melt_vd_pct[idx]
+            denom = 1.0 + pct / 100.0
+            if denom <= 0:
+                raise ValueError(f"第 {idx + 1} 面阿贝数熔炼误差 {pct:g}% 使 Vd 非正。")
+            if isinstance(s.n, str):
+                nd_nom = glass_indices(
+                    s.n, (D_LINE,),
+                    env.temperature_c if env else None,
+                    env.pressure_atm if env else 1.0,
+                )[0]
+            else:
+                nd_nom = n_list[0]
+            scale = 1.0 / denom
+            n_list = [nd_nom + (nk - nd_nom) * scale for nk in n_list]
+        if idx in melt_nd:
+            dn = melt_nd[idx]
+            n_list = [nk + dn for nk in n_list]
+        if any(nk <= 1.0 for nk in n_list):
+            raise ValueError(f"第 {idx + 1} 面熔炼误差后折射率非物理（≤ 1）。")
+        data["surfaces"][idx]["n"] = n_list
     return Lens.model_validate(data)
 
 
@@ -1074,8 +1215,9 @@ class InvalidConfiguration(ValueError):
     """结构增量使当前实物无法装配。"""
 
 
-def summary(lens, limits, rings=None, *, observation=None, grid=128, report=False):
-    require_coaxial(lens, "同轴评价函数与指标核查", allow_toroidal=True)
+def summary(lens, limits, rings=None, *, observation=None, grid=128, report=False, allow_decentered=False):
+    if not allow_decentered:
+        require_coaxial(lens, "同轴评价函数与指标核查", allow_toroidal=True)
     require_transmissive(lens, "评价函数与指标核查")
     if rings is None:
         rings = limits.verification_rings
@@ -1648,47 +1790,134 @@ def _draw_errors(rng, deviations, factor=None):
     return values
 
 
-def _adjust(lens, limits, compensator, rings, replay=False):
-    """同一件实物的所有工况共享一个调节量。优先可行，再比较评价函数。"""
-    points = [0.0]
-    if compensator:
-        center = compensator.read(lens)
-        for i in range(1, compensator.steps + 1):
-            delta = compensator.span * i / compensator.steps
-            points.extend([-delta, delta])
+def _apply_compensators(lens, limits, compensators, centers, shifts):
+    shared_params, shared_vals = [], []
+    config_deltas: dict[str, list[tuple[Compensator, float]]] = {}
+    for comp, center, shift in zip(compensators, centers, shifts, strict=True):
+        if not shift:
+            continue
+        if comp.configuration is None:
+            if comp.parameter in ("radius", "radius_x") and center * (center + shift) <= 0:
+                raise ValueError("补偿后的半径跨越零。")
+            shared_params.append(comp)
+            shared_vals.append(center + shift)
+        else:
+            config_deltas.setdefault(comp.configuration.strip(), []).append((comp, float(shift)))
+    variant = modified(lens, shared_params, shared_vals) if shared_params else lens
+    if not config_deltas:
+        return variant, limits
+    adj_limits = limits.model_copy(deep=True)
+    for cfg in adj_limits.configurations:
+        items = config_deltas.get(cfg.name.strip())
+        if not items:
+            continue
+        for comp, delta in items:
+            existing = next(
+                (o for o in cfg.offsets if o.surface == comp.surface and o.parameter == comp.parameter and o.group_end is None),
+                None,
+            )
+            if existing is not None:
+                existing.delta = float(existing.delta) + delta
+            else:
+                cfg.offsets.append(Offset(surface=comp.surface, parameter=comp.parameter, delta=delta))
+    return variant, adj_limits
+
+
+def _adjust(lens, limits, compensator, rings, replay=False, *, allow_decentered=False):
+    """支持单补偿器网格搜索与多补偿器有界联合装调。优先可行，再比较评价函数。"""
+    comps = (
+        list(compensator) if isinstance(compensator, (list, tuple))
+        else ([compensator] if compensator is not None else [])
+    )
+    centers = [c.read(lens) for c in comps]
+    use_decentered = allow_decentered or not lens.is_coaxial
     best = best_key = None
     incomplete = []
     trials = []
-    for shift in points:
-        variant = lens
-        if shift:
-            progress("补偿器搜索", len(trials), len(points))
-            try:
-                if compensator.parameter in ("radius", "radius_x") and center*(center+shift) <= 0:
-                    raise ValueError("补偿后的半径跨越零。")
-                variant = modified(lens, [compensator], [center + shift])
-            except ValueError as exc:
-                trials.append(dict(shift=shift, state="invalid", error=str(exc)[:400]))
-                continue
+
+    def evaluate_shifts(raw_shifts, is_initial=False):
+        nonlocal best, best_key
+        q_shifts = [c.quantize(s) for c, s in zip(comps, raw_shifts, strict=True)] if comps else []
+        shift0 = q_shifts[0] if q_shifts else 0.0
         try:
-            report = summary(variant, limits, rings)
+            variant, adj_limits = _apply_compensators(lens, limits, comps, centers, q_shifts) if any(q_shifts) else (lens, limits)
+        except ValueError as exc:
+            entry = dict(shift=shift0, state="invalid", error=str(exc)[:400])
+            if len(comps) > 1:
+                entry["shifts"] = q_shifts
+            trials.append(entry)
+            return 1e18
+        try:
+            report = summary(variant, adj_limits, rings, allow_decentered=use_decentered or not variant.is_coaxial)
         except InvalidConfiguration as exc:
-            trials.append(dict(shift=shift, state="invalid", error=str(exc)[:400]))
-            continue
+            entry = dict(shift=shift0, state="invalid", error=str(exc)[:400])
+            if len(comps) > 1:
+                entry["shifts"] = q_shifts
+            trials.append(entry)
+            return 1e18
         except (ValueError, ArithmeticError) as exc:
-            trials.append(dict(shift=shift, state="unknown", error=str(exc)[:400]))
+            entry = dict(shift=shift0, state="unknown", error=str(exc)[:400])
+            if len(comps) > 1:
+                entry["shifts"] = q_shifts
+            trials.append(entry)
             incomplete.append(str(exc))
-            continue
+            return 1e18
         fail = bool(report["violations"])
-        trials.append(dict(shift=shift, state="fail" if fail else "pass",
-                           merit=report["merit"], rms_um=report["rms_um"],
-                           reason=next(iter(report["violations"]), None)))
-        if replay and not shift:
+        entry = dict(shift=shift0, state="fail" if fail else "pass",
+                     merit=report["merit"], rms_um=report["rms_um"],
+                     reason=next(iter(report["violations"]), None))
+        if len(comps) > 1:
+            entry["shifts"] = q_shifts
+        trials.append(entry)
+        if replay and is_initial:
             trials[0]["report"] = report
-        key = (fail, report["merit"], abs(shift))
+        key = (fail, report["merit"], sum(abs(s) for s in q_shifts))
         if best_key is None or key < best_key:
             best_key = key
-            best = dict(lens=variant, report=report, state=trials[-1]["state"], shift=shift)
+            best = dict(lens=variant, report=report, state=entry["state"], shift=shift0, shifts=q_shifts)
+        return float(report["merit"]) + (1e6 if fail else 0.0)
+
+    if not comps:
+        evaluate_shifts([], is_initial=True)
+    elif len(comps) == 1 and comps[0].span is not None and comps[0].configuration is None:
+        c0 = comps[0]
+        points = [0.0]
+        for i in range(1, c0.steps + 1):
+            delta = c0.span * i / c0.steps
+            points.extend([-delta, delta])
+        seen = set()
+        for idx, sh in enumerate(points):
+            q = c0.quantize(sh)
+            if idx > 0 and q in seen:
+                continue
+            seen.add(q)
+            if idx > 0:
+                progress("补偿器搜索", len(trials), len(points))
+            evaluate_shifts([q], is_initial=(idx == 0))
+    else:
+        cache: dict[tuple[float, ...], float] = {}
+        bounds = [c.bounds_pair for c in comps]
+        budget = min(120, 24 * len(comps) + 16)
+
+        def objective(vec):
+            q = tuple(c.quantize(v) for c, v in zip(comps, vec, strict=True))
+            if q in cache:
+                return cache[q]
+            if len(trials) > 0:
+                progress("多补偿器联合装调", len(trials), budget)
+            val = evaluate_shifts(list(q), is_initial=(len(trials) == 0))
+            cache[q] = val
+            return val
+
+        objective([0.0] * len(comps))
+        minimize(
+            objective,
+            np.zeros(len(comps), dtype=float),
+            method="Powell",
+            bounds=bounds,
+            options={"maxfev": budget, "xtol": 1e-4, "ftol": 1e-4},
+        )
+
     if best is None and not incomplete:
         return dict(state="invalid", error=trials[0]["error"], positions=trials)
     if best is None or best["state"] == "fail" and incomplete:
@@ -1696,7 +1925,22 @@ def _adjust(lens, limits, compensator, rings, replay=False):
     return dict(best, positions=trials)
 
 
-def _trial(lens, plan, x, errors, index, replay=False):
+def _uses_non_coaxial_tolerance(plan) -> bool:
+    return (
+        any(d.parameter in NON_COAXIAL_TOL_PARAMS for d in plan.deviations)
+        or any(c.parameter in DECENTER_TILT_PARAMS for c in plan.active_compensators())
+    )
+
+
+def _check_decentered_limits(limits):
+    if limits.efl_mm is not None or limits.max_distortion_pct is not None or limits.min_mtf is not None or limits.frequency_lp_mm is not None:
+        raise ValueError("含偏心、倾斜或楔形公差时，扰动后为非同轴光路，请移除同轴焦距、畸变和 FFT MTF 约束，改用几何 RMS、通光比例或实光线评价行。")
+    for cfg in limits.configurations:
+        if cfg.efl_mm is not None or cfg.max_distortion_pct is not None or cfg.min_mtf is not None or cfg.frequency_lp_mm is not None:
+            raise ValueError(f"结构 {cfg.name} 在含偏心/倾斜/楔形公差时不支持同轴焦距、畸变或 FFT MTF 约束。")
+
+
+def _trial(lens, plan, x, errors, index, replay=False, *, allow_decentered=False):
     row = dict(sample=index, errors=errors)
     try:
         values = x + errors
@@ -1706,7 +1950,8 @@ def _trial(lens, plan, x, errors, index, replay=False):
         piece = modified(lens, plan.deviations, values)
     except ValueError as exc:
         return dict(row, state="invalid", raw_state="invalid", error=str(exc)[:400])
-    result = _adjust(piece, plan.limits, plan.compensator, 8, replay)
+    comps = plan.active_compensators()
+    result = _adjust(piece, plan.limits, comps, 8, replay, allow_decentered=allow_decentered)
     raw = result["positions"][0]
     row.update(state=result["state"], raw_state=raw["state"], raw_merit=raw.get("merit"),
                missing_positions=sum(p["state"] == "unknown" for p in result["positions"]))
@@ -1718,6 +1963,8 @@ def _trial(lens, plan, x, errors, index, replay=False):
     report = result["report"]
     row.update(shift=result["shift"], merit=report["merit"], rms_um=report["rms_um"],
                reason=next(iter(report["violations"]), None))
+    if len(comps) > 1:
+        row["shifts"] = result.get("shifts", [])
     if replay:
         row.update(adjusted=result["lens"].model_dump(), report=report)
     return row
@@ -1731,16 +1978,26 @@ def manufacturing_lens(lens):
 
 def tolerance_inputs(lens, plan):
     plan.limits.check_configurations(lens)
-    if plan.compensator:
-        plan.compensator.read(lens)
+    config_names = {c.name.strip() for c in plan.limits.configurations}
+    for comp in plan.active_compensators():
+        comp.read(lens)
+        if comp.configuration is not None:
+            if comp.configuration.strip() not in config_names:
+                raise ValueError(f"补偿器指定的结构「{comp.configuration}」不在当前结构表中。")
+            if comp.parameter in DECENTER_TILT_PARAMS:
+                raise ValueError("结构专属补偿器暂仅支持常规面参数（如 gap、radius），偏心/倾斜请设为全结构共享。")
+    if _uses_non_coaxial_tolerance(plan):
+        _check_decentered_limits(plan.limits)
     return initial(lens, plan.deviations)
 
 
 def replay_trial(lens: Lens, spec: TrialReplay):
-    require_coaxial(lens, "同轴公差单件复算", allow_toroidal=True)
+    plan = spec.plan
+    allow_decentered = _uses_non_coaxial_tolerance(plan)
+    if not allow_decentered:
+        require_coaxial(lens, "同轴公差单件复算", allow_toroidal=True)
     require_transmissive(lens, "公差单件复算")
     lens = manufacturing_lens(lens)
-    plan = spec.plan
     if spec.sample > plan.trials:
         raise ValueError("样本号超过本次抽样次数。")
     rng = np.random.default_rng(plan.seed)
@@ -1750,26 +2007,29 @@ def replay_trial(lens: Lens, spec: TrialReplay):
         if i % 500 == 0:
             progress("定位公差样本", i, spec.sample)
         errors = _draw_errors(rng, plan.deviations, factor)
-    return _trial(lens, plan, x, errors, spec.sample, replay=True)
+    return _trial(lens, plan, x, errors, spec.sample, replay=True, allow_decentered=allow_decentered)
 
 
 def tolerance(lens: Lens, plan: Tolerance):
-    require_coaxial(lens, "同轴公差分析", allow_toroidal=True)
+    allow_decentered = _uses_non_coaxial_tolerance(plan)
+    if not allow_decentered:
+        require_coaxial(lens, "同轴公差分析", allow_toroidal=True)
     require_transmissive(lens, "公差分析")
     nominal = lens
     lens = manufacturing_lens(lens)
     rng = np.random.default_rng(plan.seed)
     x = tolerance_inputs(lens, plan)
+    comps = plan.active_compensators()
     n = plan.trials
     factor = _covariance_factor(plan.covariance, plan.deviations) if plan.covariance is not None else None
     statistics = _ErrorStatistics(plan)
     passed = failed = invalid = raw_passed = raw_unknown = rescued = incomplete = 0
-    merits, errors, samples, shifts = [], [], [], []
+    merits, errors, samples, shifts, multi_shifts = [], [], [], [], []
     for i in range(n):
         progress("蒙特卡洛", i, n)
         draw = _draw_errors(rng, plan.deviations, factor)
         statistics.add(draw)
-        row = _trial(lens, plan, x, draw, i+1)
+        row = _trial(lens, plan, x, draw, i+1, allow_decentered=allow_decentered)
         if plan.keep_samples:
             samples.append(row)
         raw_passed += row["raw_state"] == "pass"
@@ -1786,6 +2046,8 @@ def tolerance(lens: Lens, plan: Tolerance):
         if "merit" in row:
             merits.append(row["merit"])
             shifts.append(row["shift"])
+            if len(comps) > 1 and "shifts" in row:
+                multi_shifts.append(row["shifts"])
     unknown = n - passed - failed
     out = dict(frozen_solves=[r.model_dump() for r in nominal.solves if r not in lens.solves],
                seed=plan.seed, trials=n, passed=passed, failed=failed, unknown=unknown,
@@ -1795,9 +2057,25 @@ def tolerance(lens: Lens, plan: Tolerance):
                raw_unknown=raw_unknown, rescued=rescued, incomplete_searches=incomplete)
     if plan.keep_samples:
         out["samples"] = samples
-    if plan.compensator and shifts:
+    if len(comps) == 1 and shifts:
         values, counts = np.unique(shifts, return_counts=True)
         out["adjustments"] = dict(values=values.tolist(), counts=counts.tolist())
+    elif len(comps) > 1 and multi_shifts:
+        arr = np.asarray(multi_shifts, dtype=float)
+        out["compensator_summary"] = [
+            {
+                "surface": c.surface,
+                "parameter": c.parameter,
+                "configuration": c.configuration,
+                "bounds": list(c.bounds_pair),
+                "resolution": c.resolution,
+                "min": float(np.min(arr[:, j])),
+                "median": float(np.median(arr[:, j])),
+                "max": float(np.max(arr[:, j])),
+                "std": float(np.std(arr[:, j])),
+            }
+            for j, c in enumerate(comps)
+        ]
     if merits:
         counts, edges = np.histogram(merits, bins=min(40, math.ceil(math.sqrt(len(merits)))))
         out["histogram"] = {"counts": counts.tolist(), "edges": edges.tolist(),
@@ -1818,7 +2096,7 @@ class Scan(Model):
     points: int = Field(default=21, ge=2, le=201)
 
 
-def _sample(lens, parameter, value, limits, compensator=None):
+def _sample(lens, parameter, value, limits, compensator=None, *, allow_decentered=False):
     row = {"value": float(value)}
     try:
         if isinstance(parameter, Deviation) and parameter.parameter in ("radius", "radius_x") and parameter.read(lens)*value <= 0:
@@ -1827,11 +2105,13 @@ def _sample(lens, parameter, value, limits, compensator=None):
     except ValueError as exc:
         return dict(row, state="invalid", error=str(exc))
     try:
-        result = _adjust(variant, limits, compensator, limits.verification_rings)
+        result = _adjust(variant, limits, compensator, limits.verification_rings, allow_decentered=allow_decentered)
         if result["state"] in ("unknown", "invalid"):
             return dict(row, state=result["state"], error=result["error"])
         report = result["report"]
         row.update(shift=result["shift"], positions=result["positions"])
+        if result.get("shifts") and len(result["shifts"]) > 1:
+            row["shifts"] = result["shifts"]
     except (ValueError, ArithmeticError) as exc:
         return dict(row, state="unknown", error=str(exc))
     return dict(row, state="fail" if report["violations"] else "pass",
@@ -1857,25 +2137,31 @@ def scan(lens: Lens, spec: Scan):
 
 
 def sensitivity(lens: Lens, spec: Sensitivity):
-    require_coaxial(lens, "同轴灵敏度分析", allow_toroidal=True)
+    allow_decentered = _uses_non_coaxial_tolerance(spec)
+    if not allow_decentered:
+        require_coaxial(lens, "同轴灵敏度分析", allow_toroidal=True)
     require_transmissive(lens, "灵敏度分析")
     lens = manufacturing_lens(lens)
     center = tolerance_inputs(lens, spec)
-    adjusted = _adjust(lens, spec.limits, spec.compensator, spec.limits.verification_rings)
+    comps = spec.active_compensators()
+    adjusted = _adjust(lens, spec.limits, comps, spec.limits.verification_rings, allow_decentered=allow_decentered)
     if adjusted["state"] in ("unknown", "invalid"):
         raise ValueError("名义设计无法评价，" + adjusted["error"])
     nominal = adjusted["report"]
     rows = []
     for d, x in zip(spec.deviations, center, strict=True):
         progress("灵敏度", len(rows), len(spec.deviations))
-        sides = [_sample(lens, d, x + sign * d.sigma, spec.limits, spec.compensator) for sign in (-1, 1)]
+        sides = [_sample(lens, d, x + sign * d.sigma, spec.limits, comps, allow_decentered=allow_decentered) for sign in (-1, 1)]
         slope = worst = None
         if all("merit" in side for side in sides):
             slope = (sides[1]["merit"] - sides[0]["merit"]) / (2 * d.sigma)
             worst = max(abs(side["merit"] - nominal["merit"]) for side in sides)
         rows.append({**d.model_dump(), "minus": sides[0], "plus": sides[1],
                      "slope": slope, "max_abs_change": worst})
-    return {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows}
+    out = {"nominal": nominal, "nominal_shift": adjusted["shift"], "rows": rows}
+    if len(comps) > 1:
+        out["nominal_shifts"] = adjusted.get("shifts", [])
+    return out
 
 
 class GlassOffer(Model):

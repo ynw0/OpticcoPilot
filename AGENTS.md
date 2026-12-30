@@ -250,7 +250,7 @@ ruff format --check opticcopilot tests
 - [ ] 增加镜片及镜组偏心、倾斜、楔角、面形不规则度和 Zernike 扰动。
 - [ ] 增加折射率、阿贝数、熔次和膜层误差，保留同批材料关联。
 - [x] 支持一般协方差矩阵与相关正态抽样，校验矩阵物理可行性并记录实际抽样统计，保留独立和原分组模式。（design.py · Tolerance、_covariance_factor、_ErrorStatistics；矩阵按误差项顺序，半正定、秩亏和异量纲校验；原种子重放、真实装调及样本统计 9 项回归，Chromium 导出）
-- [ ] 多补偿器联合装调，限制行程与分辨率，区分工件共享调节和各结构可调机构。
+- [x] 支持面偏心/倾斜/楔形跳动（`decenter_x/y_mm`、`tilt_x/y/z_deg`、`wedge_x/y_mm`）与玻璃折射率/阿贝数熔炼误差（`index_nd`、`abbe_vd_pct`），以及多补偿器有界联合装调（限制对称/非对称行程与分辨率，区分全结构共享与指定结构调节）。（design.py · Deviation / Compensator / modified / _apply_compensators / _adjust / tolerance / sensitivity / replay_trial、static/configurations.js / plans.js，未运行测试）
 - [ ] 公差向导按制造能力生成可编辑公差表，支持锁定设计、特定光线和批处理脚本。
 - [ ] 实现逆灵敏度、RSS 误差预算和成本约束下的良率优化，列出主导误差源。
 - [ ] 生成 ISO 10110 零件图、镜片加工图、装配图与带单位的矢高表。

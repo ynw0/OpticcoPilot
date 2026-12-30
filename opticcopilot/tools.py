@@ -184,6 +184,7 @@ TOOLS = {
         Limits,
         (
             "RMSX、RMSY 为实光线相对质心的方向 RMS（μm），EFLX、EFLY、BFLX、BFLY 为整组方向焦距（mm）。"
+            "WFNO、SFNO、TFNO 为指定谱线和视场的四边缘、弧矢、子午实光线工作 F/#，忽略面孔径。"
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"
             "IMGDIST 从指定 surface 顶点量至像面，含保护窗。BFL 从最后一面量至平行光近轴焦点。"
             "FOCUS_OFFSET 为当前物距的近轴像面减实际像面，正值在传感器之后，单位 mm。"
@@ -216,6 +217,7 @@ TOOLS = {
     "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最差 RMS，指定 frequency_lp_mm 改查最低 FFT MTF。"
                  "列出该工况的实光线、三级贡献和近轴 YNI。仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
     "engineering": (Engineering, "系统工程分析。surface 按面号输出矢高、斜率、曲率，柱面和环曲面分别输出 XZ、YZ 截面。"
+                    "working_fno 按 line（从 0 开始）算同轴透射系统两向入瞳、像方和近轴工作 F/#，并在每个视场忽略面孔径追迹主光线和四边缘，给出实光线工作 F/#。"
                     "cardinal_points 按 line 计算同轴透射系统 first_surface 至 last_surface（从 1 开始，含两端，默认全镜）的 XZ/YZ 近轴基点与光焦度。物方位置相对首面，像方相对末面，沿 +Z 为正。"
                     "object_cone 对有限物距物方半锥角按 line、field_deg 和 rings 追迹，"
                     "返回各环发射角、立体角权重、通过比例、相对通量和逐光线方向、失效面与像面坐标。"

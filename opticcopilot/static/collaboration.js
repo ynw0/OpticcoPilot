@@ -217,11 +217,13 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
       if(action.name==="reverse_elements"&&action.result.reversed_lens)
         target.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
-      if(action.name==="engineering"&&action.result.kind==="cardinal_points")
-        target.append(control("查看光学基点 · v"+action.input_revision,()=>{
-          const panel=info("光学基点 · v"+action.input_revision);
-          drawDiagnostic("cardinal_points",action.result,action.args,{target:panel});
+      if(action.name==="engineering"&&["cardinal_points","working_fno"].includes(action.result.kind)){
+        const title=engineeringGroups["光线与场"][action.result.kind]+" · v"+action.input_revision;
+        target.append(control("查看"+title,()=>{
+          const panel=info(title);
+          drawDiagnostic(action.result.kind,action.result,action.args,{target:panel});
         }));
+      }
       if(action.name==="optimize"&&action.result.trajectory)
         target.append(trajectoryButton(action));
       if(action.name==="substitute"&&action.result.samples)
@@ -1013,7 +1015,7 @@ function openRequirementsReview(initial) {
     reportElement("p","片厚/边厚：min_thickness / min_rim · 轴向包络：axial_span · 隔圈：spacer_capacity · 镜筒间隙：bore_gap（留空取全部适用工况）")
   );
   panel.append(purposeLabel, reqRef);
-  const metricCodes = ["EFL","BFL","IMGDIST","FOCUS_OFFSET","TTL","EPD","FNO","NA","magnification","object_distance",
+  const metricCodes = ["EFL","BFL","IMGDIST","FOCUS_OFFSET","TTL","EPD","FNO","WFNO","SFNO","TFNO","NA","magnification","object_distance",
     "working_distance","object_height","image_height","field_angle","wavelength","RMS","R80","GEO",
     "WFE","MTFT","MTFS","MECS","MECT","MECA","POLYT","POLYS","frequency","DIST","PASS","FLUX","STREHL","CRA",
     "chief_height","edge_thickness","gap","min_gap","min_thickness","min_rim","spacer_capacity","bore_gap","axial_span","clear_aperture","assembly_diameter","mass","yield_rate","temperature","pressure","element_count","other"];

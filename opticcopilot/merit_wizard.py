@@ -20,6 +20,7 @@ class MeritWizard(WizardSettings):
 _METRICS = {
     **{name: name for name in (
         "EFL", "BFL", "IMGDIST", "FOCUS_OFFSET", "TTL", "EPD", "FNO", "RMS", "R80", "GEO", "WFE", "MTFT", "MTFS",
+        "WFNO", "SFNO", "TFNO",
         "MECS", "MECT", "MECA", "POLYT", "POLYS", "DIST", "PASS", "FLUX", "STREHL", "CRA",
     )},
     "chief_height": "CHIEF", "edge_thickness": "EDGE", "gap": "GAP", "min_gap": "MINGAP",

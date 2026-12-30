@@ -1,6 +1,7 @@
 """用 Optiland 追迹同一镜头数据的每条谱线，保留原始方向、频率轴和通光比例。"""
 
 import math
+from contextlib import contextmanager
 from typing import Literal
 
 import numpy as np
@@ -11,6 +12,7 @@ from .cone import cone_marginals, trace_bundle
 from .model import (
     Lens,
     Model,
+    _matrix,
     cardinal_axis,
     effective_mechanical_radii,
     first_order,
@@ -103,7 +105,58 @@ def spectral_material(lens, ns, ks):
     )
 
 
-def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipped_surfaces: set[int] | None = None):
+@contextmanager
+def _xz_section(system, surfaces, first=1):
+    """只切换近轴曲率，保留真实面型和后续追迹用的 Y 向曲率。"""
+    saved = []
+    try:
+        for i, surface in enumerate(surfaces, first):
+            if surface.is_toroidal:
+                geometry = system.surfaces[i].geometry
+                saved.append((geometry, getattr(geometry, "paraxial_radius", None)))
+                geometry.paraxial_radius = surface.radius_x or np.inf
+        yield
+    finally:
+        for geometry, radius in saved:
+            if radius is None:
+                del geometry.paraxial_radius
+            else:
+                geometry.paraxial_radius = radius
+
+
+def entrance_pupils(lens, line, system):
+    """同轴透射系统。系统孔径给出发射直径，光阑净口径另作物方投影。"""
+    stop = system.surfaces.stop_index
+    front = lens.surfaces[:stop-1]
+    diameter = 2 * lens.surfaces[stop-1].clear
+
+    def section(axis):
+        a, b, _, _ = _matrix(front, line, axis=axis, to_next=True)
+        label = f"S{stop} 光阑 · {lens.wavelengths[line]:g} nm · {axis.upper()}Z"
+        if abs(a) < 1e-14:
+            raise ValueError(f"{label} 无有限入瞳。")
+        epl = float(np.asarray(system.paraxial.EPL()).item())
+        epd = abs(float(np.asarray(system.paraxial.EPD()).item()))
+        # h_stop = A h_1 + B u_1 = A (h_1 + EPL u_1)，物方为空气。
+        projected = diameter / abs(a)
+        if not math.isclose(epl, b/a, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError(f"{label} 的 Optiland 入瞳位置与光阑矩阵不符。")
+        if lens.aperture_type == "float_by_stop_size" and not math.isclose(epd, projected, rel_tol=1e-9):
+            raise ValueError(f"{label} 的浮动入瞳直径与光阑投影不符。")
+        if not math.isfinite(epd) or epd <= 0 or lens.object_distance_mm == -epl:
+            raise ValueError(f"{label} 入瞳直径无效或入瞳与物面重合。")
+        return dict(epd_mm=epd, epl_mm=epl, projected_stop_mm=projected)
+
+    y = section("y")
+    x = y
+    if any(s.is_toroidal for s in front):
+        with _xz_section(system, front):
+            x = section("x")
+    return {"x": x, "y": y}
+
+
+def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipped_surfaces: set[int] | None = None,
+          ignore_apertures=False):
     from optiland.materials.ideal import IdealMaterial
     from optiland.optic import Optic
 
@@ -162,7 +215,8 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
                 "ry": ry,
                 "rz": rz,
             }
-        aperture = physical_aperture(None if unclipped_surfaces and i in unclipped_surfaces else s.clear, s.apertures)
+        clear = None if unclipped_surfaces and i in unclipped_surfaces else s.clear
+        aperture = None if ignore_apertures else physical_aperture(clear, s.apertures)
         o.surfaces.add(
             index=opt_idx,
             **s.geometry(),
@@ -212,12 +266,18 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
         from optiland.rays.polarization_state import create_polarization
 
         o.updater.set_polarization(create_polarization(lens.polarization))
-    o.ray_tracer.set_aiming(lens.aiming)
+    if (lens.aiming == "paraxial" and coaxial and not lens.has_mirrors
+            and any(s.is_toroidal for s in lens.surfaces[:o.surfaces.stop_index-1])):
+        from .dual_pupil import AIMING_MODE
+
+        o.ray_tracer.set_aiming(AIMING_MODE, pupils=entrance_pupils(lens, line, o), distance=distance)
+    else:
+        o.ray_tracer.set_aiming(lens.aiming)
     return o
 
 
 def cardinal_points(lens: Lens, line: int, first: int, last: int, *, system=None):
-    """同轴透射面段的两主截面。可传入本谱线已结束追迹的私有模型，最后切至 X 半径。"""
+    """同轴透射面段的两主截面，可复用本谱线的私有模型。"""
     require_coaxial(lens, "光学基点", allow_toroidal=True)
     require_transmissive(lens, "光学基点")
     if not 1 <= first <= last <= len(lens.surfaces):
@@ -237,10 +297,10 @@ def cardinal_points(lens: Lens, line: int, first: int, last: int, *, system=None
 
     # optic() 已把 Y 向二次项计入顶点曲率。XZ 只取旋转半径。
     y = section("y")
-    toroids = [(i, s) for i, s in enumerate(group, first) if s.is_toroidal]
-    for i, surface in toroids:
-        system.surfaces[i].geometry.paraxial_radius = surface.radius_x or np.inf
-    x = section("x") if toroids else y
+    x = y
+    if any(s.is_toroidal for s in group):
+        with _xz_section(system, group, first):
+            x = section("x")
     return dict(first_surface=first, last_surface=last, n_in=n_in, n_out=n_out,
                 axes={"x": x, "y": y}, length_mm=sum(s.gap for s in group[:-1]),
                 bfl_y_minus_x_mm=None if x["afocal"] or y["afocal"] else y["bfl_mm"] - x["bfl_mm"],
@@ -254,6 +314,29 @@ def normalized_field(system, angle):
     if system.object_surface.is_infinite:
         return angle / maximum
     return -float(np.asarray(system.object_surface.geometry.cs.z).item()) * np.tan(np.radians(angle)) / maximum
+
+
+def aperture_axes(lens, line, system):
+    """用核对过的近轴矩阵计算无限共轭像方 F/# 和当前共轭工作 F/#。"""
+    from .optical_solves import axial_exit
+
+    points = cardinal_points(lens, line, 1, len(lens.surfaces), system=system)
+    pupils = system.ray_tracer.ray_aiming_config.get("pupils") or entrance_pupils(lens, line, system)
+    axes = {}
+    for axis, data in points["axes"].items():
+        pupil = pupils[axis]
+        epd, epl = pupil["epd_mm"], pupil["epl_mm"]
+        abcd = data["abcd"]
+        height, slope = axial_exit(lens, *abcd[0], *abcd[1])
+        distance = lens.object_distance_mm
+        h1 = epd / 2 if distance is None else epd / 2 * distance / (distance + epl)
+        u = slope * h1
+        axes[axis] = dict(pupil, efl_mm=data["efl_mm"], bfl_mm=data["bfl_mm"], power_dpt=data["power_dpt"],
+                          abcd=abcd, afocal=data["afocal"], marginal_slope=u,
+                          image_distance_mm=None if abs(slope) < 1e-14 else -height/slope,
+                          image_fno=None if data["afocal"] else abs(data["efl_mm"]) / epd,
+                          paraxial_working_fno=None if abs(u) < 1e-14 else 1 / (2 * abs(u)))
+    return axes
 
 
 def field_axis(lens, count):
@@ -610,22 +693,12 @@ def trace(
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
         if lens.has_toroid and coaxial and not lens.has_mirrors:
-            from .optical_solves import axial_exit
-
             try:
-                # 本谱线的实光线已全部追完，直接取同一模型做两向近轴核对。
-                points = cardinal_points(lens, line, 1, len(lens.surfaces), system=o)
+                output["paraxial_axes"] = aperture_axes(lens, line, o)
             except ValueError as exc:
-                output["paraxial_note"] = f"方向基点未通过核对，{exc}"
+                output["paraxial_note"] = f"方向近轴量未通过核对，{exc}"
             else:
-                output["paraxial_axes"] = {}
-                for axis, data in points["axes"].items():
-                    focus = {k: data[k] for k in ("efl_mm", "bfl_mm", "power_dpt", "abcd", "afocal")}
-                    abcd = focus["abcd"]
-                    height, slope = axial_exit(lens, *abcd[0], *abcd[1])
-                    focus["image_distance_mm"] = None if abs(slope) < 1e-14 else -height/slope
-                    output["paraxial_axes"][axis] = focus
-                output["paraxial_note"] = "XZ、YZ 分别计算近轴焦距。入瞳按 Y 向发射基准取值，未单独求解 X 向入瞳。"
+                output["paraxial_note"] = "XZ、YZ 分列近轴焦距、入瞳和 F/#。单值入瞳为 Y 向。"
         elif lens.has_toroid and coaxial:
             output["paraxial_note"] = "柱面或环曲面含反射光路，未计算方向基点。"
         if not coaxial or lens.has_mirrors or mesh:

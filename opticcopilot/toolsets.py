@@ -147,6 +147,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "3) wave_optics 为单色标量分析：interferogram 默认各臂主光线零相位，include_opl=true 需说明起点与偏置，max_step_waves>0.5 先提 grid；foucault 刀口遮挡侧；contrast_loss 相对同振幅零相位；"
             "4) engineering 按 kind 选择 seidel/yni/axial_color/vignetting/field_map/wave_rms_spectrum/wave_rms_focus/wave_rms_map/poly_focus_mtf/geometric_focus_mtf/mtf3d/huygens_focus_mtf/huygens_field_mtf/diffraction_energy/geometric_energy。"
             "cardinal_points 按 first_surface、last_surface 和 line 查同轴透射面段两方向焦距、主面和节点。"
+            "working_fno 按 line 查两方向入瞳、像方和近轴工作 F/# 及各场实光线工作 F/#。"
             "vignetting 加密 converged=false 时不可判达标或全遮挡，VIGN 不能代替透过通量；YNI 仅作近轴冷反射指标。"
         ),
     ),

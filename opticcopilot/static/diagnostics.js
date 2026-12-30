@@ -560,7 +560,7 @@ function analysisConditionChanged(reason,automatic=false) {
 const windowSampling=new Map();
 const commonSamplingIds=["rings","grid","frequency"];
 function windowSamplingKeys(view) {
-  if(view==="cardinal_points")return [];
+  if(view==="cardinal_points"||view==="working_fno")return [];
   if(waveViews.has(view))return view==="contrast_loss"?["grid","frequency"]:["grid"];
   if(engineeringViews.has(view)){
     const args=engineeringParams(view);

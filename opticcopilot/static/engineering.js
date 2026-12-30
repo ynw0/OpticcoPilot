@@ -2,6 +2,7 @@
 const engineeringGroups = {
   "光线与场": {
     cardinal_points:"光学基点 · XZ / YZ",
+    working_fno:"入瞳与工作 F/#",
     object_cone:"物方光锥 · 发射角、权重与落点",
     field_map:"二维视场 · RMS、通光与几何 / FFT MTF", focus_spots:"离焦点列图", grid_distortion:"网格畸变", angle_height:"入射角与瞳高",
     vignetting:"有效入瞳与渐晕", pupil:"光瞳像差", yybar:"Y–Ybar 近轴图", seidel:"赛德尔逐面贡献",
@@ -95,6 +96,7 @@ function engineeringOptions(view) {
   $("tiltLabel").hidden = !view.startsWith("wave_rms_");
 }
 function engineeringParams(view) {
+  if(view==="working_fno")return {kind:view,line:+$("line").value};
   if(view==="cardinal_points"){
     if(!$("first_surface").checkValidity()||!$("last_surface").checkValidity())
       throw Error("请填写整数面号，首面从 1 开始，末面填 0 可取镜头末面。");
@@ -148,6 +150,7 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"))
 function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text) {
   panel.append(data.note || "");
   if (data.kind==="cardinal_points") return drawCardinalPoints(data,panel);
+  if (data.kind==="working_fno") return drawWorkingFno(data,panel);
   if (energyViews.has(data.kind)) return drawEnergy(panel,data);
   if (data.kind==="object_cone") return drawCone(panel,data);
   if (data.kind==="vignetting") return drawPupilBoundary(panel,data);
@@ -206,6 +209,45 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
   if(data.kind==="surface" && data.rows)panel.append(bar(control("导出截面 CSV",()=>
     saveTableCsv("S"+data.surface+"-表面截面",data.columns,data.rows))));
   if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))),panel);
+}
+
+function workingFnoTables(data){
+  const span=data.wavelength_nm+" nm · S"+data.stop_surface+" 光阑";
+  const names={float_by_stop_size:"光阑浮动",EPD:"入瞳直径",objectNA:"物方 NA",objectCone:"物方锥角",
+    imageFNO:"像方 F/#",workingFNO:"近轴工作 F/#"};
+  const distance=data.object_distance_mm==null?"物距 ∞":"物距 "+data.object_distance_mm+" mm";
+  return [
+    ["近轴 · "+span+" · "+names[data.aperture_type]+" · "+distance,
+      ["方向","入瞳直径 mm","入瞳位置 mm","光阑投影直径 mm","有效焦距 mm","像方 F/#","边缘斜率","近轴工作 F/#"],
+      ["x","y"].map(key=>{
+        const a=data.axes[key];
+        return [key.toUpperCase()+"Z",a.epd_mm,a.epl_mm,a.projected_stop_mm,a.efl_mm,a.image_fno,a.marginal_slope,a.paraxial_working_fno];
+      })],
+    ["实光线 · "+span+" · "+textAimLabel(data.aiming),
+      ["视场 °","工作 F/# · X","工作 F/# · Y","工作 F/# · 四边缘","说明"],
+      data.fields.map(f=>[f.field_deg,f.x,f.y,f.working_fno,f.error])],
+    ["光线明细 · "+span,
+      ["视场 °","光线","光阑 X mm","光阑 Y mm","像方 L","像方 M","像方 N","与主光线夹角 °","NA"],
+      data.fields.flatMap(f=>f.rays.map(r=>[f.field_deg,r.ray,...(r.stop_mm??[null,null]),
+        ...(r.lmn??[null,null,null]),r.angle_deg,r.na]))]
+  ];
+}
+
+function drawWorkingFno(data,panel){
+  const [axes,fields,rays]=workingFnoTables(data);
+  opticalTable(panel,...axes);
+  opticalTable(panel,...fields);
+  if(data.fields.length>1){
+    const rows=data.fields;
+    chart("工作 F/# 随视场变化 · °",rows.map(f=>f.field_deg),
+      [["X","x"],["Y","y"],["四边缘","working_fno"]].map(([name,key])=>({name,y:rows.map(f=>f[key])})),panel);
+  }
+  if(rays[2].length){
+    const details=document.createElement("details");
+    details.append(reportElement("summary","主光线与边缘光线 · 光阑交点和像方方向"));
+    opticalTable(details,...rays);
+    panel.append(details);
+  }
 }
 
 function drawCardinalPoints(data,panel) {

@@ -19,7 +19,16 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
   }
   const fieldName=f=>f.field_deg+"°";
   const current=[data.wavelength_nm!=null?data.wavelength_nm+" nm":"",data.field_deg!=null?fieldName(data):""].filter(Boolean).join(" · ");
-  if(view==="cardinal_points"){
+  if(view==="working_fno"){
+    const {x,y}=data.axes;
+    item("入瞳直径 · X / Y",show(x.epd_mm)+" / "+show(y.epd_mm)+" mm",current+" · 光阑 S"+data.stop_surface);
+    const rows=data.fields.map(({field_deg,working_fno})=>({field_deg,working_fno}));
+    if(rows.length===1)item("工作 F/#",rows[0].working_fno==null?"—":show(rows[0].working_fno),fieldName(rows[0])+" · 四边缘");
+    else{
+      statistic("最小工作 F/#","",rows,f=>f.working_fno,fieldName,true);
+      statistic("最大工作 F/#","",rows,f=>f.working_fno,fieldName);
+    }
+  }else if(view==="cardinal_points"){
     const {x,y}=data.axes;
     for(const [name,axis] of [["XZ",x],["YZ",y]]){
       item(name+" · 像方有效焦距",axis.afocal?"无焦或近无焦":show(axis.efl_mm)+" mm",

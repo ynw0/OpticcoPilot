@@ -776,7 +776,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "仅用 Y 向 a2 至 a14 偶次项。engineering 的 surface 返回 XZ 与 YZ 截面。用 single_ray 查看交点残差。"
         "查同轴透射镜组基点用 engineering(kind=cardinal_points)，首末面 first_surface、last_surface 从 1 开始，line 从 0 开始。"
         "按 axes.x 和 axes.y 分别读焦距与基点，afocal 时不报有限焦距。基点是近轴量，不能作为实光线最佳焦面。"
-        "此时 analyze 不传 frequency、不启用畸变。同轴时读 paraxial_axes.x/y，空焦距表示无焦或近无焦，EPD 仅是 Y 向发射基准。"
+        "柱面和环曲面 analyze 不传 frequency、不启用畸变。同轴时读 paraxial_axes.x/y，空焦距表示无焦或近无焦。"
+        "engineering(kind=working_fno) 查双轴入瞳和 F/#。实光线工作 F/# 用 WFNO（四边缘）、SFNO（X）、TFNO（Y）评价，忽略面孔径，通光率另用 PASS。"
         "同轴透射镜头可在 merit、optimize、tolerance 用 RMSX/Y 约束相对质心的 X/Y 宽度 μm，用 EFLX/Y、BFLX/Y 约束整组方向焦距 mm。"
         "快速聚焦只调末面 gap，无评价行时 limits.rms_axis 选 x 或 y，分别压窄竖线或横线。检查通光率和另一向 RMS。"
         "rms_um、weighted_rms_um 和 max_rms_um 始终是径向量。环曲面支持 radius_x 变量和公差，不能用单一焦距或 OS 同瞳复算。"
@@ -1074,6 +1075,10 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and data.get("kind") == "vignetting":
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+    if name == "engineering" and data.get("kind") == "working_fno":
+        visible = dict(data, fields=[{k: v for k, v in row.items() if k != "rays"} for row in data["fields"]],
+                       notice="各视场的主光线和四条边缘光线可用 read_record 回查。")
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and data.get("kind") == "surface" and data.get("rows"):
         rows = data["rows"]
         visible = {k: v for k, v in data.items() if k != "curves"}
@@ -1173,7 +1178,7 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
         full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study", "reverse_elements")
-                or (name == "engineering" and result.get("kind") == "object_cone"))
+                or (name == "engineering" and result.get("kind") in ("object_cone", "working_fno")))
         text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
@@ -1682,7 +1687,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name in ("full_field", "footprint") or (
-                        name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points")
+                        name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points", "working_fno")
                     ):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)

@@ -77,7 +77,9 @@ function render() {
   ];
   $("stats").innerHTML = [
     ...focal,
-    [L.paraxial_axes?"Y 向入瞳 mm":"入瞳 mm", fmt(L.epd_mm)],
+    L.paraxial_axes?.x.epd_mm!=null
+      ? ["入瞳 X / Y mm",fmt(L.paraxial_axes.x.epd_mm)+" / "+fmt(L.paraxial_axes.y.epd_mm)]
+      : [L.paraxial_axes?"Y 向入瞳 mm":"入瞳 mm", fmt(L.epd_mm)],
     [L.coaxial === false || L.has_mirrors ? "像面 Z" : "总长", fmt(total, 2)],
   ]
     .map(([a, b]) => "<div>" + a + "<b>" + b + "</b></div>")

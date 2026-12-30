@@ -17,7 +17,7 @@ from .imaging import (cardinal_points, chief_ray, coating_for, field_axis, norma
                       polychromatic, shared_aperture, trace)
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
-from .pupil import PupilSampling
+from .pupil import PupilSampling, working_fno
 
 
 class Engineering(Diffraction, PupilSampling):
@@ -25,7 +25,7 @@ class Engineering(Diffraction, PupilSampling):
         "glass_dispersion", "internal_transmission", "surface", "coating_angle", "coating_spectrum", "gaussian", "scatter",
         "geometric_mtf", "poly_mtf", "fft_sections", "huygens", "spectrum", "grid_distortion",
         "pupil", "vignetting", "angle_height", "jones", "seidel", "yni", "axial_color", "yybar", "focus_spots",
-        "mtf_field", "rms_field", "wave_field", "field_map", "object_cone", "cardinal_points",
+        "mtf_field", "rms_field", "wave_field", "field_map", "object_cone", "cardinal_points", "working_fno",
         "wave_rms_spectrum", "wave_rms_focus", "wave_rms_map",
         "poly_focus_mtf", "geometric_focus_mtf", "mtf3d", "huygens_focus_mtf", "huygens_field_mtf",
         "diffraction_energy", "geometric_energy",
@@ -432,9 +432,11 @@ def field_map(lens, spec):
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
-    if spec.kind == "cardinal_points":
+    if spec.kind in ("cardinal_points", "working_fno"):
         if spec.line >= len(lens.wavelengths):
-            raise ValueError("所选基点谱线超出镜头波长表。")
+            raise ValueError("所选谱线超出镜头波长表。")
+        if spec.kind == "working_fno":
+            return working_fno(lens, spec.line)
         points = cardinal_points(lens, spec.line, spec.first_surface, spec.last_surface or len(lens.surfaces))
         return dict(points, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind not in ("object_cone", "surface"):

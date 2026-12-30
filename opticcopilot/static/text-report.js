@@ -94,6 +94,8 @@ function formatAnalyzeText(entry, options = {}) {
     out.push(axis.toUpperCase()+" 方向 · EFL "+(p.efl_mm==null?"无焦":textNum(p.efl_mm,6)+" mm")+
       "   BFL "+textNum(p.bfl_mm,6)+" mm   当前物距近轴像距 "+textNum(p.image_distance_mm,6)+" mm",
       "ABCD (mm)   "+p.abcd.flat().map(v=>v.toPrecision(10)).join("   "));
+    if(p.epd_mm!=null)out.push("EPD "+textNum(p.epd_mm)+" mm   EPL "+textNum(p.epl_mm)+" mm   像方 F/# "+
+      textNum(p.image_fno)+"   近轴工作 F/# "+textNum(p.paraxial_working_fno));
   }
   if (hasMtf) {
     out.push("空间频率 : 周期/mm");
@@ -420,6 +422,12 @@ function formatAnalysisText(entry, options = {}) {
       `像素间距 : ${d.pixel_um?.map(v => textNum(v, 5)).join(" × ")} μm`,
       `阵列尺寸 : ${d.shape?.join(" × ")}`,
     ].join("\n");
+  }
+  if (entry.result.kind === "working_fno") {
+    return ["入瞳与工作 F/#   "+(entry.lens?.name || "未命名"),entry.result.note,
+      ...workingFnoTables(entry.result).map(([title,header,rows])=>
+        title+"\n"+textTable(header,rows.map(row=>row.map(v=>typeof v==="string"?v:textNum(v,8)))))]
+      .join("\n\n");
   }
   if (entry.result.kind === "object_cone") {
     const d = entry.result;

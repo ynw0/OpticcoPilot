@@ -78,10 +78,10 @@ function reviewZmx(report, name) {
   const heading = document.createElement("summary");
   heading.textContent = "Optiland 实光线 · 六角采样 " + report.rings + " 环";
   const axes=report.lines.some(line=>line.paraxial_axes);
-  const rayColumns=["λ nm","视场 °",axes?"发射基准 mm":"入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm",
+  const rayColumns=["λ nm","视场 °",...(axes?["入瞳 X mm","入瞳 Y mm"]:["入瞳 mm","焦距 mm"]),"像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm",
     ...(axes?["EFL X mm","EFL Y mm","BFL X mm","BFL Y mm"]:[])];
   const rayRows=report.lines.flatMap(line=>line.fields.map(field=>[
-    line.wavelength_nm,field.field_deg,line.epd_mm,line.efl_mm,field.image_height_mm,
+    line.wavelength_nm,field.field_deg,...(axes?[line.paraxial_axes?.x.epd_mm,line.epd_mm]:[line.epd_mm,line.efl_mm]),field.image_height_mm,
     field.rms_um,field.arrived,field.launched,field.mean_intensity,field.rms_x_um,field.rms_y_um,
     ...(axes?["efl_mm","bfl_mm"].flatMap(k=>[line.paraxial_axes?.x[k],line.paraxial_axes?.y[k]]):[])
   ]));

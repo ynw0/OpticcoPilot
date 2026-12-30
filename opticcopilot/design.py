@@ -33,7 +33,7 @@ from .model import (
     require_transmissive,
 )
 from .orthogonal import orthogonal_descent
-from .pupil import PupilSampling
+from .pupil import PupilSampling, working_field
 from .zernike import ZernikeSettings
 
 
@@ -257,6 +257,7 @@ TELECENTRIC_METRICS = {"TCOB", "TCIM"}
 VIGNETTING_METRICS = {"VCX", "VCY", "VDX", "VDY", "VIGN"}
 ROW_METRICS = {"ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF"}
 AXIS_FOCALS = {"EFLX", "EFLY", "BFLX", "BFLY"}
+WORKING_FNOS = {"WFNO": "working_fno", "SFNO": "x", "TFNO": "y"}
 SPOT_KEYS = {"RMS": "rms_um", "RMSX": "rms_x_um", "RMSY": "rms_y_um", "R80": "ee80_um", "GEO": "geo_um"}
 OPERAND_UNITS = {
     **dict.fromkeys((*SIZE_METRICS, *AXIS_FOCALS, "EFL", "BFL", "FOCUS_OFFSET", "EPD", "CHIEF", "CHRD", "YNIP",
@@ -294,7 +295,7 @@ MTF_METRICS = CONTRAST_METRICS | {"MTFT", "MTFS", "POLYT", "POLYS"}
 
 class Operand(BoreFields):
     metric: Literal[
-        "RMSX", "RMSY", "EFLX", "EFLY", "BFLX", "BFLY",
+        "RMSX", "RMSY", "EFLX", "EFLY", "BFLX", "BFLY", "WFNO", "SFNO", "TFNO",
         "RMS", "R80", "GEO", "PASS", "FLUX", "POLYT", "POLYS", "MTFT", "MTFS", "DIST", "CHIEF", "CRA",
         "REAR", "REAX", "REAY", "REAZ", "REAA", "REAB", "REAC", "OPL", "AOI", "TCOB", "TCIM", "ZERN",
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
@@ -556,6 +557,18 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings):
                 else:
                     group, axis = RAY_METRICS[key]
                     value = hit[group] if axis is None else hit[group][axis]
+            elif key in WORKING_FNOS:
+                # 视场位于 YZ，X 为弧矢，Y 为子午。仅在本轮、本结构内复用光束。
+                model = ("working_fno", i)
+                scope = ("working_fno", i, angle)
+                if model not in analyses:
+                    analyses[model] = optic(lens, i, ignore_apertures=True)
+                if scope not in analyses:
+                    analyses[scope] = working_field(analyses[model], lens, angle)
+                row = analyses[scope]
+                value = row[WORKING_FNOS[key]]
+                if value is None:
+                    raise ValueError(f"{label} · {key} 无法评价，{row['error']}")
             elif key in ("MTFT", "MTFS"):
                 freq = operand.frequency_lp_mm
                 label += f" / {display(freq)} lp/mm"

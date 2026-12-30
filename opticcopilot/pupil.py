@@ -1,4 +1,4 @@
-"""Optiland 实光线的有效入瞳边界，限当前同轴透射系统。"""
+"""用 Optiland 计算同轴透射系统的入瞳、工作 F/# 和渐晕边界。"""
 
 import math
 import warnings
@@ -7,9 +7,89 @@ import numpy as np
 from pydantic import Field
 from scipy.optimize.elementwise import find_root
 
-from .imaging import normalized_field, optic
+from .cone import trace_directions
+from .imaging import aperture_axes, normalized_field, optic
 from .jobs import progress
 from .model import Model, require_coaxial, require_transmissive
+
+
+def _working_field(system, lens, angle):
+    """OpticStudio 19.4《工作 F/#》。像方为空气，主光线与四边缘的夹角分别取正弦。"""
+    from optiland.utils import get_working_FNO
+
+    field = (0., normalized_field(system, angle))
+    wave = system.primary_wavelength
+    # Optiland 0.7.0 get_working_FNO 的记录次序为主光线、+Y、−Y、+X、−X。
+    reference = None
+    if lens.aperture_type == "objectCone":
+        alpha = np.radians(lens.aperture_value)
+        trace_directions(system, lens, field, wave, np.array([0., alpha, alpha, alpha, alpha]),
+                         np.radians([0., 90., -90., 0., 180.]))
+    else:
+        reference = float(get_working_FNO(system, field, wave))
+    stop = system.surfaces[system.surfaces.stop_index]
+    image = system.image_surface
+    hits = np.column_stack((stop.x, stop.y))
+    directions = np.column_stack((image.L, image.M, image.N))
+    lengths = np.linalg.norm(directions, axis=1)
+    valid = (image.intensity > 0) & np.isfinite(lengths) & (lengths > 0) & np.isfinite(hits).all(axis=1)
+    valid &= np.isfinite(image.x) & np.isfinite(image.y) & np.isfinite(image.z)
+    directions[valid] /= lengths[valid, None]
+    records, errors = [], []
+    for i, label in enumerate(("主光线", "+Y", "−Y", "+X", "−X")):
+        record = dict(ray=label, stop_mm=hits[i].tolist() if np.isfinite(hits[i]).all() else None,
+                      lmn=directions[i].tolist() if valid[i] else None, angle_deg=None, na=None)
+        if not valid[i]:
+            errors.append(f"{label} 未有效到达像面")
+        elif valid[0] and i:
+            sine = float(np.linalg.norm(np.cross(directions[0], directions[i])))
+            cosine = float(directions[0] @ directions[i])
+            record.update(angle_deg=math.degrees(math.atan2(sine, cosine)), na=sine)
+        records.append(record)
+
+    def fno(edges, label):
+        if any(edge["na"] is None for edge in edges):
+            return None
+        na = math.sqrt(math.fsum(edge["na"]**2 for edge in edges) / len(edges))
+        if na < 1 / 20000:
+            errors.append(f"{label} 接近平行，工作 F/# 超过 10000")
+            return None
+        return 1 / (2 * na)
+
+    # 原生算法允许忽略失效边缘。只采纳完整光束，并用叉积复核 arccos 在小角度下的精度。
+    combined = fno(records[1:], "四边缘")
+    if reference is not None and combined is not None:
+        if not math.isclose(reference, combined, rel_tol=1e-6):
+            raise ValueError("Optiland 工作 F/# 与四边缘方向余弦不一致。")
+        combined = reference
+    x, y = fno(records[3:], "X"), fno(records[1:3], "Y")
+    return dict(field_deg=angle, x=x, y=y, working_fno=combined, rays=records, error="，".join(errors))
+
+
+def working_field(system, lens, angle):
+    """分析与评价行使用同一无面孔径模型，不允许实光线瞄准静默退回近轴基准。"""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="RealReferenceStrategy failed:.*")
+        try:
+            return _working_field(system, lens, angle)
+        except (ValueError, ArithmeticError, UserWarning) as exc:
+            return dict(field_deg=angle, x=None, y=None, working_fno=None, rays=[], error=str(exc))
+
+
+def working_fno(lens, line):
+    require_coaxial(lens, "入瞳与工作 F/#", allow_toroidal=True)
+    require_transmissive(lens, "入瞳与工作 F/#")
+    system = optic(lens, line, ignore_apertures=True)
+    axes = aperture_axes(lens, line, system)
+    rows = []
+    for angle in lens.fields:
+        rows.append(working_field(system, lens, angle))
+        progress("工作 F/#", len(rows), len(lens.fields))
+    return dict(kind="working_fno", wavelength_nm=lens.wavelengths[line], stop_surface=int(system.surfaces.stop_index),
+                aiming=lens.aiming, aperture_type=lens.aperture_type, object_distance_mm=lens.object_distance_mm,
+                axes=axes, fields=rows, engine="Optiland",
+                note="入瞳位置从首面沿 +Z 量起。实光线工作 F/# 忽略面孔径，按相对主光线的 NA 均方根计算。"
+                     "边缘缺失或 F/# 超过 10000 时留空。")
 
 
 class PupilSampling(Model):

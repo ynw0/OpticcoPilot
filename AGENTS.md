@@ -135,7 +135,9 @@ ruff format --check opticcopilot tests
 - [x] 同轴透射处方按面段和谱线输出 XZ/YZ 近轴焦距、焦面、主面、反主面、节点与反节点。将 Optiland 几何斜率矩阵换算为约化斜率，与本地逐面矩阵核对，分方向处理无焦。接入追迹摘要、分析窗口、镜头表选区、CSV、澄光与 HTTP/MCP。（model.py · cardinal_axis / _matrix、imaging.py · cardinal_points / trace、engineering.py · cardinal_points 分支、static/engineering.js · drawCardinalPoints。按用户要求未运行测试。待核对单个柱面折射界面，n=1 到 1.5、Ry=50 mm、Rx 无限、A₂=0，解析预期 XZ 无焦，YZ 像方焦距 150 mm、主面均在顶点、两节点均在 +50 mm，绝对误差 ≤1e-8 mm。另待核对胶合子组、非零 A₂、工作台历史与 OpticStudio。）
 - [x] 同轴透射镜头按径向、X、Y 质心 RMS 快速聚焦，保留联合调焦。用双轴基点矩阵计算当前物距的近轴像距，实光线按视场和波长加权评价。支持 RMSX、RMSY、整组 EFLX、EFLY、BFLX、BFLY，区分实际光斑与近轴焦面。（imaging.py · trace / cardinal_points、optical_solves.py · axial_exit、design.py · Limits / _operand_values / _single_summary / _solve、static/manual.js / studies.js / desktop.js、agent.py，未运行测试）
 - [x] 同轴透射柱面和环曲面支持 X 旋转半径及 Y 向偶次系数的共享优化、参数扫描、制造误差、灵敏度、补偿、蒙特卡洛和单件复算。ZMX 读写 TOROIDAL 的 VPAR 1 至 8 及主波长整组 EFLX/EFLY 等式软目标。（design.py · Parameter / optimize / scan / sensitivity / tolerance / replay_trial、static/plans.js / configurations.js、zmx_controls.py / zmx_export.py / zmx_merit.py，未运行测试）
-- [ ] 扩展柱面与环曲面的双轴入瞳瞄准、像方及工作 F/#、非旋转对称波前与衍射评价。当前只用 Y 子午近轴量作为引擎发射基准。
+- [x] 同轴透射柱面与环曲面按 XZ、YZ 分别计算近轴入瞳位置、直径和浮动光阑投影，近轴发射按物距投到统一参考面。迭代、稳健瞄准沿用 Optiland。（imaging.py · entrance_pupils、dual_pupil.py，未运行测试）
+- [x] 在工作台和澄光按谱线查两向像方、近轴工作 F/# 及各视场实光线工作 F/#，可查看五条光线和导出 CSV。（imaging.py · aperture_axes、pupil.py · working_fno、static/engineering.js，未运行测试）
+- [ ] 柱面与环曲面支持按指定方向输入像方或近轴工作 F/#，支持非旋转对称波前与衍射评价。
 - [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
 - [ ] 支持 XY 多项式、Zernike 和网格矢高自由曲面，报告有效域和求交失败位置。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。
@@ -199,6 +201,8 @@ ruff format --check opticcopilot tests
 - [ ] 支持膜层厚度与材料联合优化、多角度光谱目标及膜厚公差。角度和波长扫描已有 s/p 反射与透射相位及相对延迟输出（engineering.py · coating_data）。
 
 ### 评价函数与优化引擎
+
+- [x] 按谱线和视场用 WFNO、SFNO、TFNO 评价实光线四边缘、弧矢和子午工作 F/#，同一工况共用追迹结果。支持需求表生成评价行。（design.py · _operand_values、pupil.py · working_field、merit_wizard.py、static/studies.js，未运行测试）
 
 - [x] 评价函数支持实光线交点和方向余弦、RMS、MTF、波前、通光及几何约束。支持扫描、有界最小二乘、多起点、差分进化及联合复核。（design.py）
 - [x] 评价函数 YNIP 按指定面及谱线计算近轴 YNI，支持逐色展开、优化和单结构 ZMX 独立行进出。（design.py · _operand_values、zmx_merit.py、static/studies.js，未运行测试）
@@ -445,6 +449,9 @@ ruff format --check opticcopilot tests
 ### 待验证事项
 
 以下条目只在实际完成相应验证后打勾，记录所用版本、条件、误差和结论。历史通过数只对应当时的代码与用例集合，不能沿用到后续提交。
+
+- [ ] 双轴入瞳与工作 F/#（未运行测试）。空气中无限共轭，S1 仅 Rx = 50 mm，n = 1.5，厚 5 mm，S2 为平面浮动光阑，净半径 5 mm。按折射和平移矩阵，X 向 A = 29/30、Y 向 A = 1，B 均为 10/3 mm。应得 EPLx = 100/29、EPLy = 10/3、EPDx = 300/29、EPDy = 10 mm，像方与近轴工作 F/# 在 X 向为 29/3，Y 向无有限值。绝对误差 ≤ 1e-8（长度用 mm）。
+- [ ] 工作 F/# 实光线（未运行测试）。同轴空气平板模型，两面 n = 1，物距 100 mm，物方半锥角 30°，孔径足够大。四边缘 NA = 0.5，WFNO、SFNO、TFNO 均为 1，绝对误差 ≤ 1e-8。另核对有限物距环曲面、迭代瞄准、面遮挡与边缘失效的区别、OpticStudio 逐场对照、评价行复用、历史与 CSV。
 
 - [ ] 方向聚焦与优化。空气中 X 向平凸柱面镜，首面 Rx = 50 mm、Ry 无穷大，n = 1.5、厚 5 mm、后面平面。按单折射面光焦度和玻璃内平移解析计算，EFLX = 100 mm，BFLX = 96⅔ mm，Y 无焦。物距 200 mm 时 X、Y 近轴像距分别为 196⅔ 和 −203⅓ mm，目标绝对误差 ≤ 1e−8 mm。交换轴向，核对无焦目标报错和参考平面。以独立像距扫描的加权质心 RMS 极小点对照快速聚焦，检查边界、通光比例、各色各场非等权、RMSX/Y 逐行值与同瞳实光线一致性。复核 X 半径和 Y 偶次项的扫描、优化、±σ、补偿、固定种子逐件重放及工程重开。对照 OpticStudio 19.4 的主波长 EFLX/Y、四种长度单位和零系数 VPAR 往返，包括局部面组和非主波长不映射。
 

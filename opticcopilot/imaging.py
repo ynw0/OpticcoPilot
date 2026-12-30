@@ -559,15 +559,22 @@ def fft_psf(system, field, grid, lens):
 
 
 def _otf_from_psf(image, pixel_um, frequencies, offset_mm=(0., 0.)):
-    """归一化有限像面窗口的复 OTF。输入坐标按 X/Y，输出沿 T(Y)、S(X)。"""
+    """在离散光瞳频率网格上由 PSF 的 rfft 计算复 OTF 并线性插值，再施加主光线位移相位。输入按 X/Y，输出沿 T(Y)、S(X)。"""
     total = float(image.sum())
     if not math.isfinite(total) or total <= 0:
         raise ValueError("线扩散函数能量无效。")
+    f = np.asarray(frequencies, dtype=float)
     out = []
     for k in (1, 0):
-        lsf = image.sum(axis=k)
-        positions = (np.arange(len(lsf)) - len(lsf)//2) * (pixel_um[k]/1000.) + offset_mm[k]
-        out.append(np.exp(-2j * np.pi * np.outer(frequencies, positions)) @ (lsf / total))
+        lsf = image.sum(axis=k) / total
+        n = len(lsf)
+        otf_grid = np.fft.rfft(np.fft.ifftshift(lsf))
+        df = 1000.0 / (n * float(pixel_um[k]))
+        f_grid = np.arange(len(otf_grid), dtype=float) * df
+        ot = np.interp(f, f_grid, otf_grid.real) + 1j * np.interp(f, f_grid, otf_grid.imag)
+        if offset_mm[k]:
+            ot = ot * np.exp(-2j * np.pi * f * float(offset_mm[k]))
+        out.append(ot)
     return out[0], out[1]
 
 

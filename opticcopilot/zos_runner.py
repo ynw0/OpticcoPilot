@@ -218,6 +218,44 @@ def trace_rays(system, pupil, hx, hy, wavelength):
     return rays
 
 
+def trace_polarized_ray(system, hx, hy, px, py, jx, jy, x_phase_deg, y_phase_deg, wavelength):
+    """调用 OpticStudio ZOS-API BatchRayTrace.CreateNormPol 执行偏振光线追迹并返回像面电场、强度与 Stokes。"""
+    import zospy as zp
+
+    tool = system.Tools.OpenBatchRayTrace()
+    try:
+        image_surface = system.LDE.NumberOfSurfaces - 1
+        ray_type = zp.constants.Tools.RayTrace.RaysType.Real
+        opd_mode = zp.constants.Tools.RayTrace.OPDMode.None_
+        data = tool.CreateNormPol(1, ray_type, float(jx), float(jy), float(x_phase_deg), float(y_phase_deg), image_surface)
+        data.ClearData()
+        data.AddRay(int(wavelength), float(hx), float(hy), float(px), float(py), opd_mode)
+        tool.RunAndWaitForCompletion()
+        data.StartReadingResults()
+        ok, ray_num, err, vig, exr, exi, eyr, eyi, ezr, ezi, intensity = data.ReadNextResult()
+        if not ok:
+            raise RuntimeError("ZOS-API 偏振光线追迹未返回有效记录。")
+        ex = complex(float(exr), float(exi))
+        ey = complex(float(eyr), float(eyi))
+        ez = complex(float(ezr), float(ezi))
+        s0 = float(abs(ex) ** 2 + abs(ey) ** 2)
+        s1 = float(abs(ex) ** 2 - abs(ey) ** 2)
+        s2 = float(2.0 * (ex * ey.conjugate()).real)
+        s3 = float(2.0 * (ex.conjugate() * ey).imag)
+        return {
+            "arrived": int(err) == 0 and int(vig) == 0,
+            "error": int(err),
+            "vignette": int(vig),
+            "intensity": float(intensity),
+            "ex": [float(ex.real), float(ex.imag)],
+            "ey": [float(ey.real), float(ey.imag)],
+            "ez": [float(ez.real), float(ez.imag)],
+            "stokes": [s0, s1, s2, s3],
+        }
+    finally:
+        tool.Close()
+
+
 def spot_stats(points):
     if not points:
         return None

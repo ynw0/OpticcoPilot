@@ -197,7 +197,8 @@ ruff format --check opticcopilot tests
 - [ ] 增加倾斜高斯束及光束文件读写，保留坐标、波长、束腰、复场和功率单位。
 - [ ] 从含像差的复场计算单模光纤耦合，支持横向偏移、倾斜和离焦。
 - [ ] 按模式或接收锥计算多模光纤耦合，明确采用的模型及适用范围。
-- [ ] 增加逐面偏振光线、Stokes、Mueller、偏振相位像差和透射光扇。
+- [x] 实现逐面三维偏振光线追迹，复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、二向衰减、相位延迟、累计 Stokes 矢量、DOP、2×2 Jones 与 4×4 Mueller 矩阵，并接通工作台、CSV 导出与 ZOS-API `CreateNormPol` 对照。（polarization.py · polarization_ray_trace / jones_to_mueller、tools.py、api.py、zos_runner.py · trace_polarized_ray、zos_engine.py、static/index.html / diagnostics.js / analysis-view.js / workspace.js，未运行测试）
+- [ ] 扩展全瞳偏振相位像差图与偏振透射光扇。
 - [ ] 支持双折射介质中的普通光与非普通光传播，记录相位差和能量分配。
 - [ ] 支持膜层厚度与材料联合优化、多角度光谱目标及膜厚公差。角度和波长扫描已有 s/p 反射与透射相位及相对延迟输出（engineering.py · coating_data）。
 

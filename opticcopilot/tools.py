@@ -52,6 +52,7 @@ from .zmx import LibraryQuery, Sample, ZmxUnit, library, sample
 from .engineering import Engineering, engineering
 from .wave_optics import WaveOptics, wave_optics
 from .optical_solves import solve_report
+from .polarization import PolarizationRay, polarization_ray_trace
 from .reverse_elements import ReverseElements, reverse_elements
 from .optimization_targets import OptimizationTargets, optimization_targets
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, Positive, glass_indices
@@ -259,6 +260,10 @@ TOOLS = {
         SingleRay,
         "从归一化瞳坐标 px、py 发射真实光线，支持透射、反射面（n='mirror'）、折反射、偏心倾斜、坐标断点与返回及折叠光路。逐面返回局部和全局交点（mm）、局部和全局单位法线、局部和全局入射与出射方向余弦、局部入射角和光轴夹角（度）、面前/面后折射率、传播方向符号、分段与累计光程（mm）、通光状态及各面全局坐标基。有限物距以物点为零，无穷远以过全局原点的入射波前为零。",
     ),
+    "polarization_ray": (
+        PolarizationRay,
+        "沿单条实光线逐面计算三维偏振追迹：复用 Optiland 膜层传输矩阵输出各面 s/p 振幅与相位、透射率/反射率、二向衰减、相位延迟、累计 Stokes 矢量、偏振度（DOP）、2×2 Jones 与 4×4 Mueller 矩阵，并支持与 ZOS-API 偏振追迹对照。",
+    ),
     "ghosts": (
         GhostSpec,
         "计算当前镜头的轴上高斯光束鬼像。line 从 0 开始。阶数 2 或 4，裸表面，材料无体吸收。",
@@ -410,6 +415,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return wavefront(lens, params, detail)
     if name == "single_ray":
         return single_ray(lens, params)
+    if name == "polarization_ray":
+        return polarization_ray_trace(lens, params)
     if name == "diffraction":
         return diffraction(lens, params, detail)
     if name == "auto_apertures":

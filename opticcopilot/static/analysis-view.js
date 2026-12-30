@@ -653,6 +653,10 @@ function renderEngineComparison(comp, host=null) {
     const sr = comp.single_ray;
     const xy = sr.xy_mm ? "(" + fmt(sr.xy_mm[0], 5) + ", " + fmt(sr.xy_mm[1], 5) + ") mm" : "未到达像面";
     card.append(reportElement("p", "Zemax 实光线像面交点：" + xy + " · 错误码 " + sr.error + " · 渐晕 " + sr.vignette));
+  } else if (comp.polarization_ray) {
+    const pr = comp.polarization_ray;
+    const st = pr.stokes ? pr.stokes.map(v => fmt(v, 5)).join(", ") : "—";
+    card.append(reportElement("p", "Zemax 偏振追迹：透射强度 " + fmt(pr.intensity, 6) + " · Stokes (" + st + ") · 错误码 " + pr.error + " · 渐晕 " + pr.vignette));
   }
   if (host) host.append(card);
   return card;

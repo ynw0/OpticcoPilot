@@ -263,6 +263,47 @@ function renderDiagnostic(view,data,args,display,panel){
         }),
       );
     }
+  } else if (view === "polarization_ray") {
+    const s = data.summary;
+    panel.append(bar(`${data.wavelength_nm} nm · ${data.field_deg}° · P(${data.px}, ${data.py}) · 入射态 ${data.input_state} · 到达 ${data.arrived ? "是" : "否"}`));
+    if (s) {
+      panel.append(bar(
+        `总透射率 ${fmt(s.transmittance * 100, 3)}%`,
+        `无偏振透射率 ${fmt(s.unpolarized_transmittance * 100, 3)}%`,
+        `总二向衰减 ${fmt(s.total_diattenuation, 5)}`,
+        `总相位延迟 ${fmt(s.total_retardance_deg, 3)}°`,
+        `出射 DOP ${fmt(s.final_dop, 5)}`,
+      ));
+    }
+    panel.append(bar(control("导出逐面偏振 CSV", () => {
+      saveTableCsv("逐面偏振追迹", [
+        "面","面型","膜系","入射角 °","|ts|","|tp|","φs °","φp °","Ts","Tp","二向衰减 D","相位延迟 δ °","S0","S1","S2","S3","DOP","累计透射率","状态",
+      ], data.path.map(v => [
+        v.surface, v.surface_type, v.coating, v.incidence_deg, v.ts_amp, v.tp_amp, v.ts_phase_deg, v.tp_phase_deg,
+        v.Ts, v.Tp, v.diattenuation, v.retardance_deg,
+        ...(v.stokes ?? [null, null, null, null]), v.dop, v.transmittance, v.passed ? "通过" : (v.error ?? "中止"),
+      ]));
+    })));
+    drawTable(
+      ["面", "膜系", "入射角 °", "|ts| / |tp|", "φs / φp °", "Ts / Tp", "二向衰减 D", "延迟 δ °", "Stokes (S0..S3)", "DOP", "累计 T"],
+      data.path.map(v => [
+        v.surface === "image" ? "像面" : v.surface,
+        v.coating ?? "—",
+        fmt(v.incidence_deg, 4),
+        v.passed ? `${fmt(v.ts_amp, 4)} / ${fmt(v.tp_amp, 4)}` : "—",
+        v.passed ? `${fmt(v.ts_phase_deg, 2)} / ${fmt(v.tp_phase_deg, 2)}` : "—",
+        v.passed ? `${fmt(v.Ts, 5)} / ${fmt(v.Tp, 5)}` : "—",
+        fmt(v.diattenuation, 5),
+        fmt(v.retardance_deg, 3),
+        v.stokes ? v.stokes.map(x => fmt(x, 4)).join(", ") : "—",
+        fmt(v.dop, 4),
+        v.passed ? fmt((v.transmittance ?? 0) * 100, 3) + "%" : (v.error ?? "中止"),
+      ]),
+    );
+    if (s?.mueller_4x4) {
+      panel.append(bar("系统累计 4×4 Mueller 矩阵"));
+      drawTable(["", "M·0", "M·1", "M·2", "M·3"], s.mueller_4x4.map((row, idx) => ["M" + idx + "·", ...row.map(v => fmt(v, 6))]));
+    }
   } else if (view === "opd") {
     const canvas = document.createElement("canvas");
     canvas.width = 520;canvas.height = 570;
@@ -548,7 +589,7 @@ function analysisOptions() {
   $("stepLabel").hidden = $("spanLabel").hidden = view !== "through_focus";
   $("recalculate").hidden = view === "study";
   $("projection").hidden = view !== "field";
-  $("rayX").hidden = $("rayY").hidden = view !== "ray";
+  $("rayX").hidden = $("rayY").hidden = view !== "ray" && view !== "polarization_ray";
   engineeringOptions(view);
   updateWindowSamplingStatus();
   if(staleLiveAnalysis){$("standard").hidden=true;$("diagnostic").hidden=true;}
@@ -563,6 +604,7 @@ function analysisToolName(view) {
   if(view==="quality"||view==="energy")return "analyze";
   if(["standard_spot","spot_matrix","through_focus","field_survey","footprint","zernike","full_field"].includes(view))return view;
   if(view==="ray")return "single_ray";
+  if(view==="polarization_ray")return "polarization_ray";
   if(view==="psf")return "diffraction";
   if(view==="opd")return "wavefront";
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
@@ -605,11 +647,12 @@ function analysisRequest(view) {
       steps: $("steps").valueAsNumber, half_span_mm: $("span").valueAsNumber});
   } else if (view === "footprint") {
     Object.assign(args, {surface: +$("footSurface").value, rings: $("rings").valueAsNumber});
-  } else if (view === "ray") {
+  } else if (view === "ray" || view === "polarization_ray") {
     Object.assign(args, {
       field_deg: angle,
       px: $("px").valueAsNumber,
       py: $("py").valueAsNumber,
+      ...(view === "polarization_ray" ? { input_state: $("polarization")?.value === "unpolarized" ? "unpolarized" : "H" } : {}),
     });
   } else if (view === "psf") {
     Object.assign(args, { field_deg: angle, grid: Number($("grid").value) });

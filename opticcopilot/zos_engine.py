@@ -27,7 +27,7 @@ _ANALYSES = {
 }
 _ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf", "huygens_mtf": "huygens_mtf"}
 ZEMAX_CAPABLE_TOOLS = frozenset({
-    "analyze", "standard_spot", "single_ray", "engineering", *_ANALYSES,
+    "analyze", "standard_spot", "single_ray", "polarization_ray", "engineering", *_ANALYSES,
 })
 
 
@@ -188,6 +188,22 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     "xy_mm": ray.get("xy"),
                     "error": ray["error"],
                     "vignette": ray["vignette"],
+                }
+            elif name == "polarization_ray":
+                from .polarization import resolve_input_state
+
+                if spec.px**2 + spec.py**2 > 1:
+                    raise ValueError("光瞳坐标超出单位圆。")
+                hy = _field_y(lens, spec.field_deg)
+                _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
+                pol = zos_runner.trace_polarized_ray(system, 0.0, hy, spec.px, spec.py, jx, jy, px_deg, py_deg, line + 1)
+                payload["polarization_ray"] = {
+                    "field_deg": spec.field_deg,
+                    "wavelength_nm": lens.wavelengths[line],
+                    "px": spec.px,
+                    "py": spec.py,
+                    "input_state": spec.input_state,
+                    **pol,
                 }
             else:
                 op = _ENGINEERING[spec.kind] if name == "engineering" else _ANALYSES[name]

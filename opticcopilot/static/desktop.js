@@ -2025,11 +2025,91 @@ function switchSheet(tab) {
     return;
   }
   const field = tab === "fields", axis = $(tab), weights = $(field ? "fieldWeights":"waveWeights");
-  const table = document.createElement("table");
-  table.innerHTML = "<thead><tr><th>#</th><th>"+(field?"半视场 °":"波长 nm")+"</th><th>权重</th><th></th></tr></thead>";
-  const body = table.createTBody();
   const split = el => el.value.split(/[,，]/).map(v=>v.trim());
   const add = document.createElement("button");
+  if (field) {
+    const ftype = $("fieldType")?.value || "angle";
+    const unit = fieldUnit(ftype);
+    const typeSel = document.createElement("select");
+    const convSel = document.createElement("select");
+    for (const [k, meta] of Object.entries(FIELD_TYPE_META)) {
+      typeSel.add(new Option(meta.label + " (" + meta.unit + ")", k));
+      convSel.add(new Option(meta.label + " (" + meta.unit + ")", k));
+    }
+    typeSel.value = ftype;
+    convSel.value = ftype === "angle" ? "paraxial_image_height" : "angle";
+    typeSel.onchange = () => {
+      $("fieldType").value = typeSel.value;
+      $("fieldType").onchange();
+    };
+    const convBtn = control("换算到目标类型", () => guard(async () => {
+      const current = read();
+      const target_type = convSel.value;
+      if (target_type === current.field_type) return status("当前已是该视场类型。");
+      remember(current);
+      const res = await request("tool/convert_fields", {
+        lens: current,
+        args: { target_type, line: +$("line").value || 0 },
+      });
+      $("fieldType").value = res.target_type;
+      $("fields").value = res.fields.join(",");
+      $("fieldsX").value = res.fields_x ? res.fields_x.join(",") : "";
+      syncFieldTypeLabels();
+      resetResults();
+      refreshSolves();
+      switchSheet("fields");
+      const resNote = res.max_residual_mm > 0 ? " · 最大残差 " + res.max_residual_mm.toExponential(2) + " mm" : "";
+      status("已按 " + res.wavelength_nm + " nm 换算为" + (FIELD_TYPE_META[res.target_type]?.label || res.target_type) + resNote);
+    }));
+    const toolsBar = bar(reportElement("label", "视场类型 "), typeSel, reportElement("label", "换算目标 "), convSel, convBtn);
+    const table = document.createElement("table");
+    table.innerHTML = "<thead><tr><th>#</th><th>X (" + unit + ")</th><th>Y (" + unit + ")</th><th>权重</th><th></th></tr></thead>";
+    const body = table.createTBody();
+    function syncFields() {
+      future=[]; $("redo").disabled=true;
+      const data = Array.from(body.rows, row => [...row.querySelectorAll("input")].map(i => i.value));
+      const xs = data.map(v => v[0] === "" ? "0" : v[0]);
+      $("fieldsX").value = xs.some(v => Number(v) !== 0) ? xs.join(",") : "";
+      axis.value = data.map(v => v[1]).join(",");
+      weights.value = data.map(v => v[2]).join(",");
+      resetResults();
+      refreshSolves();
+    }
+    function appendField(vx, vy, w) {
+      const row = body.insertRow();
+      row.insertCell().textContent = body.rows.length;
+      for (const [label, value] of [["X 视场", vx], ["Y 视场", vy], ["权重", w]]) {
+        const input = document.createElement("input");
+        input.type="number"; input.step="any"; input.value=value;
+        input.setAttribute("aria-label", label + body.rows.length);
+        input.oninput = syncFields;
+        row.insertCell().append(input);
+      }
+      const del = document.createElement("button");
+      del.textContent="删除";
+      del.onclick=() => {
+        if (body.rows.length === 1) return;
+        try {remember(read());} catch {}
+        row.remove(); syncFields(); switchSheet(tab);
+      };
+      row.insertCell().append(del);
+    }
+    const xs = $("fieldsX").value.trim() ? split($("fieldsX")) : [];
+    const ws = split(weights);
+    split(axis).forEach((vy, i) => appendField(xs[i] ?? "0", vy, ws[i] || "1"));
+    add.textContent = "＋ 添加视场";
+    add.onclick = () => {
+      if (body.rows.length >= 20) return;
+      try {remember(read());} catch(e) {status(e.message,true); return;}
+      appendField("0", "", "1"); syncFields();
+      body.lastElementChild.querySelectorAll("input")[1].focus();
+    };
+    panel.append(toolsBar, table, add);
+    return;
+  }
+  const table = document.createElement("table");
+  table.innerHTML = "<thead><tr><th>#</th><th>波长 nm</th><th>权重</th><th></th></tr></thead>";
+  const body = table.createTBody();
   function sync() {
     future=[]; $("redo").disabled=true;
     const data = Array.from(body.rows,row => [...row.querySelectorAll("input")].map(i => i.value));
@@ -2041,7 +2121,7 @@ function switchSheet(tab) {
   function append(v,w) {
     const row = body.insertRow();
     row.insertCell().textContent = body.rows.length;
-    for (const [label,value] of [[field?"视场":"波长",v],["权重",w]]) {
+    for (const [label,value] of [["波长",v],["权重",w]]) {
       const input = document.createElement("input");
       input.type="number"; input.step="any"; input.value=value;
       input.setAttribute("aria-label",label+body.rows.length);
@@ -2059,9 +2139,9 @@ function switchSheet(tab) {
   }
   const ws=split(weights);
   split(axis).forEach((v,i)=>append(v,ws[i] || "1"));
-  add.textContent = field?"＋ 添加视场":"＋ 添加波长";
+  add.textContent = "＋ 添加波长";
   add.onclick = () => {
-    if (body.rows.length >= (field ? 20:12)) return;
+    if (body.rows.length >= 12) return;
     try {remember(read());} catch(e) {status(e.message,true); return;}
     append("",1); sync();
     body.lastElementChild.querySelector("input").focus();

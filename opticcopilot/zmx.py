@@ -376,16 +376,28 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     nf, nw = int(f[2]), int(f[3])
     if not (1 <= nf <= 20 and 1 <= nw <= MAX_WAVELENGTHS):
         raise ValueError(f"支持 1–20 个视场、1–{MAX_WAVELENGTHS} 条有效谱线。")
-    for k in ("XFLN","XFLD","VDXN","VDYN","VCXN","VCYN","VANN"):
+    for k in ("VDXN","VDYN","VCXN","VCYN","VANN"):
         if any(_column(header, k, nf, 0)):
-            raise ValueError(f"非零 {k} 无法映射到当前轴对称视场。")
-    field = _column(header, "YFLN" if "YFLN" in header else "YFLD", nf)
+            raise ValueError(f"非零渐晕因子 {k} 暂不支持直接导入。")
+    field_x_raw = _column(header, "XFLN" if "XFLN" in header else "XFLD", nf, 0)
+    field_y_raw = _column(header, "YFLN" if "YFLN" in header else "YFLD", nf, 0)
     distance = None if rows[0]["DISZ"][0].upper() == "INFINITY" else _number(rows[0]["DISZ"])
-    if int(f[0]) == 1 and distance and distance > 0:
-        field = [math.degrees(math.atan(y/distance)) for y in field]
+    if distance is not None:
         distance *= scale
-    elif int(f[0]) != 0 or distance is not None:
-        raise ValueError("支持无穷远角度视场或有限共轭物高视场。")
+    ftyp_code = int(f[0])
+    ftyp_map = {0: "angle", 1: "object_height", 2: "paraxial_image_height", 3: "real_image_height"}
+    if ftyp_code not in ftyp_map:
+        raise ValueError(f"暂不支持 ZMX 视场类型 FTYP={ftyp_code}。")
+    field_type = ftyp_map[ftyp_code]
+    if field_type == "object_height" and (distance is None or distance <= 0):
+        raise ValueError("物高视场需要正的有限物距。")
+    if field_type == "angle":
+        field_x = field_x_raw
+        field = field_y_raw
+    else:
+        field_x = [v * scale for v in field_x_raw]
+        field = [v * scale for v in field_y_raw]
+    fields_x = field_x if any(v != 0 for v in field_x) else None
     waves = [_number(slots[i], 1)*1000 for i in range(1,nw+1)]
     weights = [_number(slots[i], 2) for i in range(1,nw+1)]
     primary = int(header["PWAV"][0])-1
@@ -421,7 +433,8 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
             errors.append(f"第 {i} 面转换失败，{exc}")
     if errors:
         raise ValueError("\n".join(errors))
-    lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, fields=field,
+    lens = Lens(name=" ".join(header.get("NAME", [])) or fallback, field_type=field_type,
+                fields=field, fields_x=fields_x,
                 field_weights=_column(header,"FWGN",nf,1), object_distance_mm=distance,
                 wavelengths=waves, wavelength_weights=weights, surfaces=surfaces, solves=rules,
                 working_fno_line=primary,

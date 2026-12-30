@@ -253,11 +253,19 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
             radius=np.inf,
         )
     distance = lens.object_distance_mm
-    o.fields.set_type("angle" if distance is None else "object_height")
-    for field in lens.fields:
-        # 有限物距按首面顶点定义角度，避免各色入瞳位置变化导致物点漂移。
-        height = distance * np.tan(np.radians(field)) if distance else field
-        o.fields.add(y=float(height))
+    if lens.field_type == "angle" and not lens.has_2d_fields:
+        o.fields.set_type("angle" if distance is None else "object_height")
+        for field in lens.fields:
+            # 有限物距按首面顶点定义角度，避免各色入瞳位置变化导致物点漂移。
+            height = distance * np.tan(np.radians(field)) if distance else field
+            o.fields.add(y=float(height))
+    else:
+        from .fields import resolve_object_fields
+
+        resolved = resolve_object_fields(lens, line)
+        o.fields.set_type(resolved["optiland_type"])
+        for ox, oy in resolved["coords"]:
+            o.fields.add(x=float(ox), y=float(oy))
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     for j in range(len(lens.wavelengths)) if all_wavelengths else [line]:
         o.wavelengths.add(value=lens.wavelengths[j] / 1000, is_primary=j == line, weight=weights[j] if all_wavelengths else 1.0)
@@ -314,6 +322,13 @@ def normalized_field(system, angle):
     if system.object_surface.is_infinite:
         return angle / maximum
     return -float(np.asarray(system.object_surface.geometry.cs.z).item()) * np.tan(np.radians(angle)) / maximum
+
+
+def normalized_field_xy(system, index: int) -> tuple[float, float]:
+    """按视场索引返回 Optiland 归一化视场坐标 (Hx, Hy)，支持独立 X/Y 及四种视场类型。"""
+    maximum = system.fields.max_field or 1.0
+    field = system.fields.fields[index]
+    return float(field.x) / maximum, float(field.y) / maximum
 
 
 def aperture_axes(lens, line, system):
@@ -402,9 +417,10 @@ def chief_intercept(system, field):
     return xy if ray.i[0] > 0 and np.isfinite(xy).all() else None
 
 
-def chief_ray(system, angle, image_frame=None, propagation_sign=1):
-    hy = normalized_field(system, angle)
-    ray = system.trace_generic(0.0, hy, 0.0, 0.0, system.primary_wavelength)
+def chief_ray(system, angle, image_frame=None, propagation_sign=1, *, hx=0.0, hy=None):
+    if hy is None:
+        hy = normalized_field(system, angle)
+    ray = system.trace_generic(hx, hy, 0.0, 0.0, system.primary_wavelength)
     if ray.i[0] <= 0 or not np.isfinite([ray.i[0], ray.x[0], ray.y[0], ray.z[0], ray.L[0], ray.M[0], ray.N[0]]).all():
         return None
     if image_frame is not None:
@@ -415,10 +431,13 @@ def chief_ray(system, angle, image_frame=None, propagation_sign=1):
             "x_mm": float(pos[0]),
             "angle_deg": float(np.degrees(np.arctan2(direction[1], abs(direction[2])))),
         }
-    return {
+    out = {
         "height_mm": float(ray.y[0]),
         "angle_deg": float(np.degrees(np.arctan2(ray.M[0], propagation_sign * ray.N[0]))),
     }
+    if hx:
+        out["x_mm"] = float(ray.x[0])
+    return out
 
 
 def fft_axes(system, field, grid):
@@ -561,13 +580,16 @@ def trace(
                     profiles.append(pts)
         from optiland.paraxial_path import UnsupportedParaxialGeometryError
 
-        for angle in lens.fields:
+        field_points = lens.field_points()
+        for f_idx, (fx_val, angle) in enumerate(field_points):
+            hx_f, hy_f = normalized_field_xy(o, f_idx)
+            flabel = f"({fx_val:g}, {angle:g}){lens.field_unit}" if lens.has_2d_fields else f"{angle:g}{lens.field_unit}"
             try:
-                bundle = trace_bundle(o, lens, (0., normalized_field(o, angle)), rings)
+                bundle = trace_bundle(o, lens, (hx_f, hy_f), rings)
             except UnsupportedParaxialGeometryError as exc:
                 raise ValueError(_UNSUPPORTED_PARAXIAL_MSG) from exc
             except ValueError as exc:
-                raise ValueError(f"{angle:g}°、{wave:g} nm 追迹失败，{exc}") from exc
+                raise ValueError(f"{flabel}、{wave:g} nm 追迹失败，{exc}") from exc
             group = o.surfaces
             xg, yg, zg = np.asarray(group.x[-1]), np.asarray(group.y[-1]), np.asarray(group.z[-1])
             power = bundle.power
@@ -584,6 +606,9 @@ def trace(
             dx, dy = lx - cx, ly - cy
             row = {
                 "field_deg": angle,
+                "field_x": fx_val,
+                "field_type": lens.field_type,
+                "field_unit": lens.field_unit,
                 "rms_um": float(np.sqrt(np.average(dx**2 + dy**2, weights=weights)) * 1000),
                 "image_height_mm": float(cy),
                 "arrived": int(ok.sum()),
@@ -594,7 +619,7 @@ def trace(
             if coaxial or lens.has_toroid:
                 row.update(rms_x_um=float(np.sqrt(np.average(dx**2, weights=weights))*1000),
                            rms_y_um=float(np.sqrt(np.average(dy**2, weights=weights))*1000))
-            if not coaxial:
+            if not coaxial or lens.has_2d_fields:
                 row["image_x_mm"] = float(cx)
             if detail or with_chief:
                 # 只统计抵达像面的光线，按光线剩余强度计算几何包围能量。
@@ -636,9 +661,10 @@ def trace(
             row["mean_intensity"] = float(power[ok].sum())
             fields.append(row)
         if detail or with_chief or frequency is not None:
-            for field in fields:
-                field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame, final_sign)
-        if with_distortion:
+            for f_idx, field in enumerate(fields):
+                hx_f, hy_f = normalized_field_xy(o, f_idx)
+                field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame, final_sign, hx=hx_f, hy=hy_f)
+        if with_distortion and not lens.has_2d_fields and lens.field_type == "angle":
             fields[0]["distortion_pct"] = None
             for field, sample in zip(
                 fields[1:], distortion(o, lens.fields[1:]), strict=True
@@ -653,9 +679,9 @@ def trace(
                         for axis in ("T", "S")
                     }
                     continue
-                hy = normalized_field(o, row["field_deg"])
+                hx_f, hy_f = normalized_field_xy(o, f_idx)
                 try:
-                    psf_data = _fft_psf_eval(o, (0.0, hy), grid)
+                    psf_data = _fft_psf_eval(o, (hx_f, hy_f), grid)
                 except ValueError as exc:
                     raise ValueError(f"{row['field_deg']}°、{wave} nm，{exc}") from exc
                 if _psf_cache is not None:

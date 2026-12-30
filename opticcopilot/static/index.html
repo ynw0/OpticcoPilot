@@ -65,7 +65,14 @@
             </select></label>
           </details>
           <details open><summary>视场</summary>
-            <label>半视场 °<input id="fields"></label>
+            <label>视场类型<select id="fieldType">
+              <option value="angle">视场角 (°)</option>
+              <option value="object_height">物高 (mm)</option>
+              <option value="paraxial_image_height">近轴像高 (mm)</option>
+              <option value="real_image_height">实像高 (mm)</option>
+            </select></label>
+            <label><span id="fieldYLabel">Y 视场 °</span><input id="fields"></label>
+            <label><span id="fieldXLabel">X 视场 °</span><input id="fieldsX" placeholder="留空为 0"></label>
             <label>权重<input id="fieldWeights" placeholder="等权"></label>
           </details>
           <details open><summary>波长</summary>

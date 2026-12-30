@@ -563,8 +563,14 @@ class Lens(Model):
     wavelengths: list[Annotated[float, Field(gt=200, lt=100000)]] = Field(
         min_length=1, max_length=MAX_WAVELENGTHS
     )
-    fields: list[Annotated[float, Field(ge=0, lt=90)]] = Field(
+    field_type: Literal["angle", "object_height", "paraxial_image_height", "real_image_height"] = Field(
+        default="angle", description="视场定义类型：视场角(°)、物高(mm)、近轴像高(mm)、实像高(mm)"
+    )
+    fields: list[Finite] = Field(
         min_length=1, max_length=20
+    )
+    fields_x: list[Finite] | None = Field(
+        default=None, description="可选独立 X 视场坐标，长度与 fields 一致；留空表示全部 X=0"
     )
     surfaces: list[Surface] = Field(min_length=1, max_length=100)
     solves: list[Solve] = Field(default_factory=list)
@@ -580,6 +586,18 @@ class Lens(Model):
     @property
     def has_mirrors(self):
         return any(s.is_mirror for s in self.surfaces)
+
+    @property
+    def has_2d_fields(self):
+        return bool(self.fields_x and any(x != 0 for x in self.fields_x))
+
+    @property
+    def field_unit(self):
+        return "°" if self.field_type == "angle" else "mm"
+
+    def field_points(self) -> list[tuple[float, float]]:
+        xs = self.fields_x if self.fields_x is not None else [0.0] * len(self.fields)
+        return [(float(x), float(y)) for x, y in zip(xs, self.fields, strict=True)]
 
     def is_solved(self, surface, parameter):
         return any(r.surface == surface and r.parameter == parameter for r in self.solves)
@@ -609,8 +627,20 @@ class Lens(Model):
                               (self.wavelength_weights, self.wavelengths)):
             if weights is not None and len(weights) != len(axis):
                 raise ValueError("权重数量必须与视场或波长数量相同。")
-        if self.fields != sorted(set(self.fields)) or self.fields[0] != 0:
-            raise ValueError("请从轴上视场 0° 开始，按递增顺序输入视场。")
+        if self.field_type == "object_height" and self.object_distance_mm is None:
+            raise ValueError("物高视场需要有限物距。")
+        if self.fields_x is not None and len(self.fields_x) != len(self.fields):
+            raise ValueError("X 视场数量必须与 Y 视场数量相同。")
+        points = self.field_points()
+        if self.field_type == "angle":
+            for x, y in points:
+                if abs(x) >= 90 or abs(y) >= 90 or math.hypot(x, y) >= 90:
+                    raise ValueError("视场角须小于 90°。")
+        if self.fields_x is None and self.field_type == "angle":
+            if any(y < 0 for y in self.fields) or self.fields != sorted(set(self.fields)) or self.fields[0] != 0:
+                raise ValueError("请从轴上视场 0° 开始，按递增顺序输入视场。")
+        elif len(set(points)) != len(points):
+            raise ValueError("视场点 (X, Y) 不能重复。")
         if len(set(self.wavelengths)) != len(self.wavelengths):
             raise ValueError("波长不能重复。")
         coaxial = self.is_coaxial

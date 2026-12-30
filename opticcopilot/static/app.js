@@ -91,6 +91,20 @@ async function request(path, body, extraHeaders={}) {
     );
   return data;
 }
+const FIELD_TYPE_META = {
+  angle: { label: "视场角", unit: "°" },
+  object_height: { label: "物高", unit: "mm" },
+  paraxial_image_height: { label: "近轴像高", unit: "mm" },
+  real_image_height: { label: "实像高", unit: "mm" },
+};
+function fieldUnit(type = $("fieldType")?.value || "angle") {
+  return (FIELD_TYPE_META[type] || FIELD_TYPE_META.angle).unit;
+}
+function syncFieldTypeLabels() {
+  const u = fieldUnit();
+  if ($("fieldYLabel")) $("fieldYLabel").textContent = "Y 视场 " + u;
+  if ($("fieldXLabel")) $("fieldXLabel").textContent = "X 视场 " + u;
+}
 function resetResults() {
   const retained=invalidateLiveAnalysis("镜头或系统参数已更改");
   lines = [];
@@ -245,7 +259,10 @@ function editor() {
     $("advanced").onchange();
   }
   $("waves").value = lens.wavelengths;
+  $("fieldType").value = lens.field_type ?? "angle";
   $("fields").value = lens.fields;
+  $("fieldsX").value = lens.fields_x ? lens.fields_x.join(",") : "";
+  syncFieldTypeLabels();
   $("count").textContent = lens.surfaces.length + " 个面";
   ++solveRevision;
   clearTimeout(refreshTimer);
@@ -442,7 +459,14 @@ function read() {
     aiming: $("aiming").value,
     object_distance_mm: $("objectDistance").value === "" ? null : $("objectDistance").valueAsNumber,
     wavelengths: list($("waves").value),
+    field_type: $("fieldType").value || "angle",
     fields: list($("fields").value),
+    fields_x: (() => {
+      const raw = $("fieldsX").value.trim();
+      if (!raw) return null;
+      const arr = list(raw);
+      return arr.some(v => v !== 0) ? arr : null;
+    })(),
     surfaces,
     solves:structuredClone($("rows").solves??[]),
   };
@@ -669,6 +693,17 @@ function finishRun(name, body, r) {
   if (name === "analyze") {record.display_line=Number($("line").value);markLiveAnalysisCurrent(record);updateWindowSamplingStatus(body.args);}
 }
 $("mode").onchange = $("source").onchange = updateMode;
+if ($("fieldType")) {
+  $("fieldType").onchange = () => {
+    syncFieldTypeLabels();
+    resetResults();
+    refreshSolves();
+    if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active")?.dataset.sheet === "fields") switchSheet("fields");
+  };
+}
+if ($("fieldsX")) {
+  $("fieldsX").oninput = () => { resetResults(); refreshSolves(); };
+}
 if ($("computeEngine")) {
   $("computeEngine").onchange = () => {
     const val = $("computeEngine").value;

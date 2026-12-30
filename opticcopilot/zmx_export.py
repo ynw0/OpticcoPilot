@@ -138,12 +138,29 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     scale = MM_PER_UNIT[unit]
     env = lens.environment
     distance = lens.object_distance_mm / scale if lens.object_distance_mm else None
-    y = [distance*math.tan(math.radians(a)) for a in lens.fields] if distance else lens.fields
+    pts = lens.field_points()
+    if lens.field_type == "angle":
+        if distance:
+            x_exp = [distance * math.tan(math.radians(vx)) for vx, _ in pts]
+            y_exp = [distance * math.tan(math.radians(vy)) for _, vy in pts]
+            ftyp_export_code = "1"
+            opt_ftype = "object_height"
+        else:
+            x_exp = [vx for vx, _ in pts]
+            y_exp = [vy for _, vy in pts]
+            ftyp_export_code = "0"
+            opt_ftype = "angle"
+    else:
+        x_exp = [vx / scale for vx, _ in pts]
+        y_exp = [vy / scale for _, vy in pts]
+        ftyp_export_code = {"object_height": "1", "paraxial_image_height": "2", "real_image_height": "3"}[lens.field_type]
+        opt_ftype = "object_height" if distance else "angle"
+    y = y_exp
     aperture = {"workingFNO":"imageFNO", "objectCone":"objectNA"}.get(lens.aperture_type, lens.aperture_type)
     model = ZemaxDataModel(
         name=_one_line(lens.name),
         aperture={aperture: lens.epd / scale if aperture == "EPD" else lens.aperture_value},
-        fields=dict(num_fields=len(y), type="object_height" if distance else "angle", y=y,
+        fields=dict(num_fields=len(y), type=opt_ftype, y=y,
                     weights=lens.field_weights or [1]*len(y)),
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
@@ -225,6 +242,12 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         key, *args = record.split()
         if key == "UNIT":
             record = " ".join(["UNIT", unit, *args[1:]])
+        elif key == "FTYP" and args:
+            record = "FTYP " + " ".join([ftyp_export_code, *args[1:]])
+        elif key == "XFLN":
+            record = "XFLN " + _numbers(x_exp)
+        elif key == "YFLN":
+            record = "YFLN " + _numbers(y_exp)
         elif key == "WAVM" and lens.wavelength_weights:
             weight = lens.wavelength_weights[int(args[0])-1]
             record = f"WAVM {args[0]} {args[1]} {weight:.17g}"

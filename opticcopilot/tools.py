@@ -25,6 +25,7 @@ from .aberrations import (
 )
 from .asphere_study import AsphereStudy, asphere_study
 from .candidate_study import CandidateStudy, candidate_study
+from .fields import FieldConversion, convert_fields
 from .full_field import FullField, full_field
 from .design import (
     MAX_OPERANDS, Configuration, Operand, Parameter, Variable, Substitution, substitute, TrialReplay, replay_trial,
@@ -154,6 +155,10 @@ TOOLS = {
     "match_glasses": (GlassMatch, "按当前面后介质、谱线权重和温压，在真实玻璃目录中找折射率相近的候选。"
                       "返回完整牌号和逐色差值，不改处方。单谱线不能推断色散，整镜性能需再用 substitute 复核。"),
     "glass_catalog": (GlassCatalog, "浏览实际 AGF/Optiland 玻璃目录、玻璃图和薄透镜热光焦度图；可选多种材料比较色散、内透射率、热特性及来源版本。"),
+    "convert_fields": (
+        FieldConversion,
+        "在视场角(angle)、物高(object_height)、近轴像高(paraxial_image_height)和实像高(real_image_height)之间精确换算当前镜头的二维 (X, Y) 视场坐标。",
+    ),
     "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
     "reverse_elements": (
         ReverseElements,
@@ -331,6 +336,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         require_coaxial(lens, "同轴优化目标模板")
         require_transmissive(lens, "优化目标模板")
         return optimization_targets(lens, params)
+    if name == "convert_fields":
+        return convert_fields(lens, params)
     if name == "solve_report":
         return solve_report(lens)
     if name == "reverse_elements":

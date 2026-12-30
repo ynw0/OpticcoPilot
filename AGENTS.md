@@ -108,7 +108,7 @@ ruff format --check opticcopilot tests
 - [x] 设置入瞳直径、像方空间 F/#、物方 NA、浮动光阑、近轴工作 F/#、物方半锥角。半锥角以空气物方 NA 求参考入瞳。（imaging.py）
 - [x] 物方锥角支持等角度和等立体角发射。按主光线构造实光束，给出实际发射角、方向余弦、立体角权重、像面落点与失效面。几何点列、矩阵、自动净口径、几何 MTF、通量及使用主追迹的优化和公差共用采样。工作台与澄光共用 engineering 的 object_cone。（cone.py · trace_bundle / cone_report、imaging.py · trace、spot_analysis.py · standard_spot、static/engineering.js · drawCone，未运行测试）
 - [ ] 为有限物距的物方光锥提供跨引擎逐光线对照。按同一物点、发射方向与权重配对，核对首个失效面及像面坐标。当前 OS 同瞳复算不适用。
-- [ ] 扩展视场类型，支持独立 X/Y 场点、物高、近轴像高和实像高之间的转换与反求。
+- [x] 扩展视场类型，支持独立 X/Y 场点、物高、近轴像高和实像高之间的转换与反求。（model.py · Lens.field_type/fields_x、fields.py · resolve_object_fields/convert_fields、imaging.py · normalized_field_xy、zmx.py / zmx_export.py、static/desktop.js，未运行测试）
 - [x] 在单元格中切换固定、变量、求解和拾取状态，显示依赖来源，保存工程后可恢复。（static/solves.js · solveDialog、static/desktop.js · variableLabels、api.py · Project，未运行测试）
 - [x] 实现同名数值参数 Pickup 比例、偏移和符号联动，检测循环依赖，增删或移动镜面时维护拾取引用。（model.py · resolve_surfaces、static/solves.js，未运行测试）
 - [x] 增加跨参数同量纲拾取与材料牌号联动。（model.py · resolve_surfaces、static/solves.js，长度列可跨列拾取，未运行测试）

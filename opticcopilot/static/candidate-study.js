@@ -330,8 +330,8 @@ function meritComparison(before,after,left,right){
 async function reverseDialog(prior=null){
   const original=read(),range=selectedSurfaceRange();
   const panel=info("翻转镜组");
-  if(!isLensCoaxial(original)||original.surfaces.some(isMirrorSurface)){
-    panel.append("镜组翻转支持同轴纯透射镜头。");return;
+  if(!supportsAxialAnalysis(original)||original.surfaces.some(isMirrorSurface)){
+    panel.append("镜组翻转支持旋转对称的同轴纯透射镜头。");return;
   }
   const message=reportElement("p","正在核对镜片边界…");
   panel.append(message);

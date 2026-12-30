@@ -382,7 +382,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
 
     from optiland.analysis.spot_diagram import SpotData, SpotDiagram
 
-    require_coaxial(lens, "同轴标准点列图与 OS 同瞳复算")
+    require_coaxial(lens, "同轴标准点列图", allow_toroidal=True)
     lines = list(range(len(lens.wavelengths))) if spec.line is None else [spec.line]
     reference_line = spec.reference_line if spec.line is None else spec.line
     if max(*lines, reference_line) >= len(lens.wavelengths):

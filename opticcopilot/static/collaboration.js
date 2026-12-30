@@ -578,6 +578,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
   const names = {
     comment: "备注", radius: "半径", gap: "轴向间距", n: "折射率",
     clear: "通光半径", conic: "圆锥系数", stop: "光阑",
+    surface_type:"面型",radius_x:"X 旋转半径",a2:"A2",a12:"A12",a14:"A14",
     coating:"界面", layers:"膜层", apertures:"孔径与遮光", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])),
   };
   for(let i=0;i<Math.max(lens.surfaces.length,next.surfaces.length);i++){
@@ -644,8 +645,8 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
 }
 
 async function reviewCandidate() {
-  const args = currentAnalysis();
   const baseline = read();
+  const args = qualityArgs(supportsAxialAnalysis(baseline)?candidate:baseline,false);
   if (
     JSON.stringify(baseline.fields) !== JSON.stringify(candidate.fields) ||
     JSON.stringify(baseline.wavelengths) !==
@@ -695,6 +696,9 @@ async function reviewCandidate() {
           "/" +
           next.launched,
       );
+      if(Number.isFinite(field.rms_x_um)&&Number.isFinite(next.rms_x_um))
+        rows.push(...["x","y"].map(k=>"RMS "+k.toUpperCase()+"　"+fmt(field["rms_"+k+"_um"],3)+" → "+fmt(next["rms_"+k+"_um"],3)+" μm"));
+      if(!field.mtf || !next.mtf)return;
       for (const dir of ["T", "S"])
         rows.push(
           "MTF " +
@@ -715,7 +719,7 @@ async function reviewCandidate() {
     });
   });
   let structureReport=null;
-  if(candidatePlan?.limits.configurations.length){
+  if(candidatePlan?.limits.configurations.length && supportsAxialAnalysis(candidate)){
     structureReport=await request("tool/merit",{lens:candidate,args:candidatePlan.limits});
     rows.push("候选多重结构 · "+structureReport.rings+" 环复核");
     for(const c of structureReport.configurations)
@@ -733,7 +737,7 @@ async function reviewCandidate() {
   };
   candidateProvenance=candidateArchiveSource(candidate,candidatePlan,record);
   $("download").disabled = false;
-  status("当前 → 候选 · " + args.rings + " 环 · " + args.frequency + " lp/mm");
+  status("当前 → 候选 · " + args.rings + " 环" + (args.frequency?" · "+args.frequency+" lp/mm":" · 几何追迹"));
 }
 
 function setupAgentGuidance() {

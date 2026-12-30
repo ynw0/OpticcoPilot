@@ -63,13 +63,27 @@ def curve(title, x, **series):
 
 def surface_data(s):
     h = np.linspace(-s.clear, s.clear, 161)
-    z = [s.sag(v) for v in h]
     c = 1 / s.radius if s.radius else 0
     q = np.sqrt(1 - (1 + s.conic) * (h*c)**2)
     slope = s.sag_slope(h)
     second = c/q**3
-    for k, a in enumerate(s.asphere, 3):
+    for k, a in s.meridian_terms():
         second += k*(k-1)*a*abs(h)**(k-2)
+    if s.is_toroidal:
+        geometry = s.toroidal_geometry()
+        zero = np.zeros_like(h)
+        zx, zy = geometry.sag(h, zero), geometry.sag(zero, h)
+        cx = 1/s.radius_x if s.radius_x else 0.
+        sx = cx*h / np.sqrt(1-(cx*h)**2)
+        ky = second / np.hypot(1., slope)**3
+        kx = np.full_like(h, cx)
+        return dict(note="局部 XZ 为圆弧或直线，YZ 为圆锥基底加偶次项。曲率取各截面有符号平面曲率，单位 1/mm。",
+                    curves=[curve("矢高 mm / 坐标 mm", h, XZ=zx, YZ=zy),
+                            curve("斜率 / 坐标 mm", h, XZ=sx, YZ=slope),
+                            curve("截面曲率 1/mm / 坐标 mm", h, XZ=kx, YZ=ky)],
+                    columns=["坐标 mm", "XZ 矢高 mm", "YZ 矢高 mm", "XZ 斜率", "YZ 斜率", "XZ 曲率 1/mm", "YZ 曲率 1/mm"],
+                    rows=np.column_stack((h, zx, zy, sx, slope, kx, ky)).tolist())
+    z = [s.sag(v) for v in h]
     curvature = second / (1+slope**2)**1.5
     return {
         "note": "按镜头数据面型解析求导，曲率为有符号子午曲率。",
@@ -416,7 +430,7 @@ def field_map(lens, spec):
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
-    if spec.kind != "object_cone":
+    if spec.kind not in ("object_cone", "surface"):
         require_coaxial(lens, "同轴工程分析")
         require_transmissive(lens, "工程分析")
     if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
@@ -459,6 +473,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     elif spec.kind == "field_map":
         result = field_map(lens, spec)
     elif spec.kind == "surface":
+        if lens.surfaces[spec.surface-1].is_coordinate_break:
+            raise ValueError(f"第 {spec.surface} 面为坐标断点，没有实体面型。")
         result = surface_data(lens.surfaces[spec.surface-1])
     elif spec.kind.startswith("coating_"):
         result = coating_data(lens, spec)

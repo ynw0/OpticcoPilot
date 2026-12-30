@@ -311,7 +311,7 @@ function renderDiagnostic(view,data,args,display,panel){
         "全局入射 L","全局入射 M","全局入射 N","局部入射 L","局部入射 M","局部入射 N",
         "全局出射 L","全局出射 M","全局出射 N","局部出射 L","局部出射 M","局部出射 N",
         "入射角 °","入射轴夹角 °","面前 n","面后 n","传播方向",
-        "分段光程 mm","累计光程 mm","相对强度","状态","错误原因",
+        "分段光程 mm","累计光程 mm","相对强度","状态","错误原因","环曲面矢高残差 mm",
       ],data.path.map(v=>[
         data.wavelength_nm,data.field_deg,data.px,data.py,data.opl_reference,stopped,v.surface,v.surface_type??"standard",
         ...[0,1,2].map(k=>v.xyz_mm?.[k]),...[0,1,2].map(k=>v.local_xyz_mm?.[k]),
@@ -320,7 +320,7 @@ function renderDiagnostic(view,data,args,display,panel){
         ...[0,1,2].map(k=>v.lmn?.[k]),...[0,1,2].map(k=>v.local_lmn?.[k]),
         v.incidence_deg,v.axis_angle_deg,v.index_before,v.index_after,v.propagation_sign,
         v.segment_opl_mm,v.opl_mm,v.intensity,v.passed===true?"通过":v.passed===false?"中止":"",
-        v.error??(v.passed===false?"未提供中止原因":""),
+        v.error??(v.passed===false?"未提供中止原因":""),v.sag_residual_mm,
       ]));
     })));
     drawTable(
@@ -343,6 +343,9 @@ function renderDiagnostic(view,data,args,display,panel){
         v.passed ? "通过" : v.error??"中止",
       ]),
     );
+    const residuals=data.path.filter(v=>Number.isFinite(v.sag_residual_mm));
+    if(residuals.length)panel.append(bar("环曲面矢高残差（矢高 − 局部 Z）",
+      ...residuals.map(v=>"S"+v.surface+"  "+v.sag_residual_mm.toExponential(3)+" mm")));
     if (Array.isArray(data.frames) && (data.coaxial === false || data.has_mirrors)) {
       drawTable(
         ["面", "类型", "全局原点 X/Y/Z mm", "局部 X 轴", "局部 Y 轴", "局部 Z 轴"],
@@ -661,9 +664,13 @@ function analysisToolName(view) {
   if(["fans","field","longitudinal"].includes(view))return "aberrations";
   throw Error("该分析类型缺少真实工具入口："+view);
 }
+function qualityArgs(design, useWindowSampling=true) {
+  const args=currentAnalysis(), sampled=useWindowSampling?applyWindowSampling("quality",args):args;
+  return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
+}
 function analysisRequest(view) {
   const name=analysisToolName(view);
-  if(view==="quality")return {name,args:applyWindowSampling(view,currentAnalysis()),line:+$("line").value};
+  if(view==="quality")return {name,args:qualityArgs(read()),line:+$("line").value};
   const line = Number($("line").value);
   const angle = Number($("angle").value);
   let args = { line };

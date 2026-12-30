@@ -134,9 +134,10 @@ Region = Annotated[CircularRegion | HalfWidthRegion | PolygonRegion | SpiderRegi
 
 
 class Surface(Model):
-    surface_type: Literal["standard", "coordinate_break"] = "standard"
+    surface_type: Literal["standard", "toroidal", "coordinate_break"] = "standard"
     comment: str = Field(default="", max_length=160)
     radius: float | None = None
+    radius_x: float | None = Field(default=None, description="Toroidal 的有符号旋转半径 mm，空为 X 平直。radius 为 Y 基圆半径")
     gap: float
     n: Index | list[Index] | Glass | Literal["mirror"] | None = None
     _indices: tuple[float, ...] = PrivateAttr(default=())
@@ -158,6 +159,9 @@ class Surface(Model):
 
     coating: Literal["ideal", "fresnel", "film"] = "ideal"
     layers: list[Layer] = Field(default_factory=list, max_length=64)
+    a2: float = 0
+    a12: float = 0
+    a14: float = 0
     a3: float = 0
     a5: float = 0
     a7: float = 0
@@ -174,9 +178,27 @@ class Surface(Model):
             return "mirror"
         return value
 
+    @field_validator("radius_x")
+    @classmethod
+    def _flat_x(cls, value):
+        return None if value == 0 else value
+
     @property
     def is_coordinate_break(self):
         return self.surface_type == "coordinate_break"
+
+    @property
+    def is_toroidal(self):
+        return self.surface_type == "toroidal"
+
+    @property
+    def y_coefficients(self):
+        return [self.a2, self.a4, self.a6, self.a8, self.a10, self.a12, self.a14]
+
+    def meridian_terms(self):
+        if self.is_toroidal:
+            return zip(range(2, 15, 2), self.y_coefficients, strict=True)
+        return enumerate(self.asphere, 3)
 
     @property
     def is_mirror(self):
@@ -197,11 +219,22 @@ class Surface(Model):
         return [self.a3, self.a4, self.a5, self.a6, self.a7, self.a8, self.a9, self.a10]
 
     def geometry(self):
+        if self.is_toroidal:
+            return dict(surface_type="toroidal", radius_x=self.radius_x or np.inf,
+                        radius_y=self.radius or np.inf, toroidal_coeffs_poly_y=self.y_coefficients,
+                        tol=1e-10)
         if any(self.asphere[::2]):
             return {"surface_type": "odd_asphere", "coefficients": [0.0, 0.0, *self.asphere]}
         if any(self.asphere):
             return {"surface_type": "even_asphere", "coefficients": [0.0, *self.asphere[1::2]]}
         return {"surface_type": "standard"}
+
+    def toroidal_geometry(self):
+        """在局部坐标系复用与顺序追迹相同的 Optiland 几何工厂。"""
+        from optiland.coordinate_system import CoordinateSystem
+        from optiland.surfaces.factories.geometry_factory import GeometryFactory
+
+        return GeometryFactory.create(cs=CoordinateSystem(), conic=self.conic, **self.geometry())
 
     def index(self, line: int):
         if self.n is None or isinstance(self.n, str):
@@ -212,18 +245,22 @@ class Surface(Model):
         """有符号子午截面的一阶导数，height 可为标量或采样数组。"""
         u = height / self.radius if self.radius else 0.0 * height
         slope = u / (1 - (1 + self.conic) * u**2)**0.5
-        for k, coefficient in enumerate(self.asphere, 3):
+        for k, coefficient in self.meridian_terms():
             slope += k * coefficient * height * abs(height)**(k-2)
         return slope
 
     def sag(self, height):
+        """局部 YZ 截面。环曲面在其他方位必须调用引擎的 sag(x, y)。"""
         r2 = height**2
         delta = r2**2 * (self.a4 + r2 * (self.a6 + r2 * (self.a8 + r2 * self.a10)))
         delta += abs(height)**3 * (self.a3 + r2 * (self.a5 + r2 * (self.a7 + r2 * self.a9)))
+        if self.is_toroidal:
+            delta += r2*self.a2 + r2**6 * (self.a12 + r2*self.a14)
         if self.radius is None:
             return delta
+        sqrt = np.sqrt if isinstance(height, np.ndarray) else math.sqrt
         return delta + (r2 / self.radius) / (
-            1 + math.sqrt(1 - (1 + self.conic) * (height / self.radius) ** 2)
+            1 + sqrt(1 - (1 + self.conic) * (height / self.radius) ** 2)
         )
 
 
@@ -537,6 +574,10 @@ class Lens(Model):
         return not any(s.is_coordinate_break or s.has_transform for s in self.surfaces)
 
     @property
+    def has_toroid(self):
+        return any(s.is_toroidal for s in self.surfaces)
+
+    @property
     def has_mirrors(self):
         return any(s.is_mirror for s in self.surfaces)
 
@@ -576,11 +617,13 @@ class Lens(Model):
         mirrors = self.has_mirrors
         if len(self.surfaces) < 2 and not mirrors:
             raise ValueError("纯透射系统至少需要 2 个光学面；单面反射镜请将介质设为 mirror。")
-        if not coaxial and self.aperture_type in ("imageFNO", "workingFNO"):
-            raise ValueError("含偏心、倾斜或坐标断点的系统暂不支持像方 F/# 或近轴工作 F/# 孔径，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
+        if (not coaxial or self.has_toroid) and self.aperture_type in ("imageFNO", "workingFNO"):
+            raise ValueError("偏轴或含柱面、环曲面的系统不支持单一像方 F/# 或工作 F/#，请改用 EPD、浮动光阑、物方 NA 或物方锥角。")
         signs = _propagation_signs(self.surfaces)
         for i, s in enumerate(self.surfaces):
             direction = signs[i]
+            if not s.is_toroidal and (s.radius_x is not None or s.a2 or s.a12 or s.a14):
+                raise ValueError(f"第 {i+1} 面的 X 旋转半径及 A2、A12、A14 仅用于环曲面。")
             next_is_cb = i + 1 < len(self.surfaces) and self.surfaces[i + 1].is_coordinate_break
             if s.is_coordinate_break:
                 if s.is_mirror:
@@ -630,8 +673,10 @@ class Lens(Model):
                     raise ValueError(f"第 {i+1} 面不是坐标断点，不能设置坐标返回。")
         if sum(s.stop for s in self.surfaces) != 1:
             raise ValueError("请指定一个光阑面。")
-        if (not coaxial or mirrors) and self.solves:
+        if (not coaxial or mirrors or self.has_toroid) and self.solves:
             for rule in self.solves:
+                if self.has_toroid and not isinstance(rule, (Pickup, MaterialPickup)):
+                    raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解不适用于柱面或环曲面系统。")
                 if not coaxial and not isinstance(rule, (Pickup, MaterialPickup)):
                     raise ValueError(f"S{rule.surface} 的 {rule.kind} 求解仅支持同轴系统，含偏心、倾斜或坐标断点时请先解除。")
                 if mirrors and not isinstance(rule, (Pickup, ParaxialFocus)):
@@ -704,6 +749,8 @@ class Lens(Model):
                 raise ValueError("平面的半径请留空，圆锥系数设为零。")
             if s.radius is not None and (1 + s.conic) * (s.clear / s.radius) ** 2 >= 1:
                 raise ValueError(f"第 {i + 1} 面在指定口径内无有效面型。")
+            if s.is_toroidal:
+                _validate_toroid(s, i+1)
             if s.mech is not None and s.mech < s.clear - 1e-12:
                 raise ValueError(f"第 {i + 1} 面机械半直径 {s.mech:g} mm 小于净半口径 {s.clear:g} mm。")
         if any(self.surfaces[-1].index(i) != 1 for i in range(len(self.wavelengths))):
@@ -737,9 +784,11 @@ def propagation_signs(lens: Lens) -> list[int]:
     return _propagation_signs(lens.surfaces)
 
 
-def require_coaxial(lens: Lens, operation: str):
+def require_coaxial(lens: Lens, operation: str, *, allow_toroidal=False):
     if not lens.is_coaxial:
         raise ValueError(f"{operation}仅支持同轴系统，当前镜头包含偏心、倾斜或坐标断点。")
+    if lens.has_toroid and not allow_toroidal:
+        raise ValueError(f"{operation}尚不支持柱面或环曲面。请使用几何追迹、点列图或表面截面分析。")
 
 
 def require_transmissive(lens: Lens, operation: str):
@@ -781,7 +830,7 @@ def _apply_local_transform(origin, rotation, surface: Surface):
 @dataclass(frozen=True)
 class SurfaceFrame:
     surface: int | Literal["image"]
-    surface_type: Literal["standard", "coordinate_break", "image"]
+    surface_type: Literal["standard", "toroidal", "coordinate_break", "image"]
     origin: np.ndarray
     rotation: np.ndarray
     before_rotation: np.ndarray
@@ -838,15 +887,84 @@ def surface_frames(lens: Lens) -> list[SurfaceFrame]:
                 surf_origin, surf_rotation = _apply_local_transform(origin, rotation, s)
             else:
                 surf_origin, surf_rotation = origin.copy(), rotation.copy()
-            frames.append(SurfaceFrame(i, "standard", surf_origin, surf_rotation, before))
+            frames.append(SurfaceFrame(i, s.surface_type, surf_origin, surf_rotation, before))
             by_index[i] = (surf_origin, surf_rotation)
             origin = origin + s.gap * rotation[:, 2]
     frames.append(SurfaceFrame("image", "image", origin.copy(), rotation.copy(), rotation.copy()))
     return frames
 
 
+def _validate_toroid(s, number):
+    if any(s.asphere[::2]):
+        raise ValueError(f"第 {number} 面为环曲面，Y 向只允许 A2 至 A14 的偶次项。")
+    if s.radius_x is None:
+        return
+    if abs(s.radius_x) <= s.clear:
+        raise ValueError(f"第 {number} 面的 X 旋转半径绝对值必须大于净半口径。")
+    # 整个圆盘内应满足 sign(R)·(R-zY) > |x|，否则发生翻支或法线奇异。
+    # 在 y≥0 上，基圆锥和各幂项分别单调。逐项取区间上界，只细分无法确认的段。
+    sign = math.copysign(1, s.radius_x)
+    c = 1/s.radius if s.radius else 0
+    def terms(h):
+        base = c*h**2 / (1 + math.sqrt(1-(1+s.conic)*(c*h)**2))
+        return [sign*base, *(sign*a*h**k for k, a in s.meridian_terms())]
+
+    pending = [(0., s.clear)]
+    while pending:
+        lo, hi = pending.pop()
+        left, right = terms(lo), terms(hi)
+        width = math.sqrt(max(0., s.clear**2-lo**2))
+        limit = abs(s.radius_x)-width
+        if sum(map(max, left, right)) < limit:
+            continue
+        mid = (lo+hi)/2
+        if sum(left) >= limit or sum(right) >= abs(s.radius_x) or not lo < mid < hi:
+            raise ValueError(f"第 {number} 面在 Y={lo:g} 至 {hi:g} mm 内超出环曲面有效域。")
+        pending.extend(((lo, mid), (mid, hi)))
+
+
+def _toroidal_gap(first, last, lo, hi):
+    """固定顶点间隔外的矢高差。双轴镜面对称，只在第一象限采样并细化极小点。"""
+    from scipy.ndimage import label, minimum_filter, minimum_position
+    from scipy.optimize import minimize
+
+    def profile(s):
+        if s is None:
+            return lambda r, a: 0.
+        if s.is_toroidal:
+            geometry = s.toroidal_geometry()
+            def sag(r, a):
+                h = np.minimum(r, s.clear)
+                return geometry.sag(h*np.cos(a), h*np.sin(a))
+            return sag
+        return lambda r, a: s.sag(np.minimum(r, s.clear))
+
+    front, back = profile(first), profile(last)
+
+    def delta(ra):
+        r, a = ra
+        return back(r, a)-front(r, a)
+
+    radius, angle = np.meshgrid(np.linspace(lo, hi, 65), np.linspace(0, np.pi/2, 33))
+    grid = delta((radius, angle))
+    if not np.isfinite(grid).all():
+        raise ValueError("公共通光口径内存在无效环曲面矢高。")
+    # 分开细化不同的局部低点，平坦的连通区域只取一处。保留边缘原始采样值。
+    groups, count = label(grid == minimum_filter(grid, size=3))
+    best = (math.inf, 0.)
+    for i in minimum_position(grid, groups, np.arange(1, count+1)):
+        seed = [radius[i], angle[i]]
+        result = minimize(delta, seed, bounds=[(lo, hi), (0., np.pi/2)], method="L-BFGS-B")
+        if not result.success or not math.isfinite(result.fun):
+            raise ValueError(f"环曲面间隔极小值搜索未收敛，{result.message}")
+        best = min(best, (grid[i], radius[i]), (result.fun, result.x[0]))
+    return float(best[1]), float(best[0])
+
+
 def minimum_sag_difference(first, last, lo, hi, *, samples=0):
     """返回使后面矢高减前面矢高最小的半径和矢高差。None 表示平面，口径外等高。"""
+    if any(s and s.is_toroidal for s in (first, last)):
+        return _toroidal_gap(first, last, lo, hi)
     def value(r):
         a = first.sag(min(r, first.clear)) if first else 0
         b = last.sag(min(r, last.clear)) if last else 0
@@ -911,8 +1029,8 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
 
 
 def minimum_gap(lens: Lens, surface: int):
-    """相邻面公共通光口径内先取 129 点，再搜索点间极小值。末面与平面像面比较。"""
-    require_coaxial(lens, "同轴最小轴向间隙计算")
+    """相邻面公共通光口径内搜索轴向间隙极小值。末面与平面像面比较。"""
+    require_coaxial(lens, "同轴最小轴向间隙计算", allow_toroidal=True)
     current = lens.surfaces[surface - 1]
     following = lens.surfaces[surface] if surface < len(lens.surfaces) else None
     radius = min(current.clear, following.clear) if following else current.clear

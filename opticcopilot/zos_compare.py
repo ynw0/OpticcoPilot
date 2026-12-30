@@ -231,6 +231,10 @@ def reference_limit(lens: Lens) -> str | None:
     ):
         return "当前对照不支持温压修正、求解关系、体吸收或指定偏振态。"
     for i, s in enumerate(lens.surfaces, 1):
+        if s.is_toroidal:
+            return f"S{i} 为柱面或环曲面，当前回读无法核对 X 旋转半径与 Y 向偶次项。"
+        if s.apertures:
+            return f"S{i} 带面孔径或遮光，当前回读只核对净半口径。"
         if any(s.asphere) or s.coating == "film":
             return f"S{i} 对照仅支持无膜系的标准球面、平面及圆锥面。"
     return None

@@ -1,6 +1,7 @@
 """以实际像面为基准，逐谱线计算顺序系统的实光线像差。"""
 
 import math
+from types import SimpleNamespace
 from typing import Literal
 
 import numpy as np
@@ -447,7 +448,16 @@ def trace_path(system, lens, spec):
             in_norm = 0.0 if None in incoming else math.hypot(*incoming)
             if not in_norm:
                 raise ValueError(f"面 {surf_id} 的入射方向无效。")
-            local_normal_vec = _local_normal(surface, local_coords[0], local_coords[1])
+            if surface and surface.is_toroidal:
+                # 引擎法线朝局部 -Z，逐面数据统一朝 +Z。使用这条光线的真实局部交点。
+                geom = surfaces[opt_i].geometry
+                hit = SimpleNamespace(x=np.asarray(local_coords[0]), y=np.asarray(local_coords[1]))
+                local_normal_vec = -np.asarray(geom.surface_normal(hit), dtype=float).reshape(3)
+                residual = float(geom.sag(hit.x, hit.y))-local_coords[2]
+                if not np.isfinite(local_normal_vec).all() or not math.isfinite(residual):
+                    raise ValueError(f"第 {surf_id} 面的环曲面交点或法线无效。")
+            else:
+                local_normal_vec = _local_normal(surface, local_coords[0], local_coords[1])
             local_normal = [float(v) for v in local_normal_vec]
             global_normal = [float(v) for v in frame.rotation @ local_normal_vec]
             incidence = math.degrees(
@@ -478,7 +488,7 @@ def trace_path(system, lens, spec):
             curr_dir = outgoing
             curr_intensity = _values([intensities[opt_i, 0]])[0]
             curr_index = index_after
-        kind = "image" if surface is None else "mirror" if surface.is_mirror else "standard"
+        kind = "image" if surface is None else "mirror" if surface.is_mirror else surface.surface_type
         rows.append(
             {
                 "surface": surf_id,
@@ -503,6 +513,8 @@ def trace_path(system, lens, spec):
                 "passed": passed,
             }
         )
+        if passed and surface and surface.is_toroidal:
+            rows[-1]["sag_residual_mm"] = residual
         if not passed:
             rows[-1]["error"] = (loss_reasons(surface, np.array([local_coords[0]]), np.array([local_coords[1]]))[0]
                                  if None not in local_coords else "交点无效")
@@ -766,7 +778,7 @@ def _matrix_rays(system, lens, angle, rings, use_chief):
 
 
 def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
-    require_coaxial(lens, "同轴点列图矩阵")
+    require_coaxial(lens, "同轴点列图矩阵", allow_toroidal=True)
     if spec.line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出范围。")
     if len(set(spec.defocus_mm)) != len(spec.defocus_mm):

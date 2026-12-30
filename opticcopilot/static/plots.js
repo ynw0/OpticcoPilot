@@ -193,16 +193,18 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   const mode=resolveMtfMode(polyData, requestedMode);
   const mtfFields=mode==="poly"?polyData.fields:fs;
   const hasMtf=Boolean(mtfFields?.[0]?.mtf);
+  const axes=Number.isFinite(fs[0]?.rms_x_um);
   const root=table.closest(".qualityBody");
   const specSelect=root?.querySelector(".mtfSpectrum");
   const specLabel=root?.querySelector(".mtfSpectrumLabel");
   if(specLabel) specLabel.hidden=!hasPoly;
   if(specSelect && hasPoly) specSelect.value=mode;
   const plotTitle=root?.querySelector(".mtfPlotTitle");
-  if(plotTitle) plotTitle.textContent=(mode==="poly"?"复色光衍射 FFT MTF":"单色光衍射 FFT MTF")+" · 实线 T / 虚线 S";
+  if(plotTitle) plotTitle.textContent=axes?"相对质心的方向 RMS · μm":(mode==="poly"?"复色光衍射 FFT MTF":"单色光衍射 FFT MTF")+" · 实线 T / 虚线 S";
+  mtf.setAttribute("aria-label",axes?"X 和 Y 方向 RMS，微米":"FFT MTF · 空间频率 lp/mm");
   const colT=root?.querySelector(".mtfColT"), colS=root?.querySelector(".mtfColS");
-  if(colT) colT.textContent=mode==="poly"?"复色 MTF T":"MTF T";
-  if(colS) colS.textContent=mode==="poly"?"复色 MTF S":"MTF S";
+  if(colT) colT.textContent=axes?"RMS X μm":mode==="poly"?"复色 MTF T":"MTF T";
+  if(colS) colS.textContent=axes?"RMS Y μm":mode==="poly"?"复色 MTF S":"MTF S";
   const cond=root?.querySelector(".mtfCondition");
   if(cond){
     if(hasMtf){
@@ -216,12 +218,12 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       cond.textContent=(mode==="poly"?"复色非相干叠加":"单色衍射")+" · 波长 "+wavesText+
         (pGrid?" · 瞳面 "+pGrid+"×"+pGrid+" / FFT "+fGrid+"×"+fGrid:"")+
         (polText?" · "+polText:"")+(aimText?" · "+aimText:"");
-    } else cond.textContent="";
+    } else cond.textContent=L.paraxial_note??"";
   }
   table.replaceChildren();
   title.textContent = hasMtf
     ? (mode==="poly"?"复色 · ":"单色 "+L.wavelength_nm+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
-    : "非同轴 · 未计算同轴 MTF";
+    : L.wavelength_nm+" nm · 几何追迹";
   fs.forEach((f, j) => {
     const mf = mtfFields[j];
     const tr = table.insertRow();
@@ -232,8 +234,8 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
       fmt(f.rms_um, 2),
       fmt(f.ee80_um, 2),
       fmt(f.distortion_pct, 4),
-      fmt(mf?.mtf?.T?.value),
-      fmt(mf?.mtf?.S?.value),
+      fmt(axes?f.rms_x_um:mf?.mtf?.T?.value),
+      fmt(axes?f.rms_y_um:mf?.mtf?.S?.value),
     ])
       tr.insertCell().textContent = v;
     tr.cells[0].style.color = palette(j);
@@ -251,12 +253,13 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
     });
   }
   root.querySelector(".resultHighlights").replaceChildren(...resultHighlights("quality",L,undefined,mtfFields,mode).childNodes);
-  root.querySelector(".plots .legend").replaceChildren(...fs.map((f,i)=>{
+  const legend=root.querySelector(".plots .legend");
+  legend.replaceChildren(...fs.map((f,i)=>{
     const tag=reportElement("span","● "+f.field_deg+"°");tag.style.color=palette(i);return tag;
   }));
   if (hasMtf) {
     const frequency=mtfFields[0].mtf.T.at_lp_mm;
-    root.querySelector(".plots .legend").append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
+    legend.append(reportElement("span","┊ 读数频率 "+frequency+" lp/mm"));
   }
   plots(fs,spots,mtf,mtfFields);
   registerMtf(mtf,mtfFields);
@@ -288,7 +291,25 @@ function plots(fs,spots=$("spots"),mtf=$("mtf"),mtfFields=fs) {
   a.fillText("±" + fmt(r, 1) + " μm", 280, 288);
   if (!mtfFields?.[0]?.mtf) {
     b.textAlign = "center";
-    b.fillText("含偏心、倾斜或坐标断点，暂不计算同轴 FFT MTF", 280, 150);
+    if(!Number.isFinite(fs[0]?.rms_x_um)){
+      b.fillText("本次仅计算几何光线",280,150);
+      return;
+    }
+    const max=Math.max(...fs.flatMap(f=>[f.rms_x_um,f.rms_y_um])), slot=472/fs.length;
+    b.font="16px sans-serif";
+    b.fillText("0",30,256);
+    b.fillText(fmt(max,3),30,45,58);
+    for(const [k,key] of ["rms_x_um","rms_y_um"].entries()){
+      b.fillStyle=["#206eac","#b45925"][k];
+      b.fillText(k?"■ Y":"■ X",230+90*k,21);
+      fs.forEach((f,i)=>{
+        const height=max?210*f[key]/max:0;
+        b.fillRect(62+slot*(i+.18+.34*k),250-height,.30*slot,height);
+      });
+    }
+    b.fillStyle="#496278";
+    b.fillRect(62,250,472,1);
+    fs.forEach((f,i)=>b.fillText(f.field_deg+"°",62+slot*(i+.5),275,slot-1));
     return;
   }
   const {max,frequency}=mtfAxis(mtfFields);

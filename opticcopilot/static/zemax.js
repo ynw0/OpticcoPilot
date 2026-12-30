@@ -57,11 +57,12 @@ function reviewZmx(report, name) {
   const conditions=bar("原单位 "+report.source_unit+" · 工作台 mm · "+
     (env?env.temperature_c+" °C · "+env.pressure_atm+" atm · 已修正折射率":"环境修正关闭"));
   const table = document.createElement("table");
-  table.innerHTML = "<thead><tr><th>面</th><th>半径 mm</th><th>间隔 mm</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径 mm</th></tr></thead>";
+  table.innerHTML = "<thead><tr><th>面</th><th>面型</th><th>基圆半径 mm</th><th>X 旋转半径 mm</th><th>间隔 mm</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径 mm</th></tr></thead>";
   const body = table.createTBody();
   next.surfaces.forEach((s,i) => {
     const row = body.insertRow();
-    for (const value of [String(i+1)+(s.stop?" 光阑":""),s.radius == null?"∞":fmt(s.radius,5),
+    for (const value of [String(i+1)+(s.stop?" 光阑":""),surfaceKindLabel(s),s.radius == null?"∞":fmt(s.radius,5),
+      s.surface_type==="toroidal"?s.radius_x??"∞":"—",
       fmt(s.gap,5),report.glass_sources?.[i]?.requested??"—",s.n,report.glass_sources?.[i]?.origin==="builtin"?"内置 AGF":report.glass_sources?.[i]?.source??"—",report.source_coatings[i] || s.coating,fmt(s.clear,5)])
       row.insertCell().textContent = value;
   });
@@ -76,10 +77,10 @@ function reviewZmx(report, name) {
   const rays = document.createElement("details");
   const heading = document.createElement("summary");
   heading.textContent = "Optiland 实光线 · 六角采样 " + report.rings + " 环";
-  const rayColumns=["λ nm","视场 °","入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度"];
+  const rayColumns=["λ nm","视场 °","入瞳 mm","焦距 mm","像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm"];
   const rayRows=report.lines.flatMap(line=>line.fields.map(field=>[
     line.wavelength_nm,field.field_deg,line.epd_mm,line.efl_mm,field.image_height_mm,
-    field.rms_um,field.arrived,field.launched,field.mean_intensity
+    field.rms_um,field.arrived,field.launched,field.mean_intensity,field.rms_x_um,field.rms_y_um
   ]));
   rays.append(heading,bar(control("导出实光线 CSV",()=>saveTableCsv(next.name+"-实光线",rayColumns,rayRows))));
   analysisTable(rayColumns,rayRows.map(row=>row.map((v,i)=>i===6||i===7?v:fmt(v,i===8?6:4))),rays);
@@ -168,13 +169,15 @@ function reviewZmx(report, name) {
   }
   const surfaceCsv=control("导出导入逐面 CSV",()=>saveTableCsv(next.name+"-转换逐面",
     ["面号","光阑","原始玻璃","解析后的介质","目录","材料来源",
-     "转换后曲率半径 mm","转换后间隔 mm","转换后半口径 mm","原始膜系记录","实际界面模型","实际膜层 JSON"],
+     "转换后曲率半径 mm","转换后间隔 mm","转换后半口径 mm","原始膜系记录","实际界面模型","实际膜层 JSON",
+     "面型","X 旋转半径 mm","圆锥系数","A2","A3","A4","A5","A6","A7","A8","A9","A10","A12","A14"],
     next.surfaces.map((s,i)=>{
       const origin=report.glass_sources?.[i],code=origin?.resolved??s.n;
       const catalog=typeof code==="string"&&code.includes(":")?code.split(":").slice(0,-1).join(":"):"";
       return [i+1,s.stop,origin?.requested,s.n,catalog,origin?.origin==="builtin"?"内置 AGF":origin?.source,
         s.radius==null?"∞":s.radius,s.gap,s.clear,report.source_coatings?.[i],s.coating,
-        s.layers==null?null:JSON.stringify(s.layers)];
+        s.layers==null?null:JSON.stringify(s.layers),surfaceKindLabel(s),
+        s.surface_type==="toroidal"?s.radius_x??"∞":null,s.conic,s.a2,...asphericKeys.map(k=>s[k]),s.a12,s.a14];
     })));
   const project=async()=>report.project??await request("project",{
     format:"opticcopilot.project/1",lens:next,candidate:null,history:[],optimize:report.candidate_plan??null,tolerance:null,

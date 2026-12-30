@@ -770,7 +770,15 @@ function openLayout(space) {
 }
 function openAnalysis(view, plot="both") {
   if (busy) return;
+  if(plot==="mtf" && lens?.surfaces.some(s=>s.surface_type==="toroidal")){
+    status("柱面与环曲面暂不支持本地 FFT MTF。请用几何追迹查看 X、Y 方向 RMS。",true);
+    return;
+  }
   invalidateLiveAnalysis("分析入口已切换");
+  if(view==="surface" && lens?.surfaces[selected] && lens.surfaces[selected].surface_type!=="coordinate_break"){
+    updateSelectors(lens);
+    $("footSurface").value=String(selected+1);
+  }
   $("analysis").dataset.plot = plot;
   $("view").value = view;
   const title = plot === "spots" ? "标准点列图" : plot === "mtf" ? "FFT MTF" : $("view").selectedOptions[0].text;

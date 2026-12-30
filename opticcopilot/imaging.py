@@ -173,6 +173,11 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
             is_stop=s.stop,
             aperture=aperture,
         )
+        if s.is_toroidal and s.a2:
+            # Optiland 0.7.0 的 ToroidalGeometry 默认以 Y 基圆作瞄准种子。
+            # 和 EvenAsphere 一样加入二次项的顶点曲率，不改真实求交所用的基圆。
+            cy = (1/s.radius if s.radius else 0.) + 2*s.a2
+            o.surfaces[opt_idx].geometry.paraxial_radius = 1/cy if cy else np.inf
         if not s.is_mirror:
             before = material
         opt_idx += 1
@@ -371,6 +376,20 @@ def _mtf_frequency_grid(frequency: float, cutoff: float) -> np.ndarray:
     return grid
 
 
+def _toroidal_mesh(lens):
+    """三维线框的局部矢高，按 96 个方位和 20 个径向区间求值，包含闭合边。"""
+    mesh = {}
+    angles = np.linspace(0., 2*np.pi, 97)[:, None]
+    for i, surface in enumerate(lens.surfaces, 1):
+        if surface.is_toroidal:
+            r = np.linspace(0., surface.clear, 21)
+            z = surface.toroidal_geometry().sag(np.cos(angles)*r, np.sin(angles)*r)
+            if not np.isfinite(z).all():
+                raise ValueError(f"第 {i} 面线框存在无效矢高。")
+            mesh[i] = z.tolist()
+    return mesh
+
+
 def trace(
     lens: Lens,
     rings=8,
@@ -394,6 +413,7 @@ def trace(
     image_frame = frames[-1]
     final_sign = propagation_signs(lens)[-1]
     want_curves = bool(detail or include_mtf_curves)
+    mesh = _toroidal_mesh(lens) if detail and lens.has_toroid else None
     result = []
     for line, wave in enumerate(lens.wavelengths):
         o = optic(lens, line)
@@ -453,6 +473,9 @@ def trace(
             }
             if lens.aperture_type == "objectCone":
                 row.update(cone_sampling=lens.cone_sampling, passed_weight=float(weights.sum()))
+            if lens.has_toroid:
+                row.update(rms_x_um=float(np.sqrt(np.average(dx**2, weights=weights))*1000),
+                           rms_y_um=float(np.sqrt(np.average(dy**2, weights=weights))*1000))
             if not coaxial:
                 row["image_x_mm"] = float(cx)
             if detail or with_chief:
@@ -541,7 +564,7 @@ def trace(
                         curve_m = np.clip(np.abs(curve_otf[axis_idx]), 0.0, 1.0)
                         item.update(frequency=curve_f.tolist(), modulation=curve_m.tolist())
                     row["mtf"][label] = item
-        paraxial = first_order(lens, line) if coaxial else {"efl_mm": None, "bfl_mm": None, "abcd": None}
+        paraxial = first_order(lens, line) if coaxial and not lens.has_toroid else {"efl_mm": None, "bfl_mm": None, "abcd": None}
         output = dict(
             wavelength_nm=wave, epd_mm=epd, coaxial=coaxial, has_mirrors=lens.has_mirrors,
             **paraxial, fields=fields,
@@ -551,9 +574,13 @@ def trace(
             output["fft_grid"] = grid * 2
         if not coaxial:
             output["paraxial_note"] = "含偏心、倾斜或坐标断点，不输出同轴近轴焦距和 ABCD 矩阵。"
-        if not coaxial or lens.has_mirrors:
+        if lens.has_toroid:
+            output["paraxial_note"] = "包含柱面或环曲面。入瞳按引擎的发射基准取值，不报告单一焦距、F/# 或 ABCD。"
+        if not coaxial or lens.has_mirrors or mesh:
             output["frames"] = [f.to_dict() for f in frames]
         if detail:
+            if mesh:
+                output["toroidal_sag_mm"] = mesh
             output["profiles_mm"] = profiles
             output["indices"] = [s.index(line) for s in lens.surfaces]
             output["elements"] = optical_elements(lens, line)

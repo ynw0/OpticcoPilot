@@ -97,6 +97,12 @@ function drawSpace() {
       o[2] + R[2][0]*x + R[2][1]*y + R[2][2]*z,
     ];
   };
+  // 环曲面沿各方位使用引擎采样的局部矢高。机械外缘沿相同方位接平边。
+  const meshPoint=(index,j,k,radius)=>{
+    const grid=line.toroidal_sag_mm[index+1], a=2*Math.PI*j/(grid.length-1);
+    const r=radius??lens.surfaces[index].clear*k/(grid[j].length-1);
+    return toGlobal(line.frames[index],[r*Math.cos(a),r*Math.sin(a),grid[j].at(k)]);
+  };
   const samplePoints = [[0, 0, 0]];
   for (const fr of line.frames ?? []) samplePoints.push(fr.origin_mm);
   for (const field of line.fields) {
@@ -111,6 +117,14 @@ function drawSpace() {
     const s = lens.surfaces[index];
     if (!profile?.length || s.surface_type === "coordinate_break") return;
     const mechR = elemMember.has(index + 1) ? (mechRadii[index] ?? s.clear) : s.clear;
+    const grid=line.toroidal_sag_mm?.[index+1];
+    if(grid){
+      grid.forEach((row,j)=>{
+        samplePoints.push(meshPoint(index,j,-1,mechR));
+        row.forEach((_,k)=>samplePoints.push(meshPoint(index,j,k)));
+      });
+      return;
+    }
     const frame = line.frames?.[index];
     if (frame && line.coaxial === false) {
       const edgeZ = localSag(s, s.clear);
@@ -174,6 +188,19 @@ function drawSpace() {
     const cutEdge = mirror ? "#1d3d52" : "#42677e";
     const rim = stop ? "#efb166" : mirror ? "#1d3d52" : "#267c9f";
     const rimWidth = stop ? 5 : mirror ? 3.2 : 2;
+    const grid=line.toroidal_sag_mm?.[index+1];
+    if(grid){
+      const [lo,hi]=range.map(a=>Math.round(a*(grid.length-1)/(2*Math.PI)));
+      const angles=Array.from({length:hi-lo+1},(_,k)=>lo+k);
+      for(let j=lo;j<=hi;j+=6){
+        const boundary=cut!=="full" && (j===lo||j===hi);
+        path(grid[j].map((_,k)=>meshPoint(index,j,k)),boundary?cutEdge:wire,boundary?2.8:1);
+        if(hasBevel)path([meshPoint(index,j,-1),meshPoint(index,j,-1,mechR)],wire,1);
+      }
+      path(angles.map(j=>meshPoint(index,j,-1)),rim,rimWidth);
+      if(hasBevel)path(angles.map(j=>meshPoint(index,j,-1,mechR)),"#35657d",1.8);
+      return;
+    }
     const edgePoint = (r, a, z) => frame && line.coaxial === false
       ? toGlobal(frame, [Math.cos(a) * r, Math.sin(a) * r, z])
       : [Math.cos(a) * r, Math.sin(a) * r, z];
@@ -234,10 +261,11 @@ function drawSpace() {
       ? Array.from({length: 8}, (_, k) => 2 * Math.PI * k / 8)
       : [range[0], (range[0] + range[1]) / 2, range[1]];
     for (const a of barrelAngles) {
-      const p0 = fFirst && line.coaxial === false
+      const edge=(i)=>meshPoint(i,Math.round(a*(line.toroidal_sag_mm[i+1].length-1)/(2*Math.PI)),-1,mechR);
+      const p0 = line.toroidal_sag_mm?.[firstIdx+1] ? edge(firstIdx) : fFirst && line.coaxial === false
         ? toGlobal(fFirst, [Math.cos(a) * mechR, Math.sin(a) * mechR, localSag(sFirst, sFirst.clear)])
         : [Math.cos(a) * mechR, Math.sin(a) * mechR, pFirst.at(-1)[0]];
-      const p1 = fLast && line.coaxial === false
+      const p1 = line.toroidal_sag_mm?.[lastIdx+1] ? edge(lastIdx) : fLast && line.coaxial === false
         ? toGlobal(fLast, [Math.cos(a) * mechR, Math.sin(a) * mechR, localSag(sLast, sLast.clear)])
         : [Math.cos(a) * mechR, Math.sin(a) * mechR, pLast.at(-1)[0]];
       path([p0, p1], "#35657d90", 1.4);

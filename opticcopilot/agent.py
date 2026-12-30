@@ -758,6 +758,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+        "柱面与环曲面用 surface_type=toroidal，radius 为 Y 基圆半径，radius_x 为 X 旋转半径，null 表示无穷大。"
+        "仅用 Y 向 a2 至 a14 偶次项。engineering 的 surface 返回 XZ 与 YZ 截面。用 single_ray 查看交点残差。"
+        "此时 analyze 不传 frequency、不启用畸变，分别读 rms_x_um 与 rms_y_um。不能用单一焦距、轴对称优化或 OS 同瞳复算。"
         "镜面 apertures 按顺序组合后受 clear 外圆约束。用 footprint 查看逐面首次失效原因，区分遮光区域、无效交点与其他失光。"
         "有限物距 objectCone 用 engineering 的 object_cone 查实际发射角和权重。区分到达条数比、通过立体角比例 passed_weight 和通量 flux。"
         "pupil_refinements 为 1 至 5 时加密，pupil_area_tolerance 是面积比绝对误差目标。"
@@ -1052,6 +1055,11 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False)
     if name == "engineering" and data.get("kind") == "vignetting":
         return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+    if name == "engineering" and data.get("kind") == "surface" and data.get("rows"):
+        rows = data["rows"]
+        visible = {k: v for k, v in data.items() if k != "curves"}
+        visible["rows"] = [rows[0], rows[len(rows)//2], rows[-1]]
+        visible["notice"] = "按列列出负边缘、顶点、正边缘，完整截面用 read_record 回查。"
     if name == "footprint" and "fields" in data:
         visible = {k: v for k, v in data.items() if k != "mask"}
         visible["fields"] = [{k: v for k, v in f.items() if k not in ("xy_mm", "lost_points")}

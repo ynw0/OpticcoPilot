@@ -125,6 +125,9 @@ def export_controls(lens, variables, line, scale, notes, configurations):
     terms = [r for r in (*lens.solves, *variables) if r.parameter.startswith("a")]
     faces = {r.surface for r in terms}
     faces.update(r.source for r in terms if getattr(r, "kind", None) == "pickup")
+    for i in faces:
+        if lens.surfaces[i-1].is_toroidal:
+            raise ValueError(f"S{i} 的环曲面系数变量或拾取暂不能写入 ZMX。")
     odd = (any(int(r.parameter[1:]) % 2 for r in terms)
            or any(any(lens.surfaces[i-1].asphere[::2]) for i in faces)
            or any(o.surface in faces and o.parameter in ("a3", "a5", "a7", "a9")

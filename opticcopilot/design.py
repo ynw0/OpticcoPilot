@@ -178,7 +178,7 @@ class Configuration(Model):
                     if rule.get("height_mm") is not None:
                         rule["height_mm"] *= scale
             for surface in data["surfaces"]:
-                for key in ("gap", "clear", "mech", "radius"):
+                for key in ("gap", "clear", "mech", "radius", "radius_x"):
                     if surface[key] is not None:
                         surface[key] *= scale
                 for region in surface["apertures"]:
@@ -187,7 +187,7 @@ class Configuration(Model):
                             region[key] = [(x*scale, y*scale) for x, y in value]
                         elif key.endswith("_mm"):
                             region[key] *= scale
-                for order in range(3, 11):
+                for order in (*range(2, 11), 12, 14):
                     surface[f"a{order}"] *= scale**(1-order)
         result = Lens.model_validate(data)
         for o in self.offsets:

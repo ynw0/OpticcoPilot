@@ -134,7 +134,7 @@ const ribbonTabs = [
         { label: "点列与光线", glyph: "spot", items: [
           "标准点列图:spot:/standard_spot", "点列图矩阵:grid:/spot_matrix",
           "光线像差扇形图:fan:/fans", "镜面足迹:spot:/footprint",
-          "逐面光线数据:grid:/ray", "二维视场图:grid:/field_map"
+          "逐面光线数据:grid:/ray", "矢高与曲率截面:graph:/surface", "二维视场图:grid:/field_map"
         ]},
         { label: "MTF 与能量", glyph: "graph", items: [
           "离焦 MTF / RMS:graph:/through_focus", "圈入能量 (衍射):graph:/diffraction_energy",

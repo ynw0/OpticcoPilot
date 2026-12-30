@@ -55,7 +55,7 @@ def import_configurations(header, rows, lens, scale):
                 if key == "PRAM":
                     kind = rows[face]["TYPE"][0].upper()
                     power = param * (2 if kind == "EVENASPH" else 1)
-                    if kind == "STANDARD" or not 3 <= power <= 10:
+                    if kind not in ("EVENASPH", "ODDASPHE") or not 3 <= power <= 10:
                         raise ValueError(f"{target} 不支持 {kind} 参数 {param}。")
                     name, factor = f"a{power}", scale**(1-power)
                 elif key == "THIC":
@@ -113,6 +113,8 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
         emit("CRVT", i, [scale/s.radius if s.radius else 0 for s in group])
         emit("CONN", i, [s.conic for s in group])
         if any(s.asphere != group[0].asphere for s in group):
+            if group[0].is_toroidal:
+                raise ValueError(f"S{i} 的环曲面系数随结构变化，暂不能写入 PRAM。")
             surface = surfaces[i]
             step = 1 if surface["TYPE"] == "ODDASPHE" or any(any(s.asphere[::2]) for s in group) else 2
             surface["TYPE"] = "ODDASPHE" if step == 1 else "EVENASPH"

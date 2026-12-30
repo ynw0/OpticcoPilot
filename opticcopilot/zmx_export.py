@@ -5,6 +5,7 @@ import re
 from base64 import b64decode, b64encode
 from hashlib import sha256
 from io import BytesIO
+from types import SimpleNamespace
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from .apertures import native_region
@@ -127,7 +128,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
     from optiland.physical_apertures.radial import RadialAperture
 
-    require_coaxial(lens, "当前 ZMX 导出")
+    require_coaxial(lens, "当前 ZMX 导出", allow_toroidal=True)
     require_transmissive(lens, "当前 ZMX 导出")
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
@@ -167,9 +168,17 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         if i in steps:
             geom = (dict(surface_type="odd_asphere", coefficients=[0, 0, *s.asphere]) if steps[i] == 1
                     else dict(surface_type="even_asphere", coefficients=[0, *s.asphere[1::2]]))
-        kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE"}[geom["surface_type"]]
+        kind = {"standard":"STANDARD", "even_asphere":"EVENASPH", "odd_asphere":"ODDASPHE",
+                "toroidal":"TOROIDAL"}[geom["surface_type"]]
         row = dict(TYPE=kind, STOP=s.stop, CURV=scale/s.radius if s.radius else 0, DISZ=s.gap/scale,
                    DIAM=s.clear/scale, CONI=s.conic)
+        if s.is_toroidal:
+            from optiland.fileio.zemax.surfaces import get_handler
+
+            raw = get_handler("TOROIDAL").format(SimpleNamespace(geometry=s.toroidal_geometry()))
+            row["PARM_1"] = raw["PARM_1"]/scale
+            for j in range(2, 9):
+                row[f"PARM_{j}"] = raw[f"PARM_{j}"]*scale**(2*(j-1)-1)
         if s.apertures:
             region = s.apertures[0]
             if len(s.apertures) > 1 or region.shape == "polygon" or (region.rotation_deg and region.shape != "circle"):

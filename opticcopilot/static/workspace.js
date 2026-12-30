@@ -669,7 +669,7 @@ function chooseGlass() {
   $("glassCurrent").textContent=original.includes(":") ? original :
     !original ? "继承" : air ? "空气 (n = 1)" : "n = "+original;
   const review=$("reviewGlass");
-  const canReview=isLensCoaxial(lens) && !lens.surfaces.some(isMirrorSurface) &&
+  const canReview=supportsAxialAnalysis(lens) && !lens.surfaces.some(isMirrorSurface) &&
     surfaceIndex<lens.surfaces.length-1;
   function reviewAction(code) {
     review.hidden=!canReview || (!code && air);
@@ -1665,11 +1665,14 @@ function surfaceProperties() {
   const panel = info("第 " + (selected+1) + " 面 · 面型、孔径、坐标与膜系");
   const form = document.createElement("form");
   form.innerHTML = `<div class="bar">
-    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="coordinate_break">坐标断点</option></select></label>
+    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="toroidal">柱面 / 环曲面 · Toroidal</option><option value="coordinate_break">坐标断点</option></select></label>
     <label id="mirrorLabel"><input type="checkbox" name="is_mirror"> 反射面 (MIRROR)</label>
-    <label>顶点曲率 1/mm <input name="curvature" type="number" step="any" required></label>
+    <label><span id="baseCurvature">顶点曲率</span> 1/mm <input name="curvature" type="number" step="any" required></label>
+    <label>X 旋转半径 mm <input name="radius_x" type="number" step="any" placeholder="∞"></label>
     <label>圆锥系数 <input name="conic" type="number" step="any" required></label>
-  </div><div class="bar" id="coefficients"></div>
+  </div>
+  <p id="toroidHint" class="hint">镜头表半径为 Y 基圆半径。X 留空或填 0 得到沿 X 延伸的柱面。Y 曲率及偶次项全为零时只在 X 方向弯曲。各项按局部 Y 的幂次计，A2 会改变顶点曲率。</p>
+  <div class="bar" id="coefficients"></div>
   <div class="bar" id="aperturePanel">
     <label>口径模式 <select name="clear_mode"><option value="fixed">固定净半口径 (fixed)</option><option value="auto">自动口径 (auto)</option></select></label>
     <label>机械半直径 mm <input name="mech" type="number" min="0.000001" step="any" placeholder="留空按元件自动推导"></label>
@@ -1697,10 +1700,11 @@ function surfaceProperties() {
   panel.append(form);
   const f = form.elements;
   const regions = surfaceApertureEditor($("surfaceRegions"),s);
-  f.kind.value = s.surface_type === "coordinate_break" ? "coordinate_break" :
+  f.kind.value = s.surface_type === "toroidal" ? "toroidal" : s.surface_type === "coordinate_break" ? "coordinate_break" :
     asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
-  if(f.kind.value !== "coordinate_break" && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
+  if(s.surface_type !== "toroidal" && f.kind.value !== "coordinate_break" && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
+  f.radius_x.value=s.radius_x??"";
   f.is_mirror.checked = isMirrorSurface(s);
   f.curvature.value = s.radius == null ? 0 : 1/s.radius;
   f.conic.value = s.conic ?? 0;
@@ -1718,7 +1722,8 @@ function surfaceProperties() {
   f.coating.value = s.coating ?? "ideal";
   f.curvature.readOnly=!!ruleFor(current,selected+1,"radius");
   f.conic.readOnly=!!ruleFor(current,selected+1,"conic");
-  for (const key of asphericKeys) {
+  const coeffKeys=["a2",...asphericKeys,"a12","a14"];
+  for (const key of coeffKeys) {
     const label = document.createElement("label");
     label.innerHTML = key.toUpperCase() + ' <input type="number" step="any" name="' + key + '" required>';
     $("coefficients").append(label);
@@ -1747,14 +1752,18 @@ function surfaceProperties() {
     $("mirrorLabel").hidden = isCB;
     f.is_mirror.disabled = isCB || !!ruleFor(current, selected + 1, "n");
     f.curvature.disabled = f.curvature.parentNode.hidden = isCB;
+    const toroidal=f.kind.value==="toroidal";
+    f.radius_x.disabled=f.radius_x.parentNode.hidden=$("toroidHint").hidden=!toroidal;
+    $("baseCurvature").textContent=toroidal?"Y 基圆曲率":"顶点曲率";
     f.conic.disabled = f.conic.parentNode.hidden = isCB;
     $("aperturePanel").hidden = isCB;
     $("surfaceRegions").disabled = $("surfaceRegions").hidden = isCB;
     f.clear_mode.disabled = isCB;
     f.mech.disabled = isCB;
-    for (const key of asphericKeys) {
+    for (const key of coeffKeys) {
       f[key].disabled = f[key].parentNode.hidden = isCB || f.kind.value === "standard" ||
-        (f.kind.value === "even" && +key.slice(1)%2 === 1);
+        (!toroidal && !asphericKeys.includes(key)) ||
+        ((toroidal || f.kind.value === "even") && +key.slice(1)%2 === 1);
     }
     $("coordReturnPanel").hidden = !isCB;
     f.coord_return.disabled = !isCB;
@@ -1792,7 +1801,9 @@ function surfaceProperties() {
       error.textContent="此面有求解控制的非球面项，请选择可显示该项的面型。";
       return;
     }
-    s.surface_type = isCB ? "coordinate_break" : "standard";
+    s.surface_type = isCB ? "coordinate_break" : f.kind.value==="toroidal"?"toroidal":"standard";
+    s.radius_x = f.radius_x.disabled ? null : f.radius_x.valueAsNumber || null;
+    for(const key of coeffKeys)s[key]=f[key].disabled?0:f[key].valueAsNumber;
     s.apertures = isCB ? [] : regions.readRegions();
     s.decenter_x_mm = usesReturn ? 0 : f.decenter_x_mm.valueAsNumber;
     s.decenter_y_mm = usesReturn ? 0 : f.decenter_y_mm.valueAsNumber;
@@ -1805,7 +1816,6 @@ function surfaceProperties() {
     if (isCB) {
       s.radius = null;
       s.conic = 0;
-      for (const key of asphericKeys) s[key] = 0;
       s.clear = null;
       s.mech = null;
       s.clear_mode = "fixed";
@@ -1819,7 +1829,6 @@ function surfaceProperties() {
       s.conic = f.conic.valueAsNumber;
       s.clear_mode = f.clear_mode.value;
       s.mech = f.mech.value.trim() === "" ? null : f.mech.valueAsNumber;
-      for (const key of asphericKeys) s[key] = f[key].disabled ? 0 : f[key].valueAsNumber;
       if (s.clear == null) s.clear = 10;
       if (isMirror) {
         s.n = "mirror";
@@ -1836,7 +1845,8 @@ function surfaceProperties() {
     }
     form.inert=true;
     try {
-      const validateLens=current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface);
+      const validateLens=current.solves.length || !isLensCoaxial(current) || current.surfaces.some(isMirrorSurface)
+        || (current.surfaces.length>=2 && current.surfaces.some(s=>s.surface_type==="toroidal"));
       if(s.apertures.length && !validateLens)await regions.show();
       const result=validateLens ? await request("validate",current) : current;
       if(!form.isConnected || !$("workspaceInfo").open) return;

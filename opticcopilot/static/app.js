@@ -181,6 +181,8 @@ $("advanced").onchange = () => {
 function surfaceCoordFields(s = {}) {
   return {
     surface_type: s.surface_type ?? "standard",
+    radius_x: s.radius_x ?? null,
+    a2:s.a2??0, a12:s.a12??0, a14:s.a14??0,
     decenter_x_mm: s.decenter_x_mm ?? 0,
     decenter_y_mm: s.decenter_y_mm ?? 0,
     tilt_x_deg: s.tilt_x_deg ?? 0,
@@ -207,9 +209,17 @@ function isLensCoaxial(design) {
       s.tilt_z_deg,
   );
 }
+function supportsAxialAnalysis(design) {
+  return isLensCoaxial(design) && !design.surfaces.some(s=>s.surface_type==="toroidal");
+}
 function surfaceKindLabel(s) {
   if (s.surface_type === "coordinate_break")
     return s.coord_return && s.coord_return !== "none" ? "坐标返回" : "坐标断点";
+  if (s.surface_type === "toroidal") {
+    const flatY=s.radius==null && !["a2","a4","a6","a8","a10","a12","a14"].some(k=>s[k]);
+    const name=s.radius_x==null ? (flatY?"环曲·平面":"柱面·Y") : flatY ? "柱面·X" : "环曲面";
+    return isMirrorSurface(s)?name+"镜":name;
+  }
   const aspheric = asphericKeys.some((k) => s[k]);
   const base = isMirrorSurface(s) ? (aspheric ? "非球面镜" : "反射镜") : (aspheric ? "非球面" : "标准");
   const tilted = s.decenter_x_mm || s.decenter_y_mm || s.tilt_x_deg || s.tilt_y_deg || s.tilt_z_deg;
@@ -270,6 +280,8 @@ function editor() {
       };
       el.size = 1;
       if (key === "radius") el.placeholder = isCB ? "—" : "∞";
+      if (s.surface_type==="toroidal" && key==="radius")
+        el.title="Y 基圆半径 · X 旋转半径 "+(s.radius_x??"∞")+" mm（面属性）";
       if (key === "n" && isCB) el.placeholder = "继承";
       if (key === "mech") el.placeholder = isCB ? "—" : (Number.isFinite(autoMech[i]) ? "自动 " + fmt(autoMech[i], 3) : "自动");
       if (key === "clear" && !isCB && (s.clear_mode ?? "fixed") === "auto") {
@@ -303,6 +315,7 @@ function editor() {
       } else {
         el.value = s[key] ?? "";
         if (isCB && key !== "gap" && key !== "n") el.disabled = true;
+        if (s.surface_type==="toroidal" && /^a[3579]$/.test(key)) el.disabled=true;
       }
       const cell = tr.insertCell();
       cell.append(el);
@@ -626,9 +639,7 @@ async function run(name = "analyze", args = {}, useWindowSampling=false) {
       $("diagnostic").textContent="正在追迹，请等待新结果。";
       $("analysisValidity").textContent="正在计算";
     }
-    args = currentAnalysis();
-    if(useWindowSampling)args=applyWindowSampling("quality",args);
-    if(!isLensCoaxial(lens)) args={...args, frequency:null, with_distortion:false};
+    args = qualityArgs(lens,useWindowSampling);
   }
   const engine = activeComputeEngine(name === "analyze" ? $("analysis") : null);
   const body = { lens, args, engine },sequence=liveAnalysisSequence;
@@ -645,7 +656,7 @@ function finishRun(name, body, r) {
     lines = r.lines;
     polyMtf = r.polychromatic_mtf ?? null;
     if (!$("analysis").hidden && $("analysis").dataset.plot !== "mtf" && $("analysis").dataset.plot !== "spots")
-      openWindow("analysis","点列图与 FFT MTF");
+      openWindow("analysis",r.lines[0].fields[0]?.rms_x_um!=null?"点列图与方向 RMS":"点列图与 FFT MTF");
     if (!$("sheetBody").hidden && $("sheetTabs").querySelector(".active").dataset.sheet === "summary") switchSheet("summary");
     updateSelectors(lens);
     render();
@@ -825,8 +836,12 @@ for (const el of [$("rows"),$("name"),$("system")])
     $("redo").disabled = true;
     resetResults();
     refreshSolves();
-    for (const row of $("rows").rows)
-      row.querySelector(".kind").textContent = asphericKeys.some(key=>Number(row.querySelector('[data-param="'+key+'"]').value)) ? "非球面" : "标准";
+    const row=event.target.closest("#rows tr");
+    if(row){
+      const cell=k=>row.querySelector('[data-param="'+k+'"]').value;
+      row.querySelector(".kind").textContent=surfaceKindLabel({...row.film,n:cell("n"),
+        radius:cell("radius").trim()||null,...Object.fromEntries(asphericKeys.map(k=>[k,Number(cell(k))]))});
+    }
     highlight();
   });
 $("transferLimits").onclick = () => guard(() => {

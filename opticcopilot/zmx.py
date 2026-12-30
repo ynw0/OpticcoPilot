@@ -134,6 +134,9 @@ def _parse(text):
             waves[slot] = args
         elif key == "PARM":
             current.setdefault("parameters", []).append(args)
+        elif key == "XDAT" and current.get("TYPE", [""])[0].upper() == "TOROIDAL":
+            if int(args[0]) != 2 and _number(args, 1):
+                raise ValueError(f"第 {line} 行 TOROIDAL 带有 Zernike 扩展，无法只用基底替代。")
         elif key in global_keys or key in surface_keys:
             target = header if key in global_keys else current
             if key in target:
@@ -283,9 +286,26 @@ def _regions(row, scale, fixed_clear=None):
     return [region]
 
 
+def _toroidal(row, scale):
+    from optiland.fileio.zemax.surfaces import get_handler
+
+    raw = {}
+    for record in row.get("parameters", []):
+        column, value = int(record[0]), _number(record, 1)
+        if 1 <= column <= 8:
+            raw[f"param_{column-1}"] = value
+        elif value and column not in (0, 14):
+            raise ValueError(f"无法转换 TOROIDAL 参数 {column} 的非零值。")
+    geom = get_handler("TOROIDAL").parse(raw)
+    rx = geom["radius_x"]
+    terms = geom["toroidal_coeffs_poly_y"][:7]
+    return dict(surface_type="toroidal", radius_x=None if math.isinf(rx) else rx*scale,
+                **{f"a{2*i}": a*scale**(1-2*i) for i, a in enumerate(terms, 1)})
+
+
 def _surface(row, sources, primary, previous, archive_id, scale, glass):
     kind = row["TYPE"][0].upper()
-    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE"):
+    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL"):
         raise ValueError(f"不支持面型 {kind}。")
     if len(row.get("HIDE", [])) >= 6 and _number(row["HIDE"], 5):
         raise ValueError("文件包含被忽略的面。")
@@ -305,15 +325,18 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
         mcsd = _number(row["MCSD"]) * scale
         if mcsd > 0 and mcsd >= clear_mm - 1e-9:
             surface["mech"] = max(mcsd, clear_mm)
-    for record in row.get("parameters", []):
-        v = _number(record, 1)
-        if not v:
-            continue
-        power = int(record[0]) * (2 if kind == "EVENASPH" else 1)
-        if kind == "STANDARD" or not 3 <= power <= 10:
-            raise ValueError(f"不支持 {kind} 的第 {record[0]} 项非零系数。")
-        # z_mm(r) = scale * z_source(r/scale)，A_p 的量纲为长度的 1-p 次方。
-        surface["a"+str(power)] = v / scale**(power-1)
+    if kind == "TOROIDAL":
+        surface.update(_toroidal(row, scale))
+    else:
+        for record in row.get("parameters", []):
+            v = _number(record, 1)
+            if not v:
+                continue
+            power = int(record[0]) * (2 if kind == "EVENASPH" else 1)
+            if kind == "STANDARD" or not 3 <= power <= 10:
+                raise ValueError(f"不支持 {kind} 的第 {record[0]} 项非零系数。")
+            # z_mm(r) = scale * z_source(r/scale)，A_p 的量纲为长度的 1-p 次方。
+            surface["a"+str(power)] = v / scale**(power-1)
     surface["coating"] = "fresnel" if previous != medium else "ideal"
     if row.get("COAT"):
         name = row["COAT"][0]
@@ -384,6 +407,14 @@ def _prescription(header, rows, slots, fallback, catalog_aliases=None, archive_i
     for i, row in enumerate(rows[1:-1], 1):
         try:
             surface = _surface(row, sources, waves[primary], previous, archive_id, scale, glass_tokens(rows, i))
+            # 无穷远入射参考平面到紧邻光阑为纯空气直线段，由光阑外圆反投影有效包络。
+            if (i == 1 and surface["clear"] == 0 and distance is None and "STOP" in rows[2]
+                    and surface["n"] == 1 and not surface["apertures"] and "COAT" not in row
+                    and row["TYPE"][0].upper() == "STANDARD" and not surface["radius"]):
+                edge = _number(rows[2]["DIAM"])*scale
+                if edge > 0:
+                    surface.update(clear=math.nextafter(edge+surface["gap"]*math.tan(math.radians(max(field))), math.inf),
+                                   clear_mode="auto")
             surfaces.append(surface)
             previous = surface["n"]
         except (IndexError, KeyError, ValueError) as exc:
@@ -430,13 +461,17 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         ("膜材按存档内原始膜系文件查表。" if archive_id else "膜材按 COATING.DAT 查表。")+"转换结果需与原工程核对。",
     ]
     masked = [f"S{i}" for i, s in enumerate(lens.surfaces, 1) if s.apertures]
+    if not _number(rows[1]["DIAM"]) and "STOP" in rows[2] and not lens.surfaces[0].apertures and not REGION_KEYS.intersection(rows[1]):
+        notes.append(f"S1 入射参考平面 DIAM 为零，按全视场和 S2 光阑反投影为自动净半口径 {lens.surfaces[0].clear:g} mm。修改视场或光阑后请重新计算自动口径。")
     if masked:
         notes.append("、".join(masked)+" 的面孔径与 DIAM 外圆同时裁切光线。可在面属性预览，并在镜面足迹核对。")
     for i, (row, s) in enumerate(zip(rows[1:-1], lens.surfaces, strict=True), 1):
         if "FLAP" in row and s.apertures:
             notes.append(f"S{i} 的偏心或异径 FLAP 按文件当前半径导入，调整净半口径时不联动。")
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
-    if variables:
+    if lens.has_toroid:
+        notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。可按方向查看几何 RMS，当前本地轴对称优化不适用。")
+    elif variables:
         notes.append(f"已保留 {len(variables)} 个共享变量。请在优化表中填写上下限后执行优化。")
     for item in controls:
         if item["reason"]:

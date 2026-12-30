@@ -143,8 +143,8 @@ function replaceGlass({code="",catalog="",find=false}={}) {
   const current=read(), surface=selected+1;
   if (ruleFor(current,surface,"n")) throw Error("材料由拾取控制，请替换源面的玻璃。");
   if (surface >= current.surfaces.length) throw Error("请选择镜片的入射面。");
-  if (!isLensCoaxial(current) || current.surfaces.some(isMirrorSurface))
-    throw Error("整镜玻璃替换复核当前仅支持同轴纯透射镜头。");
+  if (!supportsAxialAnalysis(current) || current.surfaces.some(isMirrorSurface))
+    throw Error("整镜玻璃替换复核当前仅支持旋转对称的同轴纯透射镜头。");
   const saved=savedPlans.get("optimize"), optimization=saved ? JSON.parse(saved) : null;
   const limits=handLimits(), original=current.surfaces[surface-1].n;
   const panel=info("第 "+surface+" 面 · 玻璃替换复核");

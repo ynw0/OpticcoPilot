@@ -88,7 +88,7 @@ function formatAnalyzeText(entry, options = {}) {
   if (L.coaxial !== false && Number.isFinite(L.efl_mm)) {
     out.push(`近轴 : EFL = ${textNum(L.efl_mm, 6)} mm   BFL = ${textNum(L.bfl_mm, 6)} mm   EPD = ${textNum(L.epd_mm, 6)} mm`);
   } else if (Number.isFinite(L.epd_mm)) {
-    out.push(`口径 : EPD = ${textNum(L.epd_mm, 6)} mm（非同轴系统，无同轴近轴 EFL/BFL）`);
+    out.push(`EPD = ${textNum(L.epd_mm, 6)} mm　${L.paraxial_note??""}`);
   }
   if (hasMtf) {
     out.push("空间频率 : 周期/mm");
@@ -107,10 +107,12 @@ function formatAnalyzeText(entry, options = {}) {
       textNum(f.distortion_pct, 4),
     ];
     if (hasMtf) row.push(textNum(mf?.mtf?.T?.value, 6), textNum(mf?.mtf?.S?.value, 6));
+    if (Number.isFinite(f.rms_x_um)) row.push(textNum(f.rms_x_um,4),textNum(f.rms_y_um,4));
     return row;
   });
   const summaryHeaders = ["视场", "通过/发射", "相对通量", "RMS μm", "R80 μm", "畸变 %"];
   if (hasMtf) summaryHeaders.push(mode === "poly" ? "复色MTF T" : "MTF T", mode === "poly" ? "复色MTF S" : "MTF S");
+  if (Number.isFinite(L.fields[0]?.rms_x_um)) summaryHeaders.push("RMS X μm","RMS Y μm");
   out.push(textTable(summaryHeaders, summaryRows, summaryHeaders.map((_, i) => i > 0)));
 
   if (options.view === "energy") {

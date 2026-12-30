@@ -711,6 +711,7 @@ function projectFiles() {
           "频率 lp/mm",
           "MTF T",
           "MTF S",
+          "RMS X μm", "RMS Y μm",
         ],
       ];
       for (const line of lines) {
@@ -724,9 +725,10 @@ function projectFiles() {
             f.rms_um,
             f.ee80_um,
             f.distortion_pct,
-            f.mtf.T.at_lp_mm,
-            f.mtf.T.value,
-            f.mtf.S.value,
+            f.mtf?.T.at_lp_mm,
+            f.mtf?.T.value,
+            f.mtf?.S.value,
+            f.rms_x_um, f.rms_y_um,
           ]);
         }
       }

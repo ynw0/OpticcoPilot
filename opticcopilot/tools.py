@@ -214,7 +214,8 @@ TOOLS = {
         "material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅当满足全部条件且相对同条件原材料改善或解除材料限制时返回顶层 candidate。"),
     "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最差 RMS，指定 frequency_lp_mm 改查最低 FFT MTF。"
                  "列出该工况的实光线、三级贡献和近轴 YNI。仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
-    "engineering": (Engineering, "系统工程分析。object_cone 对有限物距物方半锥角按 line、field_deg 和 rings 追迹，"
+    "engineering": (Engineering, "系统工程分析。surface 按面号输出矢高、斜率、曲率，柱面和环曲面分别输出 XZ、YZ 截面。"
+                    "object_cone 对有限物距物方半锥角按 line、field_deg 和 rings 追迹，"
                     "返回各环发射角、立体角权重、通过比例、相对通量和逐光线方向、失效面与像面坐标。"
                     "seidel 按最大场给出逐面三级系数和正负贡献，yni 为近轴冷反射指标，axial_color 逐色算近轴及实光线交轴色焦移（line 为参考，rings 为瞳带数）。vignetting 按 line 谱线计算所有视场的有效入瞳边缘、瞄准残差 μm 和渐晕因子，pupil_spokes 为初始方位数，rings 为径向分段，pupil_tolerance 为归一化半径容差。pupil_refinements=1 至 5 启用自适应加密，pupil_area_tolerance 为面积比绝对容差。bands、history 分别报告通光区间和收敛记录。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。huygens_focus_mtf、huygens_field_mtf 分别计算惠更斯离焦、随视场 MTF，frequency 为频率上限 lp/mm，huygens_all=false 仅用 line，huygens_pupil、huygens_image 为瞳面与像面每轴点数，huygens_pitch_um=0 自动采样，field_points=0 使用原场点。diffraction_energy、geometric_energy 为多色圈入能量与线扩散，line 为参考谱线（或 energy_reference=centroid）；energy_radius_um、energy_bins 控制计算半径和采样，source_width_um 为局部像面等效均匀线源宽度。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),

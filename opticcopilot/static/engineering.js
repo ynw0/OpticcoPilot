@@ -192,6 +192,8 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
     panel.append(canvas,"相对质心 · 半径 " + fmt(radius,4) + " μm");
   }
   for (const c of data.curves ?? []) chart(c.title,c.x,c.series,panel);
+  if(data.kind==="surface" && data.rows)panel.append(bar(control("导出截面 CSV",()=>
+    saveTableCsv("S"+data.surface+"-表面截面",data.columns,data.rows))));
   if (data.rows) analysisTable(data.columns,data.rows.map(row => row.map(n => Number(n.toPrecision(8)))),panel);
 }
 

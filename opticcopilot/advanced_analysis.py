@@ -276,7 +276,8 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
     for line in lines:
         wave = lens.wavelengths[line]
         if huygens:
-            progress(f"惠更斯积分 · Y={spec.field_deg:g}{lens.field_unit} · {wave:g} nm",
+            location = f"场号 {field_index + 1}" if field_index is not None else f"Y={spec.field_deg:g}{lens.field_unit}"
+            progress(f"惠更斯积分 · {location} · {wave:g} nm",
                      position_index * len(lines) + len(sources), position_count * len(lines))
         source = {
             "wavelength_nm": wave,
@@ -300,7 +301,7 @@ def _spectral_sources(lens, spec, diffraction_mode, *, position_index=0, positio
             elif spec.kind == "huygens_field_mtf" and spec.field_points:
                 field = (0., normalized_field(system, spec.field_deg))
             else:
-                field = selected_field(system, lens, spec.field_deg)
+                field = selected_field(system, lens, spec.field_deg, spec.field_number)
             xy, power, launched = _rays(system, field, spec.rings, lens)
             flux = float(power.sum())
             source.update(
@@ -441,7 +442,8 @@ def _sampled_extrema(samples, frequency, by_field):
                 j, value = min(valid, key=lambda v: v[1])
             else:
                 j, value = max(valid, key=lambda v: (v[1], -abs(samples[v[0]]["dz_mm"])))
-            point.update(index=j, mtf=value, field_deg=samples[j]["field_deg"], field_x=samples[j]["field_x"],
+            point.update(index=j, mtf=value, field_number=samples[j].get("field_number"),
+                         field_deg=samples[j]["field_deg"], field_x=samples[j]["field_x"],
                          field_unit=samples[j]["field_unit"], dz_mm=samples[j]["dz_mm"],
                          at_scan_limit=not by_field and j in (0, len(samples)-1))
         extrema.append(point)
@@ -492,17 +494,12 @@ def transfer_analysis(lens, spec, detail):
                 progress(stage, len(samples), len(positions))
             dz = 0.0 if by_field else float(position)
             angle = float(position) if by_field else spec.field_deg
-            row = {"dz_mm": dz, "field_deg": angle, "field_unit": lens.field_unit}
+            # 离焦时物点已换算为物方坐标，原场号和显示坐标仍取自未移动的镜头。
+            field_index = index if system_fields else (spec.field_number - 1 if spec.field_number else None)
+            row = (lens.field_info(field_index) if field_index is not None
+                   else {"field_deg": angle, "field_x": 0., "field_unit": lens.field_unit})
+            row["dz_mm"] = dz
             try:
-                if system_fields:
-                    field_index = index
-                elif by_field and spec.kind == "huygens_field_mtf":
-                    field_index = None
-                else:
-                    if lens.fields.count(angle) != 1:
-                        raise ValueError("单场 Y 值对应多个 X，请按全部系统视场计算。")
-                    field_index = lens.fields.index(angle)
-                row["field_x"] = lens.fields_x[field_index] if lens.fields_x and field_index is not None else 0.
                 shifted = _shifted(base_lens, dz)
                 local = spec.model_copy(update={"field_deg": angle}) if by_field else spec
                 sources, payload, error = _spectral_sources(

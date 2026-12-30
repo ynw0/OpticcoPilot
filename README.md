@@ -336,7 +336,7 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 **光线与场** 提供离焦点列、网格畸变、光瞳像差、入射角与瞳高、逐色及随视场分析。Y–Ybar 使用近轴光线，赛德尔图是三级像差诊断。**衍射与传递** 提供几何 MTF、FFT 和惠更斯 PSF 截面、二维 MTF、线与边缘扩散、衍射包围能量及多色 MTF。几何和多色曲线用系统参数区的空间频率作为横轴上限。高斯束按 ABCD 传递，像面模式重叠仅用于同轴 TEM₀₀，未包含截光、像差或界面损耗。
 
-**分析 → MTF 与能量** 提供惠更斯 PSF、MTF 频率曲线、离焦 MTF 和随视场 MTF。三个 MTF 窗口默认使用全部谱线，取消“全部谱线”后可用单色。澄光、HTTP 和 MCP 共用 `engineering` 工具。
+**分析 → 点扩散函数 / MTF 曲线** 提供惠更斯 PSF、MTF 频率曲线、离焦 MTF 和随视场 MTF。三个 MTF 窗口默认使用全部谱线，取消“全部谱线”后可用单色。澄光、HTTP 和 MCP 共用 `engineering` 工具。
 
 - **惠更斯 MTF**（`huygens_mtf`）保持当前像面，默认在同一张图上叠加各系统视场的子午 T 和弧矢 S。取消“全部系统视场”可选单场，只有轴上场点时也能计算。工具调用传 `huygens_all_fields=true` 使用全部场点，省略时取 `field_deg`。设置 `huygens_all=false` 时按 `line` 选择单色。频率上限 `frequency` 使用 lp/mm。
 - **离焦 MTF**（`huygens_focus_mtf`）固定当前视场和已求解的镜头结构，仅改变最后一段像距。正值表示增大像距。扫描范围为 ±`half_span_mm`，两侧各 `steps` 步，包含原像面。
@@ -354,7 +354,10 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 面型定义参考 OpticStudio 19.4 帮助第 259 页 Toroidal。矢高、迭代求交和法线沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ToroidalGeometry` 与 `NewtonRaphsonGeometry`。同轴面间净距在第一象限以 65 个半径、33 个方位取样，再用 SciPy 细化局部极小值。窄小干涉区仍可能漏检。
 - 同轴透射系统的追迹摘要和镜头表「系统摘要」分列 XZ、YZ 焦距和入瞳。`analyze` 每条谱线的 `paraxial_axes.x/y` 给出方向近轴量，外层 `epd_mm` 为 Y 向值。光阑前有柱面或环曲面时，近轴瞄准按两个入瞳的位置和直径发射。迭代和稳健瞄准仍由 Optiland 解实际光阑交点。旋转对称畸变不适用。
 
-**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。主追迹、点列矩阵和惠更斯 MTF 的「全部系统视场」保留同 Y 不同 X 的场点。旧单场参数 `field_deg` 以视场表 Y 值定位，重名时请用全场分析。连续角度扫描使用一维视场。
+**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
+
+- `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。
+- 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。ZOS-API 逐光线对照仍限一维角度场。
 
 多色 FFT MTF 对各色真实 PSF 投影的复 OTF 计入 X、Y 主光线像移，再按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
 

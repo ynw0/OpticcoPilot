@@ -102,7 +102,19 @@ function fieldUnit(type = $("fieldType")?.value || "angle") {
 }
 function opticalFieldLabel(field) {
   const unit=field.field_unit??"°";
+  if(field.field_number!=null)return "F"+field.field_number+" ("+field.field_x+", "+field.field_deg+")"+unit;
   return (field.field_x?"("+field.field_x+", "+field.field_deg+")":field.field_deg)+unit;
+}
+function systemFieldLabel(lens,i){
+  return opticalFieldLabel({field_number:i+1,field_deg:lens.fields[i],field_x:lens.fields_x?.[i]??0,
+    field_unit:fieldUnit(lens.field_type??"angle")});
+}
+function selectMtfFields(data,display) {
+  if(!data)return data;
+  if(display?.mtfFieldNumber!=null)
+    return {...data,fields:data.fields.filter((f,i)=>(f.field_number??i+1)===display.mtfFieldNumber)};
+  if(display?.mtfField!=null)return {...data,fields:data.fields.filter(f=>f.field_deg===display.mtfField)};
+  return data;
 }
 function syncFieldTypeLabels() {
   const u = fieldUnit();

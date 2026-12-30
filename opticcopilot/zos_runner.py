@@ -268,7 +268,7 @@ def spot_stats(points):
     }
 
 
-_FIELD_ZERO = ("X", "VDX", "VDY", "VCX", "VCY", "VAN")
+_FIELD_ZERO = ("VDX", "VDY", "VCX", "VCY", "VAN")
 _ALIGNMENT = tuple(
     side + key
     for side in ("BeforeSurface", "AfterSurface")
@@ -289,14 +289,18 @@ def expected_readback(ref):
         "Wavelengths": len(waves),
         "ApertureType": "EntrancePupilDiameter",
         "EPD mm": ref["epd"],
-        "FieldType": "Angle",
+        "FieldType": {"angle": "Angle", "object_height": "ObjectHeight",
+                      "paraxial_image_height": "ParaxialImageHeight",
+                      "real_image_height": "RealImageHeight"}[ref.get("field_type", "angle")],
         "RayAiming": "Paraxial",
         "AdjustIndexToEnvironment": False,
         "Infinite object": True,
         "Object.Material": "AIR",
     }
-    for i, angle in enumerate(fields, 1):
-        expected[f"F{i}.Y °"] = angle
+    unit = "°" if expected["FieldType"] == "Angle" else "mm"
+    for i, y in enumerate(fields, 1):
+        expected[f"F{i}.X"] = ref["fields_x"][i-1] if ref.get("fields_x") else 0.
+        expected[f"F{i}.Y {unit}"] = y
         expected[f"F{i}.Weight"] = ref["field_weights"][i - 1]
         expected.update({f"F{i}.{key}": 0.0 for key in _FIELD_ZERO})
     for i, nm in enumerate(waves, 1):
@@ -374,9 +378,11 @@ def _readback(system, ref):
     obj = lde.GetSurfaceAt(0)
     check("Infinite object", obj.Thickness >= 1e10)
     check("Object.Material", (obj.Material or "AIR").upper())
+    unit = "°" if expected["FieldType"] == "Angle" else "mm"
     for i in range(1, expected["Fields"] + 1):
         field = data.Fields.GetField(i)
-        check(f"F{i}.Y °", field.Y)
+        check(f"F{i}.X", field.X)
+        check(f"F{i}.Y {unit}", field.Y)
         check(f"F{i}.Weight", field.Weight)
         for key in _FIELD_ZERO:
             check(f"F{i}.{key}", getattr(field, key))

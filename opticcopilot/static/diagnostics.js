@@ -949,6 +949,8 @@ function qualityArgs(design, useWindowSampling=true, plot="both") {
     return {...sampled,with_distortion:false};
   return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
 }
+const numberedFieldViews=new Set(["psf","fft_sections","through_focus","huygens","huygens_mtf",
+  "huygens_focus_mtf","poly_mtf","geometric_mtf","poly_focus_mtf","geometric_focus_mtf","mtf3d"]);
 function analysisRequest(view,plot) {
   const name=analysisToolName(view);
   if(view==="quality")return {name,args:qualityArgs(read(),true,plot),line:+$("line").value};
@@ -1048,6 +1050,10 @@ function analysisRequest(view,plot) {
     if(view==="field_survey")args.pupil=32;
     if(view==="field")args.projection=$("projection").value;
   }
+  if(numberedFieldViews.has(view)){
+    delete args.field_deg;
+    args.field_number=$("angle").selectedIndex+1;
+  }
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};
 }
@@ -1060,12 +1066,14 @@ function updateSelectors(current) {
     ["spotRefWave", current.wavelengths, " nm"],
     ["spotField", current.fields, "°"],
   ]) {
-    const previous = $(id).value;
+    const previous = $(id).value, previousIndex=$(id).selectedIndex;
     $(id).replaceChildren(
       ...(["spotWave","spotField"].includes(id)?[new Option("所有","")]:[]),
-      ...values.map((v, i) => new Option(v + unit, ["line","spotWave","spotRefWave"].includes(id) ? i : v)),
+      ...values.map((v, i) => new Option(id==="angle"?systemFieldLabel(current,i):v + unit,
+        ["line","spotWave","spotRefWave"].includes(id) ? i : v)),
     );
-    if ([...$(id).options].some((o) => o.value === previous))
+    if(id==="angle"&&previousIndex>=0&&previousIndex<values.length)$(id).selectedIndex=previousIndex;
+    else if ([...$(id).options].some((o) => o.value === previous))
       $(id).value = previous;
   }
 }
@@ -1087,9 +1095,9 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
   if (view === "through_focus") {
     const axis = data.samples.map(v => v.dz_mm);
     panel.append(bar(control("导出离焦扫描 CSV",()=>saveTableCsv("离焦扫描",
-      ["波长 nm","视场 °","频率 lp/mm","环数","FFT 网格","单侧步数","单侧范围 mm",
+      ["波长 nm","场号","视场 X","视场 Y","视场单位","频率 lp/mm","环数","FFT 网格","单侧步数","单侧范围 mm",
        "离焦 mm","首面至像面 mm","RMS μm","MTF T","MTF S","到达数","发射数","错误原因"],
-      data.samples.map(v=>[data.wavelength_nm,data.field_deg,data.frequency,args.rings,args.grid,args.steps,args.half_span_mm,
+      data.samples.map(v=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,data.frequency,args.rings,args.grid,args.steps,args.half_span_mm,
         v.dz_mm,v.ttl_mm,v.rms_um,v.T,v.S,v.arrived,v.launched,v.error??""])))));
     drawChart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
       ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));

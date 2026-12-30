@@ -486,9 +486,14 @@ function setupGraphViewer(){
 
 
 // ZOSPy 的表格以行索引、列名、数值矩阵返回，绘图和文本共用同一组坐标。
+function zemaxFieldLabel(comp){
+  if(comp.field_points)return comp.field_points.map(opticalFieldLabel).join(" / ");
+  if(comp.fields_deg)return comp.fields_deg.join(" / ")+"°";
+  return comp.field_deg==null?"":opticalFieldLabel(comp);
+}
 function zemaxHuygensConditions(comp){
   const s=comp.native_analysis.huygens_mtf.settings;
-  return [(comp.fields_deg??[comp.field_deg]).join(" / ")+"°",
+  return [zemaxFieldLabel(comp),
     (comp.wavelengths_nm??[comp.wavelength_nm]).join(" / ")+" nm",
     "瞳面 "+s.pupil_sampling,"像面 "+s.image_sampling,
     "间距 "+(s.image_delta?s.image_delta+" μm":"自动"),s.use_polarization?"使用偏振":"忽略偏振"].join(" · ");
@@ -565,8 +570,10 @@ function drawZemaxAnalysis(comp,card){
         color:palette(dashed?Math.floor(i/2):i),dashed:dashed&&i%2===1})),card,null,{axes:"频率 lp/mm → MTF"});
       mtfFrequencyReadout(card,x,(i,target)=>analysisTable(["原生曲线","MTF"],
         labels.map((label,j)=>[label,textNum(values[i][j],7)]),target));
+      const selected=comp.field_number!=null;
       card.append(control("导出 Zemax MTF CSV",()=>saveTableCsv("Zemax-Huygens-MTF",
-        ["频率 lp/mm",...labels],values.map((row,i)=>[x[i],...row]))));
+        [...(selected?["场号","视场 X","视场 Y","视场单位"]:[]),"频率 lp/mm",...labels],
+        values.map((row,i)=>[...(selected?[comp.field_number,comp.field_x,comp.field_deg,comp.field_unit]:[]),x[i],...row]))));
     }else{
       chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
         dashed:comp.options?.use_dashes&&i%2===1})),card);
@@ -613,13 +620,15 @@ function renderEngineComparison(comp, host=null) {
       card.append(reportElement("small","下方依次显示 Zemax 和 Optiland 结果。"));
     }
     if (comp.readback_note) card.append(reportElement("p",comp.readback_note));
-    if(comp.native_analysis?.huygens_mtf){
+    if(comp.fft_mtf&&zemaxFieldLabel(comp)){
+      card.append(reportElement("p","FFT MTF · "+zemaxFieldLabel(comp)));
+    }else if(comp.native_analysis?.huygens_mtf){
       card.append(reportElement("p",zemaxHuygensConditions(comp)));
     }else if(comp.native_analysis){
       const note={zernike:"单视场 Zernike 标准系数",focus_mtf:"离焦 FFT MTF",huygens_psf:"惠更斯 PSF",
         fft_psf:"FFT PSF",wavefront:"波前图",ray_fan:"全视场光线扇",pupil_map:"偏振光瞳图",transmission:"偏振透过率"};
       const op=Object.keys(comp.native_analysis)[0];
-      card.append(reportElement("p",[note[op]??op,comp.field_deg==null?"":comp.field_deg+"°",
+      card.append(reportElement("p",[note[op]??op,zemaxFieldLabel(comp),
         comp.wavelength_nm==null?"":comp.wavelength_nm+" nm"].filter(Boolean).join(" · ")));
     }
     drawZemaxAnalysis(comp,card);

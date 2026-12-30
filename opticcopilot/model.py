@@ -706,6 +706,22 @@ class Lens(Model):
         xs = self.fields_x if self.fields_x is not None else [0.0] * len(self.fields)
         return [(float(x), float(y)) for x, y in zip(xs, self.fields, strict=True)]
 
+    def field_index(self, y: float, number: int | None = None) -> int:
+        """工作台和 OpticStudio 场号从 1 开始。旧调用只有 Y 时须能唯一定位。"""
+        if number is not None:
+            if not 1 <= number <= len(self.fields):
+                raise ValueError(f"场号 {number} 超出当前视场表（1 至 {len(self.fields)}）。")
+            return number - 1
+        if y not in self.fields:
+            raise ValueError(f"镜头数据中没有 Y={y:g}{self.field_unit} 的视场。")
+        if self.fields.count(y) > 1:
+            raise ValueError(f"Y={y:g}{self.field_unit} 对应多个 X，请按场号选择或使用全视场分析。")
+        return self.fields.index(y)
+
+    def field_info(self, index: int) -> dict:
+        return dict(field_number=index + 1, field_x=self.fields_x[index] if self.fields_x else 0.,
+                    field_deg=self.fields[index], field_type=self.field_type, field_unit=self.field_unit)
+
     def is_solved(self, surface, parameter):
         return any(r.surface == surface and r.parameter == parameter for r in self.solves)
 

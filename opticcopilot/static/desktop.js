@@ -385,6 +385,12 @@ function snapshotConditions(record, analysisName) {
     waves.push(l.wavelengths[a.line]);
   const show = v=>v==null||v===""?"未记录":typeof v==="object"?JSON.stringify(v):String(v);
   const withUnit=(values,unit)=>values.length?values.join(" / ")+" "+unit:"未记录";
+  const fieldRows=r.source==="zemax"?(zos.field_points??[zos]):
+    r.field_number!=null?[r]:asList(r.lines?.[0]?.fields??r.samples);
+  const numbered=fieldRows.filter(f=>f?.field_number!=null).map(opticalFieldLabel);
+  const displayedNumber=record.analysis_window?.display?.mtfFieldNumber;
+  const displayField=record.display_field??record.analysis_window?.display_field;
+  const fieldUnitLabel=fieldUnit(l.field_type??"angle");
   const sampling = [
     ["rings","环数"],["sampling","采样密度"],["distribution","采样分布"],
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
@@ -422,9 +428,10 @@ function snapshotConditions(record, analysisName) {
     ...(zos?.status==="ok"?[["Zemax 参数",show(zos.fft_mtf?.settings??Object.values(zos.native_analysis??{})[0]?.settings??zos.args)]]:[]),
     ["计算视场",record.name==="full_field"&&r.x&&r.y?
       "中心 "+withUnit(fields,"°")+" · X "+r.x[0]+" 至 "+r.x.at(-1)+" · Y "+r.y[0]+" 至 "+r.y.at(-1)+" "+r.unit:
-      withUnit(fields,"°")],["计算谱线",withUnit(waves,"nm")],
+      numbered.length?numbered.join(" / "):withUnit(fields,fieldUnitLabel)],["计算谱线",withUnit(waves,"nm")],
     ["显示谱线",Number.isInteger(record.display_line??record.analysis_window?.display_line)&&l.wavelengths?.[record.display_line??record.analysis_window?.display_line]!=null?l.wavelengths[record.display_line??record.analysis_window?.display_line]+" nm":"未记录"],
-    ["显示视场",Number.isFinite(record.display_field??record.analysis_window?.display_field)?(record.display_field??record.analysis_window?.display_field)+"°":"未记录"],
+    ["显示视场",displayedNumber!=null?systemFieldLabel(l,displayedNumber-1):
+      Number.isFinite(displayField)?displayField+fieldUnitLabel:numbered.length?"全部计算场点":"未记录"],
     ["独立窗结果状态",record.analysis_window?.display_state==="stale"?"旧结果":record.analysis_window?.display_state==="current"?"当前结果":"未记录"],
     ["采样",sampling.join("；")||"未记录"],["参考基准",reference.join("；")||"未记录"],
   ],details);
@@ -862,7 +869,7 @@ function independentParameterLabel(key,view) {
     scaleMax:"纵轴上限（0 自动）",dashed:"使用虚线",rms_data:"数据",rms_reference:"参照",orientation:"取向",all_wavelengths:"所有波长（逐谱线）",
     primary_line:"Zemax 工程主波长",points:"采样点数",pupil:"光瞳采样",zos_grid:"Zemax 瞳面采样",image_grid:"Zemax 像面采样",
     image_delta:"Zemax 像面间隔 μm（0 自动）",normalize:"Zemax 归一化",
-    maximum_frequency:"频率上限 lp/mm（0 自动）",mtfMode:"MTF 光谱",mtfField:"MTF 视场",
+    maximum_frequency:"频率上限 lp/mm（0 自动）",mtfMode:"MTF 光谱",mtfFieldNumber:"MTF 视场",field_number:"计算视场",
     show_diffraction_limit:"显示衍射极限 · Zemax",use_polarization:"使用偏振 · Zemax",use_dashes:"使用虚线 · Zemax"
   };
   const id=(view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
@@ -889,6 +896,11 @@ function readIndependentChoice(select,nullable=false) {
   return Number(select.value);
 }
 
+function legacyFieldNumber(y,fields) {
+  if(y===""||y==null)return "";
+  const index=fields.indexOf(Number(y));
+  return index>=0&&fields.lastIndexOf(Number(y))===index?index+1:"Y="+y;
+}
 const analysisChoices={
   zos_grid:{32:32,64:64,128:128,256:256,512:512},image_grid:{32:32,64:64,128:128,256:256,512:512},
   mtfMode:{poly:"复色（全部波长）",mono:"单色（所选波长）"},
@@ -904,7 +916,8 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
   }
   const row=document.createElement("label");
   row.textContent=independentParameterLabel(key,state.view)+" ";
-  const choices=["line","reference_line","primary_line"].includes(key)?"waves":key==="field_deg"||key==="mtfField"?"fields":null;
+  const choices=["line","reference_line","primary_line"].includes(key)?"waves":
+    ["field_number","mtfFieldNumber"].includes(key)?"numbers":key==="field_deg"?"fields":null;
   let input, readValue;
   if(key==="shadow_image"){
     const box=document.createElement("div");
@@ -944,7 +957,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     readValue=()=>input.value||null;
   }else if(choices){
     input=document.createElement("select");
-    const nullable=key==="mtfField"||state.view==="standard_spot"&&["line","field_deg"].includes(key)||
+    const nullable=key==="mtfFieldNumber"||state.view==="standard_spot"&&["line","field_deg"].includes(key)||
       state.view==="image_simulation"&&key==="line";
     state.selectors.push({input,choices,nullable,initial:value});
     readValue=()=>readIndependentChoice(input,nullable);
@@ -1017,7 +1030,7 @@ function independentDisplay(state) {
     line:state.displayLine?readIndependentChoice(state.displayLine):null,
     field:state.displayField?readIndependentChoice(state.displayField):null,
     mtfMode:fields.mtfMode?.value,
-    mtfField:fields.mtfField?readIndependentChoice(fields.mtfField,true):null,
+    mtfFieldNumber:fields.mtfFieldNumber?readIndependentChoice(fields.mtfFieldNumber,true):null,
     maximum_frequency:fields.maximum_frequency?.valueAsNumber??0,
     scaleMax:fields.scaleMax?.valueAsNumber,
     dashed:fields.dashed?.checked
@@ -1030,7 +1043,7 @@ function independentRequest(state) {
   if(state.fields.mtfMode){
     if(!Number.isFinite(display.maximum_frequency)||display.maximum_frequency<0)throw Error("频率上限须为非负数。");
     Object.assign(engine_options,{wavelength:display.mtfMode==="mono"?display.line:null,
-      field_deg:display.mtfField,maximum_frequency:display.maximum_frequency});
+      field_number:display.mtfFieldNumber,maximum_frequency:display.maximum_frequency});
   }
   if(engine!=="native"){
     for(const key of state.zosKeys){
@@ -1046,10 +1059,12 @@ function refreshIndependentChoices(state,current) {
   if(!current)return;
   const axes=JSON.stringify([current.wavelengths,current.fields,current.fields_x,current.field_type]);
   if(state.axes===axes)return;
+  state.fieldYs=current.fields;
   for(const selector of state.selectors){
     const {input,choices,nullable,initial}=selector;
     const value=state.axes==null?initial:input.value===""?null:input.value;
     const items=choices==="waves"?current.wavelengths.map((wave,i)=>[i,wave+" nm · "+i]):
+      choices==="numbers"?current.fields.map((_,i)=>[i+1,systemFieldLabel(current,i)]):
       current.fields.map((field,i)=>[field,opticalFieldLabel({field_deg:field,
         field_x:current.fields_x?.[i],field_unit:fieldUnit(current.field_type)})]);
     fillIndependentChoice(input,items,value,nullable);
@@ -1072,9 +1087,7 @@ function renderIndependentResult(state,entry,display) {
   if(entry.result.source==="zemax"){
     content.append(renderEngineComparison(entry.result.engine_comparison));
   }else if(state.view==="quality"){
-    const selectedFields=data=>data&&display.mtfField!=null?
-      {...data,fields:data.fields.filter(field=>field.field_deg===display.mtfField)}:data;
-    const data=selectedFields(entry.result.lines[display.line]);
+    const data=selectMtfFields(entry.result.lines[display.line],display);
     if(!data)throw Error("该结果未返回所选谱线。");
     const standard=$("standard").cloneNode(true);
     standard.querySelector("#standardEngineCompare")?.remove();
@@ -1084,7 +1097,7 @@ function renderIndependentResult(state,entry,display) {
     standard.querySelectorAll("[id]").forEach(el=>el.removeAttribute("id"));
     // The shared renderer repopulates the clone from this window's actual
     // analyze result; no copied bitmap or global line data are used.
-    const polyData = selectedFields(entry.result.polychromatic_mtf);
+    const polyData = selectMtfFields(entry.result.polychromatic_mtf,display);
     standard.querySelector(".mtfSpectrumLabel")?.remove();
     mtf.dataset.maxFrequency=String(display.maximum_frequency||0);
     drawQualityAnalysis(data,table,title,spot,mtf,polyData,display.mtfMode??"mono");
@@ -1248,6 +1261,10 @@ function setupWindowSettings(state,details,spec){
     [key,input.type==="checkbox"?input.checked:input.value]))});
   state.savedSettings=()=>({...state.snapshot(),auto:auto.checked,live:live.checked});
   state.restore=values=>{
+    if(fields.field_number&&Object.hasOwn(values,"field_deg")&&!Object.hasOwn(values,"field_number"))
+      values={...values,field_number:legacyFieldNumber(values.field_deg,state.fieldYs)};
+    if(fields.mtfFieldNumber&&Object.hasOwn(values,"mtfField")&&!Object.hasOwn(values,"mtfFieldNumber"))
+      values={...values,mtfFieldNumber:legacyFieldNumber(values.mtfField,state.fieldYs)};
     auto.checked=values.auto??auto.checked;
     live.checked=values.live??live.checked;
     const selector=win.querySelector(".zEngineSelect");
@@ -1271,7 +1288,7 @@ function setupWindowSettings(state,details,spec){
     if(state.view==="huygens")for(const key of ["huygens_pupil","huygens_image","huygens_pitch_um"])show(key,engine!=="zemax");
     if(state.view==="huygens_mtf"){
       show("line",!fields.huygens_all.checked);
-      show("field_deg",!fields.huygens_all_fields.checked);
+      show("field_number",!fields.huygens_all_fields.checked);
       for(const key of ["rings","frequency_samples","huygens_pupil","huygens_image"])show(key,engine!=="zemax");
     }
     if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
@@ -1388,7 +1405,11 @@ function createIndependentAnalysis(spec,current=read()) {
     state.syncZernike=setupIndependentZernike(fields);
   }else{
     const params=view==="interferogram"?{...pupilDefaults,...args}:args;
-    for(const [key,value] of Object.entries(params))addIndependentParameter(state,key,value);
+    for(const [key,value] of Object.entries(params)){
+      if(key==="field_deg"&&numberedFieldViews.has(view)){
+        if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
+      }else addIndependentParameter(state,key,value);
+    }
   }
   if(view==="quality"||view==="energy"){
     const line=document.createElement("select"),label=document.createElement("label");
@@ -1410,7 +1431,7 @@ function createIndependentAnalysis(spec,current=read()) {
     huygens:{zos_grid:128,image_grid:128,...psf},
     huygens_mtf:{zos_grid:128,image_grid:128,use_polarization:false,use_dashes:true}})[view]??{};
   if(view==="quality"&&plot!=="spots"&&args.frequency){
-    for(const [key,value] of Object.entries({mtfMode:"poly",mtfField:null,maximum_frequency:0}))
+    for(const [key,value] of Object.entries({mtfMode:"poly",mtfFieldNumber:null,maximum_frequency:0}))
       addIndependentParameter(state,key,value,true);
     zos={show_diffraction_limit:false,use_polarization:false,use_dashes:false};
   }

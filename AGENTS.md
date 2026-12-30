@@ -159,7 +159,10 @@ ruff format --check opticcopilot tests
 ### 像质、像差与波前
 
 - [x] 复查 b03c2a1、78eae26、07c4fb3。像高参考谱线由工作台设置并映射 ZMX PWAV。逐色和离焦复算保持物点，主追迹、点列矩阵、自动口径、工作 F/# 和惠更斯全场分析按 X/Y 取光线。两向像移均进入多色复 OTF。（fields.py、imaging.py · fixed_object_fields / analyze_lens、aberrations.py、advanced_analysis.py、pupil.py、zmx.py / zmx_export.py、static/app.js，未运行测试）
-- [ ] 扩展单场操作数和分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
+- [x] FFT、惠更斯 PSF、MTF 和离焦分析按场号选取同 Y 不同 X 的场点。窗口、图文、CSV、记录和澄光摘要保留场号与坐标。FFT 文本保留双轴各自频点。（model.py · Lens.field_index / field_info，aberrations.py、advanced_analysis.py、engineering.py、static/desktop.js、static/text-report.js，未运行测试）
+- [x] 原生 PSF、MTF 和离焦分析传递 OpticStudio 场号，处方回读核对 X、Y、视场类型和导出的主波长。（zos_engine.py · _run_zemax_for_tool，zos_compare.py · prescription_reference，zos_runner.py · expected_readback / _readback，未运行测试）
+- [ ] 复核二维选场。按同 Y、不同 X 的独立场号与全场结果逐点核对，覆盖场点坐标修改、旧会话恢复、单场及全场切换和像高参考谱线。在授权 Windows 上核对原生分析场号与处方回读，改变单个 X 后交互扩展应指出差异。
+- [ ] 扩展单场操作数和其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）

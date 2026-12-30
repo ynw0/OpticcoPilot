@@ -186,7 +186,7 @@ function render() {
       render();
     };
     label.style.color = palette(j);
-    label.append(input, " F" + (j+1) + " · " + opticalFieldLabel(f));
+    label.append(input, " "+opticalFieldLabel(f));
     return label;
   }));
   drawQualityAnalysis(L);
@@ -209,7 +209,8 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   if(specLabel) specLabel.hidden=!hasPoly;
   if(specSelect && hasPoly) specSelect.value=mode;
   const plotTitle=root?.querySelector(".mtfPlotTitle");
-  if(plotTitle) plotTitle.textContent=axes?"相对质心的方向 RMS · μm":(mode==="poly"?"复色光衍射 FFT MTF":"单色光衍射 FFT MTF")+" · 实线 T / 虚线 S";
+  if(plotTitle) plotTitle.textContent=axes?"相对质心的方向 RMS · μm":(mode==="poly"?"复色光衍射 FFT MTF":"单色光衍射 FFT MTF")+
+    (fs.some(f=>f.field_x)?" · 像面 Y (T) / X (S)":" · 实线 T / 虚线 S");
   mtf.setAttribute("aria-label",axes?"X 和 Y 方向 RMS，微米":"FFT MTF · 空间频率 lp/mm");
   const colT=root?.querySelector(".mtfColT"), colS=root?.querySelector(".mtfColS");
   if(colT) colT.textContent=axes?"RMS X μm":mode==="poly"?"复色 MTF T":"MTF T";

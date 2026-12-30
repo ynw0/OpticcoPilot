@@ -5,7 +5,7 @@ from io import BytesIO
 from typing import Literal
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .aberrations import Diffraction, _values, axial_color, diffraction, seidel_contributions, yni_contributions
 from .advanced_analysis import (
@@ -19,6 +19,10 @@ from .imaging import (cardinal_points, chief_intercept, coating_for, field_axis,
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 from .pupil import PupilSampling, working_fno
+
+SINGLE_FIELD_MTF = (TRANSFER_KINDS - {"huygens_field_mtf"}) | {
+    "fft_sections", "huygens", "poly_mtf", "geometric_mtf",
+}
 
 
 class Engineering(Diffraction, PupilSampling):
@@ -55,13 +59,22 @@ class Engineering(Diffraction, PupilSampling):
     huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
     huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面间距 μm，0 按各色工作 F/# 自动确定，柱面与环曲面按两轴较高带宽确定")
     huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
-    huygens_all_fields: bool = Field(default=False, description="惠更斯 MTF 频率曲线使用所有系统视场，关闭时仅计算 field_deg")
+    huygens_all_fields: bool = Field(default=False, description="惠更斯 MTF 使用全部系统场点，启用时不传 field_number")
     rms_data: Literal["spot", "wavefront"] = "spot"
     rms_reference: Literal["centroid", "chief_ray"] = "centroid"
     orientation: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
     all_wavelengths: bool = False
     field_points: int = Field(default=0, ge=0, le=100, description="随视场扫描，0 使用镜头场点，2 至 100 等间隔采样")
     frequency_samples: int = Field(default=51, ge=3, le=201, description="频率采样点数，三维 MTF 须为奇数")
+
+    @model_validator(mode="after")
+    def check_single_field(self):
+        if self.field_number is not None:
+            if self.kind not in SINGLE_FIELD_MTF:
+                raise ValueError(f"{self.kind} 不支持按场号选择单场。")
+            if self.kind == "huygens_mtf" and self.huygens_all_fields:
+                raise ValueError("请选择单个场号或全部系统视场。")
+        return self
 
 
 def curve(title, x, **series):
@@ -226,7 +239,7 @@ def ray_distribution(lens, spec, detail):
         raise ValueError("前向散射只支持近轴入瞳瞄准、忽略偏振的理想透射系统。")
     kernel = ForwardScatter(spec) if scatter else None
     o = optic(lens, spec.line, scatter=(spec.surface, kernel) if scatter else None)
-    bundle = trace_bundle(o, lens, selected_field(o, lens, spec.field_deg), spec.rings)
+    bundle = trace_bundle(o, lens, selected_field(o, lens, spec.field_deg, spec.field_number), spec.rings)
     group = o.surfaces
     x, y, w = np.asarray(group.x[-1]).ravel(), np.asarray(group.y[-1]).ravel(), bundle.power
     ok = (w > 0) & np.isfinite(x+y+w)
@@ -260,7 +273,7 @@ def ray_distribution(lens, spec, detail):
 def psf_metrics(lens, spec, detail):
     if spec.kind == "huygens":
         o = optic(lens, spec.line)
-        field = selected_field(o, lens, spec.field_deg)
+        field = selected_field(o, lens, spec.field_deg, spec.field_number)
         if chief_intercept(o, field) is None:
             raise ValueError("主光线未到达像面。")
         image, sampling = huygens_image(o, field, spec, lens)
@@ -284,8 +297,8 @@ def psf_metrics(lens, spec, detail):
     iy, ix = np.unravel_index(image.argmax(), image.shape)
     curves = []
     for axis, label, pos, step, section in [
-        (0, "X 弧矢", ix, pitch[0], image[iy, :]),
-        (1, "Y 子午", iy, pitch[1], image[:, ix]),
+        (0, "像面 X", ix, pitch[0], image[iy, :]),
+        (1, "像面 Y", iy, pitch[1], image[:, ix]),
     ]:
         line = image.sum(axis=axis)
         coords = (np.arange(len(line))-pos)*step
@@ -486,6 +499,11 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         require_transmissive(lens, "工程分析")
     all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map")
                   or (spec.kind == "huygens_mtf" and spec.huygens_all_fields))
+    field_info = {}
+    if spec.kind in SINGLE_FIELD_MTF and not all_fields:
+        index = lens.field_index(spec.field_deg, spec.field_number)
+        field_info = lens.field_info(index)
+        spec = spec.model_copy(update={"field_deg": lens.fields[index], "field_number": index + 1})
     if spec.line >= len(lens.wavelengths) or (not all_fields and spec.field_deg not in lens.fields):
         raise ValueError("谱线或视场不在镜头数据中。")
     if spec.kind in ("rms_field", "mtf_field", "huygens_field_mtf") and (lens.has_2d_fields or lens.field_type != "angle"):
@@ -543,7 +561,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         result = psf_metrics(lens, spec, detail)
     elif spec.kind == "poly_mtf":
         axis = np.linspace(0, spec.frequency, 101)
-        data = polychromatic(lens, spec.field_deg, axis, spec.rings, spec.grid)
+        data = polychromatic(lens, spec.field_deg, axis, spec.rings, spec.grid, field_number=spec.field_number)
         result = {"note": "多色非相干成像 · 各谱线按设定权重与透过通量的乘积加权。以首条谱线的主光线为参考。超过任一谱线采样上限的位置留空。",
                   "columns": ["波长 nm", "主光线 X 偏移 μm", "主光线 Y 偏移 μm", "通量", "合成权重", "入瞳直径 mm"],
                   "rows": [[s["wavelength_nm"], s["dx_um"], s["dy_um"], s["flux"], s["weight"], s["epd_mm"]]
@@ -591,6 +609,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     progress("完成", 1, 1)
     if wave and lens.has_toroid:
         result["note"] = "同一主光线参考球，半径按 YZ 近轴出瞳确定。" + result.get("note", "")
+    result.update(field_info)
     if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
         return dict(result, kind=spec.kind,
                     wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,

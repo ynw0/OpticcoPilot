@@ -343,13 +343,8 @@ def normalized_field_xy(system, index: int) -> tuple[float, float]:
     return system.fields.get_field_coords()[index]
 
 
-def selected_field(system, lens, y):
-    """旧接口按 Y 值选择场点。相同 Y 不同 X 时不能默认选第一行。"""
-    if y not in lens.fields:
-        raise ValueError(f"镜头数据中没有 Y={y:g}{lens.field_unit} 的视场。")
-    if lens.fields.count(y) > 1:
-        raise ValueError(f"Y={y:g}{lens.field_unit} 对应多个 X，请使用全视场分析或选择唯一的场点。")
-    return normalized_field_xy(system, lens.fields.index(y))
+def selected_field(system, lens, y, field_number=None):
+    return normalized_field_xy(system, lens.field_index(y, field_number))
 
 
 def fixed_object_fields(lens):
@@ -684,10 +679,7 @@ def trace(
             cx, cy = np.average(lx, weights=weights), np.average(ly, weights=weights)
             dx, dy = lx - cx, ly - cy
             row = {
-                "field_deg": angle,
-                "field_x": fx_val,
-                "field_type": lens.field_type,
-                "field_unit": lens.field_unit,
+                **lens.field_info(f_idx),
                 "rms_um": float(np.sqrt(np.average(dx**2 + dy**2, weights=weights)) * 1000),
                 "image_height_mm": float(cy),
                 "arrived": int(ok.sum()),
@@ -874,7 +866,7 @@ def analyze_lens(
         want_curves = bool(detail or include_mtf_curves)
         poly_fields = []
         for f_idx in range(len(lens.fields)):
-            field_meta = {k: lines[0]["fields"][f_idx][k] for k in ("field_x", "field_deg", "field_type", "field_unit")}
+            field_meta = lens.field_info(f_idx)
             entries = [cache.get((w_idx, f_idx)) for w_idx in range(len(lens.wavelengths))]
             missing_waves = [
                 f"{lens.wavelengths[w_idx]:g} nm"
@@ -974,7 +966,7 @@ def analyze_lens(
     return payload
 
 
-def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
+def polychromatic(lens, field_deg, frequencies, rings=12, grid=128, *, field_number=None):
     """按共同像面坐标对各色 PSF 的复 OTF 作非相干叠加。"""
     from .jobs import progress
 
@@ -989,7 +981,7 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128):
     for i, wave in enumerate(lens.wavelengths):
         progress(f"多色 OTF · Y={field_deg:g}{lens.field_unit}", i, len(lens.wavelengths))
         o = optic(lens, i)
-        field = selected_field(o, lens, field_deg)
+        field = selected_field(o, lens, field_deg, field_number)
         chief = chief_intercept(o, field)
         if chief is None:
             raise ValueError(f"{wave:g} nm 主光线未通过，不能对齐单色 PSF。")

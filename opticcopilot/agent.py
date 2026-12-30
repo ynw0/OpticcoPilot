@@ -175,7 +175,11 @@ class Exchange(Model):
 
 def _trace_extrema(line):
     fields = line["fields"]
-    mtf = [{"field_deg": f["field_deg"], "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
+
+    def point(f):
+        return {key: f[key] for key in ("field_number", "field_x", "field_deg", "field_unit") if key in f}
+
+    mtf = [{**point(f), "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
            for f in fields for axis, curve in f.get("mtf", {}).items()]
     result = {k: line[k] for k in ("wavelength_nm", "epd_mm", "efl_mm", "bfl_mm")}
     if "paraxial_axes" in line:
@@ -187,7 +191,7 @@ def _trace_extrema(line):
         for axis in ("x", "y"):
             key = f"rms_{axis}_um"
             worst = max(fields, key=lambda f: f[key])
-            result[f"max_{key}"] = {"field_deg": worst["field_deg"], "value": worst[key]}
+            result[f"max_{key}"] = {**point(worst), "value": worst[key]}
     result.update(field_count=len(fields), max_rms=max(fields, key=lambda f: f["rms_um"]),
                   lowest_throughput=min(fields, key=lambda f: f["arrived"] / f["launched"]))
     if mtf:
@@ -239,7 +243,8 @@ def _brief(data):
                 "notice": "尺寸行按余量从小到大节选最多 10 项，完整结果见计算记录。"}
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
                 "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
-                "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm", "field_deg"):
+                "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm",
+                "field_number", "field_x", "field_deg", "field_type", "field_unit"):
         if key in data and not isinstance(data[key], list):
             report[key] = data[key]
     if data.get("method") in ("dls", "orthogonal", "hammer") and "runs" in data:
@@ -388,10 +393,12 @@ def _brief(data):
                       criterion="仅比较有效且无混叠预警的采样。" + (
                           "取 min(T, S) 最小的场点。" if axis == "field_deg" else "取 min(T, S) 最大的离焦样点。"
                       ),
-                      columns=[axis, "MTF_T", "MTF_S", "nyquist_lp_mm", "undersampled"],
-                      values=[[r[axis], r["mtf"]["T"][-1], r["mtf"]["S"][-1],
+                      field_unit=samples[0]["field_unit"],
+                      columns=["field_number", "field_x", axis, "MTF_T", "MTF_S", "nyquist_lp_mm", "undersampled"],
+                      values=[[r.get("field_number"), r["field_x"], r[axis], r["mtf"]["T"][-1], r["mtf"]["S"][-1],
                                r.get("nyquist_lp_mm"), r.get("undersampled")] for r in samples],
-                      errors=[{axis: r[axis], "error": r["error"]} for r in samples if "error" in r][:8])
+                      errors=[{"field_number": r.get("field_number"), axis: r[axis], "error": r["error"]}
+                              for r in samples if "error" in r][:8])
     if data.get("kind") in ("poly_focus_mtf", "geometric_focus_mtf", "mtf3d"):
         report.update(kind=data["kind"], reference=data["reference"],
                       frequencies_lp_mm=data["frequencies_lp_mm"], note=data["note"])
@@ -772,6 +779,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "顶点参考限小偏移，出瞳投影只影响显示。刀口方向表示遮挡侧，对比度损失相对于同振幅零相位。"
         "max_step_waves 大于 0.5 时先提高 grid 复核采样，不据此判定达标。"
         "engineering 的 vignetting 求单位瞳通光面积比例，VIGN 是其补数，不能代替透过通量。"
+        "单场 PSF、MTF 与离焦分析按 field_number 从 1 选场。二维场的本地 MTF 沿像面 Y(T)、X(S)，未旋转到局部子午方向。"
         "柱面与环曲面用 surface_type=toroidal，radius 为 Y 基圆半径，radius_x 为 X 旋转半径，null 表示无穷大。"
         "仅用 Y 向 a2 至 a14 偶次项。engineering 的 surface 返回 XZ 与 YZ 截面。用 single_ray 查看交点残差。"
         "查同轴透射镜组基点用 engineering(kind=cardinal_points)，首末面 first_surface、last_surface 从 1 开始，line 从 0 开始。"

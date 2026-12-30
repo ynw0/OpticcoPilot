@@ -36,6 +36,7 @@ class EngineOptions(Model):
     plot: Literal["both", "mtf", "spots"] = "both"
     wavelength: int | None = Field(default=None, ge=0)
     primary_line: int | None = Field(default=None, ge=0)
+    field_number: int | None = Field(default=None, ge=1)
     field_deg: float | None = None
     maximum_frequency: float = Field(default=0, ge=0)
     show_diffraction_limit: bool = False
@@ -49,6 +50,8 @@ class EngineOptions(Model):
 
 def _field_y(lens, angle):
     # 与 export_zmx 的 angle / object_height 场点定义一致。
+    if lens.has_2d_fields or lens.field_type != "angle":
+        raise ValueError("该逐光线分析需要一维角度视场。二维或高度场请使用原生 PSF、MTF 窗口。")
     if angle not in lens.fields:
         raise ValueError("所选视场不在镜头场点表中。")
     maximum = lens.fields[-1]
@@ -128,14 +131,15 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
     primary = line if options.primary_line is None else options.primary_line
     if any(i is not None and i >= len(lens.wavelengths) for i in (line, primary, options.wavelength)):
         raise ValueError("所选波长不在镜头波长表中。")
-    if options.field_deg is not None and options.field_deg not in lens.fields:
-        raise ValueError("所选视场不在镜头场点表中。")
+    mtf_index = None
+    if options.field_number is not None or options.field_deg is not None:
+        mtf_index = lens.field_index(options.field_deg, options.field_number)
     limit = reference_limit(lens, analysis=True)
     if mode == "extension" and limit:
         raise ValueError("交互扩展无法核对当前工程。" + limit)
     exported = export_zmx(lens, line=primary)
     zmx = b64decode(exported["zmx"])
-    ref = None if limit else prescription_reference(lens, primary, zmx, analysis=True)
+    ref = None if limit else prescription_reference(lens, exported["primary_line"], zmx, analysis=True)
     with _zemax_lock, TemporaryDirectory() as tmp:
         path = Path(tmp) / "design.zmx"
         if mode == "standalone":
@@ -168,9 +172,13 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
                     payload["reference_nm"] = lens.wavelengths[line]
                 if name == "analyze" and options.plot != "spots" and (options.plot == "mtf" or spec.frequency):
+                    if mtf_index is not None:
+                        payload.update(lens.field_info(mtf_index))
+                    else:
+                        payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
                     payload["fft_mtf"] = _native_analysis(
                         system, path, NativeSettings(operation="fft_mtf", grid=spec.grid),
-                        field="All" if options.field_deg is None else lens.fields.index(options.field_deg)+1,
+                        field="All" if mtf_index is None else mtf_index+1,
                         wavelength="All" if options.wavelength is None else options.wavelength+1,
                         maximum_frequency=options.maximum_frequency, use_dashes=options.use_dashes,
                         use_polarization=options.use_polarization, show_diffraction_limit=options.show_diffraction_limit,
@@ -209,16 +217,15 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
             elif name == "polarization_pupil_map":
                 from .polarization import resolve_input_state
 
-                if spec.field_deg not in lens.fields:
-                    raise ValueError("OpticStudio 工程中没有该视场。")
+                index = lens.field_index(spec.field_deg)
                 _, _, (jx, jy, px_deg, py_deg) = resolve_input_state(spec)
                 selected = NativeSettings(
                     operation="pupil_map",
-                    field=lens.fields.index(spec.field_deg) + 1,
+                    field=index + 1,
                     wavelength=line + 1,
                     grid=options.grid,
                 )
-                payload["field_deg"] = spec.field_deg
+                payload.update(lens.field_info(index))
                 payload["wavelength_nm"] = lens.wavelengths[line]
                 extra = {"jx": jx, "jy": jy, "x_phase": px_deg, "y_phase": py_deg}
                 payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
@@ -239,17 +246,20 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
             else:
                 op = _ENGINEERING[spec.kind] if name == "engineering" else _ANALYSES[name]
-                angle = getattr(spec, "field_deg", lens.fields[0])
-                if angle not in lens.fields:
-                    raise ValueError("OpticStudio 工程中没有该视场。")
+                all_fields = op == "ray_fan" or (op == "huygens_mtf" and spec.huygens_all_fields)
+                if all_fields:
+                    payload["field_deg"] = None
+                    payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
+                else:
+                    index = lens.field_index(spec.field_deg, getattr(spec, "field_number", None))
+                    payload.update(lens.field_info(index))
                 selected = NativeSettings(
-                    operation=op, field=lens.fields.index(angle) + 1, wavelength=line + 1,
+                    operation=op, field=1 if all_fields else index + 1, wavelength=line + 1,
                     grid=options.grid if op in ("huygens_psf", "huygens_mtf") else getattr(spec, "grid", options.grid),
                     frequency=getattr(spec, "frequency", 50.0),
                 )
-                payload["field_deg"] = angle
                 payload["wavelength_nm"] = lens.wavelengths[line]
-                extra = {}
+                extra = {"field": "All"} if all_fields else {}
                 if op == "focus_mtf":
                     extra.update(number_of_steps=spec.steps, delta_focus=spec.half_span_mm/spec.steps,
                                  use_polarization=options.use_polarization, use_dashes=options.use_dashes)
@@ -258,17 +268,14 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 elif op == "zernike":
                     extra.update(maximum_term=spec.terms or 28)
                 elif op == "ray_fan":
-                    extra.update(number_of_rays=(spec.points-1)//2, field="All", use_dashes=options.use_dashes)
-                    payload["field_deg"] = None
+                    extra.update(number_of_rays=(spec.points-1)//2, use_dashes=options.use_dashes)
                 elif op == "huygens_mtf":
                     if system.SystemData.Aperture.AFocalImageSpace or str(system.SystemData.Units.MTFUnits) != "CyclesPerMillimeter":
                         raise ValueError("惠更斯 MTF 需要有焦像空间，且 OpticStudio 的 MTF 单位为 cycles/mm。")
                     extra.update(image_sampling=f"{options.image_grid}x{options.image_grid}",
                                  image_delta=spec.huygens_pitch_um, use_polarization=options.use_polarization,
                                  use_dashes=options.use_dashes)
-                    if spec.huygens_all_fields:
-                        extra["field"] = "All"
-                        payload["field_deg"] = None
+                    if all_fields:
                         payload["fields_deg"] = lens.fields
                     if spec.huygens_all:
                         extra["wavelength"] = "All"

@@ -22,6 +22,7 @@ from .imaging import (
     field_axis,
     fixed_object_fields,
     normalized_field,
+    normalized_field_xy,
     optic,
     optical_surface_indices,
     shared_aperture,
@@ -46,6 +47,7 @@ class Aberrations(Model):
 
 class Diffraction(Model):
     line: int = Field(default=0, ge=0)
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始。单场分析优先按场号，省略时按唯一的 field_deg 选择")
     field_deg: float = Field(default=0, description="场点 Y，单位与镜头视场表相同")
     grid: Literal[64, 128, 256, 512] = 128
 
@@ -212,14 +214,14 @@ def axial_color(lens, line, rings):
 
 def diffraction(lens: Lens, spec: Diffraction, detail: bool):
     require_wavefront(lens, "同轴 FFT 衍射 PSF/MTF 分析")
+    index = lens.field_index(spec.field_deg, spec.field_number)
     system = _system(lens, spec.line)
-    field = _field(system, lens, spec.field_deg)
+    field = normalized_field_xy(system, index)
     if chief_intercept(system, field) is None:
-        raise ValueError(f"Y={spec.field_deg:g}{lens.field_unit} 主光线未通过，无法建立衍射参考球。")
+        raise ValueError(f"场号 {index+1} 主光线未通过，无法建立衍射参考球。")
     result = fft_psf(system, field, spec.grid, lens)
     image = result.pop("image")
-    result.update(field_deg=spec.field_deg, field_x=lens.field_points()[lens.fields.index(spec.field_deg)][0],
-                  field_unit=lens.field_unit, wavelength_nm=lens.wavelengths[spec.line], shape=list(image.shape),
+    result.update(**lens.field_info(index), wavelength_nm=lens.wavelengths[spec.line], shape=list(image.shape),
                   pixel_um=list(result["pixel_um"]))
     if detail:
         result["intensity"] = (image / image.max()).tolist()
@@ -633,11 +635,10 @@ def through_focus(lens: Lens, spec: FocusSeries):
     from .imaging import trace
 
     require_wavefront(lens, "同轴离焦扫描")
-    if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
-        raise ValueError("所选谱线或视场不在当前设计中。")
+    if spec.line >= len(lens.wavelengths):
+        raise ValueError("所选谱线不在当前设计中。")
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
-    if lens.fields.count(spec.field_deg) != 1:
-        raise ValueError("单场 Y 值对应多个 X，请用点列图矩阵扫描离焦。")
+    index = lens.field_index(spec.field_deg, spec.field_number)
     data = fixed_object_fields(shared_aperture(lens)).model_dump(exclude={"solves"})
     data["wavelengths"] = [lens.wavelengths[spec.line]]
     data["wavelength_weights"] = None
@@ -654,15 +655,14 @@ def through_focus(lens: Lens, spec: FocusSeries):
             shifted = Lens.model_validate(data)
             row["ttl_mm"] = sum(s.gap for s in shifted.surfaces)
             result = trace(shifted, spec.rings, frequency=spec.frequency, grid=spec.grid)
-            field = result[0]["fields"][lens.fields.index(spec.field_deg)]
+            field = result[0]["fields"][index]
             row.update(rms_um=field["rms_um"], arrived=field["arrived"],
                        launched=field["launched"], T=field["mtf"]["T"]["value"],
                        S=field["mtf"]["S"]["value"])
         except (ValueError, ArithmeticError) as exc:
             row["error"] = str(exc)
         samples.append(row)
-    return {"samples": samples, "field_deg": spec.field_deg, "field_unit": lens.field_unit,
-            "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0],
+    return {"samples": samples, **lens.field_info(index),
             "wavelength_nm": lens.wavelengths[spec.line], "frequency": spec.frequency}
 
 

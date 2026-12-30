@@ -55,11 +55,10 @@ function formatAnalyzeText(entry, options = {}) {
   const linesData = res.lines ?? [];
   const lensData = entry.lens ?? {};
   const lineIdx = Math.max(0, Math.min(linesData.length - 1, options.line ?? entry.display_line ?? 0));
-  const angle=entry.analysis_window?.display?.mtfField;
-  const filterFields=data=>data&&angle!=null?{...data,fields:data.fields.filter(f=>f.field_deg===angle)}:data;
-  const L = filterFields(linesData[lineIdx]);
+  const display=entry.analysis_window?.display;
+  const L = selectMtfFields(linesData[lineIdx],display);
   if (!L) return "无有效追迹结果。";
-  const poly = filterFields(res.polychromatic_mtf);
+  const poly = selectMtfFields(res.polychromatic_mtf,display);
   const hasPoly = Boolean(poly?.fields?.length);
   const mode = hasPoly && options.mtfMode !== "mono" ? "poly" : "mono";
   const mtfFields = mode === "poly" ? poly.fields : L.fields;
@@ -144,39 +143,25 @@ function formatAnalyzeText(entry, options = {}) {
 
   if (hasMtf && options.plot !== "spots") {
     for (const mf of mtfFields) {
-      out.push("", `视场: ${Number(mf.field_deg).toFixed(2)} (度)`);
+      out.push("", "视场 "+opticalFieldLabel(mf));
       if (mf.error) {
         out.push(`  错误: ${mf.error}`);
         continue;
       }
       const cT = mf.mtf?.T, cS = mf.mtf?.S;
-      if (cT?.range_lp_mm) {
-        out.push(`  有效截止频率: 子午 ${textNum(cT.range_lp_mm[1], 2)} lp/mm, 弧矢 ${textNum(cS?.range_lp_mm?.[1], 2)} lp/mm`);
+      if(cT?.range_lp_mm){
+        out.push("有效截止频率 lp/mm   Y (T) "+textNum(cT.range_lp_mm[1],2)+"   X (S) "+textNum(cS?.range_lp_mm?.[1],2));
       }
-      const freqs = cT?.frequency?.length ? cT.frequency : (cS?.frequency ?? []);
-      if (!freqs.length) {
-        out.push(`  在 ${cT?.at_lp_mm ?? "—"} lp/mm : 子午 ${textNum(cT?.value, 6)}   弧矢 ${textNum(cS?.value, 6)}`);
+      const t=cT?.frequency??[], s=cS?.frequency??[];
+      if(!t.length&&!s.length){
+        out.push((cT?.at_lp_mm??"—")+" lp/mm   Y (T) "+textNum(cT?.value)+"   X (S) "+textNum(cS?.value));
         continue;
       }
-      const sFreqs = cS?.frequency ?? [], sMods = cS?.modulation ?? [];
-      const interp = (xs, ys, x) => {
-        if (!xs.length || x < xs[0] - 1e-9 || x > xs.at(-1) + 1e-9) return null;
-        let lo = 0, hi = xs.length - 1;
-        while (hi - lo > 1) {
-          const mid = (lo + hi) >> 1;
-          if (xs[mid] <= x) lo = mid; else hi = mid;
-        }
-        if (Math.abs(xs[lo] - x) < 1e-9) return ys[lo];
-        if (Math.abs(xs[hi] - x) < 1e-9) return ys[hi];
-        const t = (x - xs[lo]) / (xs[hi] - xs[lo]);
-        return ys[lo] * (1 - t) + ys[hi] * t;
-      };
-      const rows = freqs.map((freq, idx) => [
-        textNum(freq, 6),
-        textNum(cT?.modulation?.[idx], 6),
-        textNum(interp(sFreqs, sMods, freq), 6),
-      ]);
-      out.push(textTable(["空间频率", "子午", "弧矢"], rows, [true, true, true]));
+      // 两轴的频率网格可能不同，按各自的原始采样点列出。
+      out.push(textTable(["Y 频率 lp/mm","MTF T","X 频率 lp/mm","MTF S"],
+        Array.from({length:Math.max(t.length,s.length)},(_,i)=>[
+          textNum(t[i]),textNum(cT?.modulation?.[i]),textNum(s[i]),textNum(cS?.modulation?.[i])
+        ])));
     }
   }
   return out.join("\n");
@@ -340,6 +325,7 @@ function formatAnalysisText(entry, options = {}) {
       textNum(r.geo_um),textNum(comp.comparison_rows?.[i]?.delta_rms_um)])));
   const tables=zemaxTables(comp);
   if(comp.native_analysis?.huygens_mtf)lines.push(zemaxHuygensConditions(comp));
+  else if(zemaxFieldLabel(comp))lines.push("视场 "+zemaxFieldLabel(comp));
   for(const {title,labels,x,values,grid} of tables){
     lines.push("",title,textTable([grid?"Y / X":comp.native_analysis?.huygens_mtf?"频率 lp/mm":"坐标",...labels],
       values.map((row,i)=>[x[i],...row.map(v=>v==null?"—":v.toPrecision(8))])));
@@ -443,7 +429,7 @@ function formatOptilandText(entry, options = {}) {
       "FFT PSF",
       "",
       `镜头 : ${entry.lens?.name || "未命名"}`,
-      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${d.field_deg}°`,
+      `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${opticalFieldLabel(d)}`,
       `采样 : 瞳面 ${d.pupil_grid}×${d.pupil_grid}，FFT ${d.fft_grid}×${d.fft_grid}`,
       `通光 : ${d.pupil_arrived}/${d.pupil_launched}`,
       `Strehl 比 : ${textNum(d.strehl, 6)}`,
@@ -490,14 +476,14 @@ function formatOptilandText(entry, options = {}) {
       lines.push("共同采样上限 "+textNum(row.nyquist_lp_mm)+" lp/mm"+(row.undersampled?" · 存在混叠风险":""),
         textTable(["波长 nm","像面间距 μm","归一权重","异常原因"],row.sources.map(s=>[
           textWave(s.wavelength_nm),textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),
-        textTable(["频率 lp/mm","子午 T","弧矢 S"],d.frequencies_lp_mm.map((f,i)=>[
+        textTable(["频率 lp/mm","像面 Y (T)","像面 X (S)"],d.frequencies_lp_mm.map((f,i)=>[
           Number(f.toPrecision(9)),textNum(row.mtf.T[i],8),textNum(row.mtf.S[i],8)])));
     }
     return lines.join("\n");
   }
   if(name==="engineering"&&entry.result.columns&&entry.result.rows){
     const d=entry.result;
-    return [options.title,entry.lens?.name,d.note,textTable(d.columns,d.rows.map(row=>
+    return [options.title,entry.lens?.name,d.field_number?opticalFieldLabel(d):"",d.note,textTable(d.columns,d.rows.map(row=>
       row.map(v=>Number.isFinite(v)?Number(v.toPrecision(9)):v??"—")))].filter(Boolean).join("\n");
   }
   if (name === "engineering" && entry.result?.kind === "seidel") {

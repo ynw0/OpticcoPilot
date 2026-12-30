@@ -101,6 +101,8 @@ def prescription_reference(lens, line, zmx, *, analysis=False):
         "name": lens.name,
         "zmx_sha256": sha256(zmx).hexdigest(),
         "fields": lens.fields,
+        "fields_x": lens.fields_x,
+        "field_type": lens.field_type,
         "field_weights": lens.field_weights or [1.0] * len(lens.fields),
         "wavelengths": lens.wavelengths,
         "wavelength_weights": lens.wavelength_weights or [1.0] * len(lens.wavelengths),
@@ -227,6 +229,8 @@ def _optimization(lens, spec):
 
 
 def reference_limit(lens: Lens, *, analysis=False) -> str | None:
+    if not analysis and (lens.has_2d_fields or lens.field_type != "angle"):
+        return "逐光线对照按 Y 角度发射，二维场或高度场请使用原生分析窗口。"
     if (
         lens.object_distance_mm is not None
         or lens.aperture_type != "EPD"

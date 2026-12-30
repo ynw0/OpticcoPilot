@@ -19,6 +19,7 @@ class Model(BaseModel):
 MAX_WAVELENGTHS = 24
 Positive = Annotated[float, Field(gt=0)]
 Index = Annotated[float, Field(ge=1)]
+Finite = Annotated[float, Field(allow_inf_nan=False)]
 
 
 Glass = Annotated[str, Field(pattern=r"^(?:[\w.-]+:[\w+.-]+|agf:[^:/\\,，\r\n]+:[^:/\\,，\s]+)$", max_length=192)]

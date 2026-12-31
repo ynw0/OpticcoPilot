@@ -127,29 +127,107 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"),
   const figure = document.createElement("figure");
   const caption = document.createElement("figcaption");
   caption.textContent = title;
+  const cols = values[0]?.length || 1, rows = values.length || 1;
+  const aspect = pitch ? (cols*pitch[0])/(rows*pitch[1]) : cols/rows;
+  const plotW = aspect >= 1 ? 420 : Math.max(160, Math.round(420*aspect));
+  const plotH = aspect >= 1 ? Math.max(160, Math.round(420/aspect)) : 420;
+  const padL = Math.round((520 - plotW) / 2), padT = 24;
   const canvas = document.createElement("canvas");
-  canvas.width = values[0].length;
-  canvas.height = values.length;
+  canvas.width = 520;
+  canvas.height = padT + plotH + 74;
   canvas.className = "psf";
-  if(pitch) canvas.style.aspectRatio = (canvas.width*pitch[0])/(canvas.height*pitch[1]);
   const ctx = canvas.getContext("2d");
-  const image = ctx.createImageData(canvas.width,canvas.height);
-  values.forEach((row,y) => row.forEach((v,x) => {
-    if(!Number.isFinite(v))return;
-    const k = logarithmic ? Math.log1p(9999*v/peak)/Math.log(10000) : (v-offset)/peak;
-    const j = 4*((canvas.height-1-y)*canvas.width+x);
-    image.data.set([255*k, 230*Math.sqrt(k), 55+185*Math.sin(Math.PI*k), 255], j);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const off = document.createElement("canvas");
+  off.width = cols; off.height = rows;
+  const octx = off.getContext("2d");
+  const image = octx.createImageData(cols, rows);
+  const colorRgb = k => {
+    const t = Math.max(0, Math.min(1, k));
+    return [Math.round(255*t), Math.round(230*Math.sqrt(t)), Math.round(55+185*Math.sin(Math.PI*t))];
+  };
+  values.forEach((row, y) => row.forEach((v, x) => {
+    if(!Number.isFinite(v)) return;
+    const k = logarithmic ? Math.log1p(9999*Math.max(0,v)/(peak||1))/Math.log(10000) : (v-offset)/(peak||1);
+    const [R, G, B] = colorRgb(k);
+    const j = 4*((rows-1-y)*cols+x);
+    image.data.set([R, G, B, 255], j);
   }));
-  ctx.putImageData(image,0,0);
+  octx.putImageData(image, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, padL, padT, plotW, plotH);
+  ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1;
+  ctx.strokeRect(padL, padT, plotW, plotH);
+  // Bottom colorbar
+  const barY = padT + plotH + 22, barW = 400, barX = 60;
+  for(let i = 0; i <= 200; i++){
+    const [R, G, B] = colorRgb(i/200);
+    ctx.fillStyle = `rgb(${R},${G},${B})`;
+    ctx.fillRect(barX + i*2, barY, 2.5, 10);
+  }
+  ctx.strokeStyle = "#cbd5e1"; ctx.strokeRect(barX, barY, barW, 10);
+  ctx.font = "15px sans-serif"; ctx.fillStyle = "#254762"; ctx.textAlign = "center";
+  const loVal = logarithmic ? 0 : offset, hiVal = logarithmic ? peak : offset + peak;
+  const midVal = logarithmic ? (Math.pow(10000, 0.5)-1)/9999 * peak : (loVal + hiVal)/2;
+  ctx.fillText(Number(loVal.toPrecision(4)), barX, barY + 28, 120);
+  ctx.fillText(Number(midVal.toPrecision(4)), barX + barW/2, barY + 28, 120);
+  ctx.fillText(Number(hiVal.toPrecision(4)), barX + barW, barY + 28, 120);
   const readout = document.createElement("output");
   canvas.onpointermove = e => {
     const r = canvas.getBoundingClientRect();
-    const x = Math.floor((e.clientX-r.left)*canvas.width/r.width);
-    const y = canvas.height-1-Math.floor((e.clientY-r.top)*canvas.height/r.height);
+    const cx = (e.clientX-r.left)*canvas.width/r.width;
+    const cy = (e.clientY-r.top)*canvas.height/r.height;
+    if(cx < padL || cx > padL+plotW || cy < padT || cy > padT+plotH){ readout.textContent = ""; return; }
+    const x = Math.max(0, Math.min(cols-1, Math.floor((cx-padL)*cols/plotW)));
+    const y = Math.max(0, Math.min(rows-1, rows-1-Math.floor((cy-padT)*rows/plotH)));
     readout.textContent = " X " + x + "　Y " + y + "　" + (values[y]?.[x]?.toPrecision(7) ?? "");
   };
   figure.append(caption,canvas,readout);
   panel.append(figure);
+}
+function drawSmoothFieldGrid(ctx, n, gridVals, left, top, width, height, colorHsl) {
+  const hslToRgb = (h, s, l) => {
+    const c = (1-Math.abs(2*l-1))*s, x = c*(1-Math.abs(((h/60)%2+2)%2-1)), m = l-c/2;
+    let r=0, g=0, b=0; const hh = ((h%360)+360)%360;
+    if(hh<60){r=c;g=x;}else if(hh<120){r=x;g=c;}else if(hh<180){g=c;b=x;}
+    else if(hh<240){g=x;b=c;}else if(hh<300){r=x;b=c;}else{r=c;b=x;}
+    return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+  };
+  const R = 160;
+  const off = document.createElement("canvas");
+  off.width = R; off.height = R;
+  const octx = off.getContext("2d");
+  const img = octx.createImageData(R, R);
+  for(let py = 0; py < R; py++){
+    const gy = (1 - (py + 0.5) / R) * (n - 1);
+    const y0 = Math.max(0, Math.min(n - 1, Math.floor(gy)));
+    const y1 = Math.min(n - 1, y0 + 1), fy = gy - y0;
+    for(let px = 0; px < R; px++){
+      const gx = ((px + 0.5) / R) * (n - 1);
+      const x0 = Math.max(0, Math.min(n - 1, Math.floor(gx)));
+      const x1 = Math.min(n - 1, x0 + 1), fx = gx - x0;
+      const samples = [
+        [gridVals[y0]?.[x0], (1-fx)*(1-fy)],
+        [gridVals[y0]?.[x1], fx*(1-fy)],
+        [gridVals[y1]?.[x0], (1-fx)*fy],
+        [gridVals[y1]?.[x1], fx*fy],
+      ];
+      let wSum = 0, vSum = 0;
+      for(const [v, w] of samples) if(Number.isFinite(v)){ wSum += w; vSum += v * w; }
+      const idx = (py * R + px) * 4;
+      if(wSum < 0.25){
+        img.data.set([188, 197, 205, 255], idx);
+      } else {
+        const [h, s, l] = colorHsl(vSum / wSum);
+        const [r, g, b] = hslToRgb(h, s, l);
+        img.data.set([r, g, b, 255], idx);
+      }
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, left, top, width, height);
 }
 function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text,style={}) {
   if(data.field_number!=null&&data.kind!=="object_cone")
@@ -329,11 +407,10 @@ function drawFieldMap(panel,data) {
     const peak=key==="rms_um"?Math.max(0,...values):1;
     caption.textContent=fields[key]+"　"+values.length+" / "+points.length+" 个有效场点　灰格为缺失值";
     ctx.fillStyle="#fff";ctx.fillRect(0,0,840,690);
-    for (const p of points) {
-      const x=106+p.ix*size,y=42+(data.size-1-p.iy)*size;
-      ctx.fillStyle=p[key]==null?"#bcc5cd":color(Math.min(1,p[key]/(peak||1)));
-      ctx.fillRect(x,y,size-1,size-1);
-    }
+    const gridVals=Array.from({length:data.size},()=>Array(data.size).fill(NaN));
+    for(const p of points)if(p[key]!=null)gridVals[p.iy][p.ix]=Math.min(1,p[key]/(peak||1));
+    drawSmoothFieldGrid(ctx,data.size,gridVals,106,42,560,560,t=>[218-193*t,0.73,0.31+0.24*t]);
+    ctx.strokeStyle="#cbd5e1";ctx.lineWidth=1;ctx.strokeRect(106,42,560,560);
     ctx.font="18px sans-serif";
     ctx.fillStyle="#34465a";
     ctx.textAlign="center";
@@ -401,10 +478,10 @@ function drawWaveDistribution(panel, data) {
       // All wavelengths share the same metric-dependent scale.
       const peak=Math.max(0,...data.points.map(p=>p[key]).filter(Number.isFinite));
       ctx.fillStyle="#fff";ctx.fillRect(0,0,840,690);
-      for(const p of points){
-        ctx.fillStyle=p[key]==null?"#bcc5cd":color(Math.min(1,p[key]/(peak||1)));
-        ctx.fillRect(106+p.ix*size,42+(data.size-1-p.iy)*size,size-1,size-1);
-      }
+      const gridVals=Array.from({length:data.size},()=>Array(data.size).fill(NaN));
+      for(const p of points)if(p[key]!=null)gridVals[p.iy][p.ix]=Math.min(1,p[key]/(peak||1));
+      drawSmoothFieldGrid(ctx,data.size,gridVals,106,42,560,560,t=>[218-193*t,0.73,0.31+0.24*t]);
+      ctx.strokeStyle="#cbd5e1";ctx.lineWidth=1;ctx.strokeRect(106,42,560,560);
       ctx.font="18px sans-serif";ctx.fillStyle="#34465a";ctx.textAlign="center";
       ctx.fillText("X "+data.unit,386,671);ctx.fillText("Y "+data.unit,106,25);
       for(const i of [0,(data.size-1)/2,data.size-1]){

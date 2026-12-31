@@ -88,18 +88,67 @@ function zernikeSamplePlot(panel,data){
   names.forEach((name,i)=>mode.add(new Option(name,i+3)));
   mode.value="5";mode.setAttribute("aria-label","波前样点图");
   const samples=data.fit_samples,ctx=canvas.getContext("2d"),cx=336,cy=229,radius=206;
+  function hslToRgb(h,s,l){
+    const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs(((h/60)%2+2)%2-1)),m=l-c/2;
+    let r=0,g=0,b=0;
+    const hh=((h%360)+360)%360;
+    if(hh<60){r=c;g=x;}else if(hh<120){r=x;g=c;}else if(hh<180){g=c;b=x;}
+    else if(hh<240){g=x;b=c;}else if(hh<300){r=x;b=c;}else{r=c;b=x;}
+    return [Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];
+  }
   function draw(){
     const column=+mode.value,max=samples.reduce((a,s)=>Math.max(a,Math.abs(s[column])),0);
     caption.textContent=data.convention+" · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data)+" · "+
       names[column-3]+" · 蓝负红正 · 色标 ±"+Number(max.toPrecision(6))+" λ";
     ctx.fillStyle="white";ctx.fillRect(0,0,720,476);
     ctx.fillStyle="#e6edf4";ctx.beginPath();ctx.arc(cx,cy,radius,0,2*Math.PI);ctx.fill();
-    const dot=Math.max(1.3,Math.min(5,100/data.rings));
+    const N=160,rings=Math.max(data.rings||8,4),maxR=2.35/rings,maxR2=maxR*maxR;
+    const cell=Math.max(maxR,0.12),bins=Math.max(4,Math.ceil(2/cell));
+    const grid=Array.from({length:bins*bins},()=>[]);
     for(const s of samples){
-      const v=max?s[column]/max:0;
-      ctx.fillStyle="hsl("+(v<0?209:10)+" 77% "+(96-56*Math.abs(v))+"%)";
-      ctx.beginPath();ctx.arc(cx+radius*s[0],cy-radius*s[1],dot,0,2*Math.PI);ctx.fill();
+      const bx=Math.max(0,Math.min(bins-1,Math.floor((s[0]+1)/cell)));
+      const by=Math.max(0,Math.min(bins-1,Math.floor((s[1]+1)/cell)));
+      grid[by*bins+bx].push(s);
     }
+    const off=document.createElement("canvas");
+    off.width=N;off.height=N;
+    const octx=off.getContext("2d");
+    const img=octx.createImageData(N,N);
+    const obs2=(data.obscuration||0)*(data.obscuration||0);
+    for(let row=0;row<N;row++){
+      const py=1-2*(row+0.5)/N;
+      const by=Math.max(0,Math.min(bins-1,Math.floor((py+1)/cell)));
+      for(let col=0;col<N;col++){
+        const px=2*(col+0.5)/N-1;
+        const r2=px*px+py*py;
+        if(r2>1.005||(obs2>0&&r2<obs2))continue;
+        const bx=Math.max(0,Math.min(bins-1,Math.floor((px+1)/cell)));
+        let wSum=0,vSum=0,nearest=Infinity,exact=null;
+        for(let dy=-1;dy<=1;dy++){
+          const ny=by+dy;if(ny<0||ny>=bins)continue;
+          for(let dx=-1;dx<=1;dx++){
+            const nx=bx+dx;if(nx<0||nx>=bins)continue;
+            for(const s of grid[ny*bins+nx]){
+              const ddx=px-s[0],ddy=py-s[1],d2=ddx*ddx+ddy*ddy;
+              if(d2<nearest)nearest=d2;
+              if(d2<1e-10){exact=s[column];break;}
+              if(d2<=maxR2){const w=1/(d2*d2+1e-9);wSum+=w;vSum+=w*s[column];}
+            }
+            if(exact!==null)break;
+          }
+          if(exact!==null)break;
+        }
+        if(exact===null&&(wSum===0||nearest>maxR2*0.64))continue;
+        const val=exact!==null?exact:vSum/wSum;
+        const v=max?Math.max(-1,Math.min(1,val/max)):0;
+        const [R,G,B]=hslToRgb(v<0?209:10,0.77,0.96-0.56*Math.abs(v));
+        const idx=(row*N+col)*4;
+        img.data[idx]=R;img.data[idx+1]=G;img.data[idx+2]=B;img.data[idx+3]=255;
+      }
+    }
+    octx.putImageData(img,0,0);
+    ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(off,cx-radius,cy-radius,radius*2,radius*2);
     if(data.obscuration){
       ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(cx,cy,radius*data.obscuration,0,2*Math.PI);ctx.fill();
     }
@@ -107,9 +156,21 @@ function zernikeSamplePlot(panel,data){
     for(const r of [1,data.obscuration].filter(Boolean)){
       ctx.beginPath();ctx.arc(cx,cy,radius*r,0,2*Math.PI);ctx.stroke();
     }
-    ctx.fillStyle="#314960";ctx.font="16px sans-serif";ctx.fillText("+Py",cx-14,17);ctx.fillText("+Px",cx+radius+9,cy+5);
+    // Vertical colorbar on right
+    const barX=602,barTop=49,barH=360;
+    for(let i=0;i<=barH;i++){
+      const v=1-2*i/barH;
+      ctx.fillStyle="hsl("+(v<0?209:10)+" 77% "+(96-56*Math.abs(v))+"%)";
+      ctx.fillRect(barX,barTop+i,16,1.5);
+    }
+    ctx.strokeStyle="#cbd5e1";ctx.strokeRect(barX,barTop,16,barH);
+    ctx.fillStyle="#314960";ctx.font="14px sans-serif";ctx.textAlign="left";
+    ctx.fillText("+"+Number(max.toPrecision(4))+" λ",barX+22,barTop+6);
+    ctx.fillText("0 λ",barX+22,barTop+barH/2+5);
+    ctx.fillText("-"+Number(max.toPrecision(4))+" λ",barX+22,barTop+barH+4);
+    ctx.font="16px sans-serif";ctx.fillText("+Py",cx-14,17);ctx.fillText("+Px",cx+radius+9,cy+5);
     ctx.fillText("−Px",cx-radius-46,cy+5);ctx.fillText("−Py",cx-15,457);
-    readout.textContent="仅绘制通过的瞳点，移入查看样点值。";
+    readout.textContent="连续渲染通光瞳面，移入查看样点值。";
   }
   canvas.onpointermove=e=>{
     const rect=canvas.getBoundingClientRect();

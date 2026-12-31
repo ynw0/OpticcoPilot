@@ -108,15 +108,40 @@ function drawFullField(panel,data){
     ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.textAlign="center";ctx.fillStyle="#18394e";ctx.font="bold 20px sans-serif";
     ctx.fillText(label+"　"+data.wavelength_nm+" nm",395,28);
-    for(const p of points){
-      const a=selected(p),cx=x(p.ix),cy=y(p.iy),ratio=a&&max?a[k]/max:0;
-      ctx.fillStyle=p.error?"#f9ced1":p.excluded?"#e6edf2":icon?"#f6fafc":color(vector?ratio:.5+.5*ratio);
-      ctx.fillRect(cx-w/2,cy-h/2,w+.3,h+.3);
-      if(p.error){
-        ctx.strokeStyle="#a73443";ctx.lineWidth=1.6;ctx.beginPath();
-        for(const sign of [-1,1]){ctx.moveTo(cx-w*.28,cy+sign*h*.28);ctx.lineTo(cx+w*.28,cy-sign*h*.28);}
-        ctx.stroke();
-      }else if(icon&&a)glyph(cx,cy,k,ratio,a[k+"_deg"]??0);
+    if(!icon&&typeof drawSmoothFieldGrid==="function"&&nx===ny){
+      const gridVals=Array.from({length:ny},()=>Array(nx).fill(NaN));
+      for(const p of points){
+        const a=selected(p);
+        if(!p.error&&!p.excluded&&a)gridVals[p.iy][p.ix]=Math.max(0,Math.min(1,vector?(max?a[k]/max:0):0.5+0.5*(max?a[k]/max:0)));
+      }
+      drawSmoothFieldGrid(ctx,nx,gridVals,left,top,w*nx,h*ny,t=>{
+        const tt=["reverse","negative"].includes(palette.value)?1-t:t;
+        if(["gray","negative"].includes(palette.value))return [0,0,0.08+0.88*tt];
+        if(vector)return [219-196*tt,0.76,0.27+0.31*tt];
+        return [tt<0.5?211:15,0.75,0.97-0.60*Math.abs(2*tt-1)];
+      });
+      for(const p of points){
+        if(!p.error&&!p.excluded)continue;
+        const cx=x(p.ix),cy=y(p.iy);
+        ctx.fillStyle=p.error?"#f9ced1":"#e6edf2";
+        ctx.fillRect(cx-w/2,cy-h/2,w+.3,h+.3);
+        if(p.error){
+          ctx.strokeStyle="#a73443";ctx.lineWidth=1.6;ctx.beginPath();
+          for(const sign of [-1,1]){ctx.moveTo(cx-w*.28,cy+sign*h*.28);ctx.lineTo(cx+w*.28,cy-sign*h*.28);}
+          ctx.stroke();
+        }
+      }
+    }else{
+      for(const p of points){
+        const a=selected(p),cx=x(p.ix),cy=y(p.iy),ratio=a&&max?a[k]/max:0;
+        ctx.fillStyle=p.error?"#f9ced1":p.excluded?"#e6edf2":icon?"#f6fafc":color(vector?ratio:.5+.5*ratio);
+        ctx.fillRect(cx-w/2,cy-h/2,w+.3,h+.3);
+        if(p.error){
+          ctx.strokeStyle="#a73443";ctx.lineWidth=1.6;ctx.beginPath();
+          for(const sign of [-1,1]){ctx.moveTo(cx-w*.28,cy+sign*h*.28);ctx.lineTo(cx+w*.28,cy-sign*h*.28);}
+          ctx.stroke();
+        }else if(icon&&a)glyph(cx,cy,k,ratio,a[k+"_deg"]??0);
+      }
     }
     ctx.strokeStyle="#90a9bc";ctx.lineWidth=1;ctx.strokeRect(left,top,w*nx,h*ny);
     ctx.font="16px sans-serif";ctx.fillStyle="#234257";ctx.textAlign="center";

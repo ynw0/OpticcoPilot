@@ -646,15 +646,60 @@ function renderDiagnostic(view,data,args,display,panel){
       canvas.className = "psf";
       const ctx = canvas.getContext("2d");
       const amplitude = Math.max(...data.samples.map((pt) => Math.abs(pt[2])));
-      const radius = 115 / data.rings;
       const color=ratio=>`hsl(${125 - 115 * ratio} 78% 41%)`;
-      for (const [px, py, waves] of data.samples) {
-        const ratio = amplitude === 0 ? 0 : waves / amplitude;
-        ctx.fillStyle = color(ratio);
-        ctx.beginPath();
-        ctx.arc(260 + 200 * px, 260 - 200 * py, radius, 0, Math.PI * 2);
-        ctx.fill();
+      const hslToRgb=(h,s,l)=>{
+        const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs(((h/60)%2+2)%2-1)),m=l-c/2;
+        let r=0,g=0,b=0;
+        const hh=((h%360)+360)%360;
+        if(hh<60){r=c;g=x;}else if(hh<120){r=x;g=c;}else if(hh<180){g=c;b=x;}
+        else if(hh<240){g=x;b=c;}else if(hh<300){r=x;b=c;}else{r=c;b=x;}
+        return [Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];
+      };
+      const N=160,rings=Math.max(data.rings||8,4),maxR=2.35/rings,maxR2=maxR*maxR;
+      const cell=Math.max(maxR,0.12),bins=Math.max(4,Math.ceil(2/cell));
+      const grid=Array.from({length:bins*bins},()=>[]);
+      for(const pt of data.samples){
+        const bx=Math.max(0,Math.min(bins-1,Math.floor((pt[0]+1)/cell)));
+        const by=Math.max(0,Math.min(bins-1,Math.floor((pt[1]+1)/cell)));
+        grid[by*bins+bx].push(pt);
       }
+      const off=document.createElement("canvas");
+      off.width=N;off.height=N;
+      const octx=off.getContext("2d");
+      const img=octx.createImageData(N,N);
+      for(let row=0;row<N;row++){
+        const py=1-2*(row+0.5)/N;
+        const by=Math.max(0,Math.min(bins-1,Math.floor((py+1)/cell)));
+        for(let col=0;col<N;col++){
+          const px=2*(col+0.5)/N-1;
+          if(px*px+py*py>1.005)continue;
+          const bx=Math.max(0,Math.min(bins-1,Math.floor((px+1)/cell)));
+          let wSum=0,vSum=0,nearest=Infinity,exact=null;
+          for(let dy=-1;dy<=1;dy++){
+            const ny=by+dy;if(ny<0||ny>=bins)continue;
+            for(let dx=-1;dx<=1;dx++){
+              const nx=bx+dx;if(nx<0||nx>=bins)continue;
+              for(const pt of grid[ny*bins+nx]){
+                const ddx=px-pt[0],ddy=py-pt[1],d2=ddx*ddx+ddy*ddy;
+                if(d2<nearest)nearest=d2;
+                if(d2<1e-10){exact=pt[2];break;}
+                if(d2<=maxR2){const w=1/(d2*d2+1e-9);wSum+=w;vSum+=w*pt[2];}
+              }
+              if(exact!==null)break;
+            }
+            if(exact!==null)break;
+          }
+          if(exact===null&&(wSum===0||nearest>maxR2*0.64))continue;
+          const waves=exact!==null?exact:vSum/wSum;
+          const ratio=amplitude===0?0:Math.max(-1,Math.min(1,waves/amplitude));
+          const [R,G,B]=hslToRgb(125-115*ratio,0.78,0.41);
+          const idx=(row*N+col)*4;
+          img.data[idx]=R;img.data[idx+1]=G;img.data[idx+2]=B;img.data[idx+3]=255;
+        }
+      }
+      octx.putImageData(img,0,0);
+      ctx.imageSmoothingEnabled=true;
+      ctx.drawImage(off,60,60,400,400);
       const scale=ctx.createLinearGradient(60,0,460,0);
       for(let i=0;i<=40;i++)scale.addColorStop(i/40,color(amplitude?i/20-1:0));
       ctx.fillStyle=scale;ctx.fillRect(60,526,400,10);

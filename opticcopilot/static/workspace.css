@@ -1156,3 +1156,26 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .contextRingPopover progress{width:100%;height:6px;margin-bottom:6px;accent-color:#0b65ad}
 .contextRingMain{font-weight:600;color:#102a43;margin-bottom:4px}
 .contextRingPopover>div:not(.contextRingHead):not(.contextRingMain){color:#486581}
+
+/* Interactive Mermaid / Node-Graph Canvas */
+.diagramInlineCard{margin:.55em 0;border:1px solid #cddfed;border-radius:10px;background:#f8fbfe;overflow:hidden}
+.diagramCanvasWrap{display:flex;flex-direction:column;height:100%;min-height:420px;gap:8px}
+.diagramToolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;background:#eef5fc;border-bottom:1px solid #d5e4f2}
+.diagramCanvasWrap .diagramToolbar{border:1px solid #d5e4f2;border-radius:8px}
+.diagramMeta{font-size:12px;font-weight:600;color:#27527c}
+.diagramToolbar button,.diagramTemplateSel{font-size:12px;padding:3px 8px;border:1px solid #bfd4ea;border-radius:6px;background:#fff;color:#18436d;cursor:pointer}
+.diagramToolbar button:hover,.diagramTemplateSel:hover{background:#e4f0fd;border-color:#8cb6e8}
+.diagramMainArea{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px}
+.diagramInlineCard .diagramStage{height:270px}
+.diagramCanvasWrap .diagramStage{flex:1;min-height:300px;border:1px solid #d5e4f2;border-radius:8px}
+.diagramStage{position:relative;overflow:hidden;background:radial-gradient(#d7e5f2 1px,transparent 1px) 0 0/18px 18px #f8fbfe;cursor:grab;user-select:none;touch-action:none}
+.diagramStage.panning{cursor:grabbing}
+.diagramSvg{display:block;width:100%;height:100%}
+.diagramNode{cursor:grab}
+.diagramNode:hover :is(rect,polygon,circle,ellipse,path){filter:drop-shadow(0 2px 5px rgba(20,70,130,.18))}
+.diagramNode.dragging{cursor:grabbing}
+.diagramError{margin:0 10px;padding:6px 10px;border-radius:6px;background:#fff3f0;border:1px solid #f5b8ad;color:#9f2d20;font-size:12.5px}
+.diagramEditor{flex:0 0 155px;display:flex}
+.diagramEditor[hidden]{display:none}
+.diagramEditor textarea{width:100%;height:100%;resize:vertical;padding:8px 10px;border:1px solid #c9dced;border-radius:8px;background:#fbfdff;color:#12304c;font:12.5px/1.55 ui-monospace,Consolas,monospace}
+.diagramSourcePre{margin:0;padding:8px 10px;border-top:1px solid #d5e4f2;background:#eff5fb;font:12px/1.5 ui-monospace,Consolas,monospace;max-height:180px;overflow:auto}

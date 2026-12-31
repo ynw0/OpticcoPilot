@@ -11,8 +11,21 @@ function agentMessage(text){
     if(!/^https?:\/\//i.test(url))link.removeAttribute("href");
     else {link.target="_blank";link.rel="noopener noreferrer";}
   }
-  for(const pre of body.querySelectorAll("pre")){
+  for(const pre of [...body.querySelectorAll("pre")]){
+    const codeEl=pre.querySelector("code");
+    const cls=codeEl?.className||"";
     const code=pre.textContent;
+    if(/\blanguage-(?:mermaid|mmd)\b/i.test(cls)&&typeof mountDiagramWidget==="function"){
+      const host=document.createElement("div");
+      pre.replaceWith(host);
+      mountDiagramWidget(host,{
+        code,
+        compact:true,
+        title:"流程图 · Mermaid",
+        onOpenCanvas:src=>openAgentCanvas({kind:"diagram",title:"流程图 · Mermaid",code:src,showEditor:false})
+      });
+      continue;
+    }
     pre.after(control("复制代码",()=>copyWorkbenchText(code,"复制代码")));
   }
   return body;
@@ -1368,7 +1381,7 @@ function openAgentCanvas(spec){
   const pane=$("agentCanvas"),body=$("agentCanvasBody"),tabs=$("agentCanvasTabs");
   if(!pane||!body)return;
   toggleAgentCanvas(true);
-  const kindLabels={markdown:"文档画布",subagent:"子 Agent 会话",candidate:"候选对比",empty:"澄光画布"};
+  const kindLabels={markdown:"文档画布",diagram:"节点图画布",subagent:"子 Agent 会话",candidate:"候选对比",empty:"澄光画布"};
   $("agentCanvasKind").textContent=kindLabels[spec.kind]??"画布";
   $("agentCanvasKind").dataset.kind=spec.kind||"empty";
   $("agentCanvasTitle").textContent=spec.title||"澄光画布";
@@ -1377,6 +1390,19 @@ function openAgentCanvas(spec){
 
   if(spec.kind==="markdown"){
     body.append(agentMessage(spec.markdown||""));
+  }else if(spec.kind==="diagram"&&typeof mountDiagramWidget==="function"){
+    const initCode=spec.code||spec.markdown||(typeof DIAGRAM_TEMPLATES!=="undefined"?DIAGRAM_TEMPLATES[0].code:"");
+    agentCanvasState.markdown=initCode;
+    mountDiagramWidget(body,{
+      code:initCode,
+      compact:false,
+      title:spec.title||"流程图",
+      showEditor:Boolean(spec.showEditor),
+      onChange:(nextCode,nextTitle)=>{
+        agentCanvasState.markdown=nextCode;
+        if(nextTitle)$("agentCanvasTitle").textContent=nextTitle;
+      }
+    });
   }else if(spec.kind==="candidate"){
     const wrap=document.createElement("div");wrap.className="canvasCandidateView";
     if($("changes").innerHTML)wrap.append(reportElement("h4","处方变更摘要"),Object.assign(document.createElement("div"),{innerHTML:$("changes").innerHTML}));
@@ -1399,7 +1425,7 @@ function renderCanvasEmpty(){
   $("agentCanvasTabs").hidden=true;
   body.replaceChildren();
   const box=document.createElement("div");box.className="canvasEmpty";
-  box.append(reportElement("h4","侧边画布"),reportElement("p","并排阅读长回复、核对候选处方对比，或检查并行子 Agent 分支详情。"));
+  box.append(reportElement("h4","侧边画布"),reportElement("p","并排阅读长回复、绘制可拖拽 Mermaid 流程图，或核对候选处方与子 Agent 分支。"));
   const actions=document.createElement("div");actions.className="canvasEmptyActions";
   const lastTurn=conversation.at(-1);
   if(lastTurn?.answer){
@@ -1411,6 +1437,14 @@ function renderCanvasEmpty(){
   }
   if(typeof candidate!=="undefined"&&candidate){
     actions.append(control("查看当前候选对比",()=>openCandidateInCanvas()));
+  }
+  if(typeof mountDiagramWidget==="function"){
+    actions.append(control("新建流程图 / Mermaid",()=>openAgentCanvas({
+      kind:"diagram",
+      title:"光学设计闭环流程",
+      code:typeof DIAGRAM_TEMPLATES!=="undefined"?DIAGRAM_TEMPLATES[0].code:"",
+      showEditor:true
+    })));
   }
   if(actions.childElementCount)box.append(actions);
   body.append(box);
@@ -1569,8 +1603,11 @@ function setupAgentDrawerAndCanvas(){
   if(exportBtn)exportBtn.onclick=()=>{
     const content=agentCanvasState.markdown||$("agentCanvasBody")?.innerText||"";
     if(!content)return;
-    const fname=(agentCanvasState.title||"澄光画布").replace(/[\\/:*?"<>|]/g,"_")+".md";
-    saveBlob(new Blob([content+"\n"],{type:"text/markdown;charset=utf-8"}),fname);
+    const isDiag=agentCanvasState.kind==="diagram";
+    const ext=isDiag?".mmd":".md";
+    const mime=isDiag?"text/plain;charset=utf-8":"text/markdown;charset=utf-8";
+    const fname=(agentCanvasState.title||"澄光画布").replace(/[\\/:*?"<>|]/g,"_")+ext;
+    saveBlob(new Blob([content+"\n"],{type:mime}),fname);
   };
   const candCanvas=$("candidateCanvasBtn");
   if(candCanvas)candCanvas.onclick=()=>openCandidateInCanvas();

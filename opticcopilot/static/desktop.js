@@ -905,6 +905,7 @@ const independentParameterControls={
 };
 function independentParameterLabel(key,view) {
   if(view==="quality"&&key==="frequency")return "读数频率 lp/mm";
+  if(view==="polarization_pupil_map"&&key==="grid")return "光瞳采样网格";
   if(view==="fiber_coupling"||view==="image_simulation"){
     const label={target:"靶标 / 场景",source_image_b64:"上传自定义图",image_size_px:"像面边长 px",
       psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",object_distance_m:"目标物距 m",
@@ -1030,7 +1031,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     input.value=value;
     readValue=()=>input.value;
   }else if((state.view==="image_simulation"&&["target","psf_grid"].includes(key))||
-           (state.view==="fiber_coupling"&&key==="grid")){
+           ((state.view==="fiber_coupling"||state.view==="polarization_pupil_map")&&key==="grid")){
     input=document.createElement("select");
     if(key==="target"){
       const groups=[
@@ -1048,7 +1049,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
         input.append(og);
       }
     }else{
-      const items=key==="psf_grid"?{32:32,64:64,128:128}:{64:64,128:128,256:256};
+      const items=state.view==="polarization_pupil_map"?{7:7,9:9,11:11,15:15,21:21,25:25,31:31}:key==="psf_grid"?{32:32,64:64,128:128}:{64:64,128:128,256:256};
       for(const [id,title] of Object.entries(items))input.add(new Option(title,id));
     }
     input.value=value;

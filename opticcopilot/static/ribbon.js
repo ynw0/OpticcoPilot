@@ -230,7 +230,7 @@ const ribbonTabs = [
           "几何包围能量:energy:/energy"
         ]},
         { label: "扩展图像分析", glyph: "image", items: [
-          "像面模拟:image:/image_simulation", "相对照度 / 主光线角:graph:/field_survey"
+          "像面模拟:image:/image_simulation", "3D 仿真:layout:/stage_3d", "相对照度 / 主光线角:graph:/field_survey"
         ]}
       ],
       激光与光纤: [

@@ -1186,7 +1186,7 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dBar button,.stage3dBar select{font-size:12px;padding:4px 8px;border:1px solid #b8d0e8;border-radius:6px;background:#fff;color:#143658;cursor:pointer}
 .stage3dBar button.primary{background:#1a63b8;color:#fff;border-color:#15529a;font-weight:600}
 .stage3dBar button.primary:hover{background:#15529a}
-.stage3dCanvas{display:block;width:100%;max-width:720px;height:auto;cursor:grab;touch-action:none;background:#0f172a}
+.stage3dCanvas{display:block;width:100%;height:auto;cursor:grab;touch-action:none;background:#0f172a}
 .stage3dCanvas:active{cursor:grabbing}
 .stage3dProps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 10px;background:#f8fbfe;border-top:1px solid #d5e4f2;font-size:12px;color:#1c3d5e}
 .stage3dProps label{display:inline-flex;align-items:center;gap:4px}

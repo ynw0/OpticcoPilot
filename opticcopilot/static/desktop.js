@@ -813,6 +813,7 @@ function openAnalysis(view, plot="both", segment=null) {
   return guard(()=>prepareAnalysisWindow(view,plot,segment));
 }
 function prepareAnalysisWindow(view,plot,segment) {
+  if(view==="stage_3d")return openStage3DWindow();
   if(plot==="mtf" && lens?.surfaces.some(isFreeformSurface)){
     status("自由曲面暂不支持本地 FFT MTF。请用几何追迹、点列图或表面截面分析。",true);
     return;
@@ -847,6 +848,53 @@ function launchAnalysisWindow(view,plot) {
   const title=analysisPresetTitle({view,plot});
   const win=createIndependentAnalysis({name,args,view,plot,line,angle,title});
   updateIndependentAnalysis(win);
+  return win;
+}
+
+
+function openStage3DWindow() {
+  const current=read();
+  const maxField=Math.max(5,...(current.fields||[14]).map(v=>Math.abs(Number(v)||0)));
+  let win=$("stage3dWindow");
+  if(win&&win.tab?.isConnected){
+    if(win._stage3dState){
+      win._stage3dState.fovDeg=maxField;
+      win._stage3dApi?.redraw?.();
+    }
+    openWindow(win.id,"3D 仿真");
+    return win;
+  }
+  win=document.createElement("section");
+  win.id="stage3dWindow";
+  win.className="stage3dWindow";
+  win.style.top="5%";
+  win.style.left="10%";
+  win.style.width="min(880px, 86vw)";
+  const body=document.createElement("div");
+  body.style.padding="8px 10px 10px";
+  win.append(body);
+  $("desktop").append(win);
+  initWindow(win);
+  openWindow(win.id,"3D 仿真");
+
+  const st=createStage3DState({fovDeg:maxField,illumination:"daylight",open:true});
+  win._stage3dState=st;
+  win._stage3dApi=mountDirectorStage3D(body,st,{
+    onRenderToOptics:({pngB64,objectDistanceM,illumination})=>{
+      let imgWin=independentWindows().find(w=>w.independentAnalysis?.view==="image_simulation");
+      if(!imgWin)imgWin=openAnalysis("image_simulation");
+      const state=imgWin?.independentAnalysis;
+      if(!state)return;
+      if(state.fields.target)state.fields.target.value="custom";
+      if(state.fields.source_image_b64)state.fields.source_image_b64.dataset.b64=pngB64;
+      if(state.fields.preprojected_fov)state.fields.preprojected_fov.checked=true;
+      if(state.fields.object_distance_m)state.fields.object_distance_m.value=String(objectDistanceM);
+      if(state.fields.illumination_preset&&illumination)state.fields.illumination_preset.value=illumination;
+      state.sync?.();
+      openWindow(imgWin.id,state.title);
+      updateIndependentAnalysis(imgWin);
+    }
+  });
   return win;
 }
 

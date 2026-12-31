@@ -201,15 +201,28 @@ function mountDirectorStage3D(container,state,options={}){
   const renderBtn=document.createElement("button");
   renderBtn.type="button";
   renderBtn.className="primary";
-  renderBtn.textContent="渲染到光学像面";
+  renderBtn.textContent="送入像面模拟";
   renderBtn.title="从当前镜头机位捕获 512×512 真实透视画面并送入 Optiland 光学追迹";
 
-  bar.append(presetSel,addSel,importBtn,importInput,modeBtn,clayBtn,illumSel,renderBtn);
+  const exportPngBtn=document.createElement("button");
+  exportPngBtn.type="button";
+  exportPngBtn.textContent="导出当前帧 PNG";
+  exportPngBtn.title="导出当前镜头机位 512×512 PNG";
+  exportPngBtn.onclick=()=>{
+    renderer.setSize(512,512,false);
+    optCam.aspect=1.0;optCam.updateProjectionMatrix();
+    renderOnce({forceCamera:true,clean:true,square:true});
+    const url=renderer.domElement.toDataURL("image/png");
+    renderer.setSize(W,H,false);
+    renderOnce();
+    const a=document.createElement("a");a.href=url;a.download="stage_3d_frame.png";a.click();
+  };
+  bar.append(presetSel,addSel,importBtn,importInput,modeBtn,clayBtn,illumSel,exportPngBtn,renderBtn);
 
   // --- Viewport ---
   const viewport=document.createElement("div");
   viewport.className="stage3dViewport";
-  const W=680,H=350;
+  const W=800,H=420;
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
   renderer.setSize(W,H,false);

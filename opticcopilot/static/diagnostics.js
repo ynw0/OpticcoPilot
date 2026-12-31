@@ -504,57 +504,12 @@ function renderDiagnostic(view,data,args,display,panel){
       `中心/边缘 Strehl ${fmt(s.center_strehl, 3)} / ${fmt(s.edge_strehl, 3)}`,
       `对比度保持 ${fmt(s.contrast_retention==null?null:s.contrast_retention*100, 1)}%`,
     ));
-    const win = panel.closest(".window");
-    const stageHost = document.createElement("div");
-    let stageBtn = null;
-    if (typeof createStage3DState === "function" && typeof mountDirectorStage3D === "function") {
-      if (win && !win._stage3dState) {
-        win._stage3dState = createStage3DState({
-          fovDeg: data.max_field_deg || 14,
-          illumination: il?.preset || "daylight",
-          open: false,
-        });
-      }
-      const st = win?._stage3dState || createStage3DState({ fovDeg: data.max_field_deg || 14, illumination: il?.preset || "daylight" });
-      st.fovDeg = data.max_field_deg || st.fovDeg;
-      const mountOrHide = () => {
-        stageHost.replaceChildren();
-        if (stageBtn) stageBtn.textContent = st.open ? "收起 3D 白模导演台" : "打开 3D 白模导演台";
-        if (!st.open) return;
-        mountDirectorStage3D(stageHost, st, {
-          onRenderToOptics: ({ pngB64, objectDistanceM, illumination }) => {
-            const state = win?.independentAnalysis;
-            if (!state) return;
-            if (state.fields.target) state.fields.target.value = "custom";
-            if (state.fields.source_image_b64) state.fields.source_image_b64.dataset.b64 = pngB64;
-            if (state.fields.preprojected_fov) state.fields.preprojected_fov.checked = true;
-            if (state.fields.object_distance_m) state.fields.object_distance_m.value = String(objectDistanceM);
-            if (state.fields.illumination_preset && illumination) state.fields.illumination_preset.value = illumination;
-            state.sync?.();
-            updateIndependentAnalysis(win);
-          },
-        });
-      };
-      stageBtn = control(st.open ? "收起 3D 白模导演台" : "打开 3D 白模导演台", () => {
-        st.open = !st.open;
-        mountOrHide();
-      });
-      panel.append(bar(stageBtn, control("下载模拟像面 PNG", () => {
-        const a = document.createElement("a");
-        a.href = data.simulated_png_b64;
-        a.download = "image_simulation.png";
-        a.click();
-      })));
-      panel.append(stageHost);
-      mountOrHide();
-    } else {
-      panel.append(bar(control("下载模拟像面 PNG", () => {
-        const a = document.createElement("a");
-        a.href = data.simulated_png_b64;
-        a.download = "image_simulation.png";
-        a.click();
-      })));
-    }
+    panel.append(bar(control("下载模拟像面 PNG", () => {
+      const a = document.createElement("a");
+      a.href = data.simulated_png_b64;
+      a.download = "image_simulation.png";
+      a.click();
+    })));
     // 物空间几何与环境示意图（直观呈现物距、目标物理尺寸、视场锥与当前照明氛围）
     {
       const lux = il ? il.scene_lux : 10000;

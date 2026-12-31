@@ -23,6 +23,8 @@ _SCENE_TARGETS = frozenset({
     "scene_person", "scene_car", "scene_drone", "scene_aircraft",
     "scene_landscape", "scene_forest", "scene_crowd",
     "scene_armored_vehicle", "scene_night_street",
+    "scene_ship", "scene_ground_person", "scene_forest_person",
+    "scene_camo_person", "scene_road_traffic", "scene_harbor_boats",
 })
 _SIM_TARGETS_DIR = Path(__file__).resolve().parent / "static" / "sim_targets"
 
@@ -44,6 +46,12 @@ _DEFAULT_TARGET_SIZE_M: dict[str, float] = {
     "scene_night_street": 18.0,
     "scene_forest": 40.0,
     "scene_landscape": 150.0,
+    "scene_ship": 45.0,
+    "scene_ground_person": 1.8,
+    "scene_forest_person": 1.8,
+    "scene_camo_person": 1.8,
+    "scene_road_traffic": 16.0,
+    "scene_harbor_boats": 25.0,
     "custom": 2.0,
 }
 
@@ -55,6 +63,8 @@ class ImageSimulation(Model):
         "scene_person", "scene_car", "scene_drone", "scene_aircraft",
         "scene_landscape", "scene_forest", "scene_crowd",
         "scene_armored_vehicle", "scene_night_street",
+        "scene_ship", "scene_ground_person", "scene_forest_person",
+        "scene_camo_person", "scene_road_traffic", "scene_harbor_boats",
         "custom",
     ] = Field(
         default="usaf_bars",

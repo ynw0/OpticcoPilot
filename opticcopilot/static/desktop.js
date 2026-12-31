@@ -998,7 +998,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
           ["resolution_chart","ISO 12233 综合分辨率卡"]]],
         ["真实场景",[["scene_person","人物（人像细节）"],["scene_car","车辆与车牌"],["scene_drone","无人机（空中）"],
           ["scene_aircraft","飞机（远距长焦）"],["scene_landscape","雪山湖泊景色"],["scene_forest","森林步道"],
-          ["scene_crowd","城市人群广场"],["scene_armored_vehicle","轮式装甲车"],["scene_night_street","夜景街灯（点光源/彗差）"]]],
+          ["scene_crowd","城市人群广场"],["scene_armored_vehicle","轮式装甲车"],["scene_night_street","夜景街灯（点光源/彗差）"],["scene_ship","海面船只"],["scene_ground_person","地面行人（草地小路）"],["scene_forest_person","树林里的人（遮挡/斑驳光影）"],["scene_camo_person","林间迷彩服（低对比度伪装）"],["scene_road_traffic","道路车与人（综合目标）"],["scene_harbor_boats","港口车船人（码头综合）"]]],
         ["自定义",[["custom","上传自定义图片..."]]],
       ];
       for(const [gLabel,entries] of groups){

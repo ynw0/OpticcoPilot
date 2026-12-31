@@ -471,7 +471,7 @@ function renderDiagnostic(view,data,args,display,panel){
       resolution_chart:"ISO 12233 综合分辨率卡",scene_person:"真实场景 · 人物",
       scene_car:"真实场景 · 车辆",scene_drone:"真实场景 · 无人机",scene_aircraft:"真实场景 · 飞机",
       scene_landscape:"真实场景 · 景色",scene_forest:"真实场景 · 森林",scene_crowd:"真实场景 · 人群",
-      scene_armored_vehicle:"真实场景 · 装甲车",scene_night_street:"真实场景 · 夜景街灯",custom:"自定义图片",
+      scene_armored_vehicle:"真实场景 · 装甲车",scene_night_street:"真实场景 · 夜景街灯",scene_ship:"真实场景 · 海面船只",scene_ground_person:"真实场景 · 地面行人",scene_forest_person:"真实场景 · 树林里的人",scene_camo_person:"真实场景 · 林间迷彩服",scene_road_traffic:"真实场景 · 道路车与人",scene_harbor_boats:"真实场景 · 港口车船人",custom:"自定义图片",
     };
     panel.append(bar(
       `${targetNames[data.target] || data.target} · ${data.color ? "彩色 RGB" : "单色"}（${(data.wavelengths_nm || []).map(w => fmt(w, 1)).join(" / ")} nm）`,

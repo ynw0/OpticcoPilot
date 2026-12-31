@@ -11,7 +11,8 @@ import numpy as np
 from pydantic import Field
 
 from . import zos_runner
-from .exchange import NativeSettings, _native_analysis, _zemax_lock
+from .exchange import NativeSettings, _native_analysis, _run_analysis, _zemax_lock
+from .jobs import progress
 from .model import Lens, Model
 from .spot_analysis import StandardSpot, _coordinates, _radii
 from .tools import TOOLS
@@ -177,6 +178,13 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
     if name == "polarization_ray":
         # 与本地几何路径一致。入射态逐光线传给 SingleRayNormPolFull，不依赖工程的默认 Jones 态。
         lens = lens.model_copy(update={"polarization": "ignore"})
+    if name == "zernike":
+        if "basis" not in spec.model_fields_set:
+            spec = spec.model_copy(update={"basis": "standard"})
+        if spec.scan in ("single", "fields") and spec.basis != "standard":
+            raise ValueError("Zemax 单场和全部系统场点使用 Standard 制式。")
+        if spec.basis == "osa":
+            raise ValueError("Zemax 沿轴扫描可选 Standard、Fringe 或 Annular。")
     line = getattr(spec, "line", 0)
     if line is None:
         line = getattr(spec, "reference_line", 0)
@@ -238,6 +246,34 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                         maximum_frequency=mtf_max_freq, use_dashes=options.use_dashes,
                         use_polarization=options.use_polarization, show_diffraction_limit=options.show_diffraction_limit,
                     )["fft_mtf"]
+            elif name == "zernike" and spec.scan != "single":
+                payload["wavelength_nm"] = lens.wavelengths[line]
+                if spec.scan == "fields":
+                    points = [lens.field_info(i) for i in range(len(lens.fields))]
+                    payload["field_points"] = points
+                    rows = []
+                    for i, point in enumerate(points):
+                        progress("Zemax · Zernike", i, len(points))
+                        selected = NativeSettings(operation="zernike", field=i+1, wavelength=line+1, grid=options.grid)
+                        try:
+                            result = _native_analysis(system, path, selected, maximum_term=spec.count)["zernike"]
+                            rows.append({**point, **result})
+                        except ValueError as exc:
+                            rows.append({**point, "error": str(exc)})
+                    if all("error" in row for row in rows):
+                        raise ValueError("Zemax 全部场点计算失败，首场错误为 " + rows[0]["error"])
+                    payload["native_analysis"] = {"zernike_fields": {"data": rows}}
+                else:
+                    from zospy.analyses.wavefront import ZernikeCoefficientsVsField
+
+                    analysis = ZernikeCoefficientsVsField(
+                        coefficients=f"1-{spec.count}" if spec.count > 1 else "1",
+                        wavelength=line+1, coefficients_type=spec.basis.capitalize(),
+                        field_scan=spec.scan.lower(), field_density=spec.field_points or 20,
+                        sampling=f"{options.grid}x{options.grid}", obscuration=spec.obscuration,
+                    )
+                    payload["field_unit"] = "mm" if lens.object_distance_mm is not None else lens.field_unit
+                    payload["native_analysis"] = {"zernike_vs_field": _run_analysis(system, analysis)}
             elif name in ("single_ray", "polarization_ray"):
                 payload[name] = _zemax_single_ray(system, lens, spec)
                 payload["args"] = spec.model_dump(mode="json", exclude_unset=True)
@@ -297,7 +333,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 elif op == "wavefront":
                     extra.update(remove_tilt=spec.remove_tilt)
                 elif op == "zernike":
-                    extra.update(maximum_term=spec.terms or 28)
+                    extra.update(maximum_term=spec.count)
                 elif op == "ray_fan":
                     extra.update(number_of_rays=(spec.points-1)//2, use_dashes=options.use_dashes)
                 elif op == "huygens_mtf":
@@ -387,8 +423,7 @@ def run_with_engine(
     if engine not in ("zemax", "both"):
         raise ValueError(f"不支持的计算引擎：{engine}")
     spec = TOOLS[name][0].model_validate(args) if name in ZEMAX_CAPABLE_TOOLS else None
-    if (spec is None or (name == "engineering" and spec.kind not in _ENGINEERING)
-            or (name == "zernike" and spec.scan != "single")):
+    if spec is None or (name == "engineering" and spec.kind not in _ENGINEERING):
         if engine == "zemax":
             raise ValueError("该分析尚无 Zemax 对应项，请选择 Optiland 原生引擎。")
         result = native_executor()

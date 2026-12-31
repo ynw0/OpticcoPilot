@@ -542,7 +542,8 @@ function captureAnalysisPreset(state=$("desktop").querySelector(".front")?.indep
 function applyAnalysisPreset(entry) {
   const preset=validateAnalysisPreset(entry), current=read();
 
-  const picks=["line","angle","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
+  // updateSelectors 已按序号保留场点，再写 Y 值会跳到同 Y 的第一行。
+  const picks=["line","footSurface","spotWave","spotField","spotRefWave","matrixConfig"];
   const selectedValues=Object.fromEntries(picks.map(id=>[id,$(id).value]));
   setWindowSampling(preset.view,preset.sampling);
   for(const [id,value] of Object.entries(preset.sampling)) {

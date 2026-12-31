@@ -2,12 +2,13 @@
 
 const zernControls={basis:"zernBasis",terms:"zernTerms",obscuration:"zernMask",scan:"zernScan",field_points:"zernPoints"};
 function zernikeCount(basis){return basis==="fringe"?37:28;}
+function zernikeAxis(scan){return ["+X","-X","+Y","-Y"].includes(scan);}
 function showZernikeOptions(view){
   const active=view==="zernike",single=$("zernScan").value==="single";
   for(const id of Object.values(zernControls))$(id).parentElement.hidden=!active;
   if(!active)return;
   $("zernMask").parentElement.hidden=$("zernBasis").value!=="annular";
-  $("zernPoints").parentElement.hidden=single;
+  $("zernPoints").parentElement.hidden=!zernikeAxis($("zernScan").value);
   $("angle").hidden=!single;
 }
 function setupZernike(){
@@ -22,23 +23,20 @@ function zernikeParameters(){
   if(!$("zernTerms").checkValidity())throw Error("拟合项数须为 1 至 231 的整数。");
   return {basis,scan,terms:$("zernTerms").valueAsNumber,
     obscuration:basis==="annular"?$("zernMask").valueAsNumber:0,
-    field_points:scan==="single"?0:$("zernPoints").valueAsNumber};
+    field_points:zernikeAxis(scan)?$("zernPoints").valueAsNumber:0};
 }
 
-function setupIndependentZernike({basis,terms,obscuration,scan,field_points,field_number}){
-  function update(){
-    const single=scan.value==="single",annular=basis.value==="annular";
-    field_number.parentElement.hidden=!single;
-    field_points.parentElement.hidden=single;
-    obscuration.parentElement.hidden=!annular;
-    if(single)field_points.value=0;
-    if(!annular)obscuration.value=0;
-    terms.max=basis.value==="fringe"?37:231;
-  }
-  basis.oninput=()=>{terms.value=zernikeCount(basis.value);update();};
-  scan.oninput=update;
-  update();
-  return update;
+function syncIndependentZernike({basis,terms,obscuration,scan,field_points,field_number,remove_tilt},engine){
+  const axis=zernikeAxis(scan.value);
+  for(const option of basis.options)
+    option.disabled=engine!=="native"&&(axis?option.value==="osa":option.value!=="standard");
+  if(basis.selectedOptions[0]?.disabled)basis.value="standard";
+  field_number.parentElement.hidden=scan.value!=="single";
+  field_points.parentElement.hidden=!axis;
+  obscuration.parentElement.hidden=basis.value!=="annular";
+  remove_tilt.parentElement.hidden=engine==="zemax";
+  remove_tilt.parentElement.firstChild.textContent=engine==="both"?"去除倾斜与活塞 · Optiland":"去除倾斜与活塞";
+  terms.max=basis.value==="fringe"?37:231;
 }
 
 function zernikeOperand(cell,op,number){
@@ -127,18 +125,40 @@ function zernikeSamplePlot(panel,data){
   mode.onchange=draw;
   figure.append(caption,canvas,readout);
   panel.append(bar(mode,control("样点 CSV",()=>saveTableCsv("Zernike-样点",
-    ["制式","拟合项数","遮拦比","波长 nm","场号","视场 X","视场 Y","单位","去活塞和倾斜","Px","Py","原始权重","OPD λ","拟合 λ","残差 λ"],
-    samples.map(s=>[data.convention,data.terms,data.obscuration,data.wavelength_nm,data.field_number,data.field_x,
-      data.field_deg,data.field_unit,data.remove_tilt,...s])))),figure);
+    ["制式","拟合项数","遮拦比","波长 nm",...waveFieldColumns,"去活塞和倾斜","Px","Py","原始权重","OPD λ","拟合 λ","残差 λ"],
+    samples.map(s=>[data.convention,data.terms,data.obscuration,data.wavelength_nm,...waveFieldValues(data),data.remove_tilt,...s])))),figure);
   draw();
+}
+
+function zernikeTermPicker(controls,numbers,basis,draw){
+  const choose=document.createElement("input"),error=document.createElement("output");
+  choose.setAttribute("aria-label","绘图项编号");choose.placeholder="例如 4,7-9";
+  const preferred=basis==="osa"?[4,7,8,12]:basis==="fringe"?[4,7,8,9]:[4,7,8,11];
+  const selected=numbers.filter(j=>preferred.includes(j));
+  choose.value=(selected.length?selected:numbers.slice(0,4)).join(",");
+  choose.onchange=draw;
+  controls.append("绘图项 j",choose,control("绘制",draw),error);
+  return ()=>{
+    error.textContent="";
+    const ids=new Set();
+    for(const part of choose.value.trim().split(/[，,\s]+/)){
+      const m=part.match(/^(\d+)(?:-(\d+))?$/);
+      if(!m||+m[1]>+(m[2]??m[1])||+m[1]<numbers[0]||+(m[2]??m[1])>numbers.at(-1)){
+        error.textContent="请输入 "+numbers[0]+" 至 "+numbers.at(-1)+" 内的编号或范围";return;
+      }
+      for(let j=+m[1];j<=+(m[2]??m[1]);j++)ids.add(j);
+    }
+    if([...ids].some(j=>!numbers.includes(j))){error.textContent="原记录缺少所选系数，请按表内编号选择。";return;}
+    return ids;
+  };
 }
 
 function drawZernike(panel,data){
   const rows=data.fields??[data],scan=!!data.fields,valid=rows.filter(r=>!r.error);
   const num=v=>Number.isFinite(v)?Number(v.toPrecision(8)):"—";
   const title=data.convention+" · "+(data.terms??data.coefficients.length)+" 项 · "+data.wavelength_nm+" nm";
-  const summary=[scan?"半视场 °":"视场","Hx","Hy","通过 / 发射","有效权重","OPD RMS λ","残差 RMS λ","残差 PV λ","条件数","参考球采样半径 mm","失效原因"];
-  const summaryRow=r=>[scan?r.field_deg:opticalFieldLabel(r),r.hx,r.hy,r.launched==null?"—":r.arrived+" / "+r.launched,
+  const summary=[zernikeAxis(data.scan)?data.scan+" 物方幅值":"视场","Hx","Hy","通过 / 发射","有效权重","OPD RMS λ","残差 RMS λ","残差 PV λ","条件数","参考球采样半径 mm","失效原因"];
+  const summaryRow=r=>[opticalFieldLabel(r),r.hx,r.hy,r.launched==null?"—":r.arrived+" / "+r.launched,
     r.valid_weight,r.rms_waves,r.residual_waves,r.residual_pv_waves,r.condition,r.reference_radius_mm,r.error??""];
   const columns=["j","径向阶 n","方位阶 m","系数 λ","系数 nm"];
   const coefficient=t=>[t.j,t.n,t.m,t.waves,t.nm??t.waves*data.wavelength_nm];
@@ -147,17 +167,19 @@ function drawZernike(panel,data){
     ...(data.cone_sampling?[data.cone_sampling,data.half_angle_deg]:[])];
   function exportRows(){
     const values=rows.flatMap(r=>{
-      const head=[...meta,...summaryRow(r)];
+      const point=zernikeAxis(data.scan)?[r.field_deg,r.field_unit??"°",r.hx,r.hy]:waveFieldValues(r);
+      const head=[...meta,...point,...summaryRow(r).slice(3)];
       return r.error?[[...head,...columns.map(()=>null)]]:r.coefficients.map(t=>[...head,...coefficient(t)]);
     });
     saveTableCsv("Zernike-"+(data.basis??"osa"),["编号标准","拟合项数","归一化","遮拦比","波长 nm","方向","采样","环数",
-      "去除倾斜与活塞","参考基准","出瞳基准",...(data.cone_sampling?["光锥采样","半锥角 °"]:[]),...summary,...columns],values);
+      "去除倾斜与活塞","参考基准","出瞳基准",...(data.cone_sampling?["光锥采样","半锥角 °"]:[]),
+      ...(zernikeAxis(data.scan)?["物方幅值","视场单位","Hx","Hy"]:waveFieldColumns),...summary.slice(3),...columns],values);
   }
   panel.append(bar(title,control("导出 Zernike 系数 CSV",exportRows)));
   panel.append(bar(data.normalization??"单位圆 RMS 归一",data.basis==="annular"?"ε = "+data.obscuration:"",
     data.sampling==="gaussian_quad"?"高斯求积":data.cone_sampling?"六角环":"六角环等权",data.rings+" 环",data.pupil_reference==="YZ"?"主光线参考球 · YZ 出瞳":"主光线参考球",
     data.cone_sampling?coneSamplingLabel(data.cone_sampling)+" · "+data.half_angle_deg+"° · 立体角加权":"",
-    data.remove_tilt?"已去活塞和倾斜":"保留活塞和倾斜",scan?data.scan+" · "+data.field_sampling:""));
+    data.remove_tilt?"已去活塞和倾斜":"保留活塞和倾斜",scan?(data.scan==="fields"?"":data.scan+" · ")+data.field_sampling:""));
   if(!valid.length){analysisTable(summary,rows.map(summaryRow),panel);return;}
   const graph=document.createElement("div"),table=document.createElement("div"),picker=document.createElement("select");
   const unit=document.createElement("select");
@@ -166,35 +188,23 @@ function drawZernike(panel,data){
   const terms=valid[0].coefficients;
   const value=t=>unit.value==="nm"?t.nm??t.waves*data.wavelength_nm:t.waves;
   const controls=bar(unit);
-  const choose=document.createElement("input"),error=document.createElement("output");
-  if(scan){
-    choose.setAttribute("aria-label","绘图项编号");choose.placeholder="例如 4,7-9";
-    const preferred=data.basis==="osa"?[4,7,8,12]:data.basis==="fringe"?[4,7,8,9]:[4,7,8,11];
-    const selected=terms.filter(t=>preferred.includes(t.j));
-    choose.value=(selected.length?selected:terms.slice(0,4)).map(t=>t.j).join(",");
-    controls.append("绘图项 j",choose,control("绘制",draw),error);
-  }
+  const selection=scan?zernikeTermPicker(controls,terms.map(t=>t.j),data.basis,draw):null;
   function draw(){
-    graph.replaceChildren();error.textContent="";
+    graph.replaceChildren();
     const label=unit.value==="waves"?"λ":"nm";
     if(!scan){
       chart(title+" · "+opticalFieldLabel(data)+" · 系数 "+label+" / j",terms.map(t=>t.j),[{name:"系数",y:terms.map(value)}],graph);
       return;
     }
-    const ids=new Set();
-    for(const part of choose.value.trim().split(/[，,\s]+/)){
-      const m=part.match(/^(\d+)(?:-(\d+))?$/);
-      if(!m||+m[1]>+(m[2]??m[1])||+m[1]<terms[0].j||+(m[2]??m[1])>terms.at(-1).j){
-        error.textContent="请输入 "+terms[0].j+" 至 "+terms.at(-1).j+" 内的编号或范围";return;
-      }
-      for(let j=+m[1];j<=+(m[2]??m[1]);j++)ids.add(j);
-    }
+    const ids=selection();
+    if(!ids)return;
     const curves=terms.flatMap((t,i)=>ids.has(t.j)?[{name:"j="+t.j+" ("+t.n+", "+t.m+")",
       y:rows.map(r=>r.error?null:value(r.coefficients[i]))}]:[]);
-    if(curves.length!==ids.size){error.textContent="原记录未返回所选的全部系数，请按表内编号选择。";return;}
-    chart(title+" · "+data.scan+" 视场幅值 ° · 系数 "+label,rows.map(r=>r.field_deg),curves,graph);
+    const byField=data.scan==="fields";
+    const axis=byField?"系统场号":data.scan+" 物方幅值 "+(rows[0].field_unit??"°");
+    chart(title+" · "+axis+" · 系数 "+label,rows.map(r=>byField?r.field_number:r.field_deg),curves,graph);
   }
-  unit.onchange=choose.onchange=draw;
+  unit.onchange=draw;
   panel.append(controls,graph);
   draw();
   if(data.fit_samples)zernikeSamplePlot(panel,data);

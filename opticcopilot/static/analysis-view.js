@@ -81,9 +81,10 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
     }
   }else if(view==="opd"||view==="zernike"){
     const rows=data.fields??[data];
-    statistic("波前 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.rms_waves,fieldName);
+    const location=zernikeAxis(data.scan)?r=>data.scan+" · "+fieldName(r):fieldName;
+    statistic("波前 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.rms_waves,location);
     if(view==="opd")statistic("峰谷值 PV","λ",rows,r=>r.pv_waves,()=>current);
-    else statistic("拟合残差 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.residual_waves,fieldName);
+    else statistic("拟合残差 RMS"+(rows.length>1?" 最大":""),"λ",rows,r=>r.residual_waves,location);
   }else if(view==="psf"){
     item("Strehl 比",Number.isFinite(data.strehl)?show(data.strehl):"—",current);
     item("像素尺寸",data.pixel_um.map(show).join(" × ")+" μm",data.shape.join(" × ")+" px");
@@ -531,10 +532,10 @@ function zemaxHuygensConditions(comp){
 }
 function zemaxTables(comp){
   const out=[];
-  const add=(title,frame,grid=false)=>{
+  const add=(title,frame,grid=false,axis=null)=>{
     if(!frame?.data?.length||!frame.columns?.length||!frame.index?.length)return;
     const labels=frame.columns.map(c=>Array.isArray(c)?c.join(" · "):String(c));
-    out.push({title,labels,x:frame.index,values:frame.data,grid});
+    out.push({title,labels,x:frame.index,values:frame.data,grid,axis});
   };
   const names={fft_mtf:"FFT MTF · lp/mm",huygens_mtf:"惠更斯 MTF · lp/mm",focus_mtf:"离焦 MTF · mm",wavefront:"波前 · λ",
     fft_psf:"FFT PSF",huygens_psf:"惠更斯 PSF",ray_fan:"光线像差扇形图",zernike:"Zernike 标准系数"};
@@ -542,15 +543,53 @@ function zemaxTables(comp){
     const data=result.data,title=names[type]??type;
     if(type==="zernike"&&data?.coefficients){
       const pairs=Object.entries(data.coefficients);
-      add(title,{columns:["系数 λ"],index:pairs.map(([i])=>+i),data:pairs.map(([,c])=>[c.value])});
+      add(title,{columns:["系数 λ"],index:pairs.map(([i])=>+i),data:pairs.map(([,c])=>[c.value])},false,"j");
+    }else if(type==="zernike_fields"){
+      const numbers=[...new Set(data.flatMap(r=>Object.keys(r.data?.coefficients??{}).map(Number)))].sort((a,b)=>a-b);
+      add("Zernike Standard · 系统场号 · λ",{index:data.map(r=>r.field_number),columns:numbers,
+        data:data.map(r=>numbers.map(j=>r.data?.coefficients?.[j]?.value??null))},false,"系统场号");
+    }else if(type==="zernike_vs_field"){
+      const axis=comp.args.scan+" 视场 "+comp.field_unit;
+      add("Zernike "+result.settings.coefficients_type+" · "+axis+" · λ",data,false,axis);
+    }else if(type==="wavefront"){
+      // ZOSPy 保留 Wavefront Map 最前面的空行和空列，坐标在单位瞳外。
+      const start=data.index[0]<-1?1:0;
+      const x=data.columns.slice(start).map(Number),y=data.index.slice(start).map(Number);
+      const rows=data.data.slice(start).map(row=>row.slice(start));
+      add(title,{index:y,columns:x,data:rows},true,"Py / Px");
+      const center=x.indexOf(0);
+      if(center>=0&&x.length===y.length&&x.every((p,i)=>p===y[i]))
+        add("OPD 截面 · λ",{index:x,columns:["Px（Py=0）","Py（Px=0）"],
+          data:rows.map((row,i)=>[rows[center][i],row[center]])},false,"归一化瞳坐标");
     }else if(type==="ray_fan"&&data?.tangential){
       for(const [axis,label] of [["tangential","子午"],["sagittal","弧矢"]])
         for(const row of data[axis])add(title+" · "+label+" · 视场 "+row.field_number,row.data);
     }else if(Array.isArray(data)){
       for(const row of data)add(title+" · "+[row.field_coordinate?.value,row.field_coordinate?.unit].join(" "),row.data);
-    }else add(title,data,["fft_psf","huygens_psf","wavefront"].includes(type));
+    }else add(title,data,["fft_psf","huygens_psf"].includes(type));
   }
   return out;
+}
+function drawZemaxZernike(comp,table,card){
+  const {title,axis,labels,x,values}=table,rows=comp.native_analysis.zernike_fields?.data;
+  const numbers=labels.map(Number),controls=bar(),graph=document.createElement("div");
+  const selection=zernikeTermPicker(controls,numbers,comp.args.basis,draw);
+  function draw(){
+    const ids=selection();
+    if(!ids)return;
+    graph.replaceChildren();
+    chart("Zemax · "+title,x,numbers.flatMap((j,i)=>ids.has(j)?[{name:"j="+j,y:values.map(row=>row[i])}]:[]),
+      graph,null,{axes:axis+" → 系数 λ"});
+  }
+  card.append(controls,graph);
+  draw();
+  for(const r of rows??[])if(r.error)card.append(reportElement("p",opticalFieldLabel(r)+" · "+r.error));
+  const scan=comp.native_analysis.zernike_vs_field?.settings;
+  card.append(control("导出 Zemax 系数 CSV",()=>saveTableCsv("Zemax-"+title,
+    ["波长 nm","制式","瞳面采样",...(rows?["场号","视场 X","视场 Y","单位","失效原因"]:["场密度","遮拦比 ε",axis]),...labels.map(j=>"j="+j+" λ")],
+    values.map((row,i)=>[comp.wavelength_nm,rows?"standard":comp.args.basis,comp.options.grid,
+      ...(rows?[x[i],rows[i].field_x,rows[i].field_deg,rows[i].field_unit,rows[i].error??""]:
+        [scan.field_density,comp.args.basis==="annular"?scan.obscuration:null,x[i]]),...row]))));
 }
 function drawZemaxSpots(comp,card){
   const rows=comp.rows,groups=new Map();
@@ -600,6 +639,17 @@ function drawZemaxAnalysis(comp,card){
   const tables=zemaxTables(comp);
   for(const table of tables){
     const {title,x,values,labels,grid}=table;
+    if(comp.native_analysis?.zernike_fields||comp.native_analysis?.zernike_vs_field){
+      drawZemaxZernike(comp,table,card);
+      continue;
+    }
+    if(comp.native_analysis?.wavefront||comp.native_analysis?.zernike){
+      const map=comp.native_analysis.wavefront;
+      card.append(control("导出 Zemax "+title+" CSV",()=>saveTableCsv("Zemax-"+title,
+        ["波长 nm","场号","视场 X","视场 Y","单位","瞳面采样",map?"去倾斜":"制式",table.axis,...labels],
+        values.map((row,i)=>[comp.wavelength_nm,comp.field_number,comp.field_x,comp.field_deg,comp.field_unit,
+          comp.options.grid,map?map.settings.remove_tilt:"standard",x[i],...row]))));
+    }
     if(grid){
       let lo=Infinity,hi=-Infinity;
       for(const row of values)for(const v of row)if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}
@@ -680,11 +730,15 @@ function renderEngineComparison(comp, host=null) {
     }else if(comp.native_analysis?.huygens_mtf){
       card.append(reportElement("p",zemaxHuygensConditions(comp)));
     }else if(comp.native_analysis){
-      const note={zernike:"单视场 Zernike 标准系数",focus_mtf:"离焦 FFT MTF",huygens_psf:"惠更斯 PSF",
+      const note={zernike:"单视场 Zernike 标准系数",zernike_fields:"全部系统场点 · Zernike Standard",
+        zernike_vs_field:"Zernike 随视场 · 场密度 "+comp.native_analysis.zernike_vs_field?.settings.field_density,
+        focus_mtf:"离焦 FFT MTF",huygens_psf:"惠更斯 PSF",
         fft_psf:"FFT PSF",wavefront:"波前图",ray_fan:"全视场光线扇",pupil_map:"偏振光瞳图",transmission:"偏振透过率"};
       const op=Object.keys(comp.native_analysis)[0];
       card.append(reportElement("p",[note[op]??op,zemaxFieldLabel(comp),
-        comp.wavelength_nm==null?"":comp.wavelength_nm+" nm"].filter(Boolean).join(" · ")));
+        comp.wavelength_nm==null?"":comp.wavelength_nm+" nm",
+        ["wavefront","zernike","zernike_fields","zernike_vs_field"].includes(op)&&comp.options?.grid?
+          "瞳面 "+comp.options.grid+" × "+comp.options.grid:""].filter(Boolean).join(" · ")));
     }
     drawZemaxAnalysis(comp,card);
   }

@@ -341,8 +341,14 @@ function formatAnalysisText(entry, options = {}) {
   const tables=zemaxTables(comp);
   if(comp.native_analysis?.huygens_mtf)lines.push(zemaxHuygensConditions(comp));
   else if(zemaxFieldLabel(comp))lines.push("视场 "+zemaxFieldLabel(comp));
-  for(const {title,labels,x,values,grid} of tables){
-    lines.push("",title,textTable([grid?"Y / X":comp.native_analysis?.huygens_mtf?"频率 lp/mm":"坐标",...labels],
+  if(comp.native_analysis&&["wavefront","zernike"].includes(comp.tool)){
+    lines.push("波长 "+textWave(comp.wavelength_nm)+" nm · 瞳面采样 "+comp.options.grid+" × "+comp.options.grid);
+    const scan=comp.native_analysis.zernike_vs_field;
+    if(scan)lines.push("场密度 "+scan.settings.field_density+(comp.args.basis==="annular"?" · ε "+comp.args.obscuration:""));
+    for(const r of comp.native_analysis.zernike_fields?.data??[])if(r.error)lines.push(opticalFieldLabel(r)+" · "+r.error);
+  }
+  for(const {title,labels,x,values,grid,axis} of tables){
+    lines.push("",title,textTable([axis??(grid?"Y / X":comp.native_analysis?.huygens_mtf?"频率 lp/mm":"坐标"),...labels],
       values.map((row,i)=>[x[i],...row.map(v=>v==null?"—":v.toPrecision(8))])));
   }
   if(!tables.length&&comp.native_analysis)lines.push(formatGenericText(comp.native_analysis));
@@ -398,6 +404,24 @@ function formatOptilandText(entry, options = {}) {
       ...(losses.length?["","全系统逐面首次失效",textTable(["视场 °","面","原因","光线数"],losses)]:[]),
     ].join("\n");
   }
+  if (name === "zernike" || view === "zernike") {
+    const d=entry.result,axis=zernikeAxis(d.scan);
+    const out=["Zernike · "+d.convention+" · "+textWave(d.wavelength_nm)+" nm · "+(entry.lens?.name??""),
+      [d.terms+" 项",d.normalization,d.basis==="annular"?"ε "+d.obscuration:null,
+        d.sampling==="gaussian_quad"?"高斯求积":"六角环",d.rings+" 环",
+        d.cone_sampling?coneSamplingLabel(d.cone_sampling)+" · "+d.half_angle_deg+"° · 立体角加权":null,
+        d.remove_tilt?"已去倾斜和活塞":"保留倾斜和活塞",
+        d.field_sampling].filter(Boolean).join(" · ")];
+    for(const r of d.fields??[d]){
+      out.push("",(axis?d.scan+" 物方幅值 ":"")+opticalFieldLabel(r)+" · Hx "+textNum(r.hx)+" · Hy "+textNum(r.hy));
+      if(r.error){out.push(r.error);continue;}
+      out.push("通光 "+r.arrived+"/"+r.launched+" · OPD RMS "+textNum(r.rms_waves)+" λ · 残差 RMS "+
+        textNum(r.residual_waves)+" λ · 条件数 "+textNum(r.condition,3),
+        textTable(["j","n","m","系数 λ","系数 nm"],r.coefficients.map(t=>
+          [t.j,t.n,t.m,textNum(t.waves,9),textNum(t.nm??t.waves*d.wavelength_nm,6)])));
+    }
+    return out.join("\n");
+  }
   if (name === "wavefront" || view === "opd") {
     const d = entry.result;
     const out = [
@@ -409,6 +433,7 @@ function formatOptilandText(entry, options = {}) {
     ];
     if(d.reference_radius_mm!=null)out.push("主光线参考球 · "+(d.pupil_reference==="YZ"?"YZ 出瞳 · ":"")+
       "采样半径 "+textNum(d.reference_radius_mm)+" mm");
+    if(d.hx!=null)out.push("Hx "+textNum(d.hx)+" · Hy "+textNum(d.hy));
     if(d.cone_sampling)out.push("半锥角 "+d.half_angle_deg+"° · "+coneSamplingLabel(d.cone_sampling)+
       " · RMS 按立体角加权 · 通光占比 "+textNum(d.passed_weight,6)+" · 通量 "+textNum(d.flux,6));
     for (const [label, part] of opdAxes(d)) {

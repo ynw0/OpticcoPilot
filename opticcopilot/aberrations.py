@@ -21,7 +21,6 @@ from .imaging import (
     distortion,
     field_axis,
     fixed_object_fields,
-    normalized_field,
     normalized_field_xy,
     optic,
     optical_surface_indices,
@@ -77,11 +76,19 @@ class Wavefront(Model):
 
 
 class ZernikeAnalysis(Wavefront, ZernikeSettings):
-    scan: Literal["single", "+X", "-X", "+Y", "-Y"] = Field(
-        default="single", description="单场可按场号选择，扫描沿所选视场方向，瞳坐标系固定")
-    field_points: int = Field(default=0, ge=0, le=101, description="0 取原有场点，扫描时可设 2 至 101 点")
+    scan: Literal["single", "fields", "+X", "-X", "+Y", "-Y"] = Field(
+        default="single", description="single 选单场，fields 按系统场号逐场拟合，±X/Y 沿物方坐标轴扫描")
+    field_points: int = Field(default=0, ge=0, le=101, description="沿轴扫描取 2 至 101 点，0 使用物方场半径")
     report_terms: list[int] = Field(default_factory=list, max_length=231,
                                    description="仅返回指定 j 的系数，空列表返回全部。仍联合拟合 terms 项")
+
+    @model_validator(mode="after")
+    def check_scan(self):
+        if self.scan != "single" and self.field_number is not None:
+            raise ValueError("逐场拟合或沿轴扫描时请省略单场场号。")
+        if self.field_points == 1 or (self.scan in ("single", "fields") and self.field_points):
+            raise ValueError("只有沿轴扫描可指定点数，取 0 或 2 至 101。")
+        return self
 
 
 def _values(samples):
@@ -312,8 +319,8 @@ def _sections(system, field, spec, px, py, all_values, passed, plane):
 
 def wavefront(lens: Lens, spec: Wavefront, detail: bool):
     require_wavefront(lens, "同轴波前光程差分析")
-    system = _system(lens, spec.line)
     index = lens.field_index(spec.field_deg, spec.field_number)
+    system = _system(lens, spec.line)
     field = normalized_field_xy(system, index)
     if chief_intercept(system, field) is None:
         raise ValueError(f"场号 {index+1} 主光线未通过，无法建立波前参考球。")
@@ -692,6 +699,32 @@ def through_focus(lens: Lens, spec: FocusSeries):
             "wavelength_nm": lens.wavelengths[spec.line], "frequency": spec.frequency}
 
 
+def _zernike_fields(system, lens, spec):
+    if spec.scan in ("single", "fields"):
+        indices = ([lens.field_index(spec.field_deg, spec.field_number)]
+                   if spec.scan == "single" else range(len(lens.fields)))
+        return [(normalized_field_xy(system, i), lens.field_info(i)) for i in indices]
+
+    # Optiland 对实际物方角度或物高作径向归一化，像高场也已由参考色反求物点。
+    maximum = float(system.fields.max_field)
+    if not maximum:
+        raise ValueError("沿轴扫描需要至少一个非零视场。")
+    if spec.field_points:
+        radii = np.linspace(0, 1, spec.field_points)
+    else:
+        radii = sorted({math.hypot(x, y) for x, y in system.fields.get_field_coords()} | {0.})
+    unit = "°" if lens.object_distance_mm is None or lens.field_type == "angle" else "mm"
+    points = []
+    for radius in radii:
+        h = float(radius) * (-1 if spec.scan[0] == "-" else 1)
+        field = (h, 0.) if spec.scan[1] == "X" else (0., h)
+        value = abs(h) * maximum
+        if lens.object_distance_mm is not None and lens.field_type == "angle":
+            value = math.degrees(math.atan(value / lens.object_distance_mm))
+        points.append((field, dict(field_deg=value, field_unit=unit)))
+    return points
+
+
 def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     """同一谱线、拟合基与瞳面坐标。逐场重建实光线主光线参考球。"""
     require_wavefront(lens, "同轴 Zernike 波前拟合")
@@ -702,21 +735,9 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     if not selected.issubset(range(spec.first, spec.first+spec.count)):
         raise ValueError(f"{spec.basis} 报告序号须在 {spec.first} 至 {spec.first+spec.count-1} 之间。")
     system = _system(lens, spec.line)
-    if spec.field_points == 1 or (single and spec.field_points):
-        raise ValueError("单视场不填扫描点数。随视场分析使用原有场点或 2 至 101 个采样点。")
     if spec.section_points is not None and (not single or spec.basis != "osa" or spec.section_points % 2 == 0):
         raise ValueError("仅单场 OSA/ANSI 可附加独立 OPD 截面，点数须为奇数。")
-    if single:
-        field_index = lens.field_index(spec.field_deg, spec.field_number)
-        angles = [lens.fields[field_index]]
-    else:
-        if spec.field_number is not None:
-            raise ValueError("沿 X/Y 扫描 Zernike 时请省略单场场号。")
-        if lens.has_2d_fields or lens.field_type != "angle":
-            raise ValueError("沿 X/Y 轴扫描 Zernike 需要一维角度视场。二维或高度场点请用单场拟合。")
-        angles = field_axis(lens, spec.field_points) if spec.field_points else lens.fields
-        if len(angles) < 2:
-            raise ValueError("随视场分析需要至少一个非零视场。")
+    points = _zernike_fields(system, lens, spec)
     pupil, area, matrix, terms = fit_grid(spec, spec.rings)
     wave = lens.wavelengths[spec.line]
     report = dict(basis=spec.basis, terms=spec.count, obscuration=spec.obscuration, scan=spec.scan,
@@ -730,19 +751,12 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     if lens.aperture_type == "objectCone":
         report.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value)
     rows = []
-    for index, angle in enumerate(angles):
-        angle = float(angle)
-        if single:
-            field = normalized_field_xy(system, field_index)
-        else:
-            progress("Zernike · "+spec.scan, index, len(angles))
+    for index, (field, row) in enumerate(points):
+        if not single:
+            progress("Zernike · "+spec.scan, index, len(points))
             if index and lens.aiming == "robust":
                 system = _system(lens, spec.line)
-            h = float(normalized_field(system, angle)) * (-1 if spec.scan[0] == "-" else 1)
-            field = (h, 0.) if spec.scan[1] == "X" else (0., h)
-        row = dict(field_deg=angle, hx=float(field[0]), hy=float(field[1]))
-        if single:
-            row.update(lens.field_info(field_index))
+        row.update(hx=float(field[0]), hy=float(field[1]))
         try:
             if chief_intercept(system, field) is None:
                 raise ValueError("主光线未通过，无法建立参考球。")
@@ -762,14 +776,15 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
                                                       values[passed], fitted, values[passed]-fitted)).tolist()
         except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
             if single:
-                raise ValueError(f"{wave:g} nm / 场号 {field_index+1} · {exc}") from exc
+                raise ValueError(f"{wave:g} nm / 场号 {row['field_number']} · {exc}") from exc
             row["error"] = str(exc)
         if single:
             return dict(report, **row)
         rows.append(row)
     progress("完成", len(rows), len(rows))
     return dict(report, fields=rows, complete=all("error" not in r for r in rows),
-                field_sampling="镜头场点" if not spec.field_points else
+                field_sampling="全部系统场点" if spec.scan == "fields" else
+                "物方场半径" if not spec.field_points else
                 "等物高" if lens.object_distance_mm is not None else "等场角")
 
 

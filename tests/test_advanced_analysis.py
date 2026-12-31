@@ -96,6 +96,22 @@ def test_wavefront_uses_same_numbered_xy_field_for_fit_and_zero_defocus():
         assert mid["rms_waves"] == pytest.approx(opd["rms_waves"])
 
 
+def test_zernike_field_table_and_negative_axis_use_distinct_coordinates():
+    values = two_color_lens().model_dump()
+    values.update(fields=[0, 4, 4], fields_x=[0, 3, -3])
+    lens = Lens.model_validate(values)
+    params = dict(rings=4, terms=10, basis="standard")
+    table = execute("zernike", dict(scan="fields", **params), lens)
+    assert table["complete"]
+    assert [r["field_number"] for r in table["fields"]] == [1, 2, 3]
+    np.testing.assert_allclose([(r["hx"], r["hy"]) for r in table["fields"]],
+                               [(0, 0), (0.6, 0.8), (-0.6, 0.8)], rtol=0, atol=1e-12)
+    axis = execute("zernike", dict(scan="-X", **params), lens)
+    assert axis["complete"]
+    np.testing.assert_allclose([(r["hx"], r["hy"], r["field_deg"]) for r in axis["fields"]],
+                               [(0, 0, 0), (-1, 0, 5)], rtol=0, atol=1e-12)
+
+
 def test_polychromatic_focus_and_spatial_mtf_agree():
     lens = two_color_lens()
     nominal = lens.model_dump()

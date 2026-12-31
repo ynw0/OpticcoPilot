@@ -172,6 +172,9 @@ ruff format --check opticcopilot tests
 - [x] ZOS-API 单光线按整表换算 Hx、Hy。偏振追迹使用 SingleRayNormPolFull，同瞳几何追迹提供渐晕码，无偏振光按正交态等功率合成。（zos_engine.py · _zemax_single_ray，zos_runner.py · trace_polarized_ray，polarization.py · transverse_stokes，static/analysis-view.js，未运行测试，未在授权 Windows 联调）
 - [x] 无偏振入射的光线、光瞳图与透过率保留空 Jones 参数，Zemax 原生偏振光瞳图明确提示需要指定入射态。（polarization.py · resolve_input_state / jones_parameters，zos_engine.py · _run_zemax_for_tool，未运行测试）
 - [ ] 核对二维单光线。旋转对称透射镜头选 X 正负对称、Y 相同的场点与镜像瞳点，像面 X 应反号而 Y 和光程一致。检查修改坐标、旧会话、截光中止与 CSV。理想轴上光线 H/V 的 S1 应为 +1/−1，无偏振出射 Stokes 为 (1,0,0,0)，绝对误差目标 1e-10。在授权 OpticStudio 上按同一场号、谱线、瞳点、参考基和实际膜系核对像面交点、渐晕、强度及正交态合成。
+- [x] 波前与固定瞳轴 OPD 截面、Zernike 按场号选点。Zernike 按系统场表或物方轴扫描，独立窗、文本、历史、快照、CSV 和澄光保留场点及失败原因。（aberrations.py · wavefront / _zernike_fields / zernike，static/desktop.js、diagnostics.js、zernike.js、text-report.js、workspace.js、agent.py · tool_content，未运行测试）
+- [x] Zemax 波前图提取零坐标的原生双轴截面。单场及逐场调用 ZernikeStandardCoefficients，方向扫描调用 ZernikeCoefficientsVsField，按返回坐标绘制及导出。（zos_engine.py · _run_zemax_for_tool，static/analysis-view.js · zemaxTables / drawZemaxZernike，未运行测试）
+- [ ] 复核二维波前。在 examples/singlet.json 设置 (0,0)、(3,4)、(−3,4)°，归一化 F2/F3 应为 (±0.6,0.8)，绝对误差 ≤ 1e−12。同谱线、同采样下 Px 截面镜像，OPD 差 ≤ 1e−7 λ。核对单场与逐场、负向扫描、有限物距和像高场单位、截光断线、预设和历史回读。在授权 Windows OpticStudio 逐项对照波前网格、标准系数和方向扫描的场密度、符号与单位。
 - [ ] 扩展单场操作数和其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
 

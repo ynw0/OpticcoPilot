@@ -254,9 +254,10 @@
               <label hidden>拟合项数 <input id="zernTerms" type="number" min="1" max="231" value="28" required></label>
               <label hidden>遮拦比 ε <input id="zernMask" type="number" min="0" step="any" value="0" required></label>
               <label hidden>视场 <select id="zernScan">
-                <option value="single">单场</option><option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
+                <option value="single">单场</option><option value="fields">全部系统场点</option>
+                <option>+Y</option><option>-Y</option><option>+X</option><option>-X</option>
               </select></label>
-              <label hidden>场点数 <input id="zernPoints" type="number" min="0" max="101" value="0" required title="0 表示原场点"></label>
+              <label hidden>沿轴采样（0 自动）<input id="zernPoints" type="number" min="0" max="101" value="0" required title="0 使用物方场半径，Zemax 采用场密度 20"></label>
               <label hidden>采样区域 <select id="field_shape"><option value="ellipse">椭圆</option><option value="rectangle">矩形</option></select></label>
               <label hidden>X 点数 <input id="x_points" type="number" min="3" max="65" value="9" required></label>
               <label hidden>Y 点数 <input id="y_points" type="number" min="3" max="65" value="9" required></label>

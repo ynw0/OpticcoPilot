@@ -235,7 +235,7 @@ HTTP 使用 `POST /api/tool/reverse_elements`，MCP 工具同名。传入 `lens`
 
 **分析 → 点列图矩阵** 可选基准、基准加指定结构或全部结构。离焦以 mm 输入，多个位置用逗号隔开，例如 `-0.2,0,0.2`，正值远离末面。修改后点重新计算。各色参考分别使用自身质心或主光线。公共参考使用同结构、同离焦、同视场下工作谱线的质心或主光线。横向色移建议选工作谱线质心，查看 ΔY。质心 RMS 描述光斑自身大小，参考 RMS 同时包含相对参考点的偏移。无光线或参考点无效时保留缺失原因。一次图形请求最多返回 200 万条采样光线。
 
-**分析 → 波前图** 在六角环全瞳采样之外独立追迹两条截面，每轴 3 至 513 个奇数点，包含中心和两端。去项时在全瞳参考球坐标上按剩余光强拟合一个平面，对全瞳和两条截面减去同一平面。RMS 与峰谷值仍只使用全瞳有效点。调用 `wavefront` 时填写 `section_points` 启用十字追迹，省略时沿用六角环轴点，奇数环的 Py 截面不含 ±1。
+**分析 → 波前图** 按系统场号选择视场。Optiland 在六角环全瞳采样之外独立追迹固定瞳轴 Px（Py=0）和 Py（Px=0）两条截面，每轴 3 至 513 个奇数点，包含中心和两端。去项时在全瞳参考球坐标上按剩余光强拟合一个平面，对全瞳和两条截面减去同一平面。RMS 与峰谷值仍只使用全瞳有效点。调用 `wavefront` 时填写 `section_points` 启用十字追迹，省略时沿用六角环轴点，奇数环的 Py 截面不含 ±1。
 
 **分析 → 波前**　干涉图、傅科分析、对比度损失共用单色实光线、主光线参考球和均匀入瞳网格。适用于当前同轴系统的标量分析，偏振须设为忽略。使用系统 FFT 采样或「本分析采样」选择每轴 64、128、256、512 点。勾选去倾斜时，在各自的参考球坐标上以通光强度为权，同时去掉活塞和倾斜。相邻相差超过半波时有混叠风险，需提高采样检查收敛。
 
@@ -358,9 +358,9 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 面型定义参考 OpticStudio 19.4 帮助第 259 页 Toroidal。矢高、迭代求交和法线沿用 [Optiland 0.7.0](https://pypi.org/project/optiland/0.7.0/) 的 `ToroidalGeometry` 与 `NewtonRaphsonGeometry`。同轴面间净距在第一象限以 65 个半径、33 个方位取样，再用 SciPy 细化局部极小值。窄小干涉区仍可能漏检。
 - 同轴透射系统的追迹摘要和镜头表「系统摘要」分列 XZ、YZ 焦距和入瞳。`analyze` 每条谱线的 `paraxial_axes.x/y` 给出方向近轴量，外层 `epd_mm` 为 Y 向值。光阑前有柱面或环曲面时，近轴瞄准按两个入瞳的位置和直径发射。迭代和稳健瞄准仍由 Optiland 解实际光阑交点。旋转对称畸变不适用。
 
-**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。单光线、逐面偏振、标准点列、FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
+**二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。单光线、逐面偏振、标准点列、波前图、Zernike、FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
 
-- `wavefront`、单场 `zernike` 和 `engineering` 的 `object_cone`、`wave_rms_spectrum`、`wave_rms_focus` 共用 `field_number`。波前离焦扫描固定原物点，保留原视场表的坐标和单位。OPD 截面沿固定瞳轴 Py、Px，斜场不随方位旋转。ZOS-API 仅返回单场标准 Zernike，随场扫描由本地引擎完成。
+- `wavefront`、单场 `zernike` 和 `engineering` 的 `object_cone`、`wave_rms_spectrum`、`wave_rms_focus` 共用 `field_number`。波前离焦扫描固定原物点，保留原视场表的坐标和单位。OPD 截面沿固定瞳轴 Py、Px，斜场不随方位旋转。
 - `single_ray` 和 `polarization_ray` 使用 `field_number`、`line` 和单位圆内的 `px`、`py`。例如 `{"field_number":2,"line":0,"px":0.5,"py":0}` 追迹第 2 场、第 1 条谱线。逐面偏振窗口初始沿用系统偏振，系统设为忽略时默认 H。可单独选择无偏振、线偏振、圆偏振或自定义 Jones 振幅与相位（°）。自定义振幅按单位入射功率归一化。
 - 无偏振光没有单一 Jones 矢量，偏振光线、光瞳图和透过率结果中的 `input_jones` 为 `null`。Zemax 原生偏振光瞳图需要明确的 Jones 入射态。
 - `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。
@@ -407,7 +407,10 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 **逐面光线 CSV**　逐面光线：导出原始面号、XYZ、入射/出射方向余弦、入射角/轴夹角、介质、分段/累计光程、强度与状态，以及波长、场角、Px/Py、光程参考和中止面；不补造失败数据。直接读取当前显示的计算结果，不发起复算。
 
-**分析 → Zernike**　选择谱线、制式和拟合项数。单场可在追迹 OPD、拟合波前、残差之间切换，指向瞳点可读数，支持样点 CSV。切换到 +X、−X、+Y、−Y 可画系数随视场变化的曲线，输入 `4,7-9` 选项，切换 λ 或 nm。场点数 0 用镜头原有场点，2 至 101 点从轴上到最大场等场角采样，有限物距时等物高采样。横轴为场角幅值，Hx、Hy 带方向，瞳坐标轴固定。主光线未通过或拟合缺秩的场点断线，保留原因。
+**分析 → Zernike**　选择谱线、制式和拟合项数。单场可切换追迹 OPD、拟合波前与残差，指向瞳点读数，导出样点 CSV。波前图和 Zernike 共用从 1 开始的 `field_number`，旧参数 `field_deg` 仅在 Y 唯一时可定位。
+
+- **全部系统场点**　`{"line":0,"basis":"standard","scan":"fields"}` 按视场表顺序逐点拟合。横轴为场号，表中保留 X、Y、单位及物方 Hx、Hy。可输入 `4,7-9` 选项，切换 λ 或 nm。无效场点断线并保留原因。
+- **沿轴扫描**　`scan` 选 +X、−X、+Y 或 −Y，固定瞳轴。Optiland 从轴上扫至最大物方场半径。场点数 0 取物方各不同半径，2 至 101 点时按场角或有限物距等物高采样。横轴为幅值，Hx、Hy 带方向。角度场显示 °，物高场显示 mm，像高场显示经参考色反求的物方角度或物高。
 
 **系数 CSV**　从当前结果、历史或快照导出制式、拟合项数、遮拦比、采样、谱线、视场、去项、有效权重、拟合残差、条件数、j、n、m 及有符号系数（λ、nm）。查看或导出历史数据不调用当前镜头复算。
 
@@ -1350,7 +1353,7 @@ MCP 客户端通过标准输入输出直接启动虚拟环境中的 `opticcopilo
 | `single_ray`、`polarization_ray` | `lens`、`args` | 逐面实光线数据或偏振追迹。`field_number` 从 1 开始，`line` 从 0 开始。偏振态由 `input_state` 指定 |
 | `wave_optics` | `lens`、`args` | 单色干涉图、傅科刀口与实测配准、对比度损失图及计算条件 |
 | `diffraction`、`wavefront` | `lens`、`args` | 指定 `line`、`field_deg` 获取 PSF 和 Strehl 比或波前统计量。HTTP 结果另含图像或瞳面样点 |
-| `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、四种 Zernike 制式的单场拟合与视场曲线 |
+| `field_survey`、`footprint`、`through_focus`、`zernike` | `lens`、`args` | 相对照度与横向色差、逐面光线足迹、离焦 RMS 与 FFT MTF、四种 Zernike 制式的单场、系统场表与沿轴扫描 |
 | `full_field` | `lens`、`args` | 二维实光线波前 Zernike 像差、方向、场均值、极值位置、失效格点及单列的三级贡献 |
 | `engineering` | `lens`、`args` | 按 `kind` 调用[工程计算](opticcopilot/engineering.py)，如 `poly_mtf`、`huygens`、`scatter`、`coating_angle`。图形输出在工作台与 HTTP 接口提供 |
 | `zemax_library` | `args` | 按 `query` 搜索本机 ZMX 路径，使用 `offset`、`limit` 分页，返回登记键和可用 AGF 目录 |
@@ -1492,7 +1495,8 @@ API：`POST /api/zar?extension=zar` 原始字节；ZIP 使用 `extension=zip`；
 - **惠更斯 MTF**　Optiland 0.7.0 使用 `HuygensPSF` 逐色积分，Zemax 通过 ZOSPy 2.2.0 调用 `HuygensMTF`，要求有焦像空间和 cycles/mm。两侧共用视场、谱线、频率上限和指定的像面间距（μm，0 由各引擎自动选择）。瞳面和像面网格各自设置。读数、文本和 CSV 保留各引擎的实际频点。
 - **RMS 随视场**　用 Optiland 在指定 ±X 或 ±Y 方向追迹。0 点使用系统视场，2 至 100 点等间隔扫描归一化视场。光斑 RMS 以几何质心或主光线为参考，单位 μm。波前 RMS 沿用主光线参考球 OPD，可去除倾斜和活塞，单位 λ。选择全部波长时逐谱线绘制，不合成多色 RMS。无有效光线的采样点留空并记录原因。
 - **单光线**　按系统场号和瞳点检查像面交点、错误码与渐晕码。偏振窗口向 [SingleRayNormPolFull](https://github.com/ansys/DevRelDocs/blob/a93cb20cca675983dbf08a46d55cd585eb277ac1/docs/zemax/opticstudio-zosapi/versions/2026.R1.SP00/reference/interface_z_o_s_a_p_i_1_1_tools_1_1_ray_trace_1_1_i_batch_ray_trace.md#function-singleraynormpolfull) 传入窗口选定的 Jones 态。用像面出射方向构造横向基，将返回的三维复电场投影到该基，以原生强度为 S0。无偏振光按 H、V 的 Stokes 等权平均。Optiland 显示逐面数据，Zemax 显示像面结果。两侧的偏振参考轴、理想界面与实际膜系需分别核对。
-- **其他 Zemax 结果**　支持波前图、单场 Zernike 标准系数、FFT PSF、光线扇、离焦 FFT MTF，以及 FFT 截面和惠更斯分析对应的原生 PSF。两侧算法、采样和输出量可能不同，未直接相减。各窗口按实际可用的计算项显示设置，尚未覆盖 OpticStudio 的全部选项。
+- **波前与 Zernike**　ZOSPy 2.2.0 的 `WavefrontMap` 返回实算网格，截面取经过零点的原始行列。单场和全部系统场点逐场调用 `ZernikeStandardCoefficients`。沿轴扫描调用 `ZernikeCoefficientsVsField`，可选 Standard、Fringe、Annular，场点数 0 对应 Zemax 场密度 20。Zemax 使用原生横坐标，有限物距角度场按导出的物高 mm 显示。双引擎分别绘制，核对时需统一制式、视场、采样和参考条件。Zernike 去倾斜与活塞仅作用于 Optiland。
+- **其他 Zemax 结果**　支持 FFT PSF、光线扇、离焦 FFT MTF，以及 FFT 截面和惠更斯分析对应的原生 PSF。两侧算法、采样和输出量可能不同，未直接相减。各窗口按实际可用的计算项显示设置，尚未覆盖 OpticStudio 的全部选项。
 - **连接与处方**　连接测试确认实例和许可。独立实例打开临时 ZMX 及随附 AGF、DAT，仍需 OpticStudio 能解析所用目录。交互扩展只读当前工程，在计算前后分别回读。分析窗口在下方逐光线复核范围基础上增加偶次和奇次非球面的面型、参数以及膜层名称核对。同名膜系的 DAT 内容仍需另行确认。处方不符或超出可核对范围时交互扩展会说明原因。独立实例可单列未核对的可导出处方结果，此时不显示 ΔRMS。若 ZOSPy 已返回数值但读取说明信息失败，界面标明缺失的元数据，保留本次原生结果。
 
 ### 逐光线复核与离线包

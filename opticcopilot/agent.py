@@ -995,7 +995,9 @@ def tool_content(name, data):
         if len(coefficients) > limit:
             visible["notice"] = "仅列出部分系数。可保持相同拟合项数，用 report_terms 指定其他编号。"
         visible["fields"] = [
-            dict(field_deg=r["field_deg"], hx=r.get("hx"), hy=r.get("hy"), error=r.get("error"),
+            dict(field_number=r.get("field_number"), field_x=r.get("field_x"), field_deg=r["field_deg"],
+                 field_unit=r.get("field_unit"), field_type=r.get("field_type"),
+                 hx=r.get("hx"), hy=r.get("hy"), error=r.get("error"),
                  arrived=r.get("arrived"), launched=r.get("launched"), condition=r.get("condition"),
                  residual_waves=r.get("residual_waves"), rms_waves=r.get("rms_waves"),
                  waves=[t["waves"] for t in r.get("coefficients", [])[:limit]]) for r in rows

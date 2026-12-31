@@ -120,6 +120,9 @@ function opdAxes(data) {
   ];
 }
 
+const waveFieldColumns=["场号","视场 X","视场 Y","视场单位","Hx","Hy"];
+function waveFieldValues(r){return [r.field_number,r.field_x,r.field_deg,r.field_unit??"°",r.hx,r.hy];}
+
 function drawDiagnostic(view, data, args={}, display=null) {
   const panel = display?.target ?? $("diagnostic");
   renderDiagnostic(view,data,args,display,panel);
@@ -637,46 +640,39 @@ function renderDiagnostic(view,data,args,display,panel){
     })));
     panel.append(bar("包含图层：" + (data.layers || []).join(" · ")));
   } else if (view === "opd") {
-    const canvas = document.createElement("canvas");
-    canvas.width = 520;canvas.height = 570;
-    canvas.className = "psf";
-    const ctx = canvas.getContext("2d");
-    const amplitude = Math.max(...data.samples.map((pt) => Math.abs(pt[2])));
-    const radius = 115 / data.rings;
-    const color=ratio=>`hsl(${125 - 115 * ratio} 78% 41%)`;
-    for (const [px, py, waves] of data.samples) {
-      const ratio = amplitude === 0 ? 0 : waves / amplitude;
-      ctx.fillStyle = color(ratio);
-      ctx.beginPath();
-      ctx.arc(260 + 200 * px, 260 - 200 * py, radius, 0, Math.PI * 2);
-      ctx.fill();
+    if(data.samples?.length){
+      const canvas = document.createElement("canvas");
+      canvas.width = 520;canvas.height = 570;
+      canvas.className = "psf";
+      const ctx = canvas.getContext("2d");
+      const amplitude = Math.max(...data.samples.map((pt) => Math.abs(pt[2])));
+      const radius = 115 / data.rings;
+      const color=ratio=>`hsl(${125 - 115 * ratio} 78% 41%)`;
+      for (const [px, py, waves] of data.samples) {
+        const ratio = amplitude === 0 ? 0 : waves / amplitude;
+        ctx.fillStyle = color(ratio);
+        ctx.beginPath();
+        ctx.arc(260 + 200 * px, 260 - 200 * py, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const scale=ctx.createLinearGradient(60,0,460,0);
+      for(let i=0;i<=40;i++)scale.addColorStop(i/40,color(amplitude?i/20-1:0));
+      ctx.fillStyle=scale;ctx.fillRect(60,526,400,10);
+      ctx.font="17px sans-serif";ctx.fillStyle="#254762";ctx.textAlign="center";
+      for(const sign of [-1,0,1])ctx.fillText(Number((sign*amplitude).toPrecision(4))+" λ",260+sign*200,559,114);
+      const pupil=document.createElement("figure");
+      pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data)),canvas);
+      panel.append(pupil);
     }
-    const scale=ctx.createLinearGradient(60,0,460,0);
-    for(let i=0;i<=40;i++)scale.addColorStop(i/40,color(amplitude?i/20-1:0));
-    ctx.fillStyle=scale;ctx.fillRect(60,526,400,10);
-    ctx.font="17px sans-serif";ctx.fillStyle="#254762";ctx.textAlign="center";
-    for(const sign of [-1,0,1])ctx.fillText(Number((sign*amplitude).toPrecision(4))+" λ",260+sign*200,559,114);
-    const pupil=document.createElement("figure");
-    pupil.append(reportElement("figcaption","全瞳 OPD · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data)),canvas);
-    panel.append(
-      pupil,
-      "主光线参考球" + (data.pupil_reference==="YZ"?" · YZ 出瞳":"") +
-        (data.cone_sampling?" · 半锥角 "+data.half_angle_deg+"° · "+coneSamplingLabel(data.cone_sampling)+
-          " · 通光立体角 "+fmt(100*data.passed_weight,3)+"% · 通量 "+fmt(100*data.flux,3)+"%":"")+
-        (data.reference_radius_mm!=null?" · 采样半径 "+fmt(data.reference_radius_mm,5)+" mm":"") +
-        " · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
-        " · 光程差蓝至红 ±" +
-        fmt(amplitude, 5) +
-        " λ · RMS " +
-        fmt(data.rms_waves, 5) +
-        " λ · 峰谷值 " +
-        fmt(data.pv_waves, 5) +
-        " λ · 通光 " +
-        data.arrived +
-        "/" +
-        data.launched,
-    );
-    const sections = opdAxes(data);
+    panel.append(bar(opticalFieldLabel(data),data.wavelength_nm+" nm",
+      "主光线参考球"+(data.pupil_reference==="YZ"?" · YZ 出瞳":"")+
+      (data.reference_radius_mm!=null?" · 采样半径 "+fmt(data.reference_radius_mm,5)+" mm":""),
+      data.remove_tilt?"已去除倾斜和活塞":"保留倾斜和活塞",
+      "RMS "+fmt(data.rms_waves,5)+" λ · 峰谷值 "+fmt(data.pv_waves,5)+" λ",
+      "通光 "+data.arrived+"/"+data.launched));
+    if(data.cone_sampling)panel.append(bar("半锥角 "+data.half_angle_deg+"°",coneSamplingLabel(data.cone_sampling),
+      "通光立体角 "+fmt(100*data.passed_weight,3)+"%","通量 "+fmt(100*data.flux,3)+"%"));
+    const sections=opdAxes(data);
     drawChart("光瞳 OPD 截面 · λ / 归一化瞳坐标", [-1, 1],
       sections.map(([label, part]) => ({
         name: label + " · 到达/发射 " + part.arrived + "/" + part.launched,
@@ -696,19 +692,21 @@ function renderDiagnostic(view,data,args,display,panel){
         part.opd_waves[i] == null ? "未通光" : "通过",
       ])), detail);
     panel.append(bar(control("导出 OPD 双轴截面 CSV",()=>saveTableCsv("OPD-双轴截面",
-      ["波长 nm","场号","视场 X","视场 Y","单位","环数","截面点数设置","参考基准","去除倾斜与活塞",
+      ["波长 nm",...waveFieldColumns,"环数","截面点数设置","参考基准","去除倾斜与活塞",
        ...(data.cone_sampling?["光锥采样","半锥角 °","有符号发射角 °"]:[]),
        "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射","出瞳基准","参考球采样半径 mm"],
       sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
-        data.wavelength_nm,data.field_number,data.field_x??0,data.field_deg,data.field_unit??"°",data.rings,data.section_points,data.reference,data.remove_tilt,
+        data.wavelength_nm,...waveFieldValues(data),data.rings,data.section_points,data.reference,data.remove_tilt,
         ...(data.cone_sampling?[data.cone_sampling,data.half_angle_deg,part.angle_deg[i]]:[]),
         label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
         data.pupil_reference,data.reference_radius_mm,
       ]))))));
-    if(data.sample_weights)panel.append(bar(control("导出全瞳 OPD 与权重 CSV",()=>saveTableCsv("OPD-通光瞳点",
-      ["波长 nm","场号","视场 X","视场 Y","单位","光锥采样","半锥角 °","去除倾斜与活塞","Px","Py","OPD λ","发射立体角占比"],
-      data.samples.map((point,i)=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,
-        data.cone_sampling,data.half_angle_deg,data.remove_tilt,...point,data.sample_weights[i]])))));
+    if(data.samples?.length)panel.append(bar(control(data.sample_weights?"导出全瞳 OPD 与权重 CSV":"导出全瞳 OPD CSV",
+      ()=>saveTableCsv("OPD-通光瞳点",
+        ["波长 nm",...waveFieldColumns,"环数","参考基准","去除倾斜与活塞","Px","Py","OPD λ",
+          ...(data.sample_weights?["光锥采样","半锥角 °","发射立体角占比"]:[])],
+        data.samples.map((pt,i)=>[data.wavelength_nm,...waveFieldValues(data),data.rings,data.reference,data.remove_tilt,...pt,
+          ...(data.sample_weights?[data.cone_sampling,data.half_angle_deg,data.sample_weights[i]]:[])])))));
     panel.append(detail);
   } else if (view === "psf") {
     const canvas = document.createElement("canvas");

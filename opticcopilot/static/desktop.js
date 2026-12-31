@@ -387,11 +387,20 @@ function snapshotConditions(record, analysisName) {
   const show = v=>v==null||v===""?"未记录":typeof v==="object"?JSON.stringify(v):String(v);
   const withUnit=(values,unit)=>values.length?values.join(" / ")+" "+unit:"未记录";
   const fieldRows=r.source==="zemax"?(zos.field_points??zos.rows??[ray??zos]):
-    record.name==="standard_spot"?asList(r.fields):r.field_number!=null?[r]:asList(r.lines?.[0]?.fields??r.samples);
+    r.field_number!=null?[r]:["standard_spot","zernike"].includes(record.name)?
+      asList(r.fields):asList(r.lines?.[0]?.fields??r.samples);
   const numbered=entries(fieldRows.filter(f=>f?.field_number!=null).map(opticalFieldLabel));
   const displayedNumber=record.analysis_window?.display?.mtfFieldNumber;
   const displayField=record.display_field??record.analysis_window?.display_field;
   const fieldUnitLabel=fieldUnit(l.field_type??"angle");
+  const zemaxScan=zos?.native_analysis?.zernike_vs_field;
+  let fieldSummary=numbered.length?numbered.join(" / "):withUnit(fields,fieldUnitLabel);
+  if(record.name==="zernike"&&zernikeAxis(r.scan)&&r.fields)
+    fieldSummary=r.scan+" · 物方幅值 "+withUnit(fields,r.fields[0].field_unit??"°");
+  if(zemaxScan){
+    const axis="Zemax "+zos.args.scan+" · "+withUnit(zemaxScan.data.index,zos.field_unit);
+    fieldSummary=r.source==="zemax"?axis:fieldSummary+" / "+axis;
+  }
   const sampling = [
     ["rings","环数"],["sampling","采样密度"],["distribution","采样分布"],
     ["grid","FFT 设置"],["fft_grid","实际 FFT 网格"],["pupil_grid","实际瞳网格"],
@@ -406,7 +415,7 @@ function snapshotConditions(record, analysisName) {
     ["section_points","截面点数"],["map_size","二维场网格"],["steps","扫描步数"],
     ["frequency","频率 lp/mm"],["frequency_samples","频率点数"],
     ["huygens_pupil","积分瞳点数 / 轴"],["huygens_image","像面点数 / 轴"],["huygens_pitch_um","间距 μm（0 自动）"],
-    ["field_points","视场点数（0 原场点）"],["energy_bins","能量分箱"],["remove_tilt","去倾斜"],
+    ["field_points",record.name==="zernike"?"沿轴采样（0 自动）":"视场点数（0 原场点）"],["energy_bins","能量分箱"],["remove_tilt","去倾斜"],
   ].flatMap(([key,label])=>r[key]!=null||a[key]!=null?[label+"："+show(r[key]??a[key])]:[]);
   const referenceNm=r.reference_nm??(record.name==="standard_spot"?zos?.reference_nm:null);
   const reference = [
@@ -436,7 +445,7 @@ function snapshotConditions(record, analysisName) {
     ...(zos?.status==="ok"?[["Zemax 参数",show(zos.fft_mtf?.settings??Object.values(zos.native_analysis??{})[0]?.settings??zos.args)]]:[]),
     ["计算视场",record.name==="full_field"&&r.x&&r.y?
       "中心 "+withUnit(fields,"°")+" · X "+r.x[0]+" 至 "+r.x.at(-1)+" · Y "+r.y[0]+" 至 "+r.y.at(-1)+" "+r.unit:
-      numbered.length?numbered.join(" / "):withUnit(fields,fieldUnitLabel)],["计算谱线",withUnit(waves,"nm")],
+      fieldSummary],["计算谱线",withUnit(waves,"nm")],
     ["显示谱线",Number.isInteger(record.display_line??record.analysis_window?.display_line)&&l.wavelengths?.[record.display_line??record.analysis_window?.display_line]!=null?l.wavelengths[record.display_line??record.analysis_window?.display_line]+" nm":"未记录"],
     ["显示视场",displayedNumber!=null?systemFieldLabel(l,displayedNumber-1):
       Number.isFinite(displayField)?displayField+fieldUnitLabel:numbered.length?"全部计算场点":"未记录"],
@@ -591,7 +600,9 @@ function snapshotDataTools(item) {
     return control("查看波前数据",()=>drawArchivedCalculation(item,info("波前快照 · 原始结果")));
   if(item.name==="full_field"&&item.result?.points)
     return control("查看全视场像差",()=>drawArchivedCalculation(item,info("全视场像差 · 原始格点")));
-  if(item.name==="zernike"&&item.result?.convention)
+  if(item.name==="wavefront"&&(item.result?.sections||item.result?.engine_comparison))
+    return control("查看原波前数据",()=>drawArchivedCalculation(item,info("波前快照 · 原始结果")));
+  if(item.name==="zernike"&&(item.result?.convention||item.result?.engine_comparison))
     return control("查看原 Zernike 数据",()=>drawArchivedCalculation(item,info("Zernike 快照 · 原始拟合结果")));
   if(item.name!=="engineering"||item.result?.kind!=="vignetting")return "";
   return control("查看原入瞳数据",()=>drawArchivedCalculation(item,info("入瞳快照 · 原始追迹结果")));
@@ -883,6 +894,7 @@ function independentParameterLabel(key,view) {
     show_diffraction_limit:"显示衍射极限 · Zemax",use_polarization:"使用偏振 · Zemax",use_dashes:"使用虚线 · Zemax"
   };
   const id=(view==="zernike"?zernControls[key]:null)??independentParameterControls[key]??key;
+  if(view==="zernike"&&key==="field_points")return "沿轴采样（0 自动）";
   return labels[key]??analysisPresetLabel(id);
 }
 
@@ -1052,7 +1064,7 @@ function independentDisplay(state) {
   };
 }
 function independentRequest(state) {
-  const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray","zernike"].includes(state.view)),engine=activeComputeEngine(state.win);
+  const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray","opd","zernike"].includes(state.view)),engine=activeComputeEngine(state.win);
   const engine_options={plot:state.win.dataset.plot};
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
@@ -1292,7 +1304,6 @@ function setupWindowSettings(state,details,spec){
       else if(key==="shadow_image")input.setImage(JSON.parse(values[key]||"null"));
       else input.value=values[key];
     }
-    state.syncZernike?.();
     state.sync();
   };
   state.sync=()=>{
@@ -1311,12 +1322,7 @@ function setupWindowSettings(state,details,spec){
     }
     if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
     if(state.view==="opd")show("section_points",engine!=="zemax");
-    if(state.view==="zernike"){
-      for(const key of ["basis","scan","remove_tilt"])show(key,engine!=="zemax");
-      show("field_number",engine==="zemax"||fields.scan.value==="single");
-      show("field_points",engine!=="zemax"&&fields.scan.value!=="single");
-      show("obscuration",engine!=="zemax"&&fields.basis.value==="annular");
-    }
+    if(state.view==="zernike")syncIndependentZernike(fields,engine);
     if(fields.mtfMode){
       show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");
       show("with_distortion",engine!=="zemax");
@@ -1417,8 +1423,9 @@ function createIndependentAnalysis(spec,current=read()) {
     handLimits().configurations??[]:args.configurations??[];
   if(view==="rms_field")Object.assign(args,{rms_data:"spot",rms_reference:"centroid",orientation:"+Y",
     all_wavelengths:false,field_points:17,remove_tilt:true,...args});
-  const params=view==="zernike"?{basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args}:
-    view==="interferogram"?{...pupilDefaults,...args}:
+  const params=view==="interferogram"?{...pupilDefaults,...args}:
+    view==="zernike"?{basis:"osa",terms:28,obscuration:0,scan:"single",field_points:0,rings:15,remove_tilt:false,...args}:
+    view==="opd"?{rings:15,section_points:65,...args}:
     view==="polarization_ray"?{jx:1,jy:0,x_phase_deg:0,y_phase_deg:0,...args}:args;
   for(const [key,value] of Object.entries(params)){
     if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
@@ -1427,7 +1434,7 @@ function createIndependentAnalysis(spec,current=read()) {
   }
   if(view==="zernike"){
     if(!state.fields.field_number)addIndependentParameter(state,"field_number",1);
-    state.syncZernike=setupIndependentZernike(state.fields);
+    state.fields.basis.oninput=()=>{state.fields.terms.value=zernikeCount(state.fields.basis.value);};
   }
   if(view==="quality"||view==="energy"){
     const line=document.createElement("select"),label=document.createElement("label");
@@ -1501,7 +1508,7 @@ function createIndependentAnalysis(spec,current=read()) {
 function captureIndependentSession(win) {
   const state=win.independentAnalysis;
   let args,display;
-  try {args=structuredClone(independentArgs(state,["polarization_ray","zernike"].includes(state.view)));display=independentDisplay(state);}
+  try {args=structuredClone(independentArgs(state,["polarization_ray","zernike","opd"].includes(state.view)));display=independentDisplay(state);}
   catch(error){throw Error(state.title+" 的参数未完成："+error.message+"。请完成设置或仅导出工程。");}
   const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
   const settings=state.snapshot();

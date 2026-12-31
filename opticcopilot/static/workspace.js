@@ -316,10 +316,11 @@ function drawArchivedCalculation(item,target) {
     else if(item.name==="wave_optics"&&data.maps)drawWaveOptics(graph,data);
     else if(item.name==="zernike"&&data.convention)drawZernike(graph,data);
     else if(item.name==="full_field"&&data.points)drawFullField(graph,data);
-    else if(["single_ray","polarization_ray"].includes(item.name)&&data.path?.length){
-      const rayPanel=document.createElement("div");
-      graph.append(rayPanel);
-      drawDiagnostic(item.name==="single_ray"?"ray":"polarization_ray",data,item.args,{target:rayPanel,lens:item.lens});
+    else if(item.name==="wavefront"&&data.sections||["single_ray","polarization_ray"].includes(item.name)&&data.path?.length){
+      const panel=document.createElement("div");
+      graph.append(panel);
+      const view={single_ray:"ray",polarization_ray:"polarization_ray",wavefront:"opd"}[item.name];
+      drawDiagnostic(view,data,item.args,{target:panel,lens:item.lens});
     }
     else if(item.name==="standard_spot"&&Array.isArray(data.fields)&&data.fields.length&&Number.isFinite(data.plot_scale_um))
       drawStandardSpot(data,graph);
@@ -509,12 +510,9 @@ function showRecords() {
         const p=info("全视场像差 · "+item.lens.name+" · "+time);
         p.append(control("返回记录",showRecords));drawFullField(p,item.result);
       }));
-      if(item.name==="zernike")row.append(control("查看 Zernike",()=>{
-        const p=info("历史 Zernike · "+item.lens.name+" · "+time);
-        p.append(control("返回记录",showRecords));drawZernike(p,item.result);
-      }));
-      if (["standard_spot","single_ray","polarization_ray"].includes(item.name)){
-        const title={standard_spot:"标准点列图",single_ray:"逐面光线",polarization_ray:"逐面偏振"}[item.name];
+      if (["standard_spot","single_ray","polarization_ray","wavefront","zernike"].includes(item.name)){
+        const title={standard_spot:"标准点列图",single_ray:"逐面光线",polarization_ray:"逐面偏振",
+          wavefront:"波前与 OPD",zernike:"Zernike"}[item.name];
         row.append(control("查看"+title,()=>{
           const p=info("历史"+title+" · "+item.lens.name+" · "+time);
           p.append(control("返回记录",showRecords));

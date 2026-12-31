@@ -145,3 +145,61 @@ def test_batch3_http_endpoints():
         d_fib = r_fib.json()
         assert 0.0 < d_fib["summary"]["receiver_efficiency"] <= 1.0
         assert len(d_fib["scans"]["decenter_x_um"]) == 9
+
+
+def test_stage_depth_focus_and_detector_sampling():
+    """Cooke 原处方，中央矩形物面 12 m，四周物面 30 m。两个网格共享同一传感器。"""
+    lens = _cooke_lens()
+    original = lens.model_dump()
+    results = []
+    for n in (128, 256):
+        rgb = np.zeros((n, n, 3), dtype=np.uint8)
+        rgb[n * 3 // 8:n * 5 // 8, n * 3 // 8:n * 5 // 8] = 255
+        # 独立编码。0x7530 = 30000 mm，0x802ee0 = 选中位 + 12000 mm。
+        depth = np.empty_like(rgb)
+        depth[:] = [0, 0x75, 0x30]
+        depth[rgb[:, :, 0] != 0] = [0x80, 0x2e, 0xe0]
+        images = []
+        for array in (rgb, depth):
+            stream = io.BytesIO()
+            Image.fromarray(array).save(stream, format="PNG")
+            images.append(base64.b64encode(stream.getvalue()).decode())
+        args = ImageSimulation(target="custom", source_image_b64=images[0], scene_depth_b64=images[1],
+                               preprojected_fov=True, sensor_pixel_pitch_um=4, image_size_px=n,
+                               refocus_for_distance=True, line=1, include_psf=False, include_illumination=False)
+        result = image_simulation(lens, args)
+        assert result["layer_depths_mm"] == [12000, 30000]
+        assert result["distance_simulation"]["object_distance_m"] == 12
+        assert result["pixel_pitch_um"] == 4
+        assert result["target_sampling"]["width_px"] > 0
+        assert "johnson_level" not in result["distance_simulation"]
+        results.append(result)
+    a, b = results
+    assert a["sensor_width_mm"] == pytest.approx(b["sensor_width_mm"], abs=1e-9)
+    assert a["grid_pitch_um"] == pytest.approx(2 * b["grid_pitch_um"], abs=1e-9)
+    assert a["target_sampling"]["width_px"] == pytest.approx(
+        b["target_sampling"]["width_px"], abs=2 * a["grid_pitch_um"] / 4)
+    assert lens.model_dump() == original
+
+    # 取消目标标记后，两个物面仍在，自动对焦没有依据。
+    depth[:, :, 0] = 0
+    stream = io.BytesIO()
+    Image.fromarray(depth).save(stream, format="PNG")
+    unselected = args.model_copy(update={"scene_depth_b64": base64.b64encode(stream.getvalue()).decode()})
+    with pytest.raises(ValueError, match="可见"):
+        image_simulation(lens, unselected)
+    result = image_simulation(lens, unselected.model_copy(update={"refocus_for_distance": False}))
+    assert result["target_sampling"] is None
+    assert result["distance_simulation"] is None
+
+
+def test_stage_motion_exposure_support():
+    from opticcopilot.image_fiber import _motion_kernel
+
+    # 水平 160 格匀速曝光，不能在 ±48 截断。均匀线段方差为 L²/12。
+    line = _motion_kernel(160, 0, 256)
+    coord = np.arange(line.shape[1]) - line.shape[1] // 2
+    assert line.sum() == pytest.approx(1., abs=1e-12)
+    assert np.sum(line * coord ** 2) == pytest.approx(160 ** 2 / 12, abs=.25)
+    # 更长的曝光允许能量移出 64 格画面。
+    assert _motion_kernel(256, 0, 64).sum() == pytest.approx(127 / 256, abs=1e-12)

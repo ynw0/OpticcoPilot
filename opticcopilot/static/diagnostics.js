@@ -485,7 +485,7 @@ function renderDiagnostic(view,data,args,display,panel){
       if (d.target_size_m != null) {
         const szTag = d.target_size_is_default ? "默认" : "手动";
         const fillTxt = d.fill_ratio != null ? `占视场 ${fmt(d.fill_ratio * 100, 1)}%` : "";
-        distItems.push(`目标宽 ${fmt(d.target_size_m, 2)} m（${szTag}）· ${fillTxt} · ${fmt(d.pixels_on_target, 1)} px · ${d.johnson_level || ""}`);
+        distItems.push(`目标宽 ${fmt(d.target_size_m, 2)} m（${szTag}）· ${fillTxt} · ${fmt(d.pixels_on_target, 1)} px`);
       }
       panel.append(bar(...distItems));
     }

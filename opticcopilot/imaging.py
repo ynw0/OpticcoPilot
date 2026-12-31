@@ -535,7 +535,7 @@ def fft_pupil(system, field, grid, lens):
         system.updater.set_apodization(previous)
 
 
-def fft_psf(system, field, grid, lens):
+def fft_psf(system, field, grid, lens, *, check_sampling=False):
     """使用显式 num_rays=grid、grid_size=2*grid 计算 FFT PSF 及其像面间距与截止频率。"""
     from optiland.psf._fft_sampling import pupil_frequency_steps
 
@@ -545,7 +545,7 @@ def fft_psf(system, field, grid, lens):
         raise ValueError("瞳面没有有效的衍射能量。")
     data = psf.get_data(field, system.primary_wavelength)
     sampling = {}
-    if lens.has_toroid or lens.aperture_type == "objectCone":
+    if check_sampling or lens.has_toroid or lens.aperture_type == "objectCone":
         check_reference_sphere(data, data.intensity > 0)
         step = pupil_phase_step(psf, data)
         if step is None or step > 0.5:

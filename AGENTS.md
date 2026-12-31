@@ -189,6 +189,10 @@ ruff format --check opticcopilot tests
 - [x] 评价函数、逐场 RMS 限值和优化按系统场号选点，区分同 Y 不同 X 的场点。同步编辑器、方案、澄光、报告和导出。（design.py · Operand.field_indices / _operand_report / Limits.rms_limit、pupil.py · pupil_boundary、wave_optics.py · wave_operand_values、static/studies.js · operandEditor、zmx_merit.py · _encode / _decode，未运行测试）
 - [ ] 扩展其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
+- [x] 3D 仿真固定传感器与相机视场，按可见深度分层追迹，在同一像面叠加各层 PSF，分开目标运动和平台抖动。（image_fiber.py · image_simulation、imaging.py · fft_psf、stage-3d.js · captureFrame，未运行测试）
+- [x] 3D 仿真按可见目标报告几何采样，区分热像与微光预览、实算条件和对焦状态，取消缺失参数的虚构判读。（stage-3d.js · showLive、image_fiber.py · _apply_spectral_mode，未运行测试）
+- [x] 3D 仿真统一实时与扫描输入，按实际斜距扫描，镜头或场景变化时清除旧结果，关闭时释放资源。（stage-3d.js · simulate、desktop.js / project.js，未运行测试）
+- [ ] 核对窄视场、零视场、前后景分别对焦、空场和遮挡、实时与 1× 扫描一致性、扫描中改处方、失败后导出及关窗重开。用 Cooke 12 / 30 m 双物面比较 128 与 256 网格的像元标定，以均匀线段方差核对长曝光。（tests/test_image_fiber_batch3.py 和 WebGL 联调，未运行）
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）
 - [x] 标准点列图复用 Optiland 0.7.0 官方 SpotDiagram 实际采样和绘图 API，主光线或质心参考、六角环或奇数方格采样，保留绝对落点与 RMS/GEO。通过 OS Optics 0.18.0 公开 trace_system_pupil 直接追迹同处方、同波长、同实际入瞳/像面的光线（无穷远、近轴瞄准、受支持单色几何），逐光线配对落点和截光差异并导出。双高斯 25 mm EPD、546.074 nm、8 环、0/10/15° 每场 217 条，质心 RMS 16.405777/46.334995/83.907094 μm；两引擎最大实光线绝对落点差 5.33e-11 μm（同一输入瞳平面，不是独立瞳位置求解）；4 项回归及 Chromium 原生图/对照/CSV/报告/副窗验证。Zemax 实机对照仍待完成。（spot_analysis.py · standard_spot）

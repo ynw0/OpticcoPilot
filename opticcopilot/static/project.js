@@ -204,7 +204,10 @@ function suspendProjectTab() {
       label:$("autosaveState").textContent,detail:$("autosaveState").title,error:$("autosaveState").classList.contains("error")}};
   // Keep event handlers and bitmap nodes alive only in their owner tab.
   for(const id of Object.keys(nodes))$(id).replaceChildren();
-  for(const win of dynamic)win.remove();
+  for(const win of dynamic){
+    win._stage3dApi?.suspend?.();
+    win.remove();
+  }
   $("tray").replaceChildren();refreshDockLayout();
 }
 
@@ -331,7 +334,10 @@ async function closeProjectTab(id) {
   if(tab.terminal?.active&&!confirm("关闭工程会结束这个标签中的交互终端和前台程序。继续关闭？"))return;
   tab.terminal?.dispose();
   if(active)suspendProjectTab();
-  for(const win of tab.state?.dynamic??[])if(win.independentAnalysis)win.independentAnalysis.closed=true;
+  for(const win of tab.state?.dynamic??[]){
+    if(win.independentAnalysis)win.independentAnalysis.closed=true;
+    win._stage3dApi?.dispose?.();
+  }
   const ids=[...projectTabs.keys()],index=ids.indexOf(id);
   projectTabs.delete(id);
   if(active){

@@ -25,7 +25,8 @@ function closeWindow(win, keep = false) {
       win.independentAnalysis.closed=true;
       clearTimeout(win.independentAnalysis.timer);
     }
-    if (win.classList.contains("snapshot")||win.independentAnalysis) win.remove();
+    win._stage3dApi?.dispose?.();
+    if (win.classList.contains("snapshot")||win.independentAnalysis||win.id==="stage3dWindow") win.remove();
   }
   win.tab.classList.remove("active");
   refreshDockLayout();
@@ -854,15 +855,10 @@ function launchAnalysisWindow(view,plot) {
 
 function openStage3DWindow() {
   const current=read();
-  const maxField=Math.max(5,...(current.fields||[14]).map(v=>Math.abs(Number(v)||0)));
   let win=$("stage3dWindow");
-  if(win&&win.tab?.isConnected){
-    if(win._stage3dState){
-      win._stage3dState.fovDeg=maxField;
-      win._stage3dApi?.redraw?.();
-      win._stage3dApi?.simulate?.();
-    }
+  if(win){
     openWindow(win.id,"3D 仿真");
+    win._stage3dApi?.syncLens?.(current);
     return win;
   }
   win=document.createElement("section");
@@ -879,46 +875,12 @@ function openStage3DWindow() {
   initWindow(win);
   openWindow(win.id,"3D 仿真");
 
-  const st=createStage3DState({fovDeg:maxField,illumination:"daylight",open:true});
-  win._stage3dState=st;
+  const st=createStage3DState({open:true});
   win._stage3dApi=mountDirectorStage3D(body,st,{
-    onSimulateFrame:async ({pngB64,objectDistanceM,illumination,refocus,imageSizePx,spectralMode,thermalNetdMk,exposureMs,motionSpeedMps,motionAngleDeg,jitterUrad,targetCriticalDimM})=>{
-      let curLens=read();
-      const rawMaxField=Math.max(0,...(curLens.fields||[]).map(v=>Math.abs(Number(v)||0)));
-      let fieldFallbackNote="";
-      if(rawMaxField<=0){
-        curLens=structuredClone(curLens);
-        curLens.fields=[0,5,10];
-        fieldFallbackNote="（当前镜头仅 0° 视场，已按 ±10° 临时演示）";
-      }
-      const mf=Math.max(5,...(curLens.fields||[14]).map(v=>Math.abs(Number(v)||0)));
-      st.fovDeg=mf;
-      const args={
-        target:"custom",
-        source_image_b64:pngB64,
-        object_distance_m:objectDistanceM,
-        preprojected_fov:true,
-        refocus_for_distance:Boolean(refocus),
-        illumination_preset:illumination||"daylight",
-        spectral_mode:spectralMode||"visible",
-        thermal_netd_mk:Number(thermalNetdMk??50),
-        exposure_ms:Number(exposureMs??33.3),
-        motion_speed_mps:Number(motionSpeedMps??0),
-        motion_angle_deg:Number(motionAngleDeg??0),
-        jitter_urad:Number(jitterUrad??0),
-        image_size_px:imageSizePx||256,
-        psf_grid:64,
-        psf_zones:3,
-        include_distortion:true,
-        include_illumination:true,
-        include_psf:true,
-      };
-      if(targetCriticalDimM>0)args.target_critical_dim_m=Number(targetCriticalDimM);
-      const res=await request("tool/image_simulation",{lens:curLens,args});
-      if(res&&fieldFallbackNote)res._field_fallback_note=fieldFallbackNote;
-      return res;
-    },
+    readLens:read,
+    onSimulateFrame:(lens,args)=>request("tool/image_simulation",{lens,args}),
   });
+  win._stage3dApi.syncLens?.(current);
   return win;
 }
 
@@ -927,6 +889,8 @@ function independentWindows() {
   return [...$("desktop").children].filter(w=>w.independentAnalysis&&w.tab?.isConnected);
 }
 function closeIndependentAnalyses() {
+  const stage=$("stage3dWindow");
+  if(stage)closeWindow(stage);
   for(const win of independentWindows())closeWindow(win);
 }
 const independentParameterControls={
@@ -1311,9 +1275,11 @@ function refreshIndependentState(win,current) {
 }
 function refreshIndependentAnalyses() {
   const wins=independentWindows();
-  if(!wins.length)return;
+  const stage=$("stage3dWindow")?._stage3dApi;
+  if(!wins.length&&!stage)return;
   let current=null;
   try{current=read();}catch{/* editor currently contains incomplete values */}
+  stage?.syncLens?.(current);
   for(const win of wins)refreshIndependentState(win,current);
 }
 

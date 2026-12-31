@@ -1,18 +1,18 @@
 "use strict";
 
-// Offline 3D Whitebox Director Stage (3D 白模导演台与预演) for OpticcoPilot image_simulation.
-// Pure Canvas2D Z-sorted 3D shaded clay renderer — zero external dependencies, 100% offline.
+// Offline WebGL (Three.js) 3D Whitebox Director Stage (3D 白模导演台) for OpticcoPilot image_simulation.
+// Loads bundled .glb models from /sim_models/ and supports importing external .glb / .gltf / .obj files.
 
 const STAGE3D_CATALOG=[
-  {type:"person",name:"行人",defaultZ:18,defaultY:0,color:"#e2e8f0",accent:"#94a3b8"},
-  {type:"camo_person",name:"迷彩人",defaultZ:24,defaultY:0,color:"#56664a",accent:"#3e4a35"},
-  {type:"car",name:"轿车",defaultZ:28,defaultY:0,color:"#d8e2ec",accent:"#64748b"},
-  {type:"armored",name:"装甲车",defaultZ:42,defaultY:0,color:"#6f7864",accent:"#4b5343"},
-  {type:"ship",name:"船只",defaultZ:120,defaultY:0,color:"#cbd5e1",accent:"#3b5575"},
-  {type:"drone",name:"无人机",defaultZ:22,defaultY:6.5,color:"#e2e8f0",accent:"#334155"},
-  {type:"tree",name:"树木",defaultZ:22,defaultY:0,color:"#4e6e48",accent:"#6b4f3a"},
-  {type:"building",name:"建筑",defaultZ:48,defaultY:0,color:"#d5dde5",accent:"#94a3b8"},
-  {type:"chart",name:"光学靶板",defaultZ:10,defaultY:0,color:"#f8fafc",accent:"#1e293b"},
+  {type:"person",name:"行人",glb:"/sim_models/person.glb",defaultZ:18,defaultY:0},
+  {type:"camo_person",name:"迷彩人",glb:"/sim_models/camo_person.glb",defaultZ:24,defaultY:0},
+  {type:"car",name:"轿车",glb:"/sim_models/car.glb",defaultZ:28,defaultY:0},
+  {type:"armored",name:"装甲车",glb:"/sim_models/armored.glb",defaultZ:42,defaultY:0},
+  {type:"ship",name:"船只",glb:"/sim_models/ship.glb",defaultZ:95,defaultY:0},
+  {type:"drone",name:"无人机",glb:"/sim_models/drone.glb",defaultZ:20,defaultY:5.5},
+  {type:"tree",name:"树木",glb:"/sim_models/tree.glb",defaultZ:22,defaultY:0},
+  {type:"building",name:"建筑",glb:"/sim_models/building.glb",defaultZ:48,defaultY:0},
+  {type:"chart",name:"光学靶板",glb:"/sim_models/chart.glb",defaultZ:10,defaultY:0},
 ];
 
 const STAGE3D_PRESETS=[
@@ -57,167 +57,14 @@ const STAGE3D_PRESETS=[
     id:"drone_air",name:"低空无人机与地面",
     camHeight:1.6,camPitch:6,camYaw:0,ground:"field",
     items:[
-      {type:"drone",x:0.4,y:6.5,z:18,yaw:20,scale:1.0},
-      {type:"drone",x:-3.5,y:10.5,z:36,yaw:-30,scale:1.0},
+      {type:"drone",x:0.4,y:5.5,z:18,yaw:20,scale:1.0},
+      {type:"drone",x:-3.5,y:9.5,z:36,yaw:-30,scale:1.0},
       {type:"person",x:-1.8,y:0,z:20,yaw:15,scale:1.0},
       {type:"armored",x:4.2,y:0,z:32,yaw:-25,scale:1.0},
       {type:"tree",x:8.5,y:0,z:28,yaw:10,scale:1.1},
     ]
   }
 ];
-
-function _vSub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
-function _vCross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
-function _vDot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
-function _vNorm(a){const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];}
-
-function _hexToRgb(hex){
-  const h=String(hex||"#d8e2ec").replace("#","");
-  const n=parseInt(h.length===3?h.split("").map(c=>c+c).join(""):h,16);
-  return [(n>>16)&255,(n>>8)&255,n&255];
-}
-function _shadeHex(hex,factor,fogMix,fogRgb){
-  const [r,g,b]=_hexToRgb(hex);
-  const f=Math.max(0.18,Math.min(1.25,factor));
-  const m=Math.max(0,Math.min(0.85,fogMix));
-  const rr=Math.round((r*f)*(1-m)+fogRgb[0]*m);
-  const gg=Math.round((g*f)*(1-m)+fogRgb[1]*m);
-  const bb=Math.round((b*f)*(1-m)+fogRgb[2]*m);
-  return `rgb(${Math.min(255,rr)},${Math.min(255,gg)},${Math.min(255,bb)})`;
-}
-
-// Build a 3D box as 6 quads in local coordinates centered on (cx, cy, cz) with size (sx, sy, sz).
-function _boxFaces(cx,cy,cz,sx,sy,sz,color){
-  const hx=sx/2,hy=sy/2,hz=sz/2;
-  const v=[
-    [cx-hx,cy-hy,cz-hz],[cx+hx,cy-hy,cz-hz],[cx+hx,cy+hy,cz-hz],[cx-hx,cy+hy,cz-hz],
-    [cx-hx,cy-hy,cz+hz],[cx+hx,cy-hy,cz+hz],[cx+hx,cy+hy,cz+hz],[cx-hx,cy+hy,cz+hz],
-  ];
-  return [
-    {pts:[v[0],v[1],v[2],v[3]],color}, // front (-z)
-    {pts:[v[5],v[4],v[7],v[6]],color}, // back (+z)
-    {pts:[v[4],v[0],v[3],v[7]],color}, // left (-x)
-    {pts:[v[1],v[5],v[6],v[2]],color}, // right (+x)
-    {pts:[v[3],v[2],v[6],v[7]],color}, // top (+y)
-    {pts:[v[4],v[5],v[1],v[0]],color}, // bottom (-y)
-  ];
-}
-
-// Build a 4-sided pyramid (for tree foliage cones).
-function _pyramidFaces(cx,baseY,cz,w,h,color){
-  const hw=w/2;
-  const b0=[cx-hw,baseY,cz-hw],b1=[cx+hw,baseY,cz-hw],b2=[cx+hw,baseY,cz+hw],b3=[cx-hw,baseY,cz+hw];
-  const top=[cx,baseY+h,cz];
-  return [
-    {pts:[b0,b1,top],color},{pts:[b1,b2,top],color},
-    {pts:[b2,b3,top],color},{pts:[b3,b0,top],color},
-  ];
-}
-
-// Return local-space shaded whitebox mesh faces for each object type (units in meters).
-function _buildModelFaces(item,whiteboxMode){
-  const cat=STAGE3D_CATALOG.find(c=>c.type===item.type)||STAGE3D_CATALOG[0];
-  const c1=whiteboxMode?"#e4eaf1":(item.color||cat.color);
-  const c2=whiteboxMode?"#b8c5d4":(item.accent||cat.accent);
-  const dark=whiteboxMode?"#7d8ea3":"#334155";
-  const faces=[];
-  if(item.type==="person"||item.type==="camo_person"){
-    const pants=whiteboxMode?"#c7d2df":(item.type==="camo_person"?"#4a5840":"#475569");
-    const skin=whiteboxMode?"#e9eef5":"#d6b49c";
-    faces.push(
-      ..._boxFaces(-0.12,0.42,0,0.16,0.84,0.18,pants),
-      ..._boxFaces(0.12,0.42,0,0.16,0.84,0.18,pants),
-      ..._boxFaces(0,1.14,0,0.42,0.62,0.24,c1),
-      ..._boxFaces(-0.30,1.10,0,0.13,0.54,0.15,c2),
-      ..._boxFaces(0.30,1.10,0,0.13,0.54,0.15,c2),
-      ..._boxFaces(0,1.60,0,0.22,0.25,0.22,skin),
-    );
-  }else if(item.type==="car"){
-    faces.push(
-      ..._boxFaces(0,0.55,0,1.8,0.66,4.5,c1),
-      ..._boxFaces(0,1.12,-0.15,1.52,0.52,2.2,c2),
-      ..._boxFaces(-0.88,0.32,1.35,0.24,0.64,0.64,dark),
-      ..._boxFaces(0.88,0.32,1.35,0.24,0.64,0.64,dark),
-      ..._boxFaces(-0.88,0.32,-1.35,0.24,0.64,0.64,dark),
-      ..._boxFaces(0.88,0.32,-1.35,0.24,0.64,0.64,dark),
-    );
-  }else if(item.type==="armored"){
-    faces.push(
-      ..._boxFaces(0,0.88,0,2.6,1.15,6.5,c1),
-      ..._boxFaces(0,1.76,0.3,1.65,0.65,2.2,c2),
-      ..._boxFaces(0,1.82,-1.8,0.22,0.22,2.5,dark),
-      ..._boxFaces(-1.28,0.45,1.9,0.36,0.9,0.9,dark),
-      ..._boxFaces(1.28,0.45,1.9,0.36,0.9,0.9,dark),
-      ..._boxFaces(-1.28,0.45,0,0.36,0.9,0.9,dark),
-      ..._boxFaces(1.28,0.45,0,0.36,0.9,0.9,dark),
-      ..._boxFaces(-1.28,0.45,-1.9,0.36,0.9,0.9,dark),
-      ..._boxFaces(1.28,0.45,-1.9,0.36,0.9,0.9,dark),
-    );
-  }else if(item.type==="ship"){
-    faces.push(
-      ..._boxFaces(0,1.1,0,4.5,2.2,18.0,c2),
-      ..._boxFaces(0,3.1,-1.5,3.4,2.0,6.5,c1),
-      ..._boxFaces(0,4.9,-2.2,0.4,1.8,0.4,dark),
-    );
-  }else if(item.type==="drone"){
-    faces.push(
-      ..._boxFaces(0,0,0,0.32,0.14,0.38,c1),
-      ..._boxFaces(0,0.03,0,0.92,0.05,0.08,c2),
-      ..._boxFaces(0,0.03,0,0.08,0.05,0.92,c2),
-      ..._boxFaces(-0.44,0.08,0,0.28,0.03,0.28,dark),
-      ..._boxFaces(0.44,0.08,0,0.28,0.03,0.28,dark),
-      ..._boxFaces(0,0.08,-0.44,0.28,0.03,0.28,dark),
-      ..._boxFaces(0,0.08,0.44,0.28,0.03,0.28,dark),
-    );
-  }else if(item.type==="tree"){
-    faces.push(
-      ..._boxFaces(0,1.2,0,0.48,2.4,0.48,c2),
-      ..._pyramidFaces(0,2.0,0,3.4,2.4,c1),
-      ..._pyramidFaces(0,3.4,0,2.6,2.1,c1),
-      ..._pyramidFaces(0,4.6,0,1.7,1.8,c1),
-    );
-  }else if(item.type==="building"){
-    faces.push(
-      ..._boxFaces(0,2.5,0,8.0,5.0,6.0,c1),
-      ..._boxFaces(0,5.15,0,8.2,0.3,6.2,c2),
-    );
-  }else if(item.type==="chart"){
-    faces.push(
-      ..._boxFaces(0,0.45,0.06,0.1,0.9,0.1,dark),
-      ..._boxFaces(0,1.15,0,1.0,1.0,0.06,c1),
-      ..._boxFaces(-0.26,1.15,-0.04,0.14,0.72,0.02,dark),
-      ..._boxFaces(0.0,1.15,-0.04,0.14,0.72,0.02,dark),
-      ..._boxFaces(0.26,1.15,-0.04,0.14,0.72,0.02,dark),
-    );
-  }
-  return faces;
-}
-
-function _transformPoint(pt,item){
-  const s=item.scale||1;
-  const rad=(item.yaw||0)*Math.PI/180;
-  const c=Math.cos(rad),sn=Math.sin(rad);
-  const lx=pt[0]*s,ly=pt[1]*s,lz=pt[2]*s;
-  return [
-    item.x + lx*c + lz*sn,
-    item.y + ly,
-    item.z - lx*sn + lz*c,
-  ];
-}
-
-function _envTheme(illum,ground){
-  const night=["urban_night","full_moon","quarter_moon","starlight","overcast_starlight"].includes(illum);
-  const twilight=illum==="twilight";
-  const overcast=illum==="overcast";
-  let skyTop="#5d94cc",skyBot="#cfe2f3",gnd="#7e8f75",fog=[198,217,236],lightDir=_vNorm([-0.45,0.82,-0.35]);
-  if(overcast){skyTop="#9aa8b5";skyBot="#d3dbe2";gnd="#768074";fog=[205,212,218];}
-  else if(twilight){skyTop="#1f2c4d";skyBot="#9a6e5b";gnd="#46423d";fog=[112,92,90];lightDir=_vNorm([-0.7,0.35,-0.5]);}
-  else if(night){skyTop="#09101f";skyBot="#182438";gnd="#171f28";fog=[20,30,45];lightDir=_vNorm([0.3,0.7,-0.6]);}
-  if(ground==="sea")gnd=night?"#0f2035":twilight?"#293c54":"#386a94";
-  else if(ground==="road")gnd=night?"#1a1e24":twilight?"#3e3d3c":"#6d7478";
-  else if(ground==="forest")gnd=night?"#131d16":twilight?"#2f392c":"#556b4d";
-  return {night,twilight,skyTop,skyBot,gnd,fog,lightDir};
-}
 
 function createStage3DState(init={}){
   const preset=STAGE3D_PRESETS[0];
@@ -227,213 +74,92 @@ function createStage3DState(init={}){
     mode:"director", // "director" | "camera"
     whitebox:false,
     illumination:init.illumination||"daylight",
-    fovDeg:init.fovDeg||28,
+    fovDeg:init.fovDeg||14,
     camHeight:preset.camHeight,
     camPitch:preset.camPitch,
     camYaw:preset.camYaw,
     ground:preset.ground,
-    orbitYaw:-0.52,
-    orbitPitch:0.36,
-    orbitDist:36,
-    orbitTarget:[0,1.2,20],
     selectedId:null,
     nextId:preset.items.length+1,
+    customTemplates:{}, // key -> THREE.Object3D template for imported GLB/OBJ
     items:preset.items.map(it=>({id:nextId++,...it})),
   };
 }
 
-function renderStage3DFrame(ctx,w,h,state,options={}){
-  const isCamera=options.forceCamera||state.mode==="camera";
-  const clean=Boolean(options.clean);
-  const theme=_envTheme(state.illumination,state.ground);
+// Module-level cache for bundled GLB prototypes so cloning is instant.
+const _stage3dGlbCache=new Map();
 
-  // Build camera basis (right, up, forward) & focal length
-  let camPos,fwd,fovHalfRad;
-  if(isCamera){
-    camPos=[0,state.camHeight,0];
-    const yaw=state.camYaw*Math.PI/180;
-    const pitch=state.camPitch*Math.PI/180;
-    fwd=_vNorm([Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)]);
-    fovHalfRad=Math.max(4,Math.min(70,state.fovDeg||14))*Math.PI/180;
-  }else{
-    const tgt=state.orbitTarget;
-    const cp=Math.cos(state.orbitPitch),sp=Math.sin(state.orbitPitch);
-    camPos=[
-      tgt[0]+Math.sin(state.orbitYaw)*cp*state.orbitDist,
-      Math.max(0.6,tgt[1]+sp*state.orbitDist),
-      tgt[2]-Math.cos(state.orbitYaw)*cp*state.orbitDist,
-    ];
-    fwd=_vNorm(_vSub(tgt,camPos));
-    fovHalfRad=26*Math.PI/180;
-  }
-  const worldUp=[0,1,0];
-  let right=_vCross(worldUp,fwd);
-  if(Math.hypot(right[0],right[1],right[2])<1e-4)right=[1,0,0];
-  else right=_vNorm(right);
-  const up=_vCross(fwd,right);
-  const focal=(h/2)/Math.tan(fovHalfRad);
-
-  function project(pt){
-    const rel=_vSub(pt,camPos);
-    const cz=_vDot(rel,fwd);
-    if(cz<=0.25)return null;
-    const cx=_vDot(rel,right);
-    const cy=_vDot(rel,up);
-    return {x:w/2+(cx/cz)*focal,y:h/2-(cy/cz)*focal,z:cz};
-  }
-
-  // Horizon Y
-  const horY=Math.max(-h,Math.min(h*2,h/2+(fwd[1]/Math.max(0.05,Math.hypot(fwd[0],fwd[2])))*focal));
-  const skyGrad=ctx.createLinearGradient(0,0,0,Math.max(20,horY));
-  skyGrad.addColorStop(0,theme.skyTop);
-  skyGrad.addColorStop(1,theme.skyBot);
-  ctx.fillStyle=skyGrad;
-  ctx.fillRect(0,0,w,h);
-
-  // Stars for night presets
-  if(theme.night){
-    ctx.fillStyle="rgba(224,242,254,0.8)";
-    for(let i=0;i<36;i++){
-      const sx=((i*97+19)%100)/100*w;
-      const sy=((i*53+11)%100)/100*Math.max(10,Math.min(h,horY-8));
-      ctx.fillRect(sx,sy,1.4,1.4);
-    }
-  }
-
-  // Ground plane fill
-  if(horY<h){
-    const gGrad=ctx.createLinearGradient(0,Math.max(0,horY),0,h);
-    gGrad.addColorStop(0,`rgb(${theme.fog[0]},${theme.fog[1]},${theme.fog[2]})`);
-    gGrad.addColorStop(0.18,theme.gnd);
-    gGrad.addColorStop(1,theme.gnd);
-    ctx.fillStyle=gGrad;
-    ctx.fillRect(0,Math.max(0,horY),w,h-Math.max(0,horY));
-  }
-
-  // Subtle road strip if road preset
-  if(state.ground==="road"){
-    const roadPts=[[-4.2,0.01,1],[4.2,0.01,1],[4.2,0.01,140],[-4.2,0.01,140]].map(project);
-    if(roadPts.every(Boolean)){
-      ctx.fillStyle=theme.night?"#222831":"#475569";
-      ctx.beginPath();
-      ctx.moveTo(roadPts[0].x,roadPts[0].y);
-      for(let i=1;i<4;i++)ctx.lineTo(roadPts[i].x,roadPts[i].y);
-      ctx.closePath();ctx.fill();
-    }
-  }
-
-  // Meter grid & optical camera frustum (director mode only, hidden in clean capture)
-  if(!clean&&!isCamera){
-    ctx.lineWidth=1;
-    ctx.strokeStyle=theme.night?"rgba(148,163,184,0.18)":"rgba(30,58,95,0.16)";
-    for(let x=-40;x<=40;x+=5){
-      const a=project([x,0,0]),b=project([x,0,120]);
-      if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
-    }
-    for(let z=0;z<=120;z+=5){
-      const a=project([-40,0,z]),b=project([40,0,z]);
-      if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
-    }
-
-    // Draw optical camera box + blue FOV frustum pyramid
-    const oPos=[0,state.camHeight,0];
-    const yaw=state.camYaw*Math.PI/180,pitch=state.camPitch*Math.PI/180;
-    const oFwd=_vNorm([Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)]);
-    const oRight=_vNorm(_vCross([0,1,0],oFwd));
-    const oUp=_vCross(oFwd,oRight);
-    const fDist=32;
-    const halfSpan=fDist*Math.tan(Math.max(4,Math.min(70,state.fovDeg||14))*Math.PI/180);
-    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sy])=>[
-      oPos[0]+oFwd[0]*fDist+oRight[0]*sx*halfSpan+oUp[0]*sy*halfSpan,
-      oPos[1]+oFwd[1]*fDist+oRight[1]*sx*halfSpan+oUp[1]*sy*halfSpan,
-      oPos[2]+oFwd[2]*fDist+oRight[2]*sx*halfSpan+oUp[2]*sy*halfSpan,
-    ]);
-    const pOrigin=project(oPos);
-    const pCorners=corners.map(project);
-    if(pOrigin&&pCorners.every(Boolean)){
-      ctx.strokeStyle="#2563eb";ctx.lineWidth=1.5;
-      for(const pc of pCorners){
-        ctx.beginPath();ctx.moveTo(pOrigin.x,pOrigin.y);ctx.lineTo(pc.x,pc.y);ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.moveTo(pCorners[0].x,pCorners[0].y);
-      for(let i=1;i<4;i++)ctx.lineTo(pCorners[i].x,pCorners[i].y);
-      ctx.closePath();
-      ctx.fillStyle="rgba(37,99,235,0.08)";ctx.fill();ctx.stroke();
-      ctx.fillStyle="#1d4ed8";
-      ctx.beginPath();ctx.arc(pOrigin.x,pOrigin.y,5,0,Math.PI*2);ctx.fill();
-    }
-  }
-
-  // Gather all 3D faces across all scene objects + compute screen hit boxes
-  const drawList=[];
-  const hitBoxes=[];
-  for(const item of state.items){
-    const localFaces=_buildModelFaces(item,state.whitebox);
-    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,sumZ=0,cntZ=0;
-    for(const f of localFaces){
-      const wPts=f.pts.map(pt=>_transformPoint(pt,item));
-      const pPts=wPts.map(project);
-      if(pPts.some(p=>!p))continue;
-      const n=_vNorm(_vCross(_vSub(wPts[1],wPts[0]),_vSub(wPts[2],wPts[0])));
-      const center=[
-        wPts.reduce((s,p)=>s+p[0],0)/wPts.length,
-        wPts.reduce((s,p)=>s+p[1],0)/wPts.length,
-        wPts.reduce((s,p)=>s+p[2],0)/wPts.length,
-      ];
-      const depth=pPts.reduce((s,p)=>s+p.z,0)/pPts.length;
-      const ndl=Math.abs(_vDot(n,theme.lightDir));
-      const light=(theme.night?0.32:0.46)+ndl*(theme.night?0.45:0.62);
-      const fogMix=1-Math.exp(-depth/260);
-      drawList.push({
-        itemId:item.id,
-        pPts,
-        depth,
-        fill:_shadeHex(f.color,light,fogMix,theme.fog),
-        selected:!clean&&item.id===state.selectedId,
+function _loadBundledGlb(THREE,GLTFLoader,type){
+  if(_stage3dGlbCache.has(type))return _stage3dGlbCache.get(type);
+  const cat=STAGE3D_CATALOG.find(c=>c.type===type);
+  if(!cat?.glb)return Promise.resolve(null);
+  const loader=new GLTFLoader();
+  const promise=new Promise(resolve=>{
+    loader.load(cat.glb,gltf=>{
+      const root=gltf.scene;
+      root.traverse(obj=>{
+        if(obj.isMesh){
+          obj.castShadow=true;
+          obj.receiveShadow=true;
+        }
       });
-      for(const pp of pPts){
-        if(pp.x<minX)minX=pp.x;if(pp.x>maxX)maxX=pp.x;
-        if(pp.y<minY)minY=pp.y;if(pp.y>maxY)maxY=pp.y;
-        sumZ+=pp.z;cntZ++;
+      resolve(root);
+    },undefined,()=>resolve(null));
+  });
+  _stage3dGlbCache.set(type,promise);
+  return promise;
+}
+
+function _normalizeImportedObject(THREE,root,targetHeight=2.0){
+  const box=new THREE.Box3().setFromObject(root);
+  const size=new THREE.Vector3();
+  const center=new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  const maxDim=Math.max(size.x,size.y,size.z,1e-4);
+  const scale=(maxDim>20||maxDim<0.2)?(targetHeight/maxDim):1.0;
+  const holder=new THREE.Group();
+  root.position.set(-center.x,-box.min.y,-center.z);
+  root.scale.multiplyScalar(scale);
+  root.traverse(obj=>{
+    if(obj.isMesh){
+      obj.castShadow=true;
+      obj.receiveShadow=true;
+      if(!obj.material){
+        obj.material=new THREE.MeshStandardMaterial({color:0xd8e2ec,roughness:0.7,metalness:0.05});
       }
     }
-    if(cntZ>0){
-      hitBoxes.push({id:item.id,minX,minY,maxX,maxY,z:sumZ/cntZ});
-    }
-  }
+  });
+  holder.add(root);
+  return holder;
+}
 
-  // Painter's algorithm (back to front)
-  drawList.sort((a,b)=>b.depth-a.depth);
-  for(const poly of drawList){
-    ctx.beginPath();
-    ctx.moveTo(poly.pPts[0].x,poly.pPts[0].y);
-    for(let i=1;i<poly.pPts.length;i++)ctx.lineTo(poly.pPts[i].x,poly.pPts[i].y);
-    ctx.closePath();
-    ctx.fillStyle=poly.fill;
-    ctx.fill();
-    ctx.strokeStyle=poly.selected?"#f59e0b":(theme.night?"rgba(15,23,42,0.55)":"rgba(30,41,59,0.28)");
-    ctx.lineWidth=poly.selected?1.4:0.7;
-    ctx.stroke();
-  }
-
-  // HUD label in non-clean preview
-  if(!clean){
-    ctx.fillStyle="rgba(15,23,42,0.62)";
-    ctx.fillRect(8,8,215,22);
-    ctx.fillStyle="#f8fafc";
-    ctx.font="12px system-ui,sans-serif";
-    ctx.fillText(isCamera?`镜头机位视角 · 半视场 ${state.fovDeg.toFixed(1)}°`:"3D 导演视角（拖空白旋转 / 拖物体移动）",14,23);
-  }
-
-  return {hitBoxes,camPos,fwd,right,up,focal};
+function _stageEnvPalette(illum,ground){
+  const night=["urban_night","full_moon","quarter_moon","starlight","overcast_starlight"].includes(illum);
+  const twilight=illum==="twilight";
+  const overcast=illum==="overcast";
+  let sky=0x9ec5e8,fog=0xc8ddf0,sunColor=0xfff8eb,sunInt=1.45,ambInt=0.58,gnd=0x6f8068;
+  if(overcast){sky=0xbcc6cf;fog=0xc9d2da;sunColor=0xf1f5f9;sunInt=0.9;ambInt=0.78;gnd=0x6c776b;}
+  else if(twilight){sky=0x443b57;fog=0x6e595a;sunColor=0xffb380;sunInt=0.85;ambInt=0.38;gnd=0x423e3a;}
+  else if(night){sky=0x0b1324;fog=0x131d31;sunColor=0x8cb8ff;sunInt=0.45;ambInt=0.22;gnd=0x151e28;}
+  if(ground==="sea")gnd=night?0x0e1f34:twilight?0x273b54:0x366994;
+  else if(ground==="road")gnd=night?0x1b2028:twilight?0x3e3d3d:0x687076;
+  else if(ground==="forest")gnd=night?0x121d16:twilight?0x2e392b:0x52694a;
+  return {night,sky,fog,sunColor,sunInt,ambInt,gnd};
 }
 
 function mountDirectorStage3D(container,state,options={}){
+  const bundle=typeof window!=="undefined"?window.THREE_STAGE:null;
   const wrap=document.createElement("div");
   wrap.className="stage3dWrap";
+  if(!bundle){
+    wrap.textContent="未加载本地 Three.js 渲染模块（/vendor/three-stage-bundle.js）。";
+    container.append(wrap);
+    return {redraw(){}};
+  }
+  const {THREE,GLTFLoader,OBJLoader,OrbitControls}=bundle;
 
-  // Top bar: presets + add whitebox + view toggle + render to optics
+  // --- Toolbar ---
   const bar=document.createElement("div");
   bar.className="stage3dBar";
 
@@ -441,176 +167,325 @@ function mountDirectorStage3D(container,state,options={}){
   presetSel.title="一键切换 3D 白模场景预设";
   presetSel.add(new Option("场景预设…",""));
   for(const pr of STAGE3D_PRESETS)presetSel.add(new Option(pr.name,pr.id));
-  presetSel.onchange=()=>{
-    const pr=STAGE3D_PRESETS.find(x=>x.id===presetSel.value);
-    if(!pr)return;
-    let nid=1;
-    state.camHeight=pr.camHeight;state.camPitch=pr.camPitch;state.camYaw=pr.camYaw;state.ground=pr.ground;
-    state.items=pr.items.map(it=>({id:nid++,...it}));
-    state.nextId=nid;state.selectedId=state.items[0]?.id??null;
-    presetSel.value="";
-    redraw();syncInspector();
-  };
 
   const addSel=document.createElement("select");
-  addSel.title="向 3D 空间添加白模物体";
+  addSel.title="向 3D 空间添加内置 GLB 白模";
   addSel.add(new Option("＋ 添加白模…",""));
   for(const c of STAGE3D_CATALOG)addSel.add(new Option(`＋ ${c.name}`,c.type));
-  addSel.onchange=()=>{
-    const c=STAGE3D_CATALOG.find(x=>x.type===addSel.value);
-    if(!c)return;
-    const item={id:state.nextId++,type:c.type,x:Number(((Math.random()-0.5)*4).toFixed(1)),y:c.defaultY,z:c.defaultZ,yaw:0,scale:1.0};
-    state.items.push(item);
-    state.selectedId=item.id;
-    addSel.value="";
-    redraw();syncInspector();
-  };
+
+  // Import local .glb / .gltf / .obj
+  const importInput=document.createElement("input");
+  importInput.type="file";
+  importInput.accept=".glb,.gltf,.obj";
+  importInput.hidden=true;
+  const importBtn=document.createElement("button");
+  importBtn.type="button";
+  importBtn.textContent="导入 GLB / OBJ";
+  importBtn.title="从本地导入任意 .glb / .gltf / .obj 3D 模型放入场景";
+  importBtn.onclick=()=>importInput.click();
 
   const modeBtn=document.createElement("button");
   modeBtn.type="button";
   const updateModeBtn=()=>{modeBtn.textContent=state.mode==="director"?"切到镜头机位":"切回 3D 导演视角";};
-  modeBtn.onclick=()=>{state.mode=state.mode==="director"?"camera":"director";updateModeBtn();redraw();};
-  updateModeBtn();
 
   const clayBtn=document.createElement("button");
   clayBtn.type="button";
-  const updateClayBtn=()=>{clayBtn.textContent=state.whitebox?"材质：纯白模":"材质：带色白模";};
-  clayBtn.onclick=()=>{state.whitebox=!state.whitebox;updateClayBtn();redraw();};
-  updateClayBtn();
+  const updateClayBtn=()=>{clayBtn.textContent=state.whitebox?"材质：纯白模":"材质：原始材质";};
 
   const illumSel=document.createElement("select");
   for(const [k,v] of [["daylight","日光"],["overcast","阴天"],["twilight","黄昏"],["urban_night","城市夜景"],["full_moon","满月夜"],["starlight","星光夜"]]){
     illumSel.add(new Option("照明："+v,k));
   }
   illumSel.value=state.illumination;
-  illumSel.onchange=()=>{state.illumination=illumSel.value;redraw();};
 
   const renderBtn=document.createElement("button");
   renderBtn.type="button";
   renderBtn.className="primary";
   renderBtn.textContent="渲染到光学像面";
-  renderBtn.title="从当前镜头机位抓取 3D 白模画面并送入 Optiland 真实光学追迹";
-  renderBtn.onclick=()=>{
-    const off=document.createElement("canvas");
-    off.width=512;off.height=512;
-    const octx=off.getContext("2d");
-    renderStage3DFrame(octx,512,512,state,{forceCamera:true,clean:true});
-    const pngB64=off.toDataURL("image/png");
-    const sel=state.items.find(it=>it.id===state.selectedId);
-    const focusZ=sel?Math.max(0.5,sel.z):(state.items.length?Math.max(0.5,Math.min(...state.items.map(i=>Math.max(0.5,i.z)))):20);
-    if(typeof options.onRenderToOptics==="function"){
-      options.onRenderToOptics({pngB64,objectDistanceM:Number(focusZ.toFixed(2)),illumination:state.illumination});
-    }
-  };
+  renderBtn.title="从当前镜头机位捕获 512×512 真实透视画面并送入 Optiland 光学追迹";
 
-  bar.append(presetSel,addSel,modeBtn,clayBtn,illumSel,renderBtn);
+  bar.append(presetSel,addSel,importBtn,importInput,modeBtn,clayBtn,illumSel,renderBtn);
 
-  // Main canvas
-  const canvas=document.createElement("canvas");
-  canvas.className="stage3dCanvas";
-  canvas.width=680;canvas.height=340;
-  const ctx=canvas.getContext("2d");
+  // --- Viewport ---
+  const viewport=document.createElement("div");
+  viewport.className="stage3dViewport";
+  const W=680,H=350;
+  const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  renderer.setSize(W,H,false);
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.05;
+  renderer.domElement.className="stage3dCanvas";
+  viewport.append(renderer.domElement);
 
-  // Inspector bar for selected object & camera height/pitch
+  const hud=document.createElement("div");
+  hud.className="stage3dHud";
+  viewport.append(hud);
+
   const props=document.createElement("div");
   props.className="stage3dProps";
 
-  let lastFrame=null;
-  function redraw(){
-    lastFrame=renderStage3DFrame(ctx,canvas.width,canvas.height,state);
+  wrap.append(bar,viewport,props);
+  container.append(wrap);
+
+  // --- Three.js Scene ---
+  const scene=new THREE.Scene();
+  const directorCam=new THREE.PerspectiveCamera(48,W/H,0.2,600);
+  directorCam.position.set(-14,11,-10);
+
+  const optCam=new THREE.PerspectiveCamera(Math.max(8,Math.min(130,(state.fovDeg||14)*2)),1.0,0.3,450);
+  const camHelper=new THREE.CameraHelper(optCam);
+  scene.add(optCam,camHelper);
+
+  // Optical camera body mesh (visible in director mode)
+  const camRigMesh=new THREE.Mesh(
+    new THREE.BoxGeometry(0.55,0.42,0.75),
+    new THREE.MeshStandardMaterial({color:0x1e3a5f,roughness:0.4,metalness:0.5})
+  );
+  scene.add(camRigMesh);
+
+  const controls=new OrbitControls(directorCam,renderer.domElement);
+  controls.enableDamping=true;
+  controls.dampingFactor=0.08;
+  controls.target.set(0,1.2,20);
+  controls.maxPolarAngle=Math.PI/2-0.02;
+  controls.minDistance=3;
+  controls.maxDistance=220;
+
+  // Lights
+  const hemiLight=new THREE.HemisphereLight(0xdbeafe,0x475569,0.65);
+  scene.add(hemiLight);
+  const sunLight=new THREE.DirectionalLight(0xfff8eb,1.45);
+  sunLight.position.set(-28,46,-20);
+  sunLight.castShadow=true;
+  sunLight.shadow.mapSize.set(1024,1024);
+  sunLight.shadow.camera.near=5;
+  sunLight.shadow.camera.far=200;
+  sunLight.shadow.camera.left=-60;
+  sunLight.shadow.camera.right=60;
+  sunLight.shadow.camera.top=60;
+  sunLight.shadow.camera.bottom=-60;
+  sunLight.shadow.bias=-0.0005;
+  scene.add(sunLight);
+
+  // Ground plane + road strip + meter grid + night stars
+  const groundMat=new THREE.MeshStandardMaterial({color:0x52694a,roughness:0.92,metalness:0.0});
+  const groundMesh=new THREE.Mesh(new THREE.PlaneGeometry(500,500),groundMat);
+  groundMesh.rotation.x=-Math.PI/2;
+  groundMesh.position.set(0,0,120);
+  groundMesh.receiveShadow=true;
+  scene.add(groundMesh);
+
+  const roadMesh=new THREE.Mesh(
+    new THREE.PlaneGeometry(8.5,260),
+    new THREE.MeshStandardMaterial({color:0x475569,roughness:0.88})
+  );
+  roadMesh.rotation.x=-Math.PI/2;
+  roadMesh.position.set(0,0.015,120);
+  roadMesh.receiveShadow=true;
+  scene.add(roadMesh);
+
+  const gridHelper=new THREE.GridHelper(160,32,0x3b82f6,0x94a3b8);
+  gridHelper.position.set(0,0.02,70);
+  gridHelper.material.opacity=0.28;
+  gridHelper.material.transparent=true;
+  scene.add(gridHelper);
+
+  // Night starfield
+  const starGeo=new THREE.BufferGeometry();
+  const starPos=[];
+  for(let i=0;i<180;i++){
+    const a=(i*137.5)*Math.PI/180;
+    const elev=0.12+((i*31)%100)/100*0.75;
+    const r=280;
+    starPos.push(Math.cos(a)*Math.cos(elev)*r,Math.sin(elev)*r,Math.sin(a)*Math.cos(elev)*r);
+  }
+  starGeo.setAttribute("position",new THREE.Float32BufferAttribute(starPos,3));
+  const starPoints=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xe0f2fe,size:1.6,sizeAttenuation:false}));
+  scene.add(starPoints);
+
+  // Selection ring on ground
+  const selRing=new THREE.Mesh(
+    new THREE.RingGeometry(0.9,1.12,28),
+    new THREE.MeshBasicMaterial({color:0xf59e0b,side:THREE.DoubleSide})
+  );
+  selRing.rotation.x=-Math.PI/2;
+  selRing.position.y=0.04;
+  selRing.visible=false;
+  scene.add(selRing);
+
+  const clayMat=new THREE.MeshStandardMaterial({color:0xe2e8f0,roughness:0.78,metalness:0.04});
+  const objectsGroup=new THREE.Group();
+  scene.add(objectsGroup);
+  const meshMap=new Map(); // item.id -> THREE.Object3D
+
+  function applyWhiteboxToObj(root,whitebox){
+    root.traverse(o=>{
+      if(!o.isMesh)return;
+      if(!o.userData._origMat)o.userData._origMat=o.material;
+      o.material=whitebox?clayMat:o.userData._origMat;
+    });
   }
 
-  function screenToGround(sx,sy){
-    if(!lastFrame)return null;
-    const {camPos,fwd,right,up,focal}=lastFrame;
-    const dx=(sx-canvas.width/2)/focal;
-    const dy=-(sy-canvas.height/2)/focal;
-    const dir=_vNorm([
-      fwd[0]+right[0]*dx+up[0]*dy,
-      fwd[1]+right[1]*dx+up[1]*dy,
-      fwd[2]+right[2]*dx+up[2]*dy,
-    ]);
-    if(Math.abs(dir[1])<1e-4)return null;
-    const t=-camPos[1]/dir[1];
-    if(t<=0||t>500)return null;
-    return [camPos[0]+dir[0]*t,camPos[2]+dir[2]*t];
+  function syncOptCamera(){
+    optCam.fov=Math.max(8,Math.min(130,(state.fovDeg||14)*2));
+    optCam.position.set(0,state.camHeight,0);
+    const yaw=state.camYaw*Math.PI/180;
+    const pitch=state.camPitch*Math.PI/180;
+    const look=new THREE.Vector3(
+      Math.sin(yaw)*Math.cos(pitch)*20,
+      state.camHeight+Math.sin(pitch)*20,
+      Math.cos(yaw)*Math.cos(pitch)*20
+    );
+    optCam.lookAt(look);
+    optCam.updateProjectionMatrix();
+    optCam.updateMatrixWorld();
+    camHelper.update();
+    camRigMesh.position.copy(optCam.position);
+    camRigMesh.lookAt(look);
   }
 
-  let drag=null;
-  canvas.addEventListener("pointerdown",ev=>{
-    const rect=canvas.getBoundingClientRect();
-    const sx=(ev.clientX-rect.left)*(canvas.width/rect.width);
-    const sy=(ev.clientY-rect.top)*(canvas.height/rect.height);
-    canvas.setPointerCapture(ev.pointerId);
+  function syncEnvironment(){
+    const pal=_stageEnvPalette(state.illumination,state.ground);
+    scene.background=new THREE.Color(pal.sky);
+    scene.fog=new THREE.FogExp2(pal.fog,pal.night?0.0045:0.0022);
+    groundMat.color.setHex(pal.gnd);
+    roadMesh.visible=state.ground==="road";
+    sunLight.color.setHex(pal.sunColor);
+    sunLight.intensity=pal.sunInt;
+    hemiLight.intensity=pal.ambInt;
+    starPoints.visible=pal.night;
+  }
 
-    // Hit test front-to-back
-    let hit=null;
-    if(lastFrame){
-      const sorted=[...lastFrame.hitBoxes].sort((a,b)=>a.z-b.z);
-      for(const b of sorted){
-        if(sx>=b.minX-6&&sx<=b.maxX+6&&sy>=b.minY-6&&sy<=b.maxY+6){hit=b;break;}
+  function syncItemTransform(item,obj){
+    obj.position.set(item.x,item.y,item.z);
+    obj.rotation.set(0,(item.yaw||0)*Math.PI/180,0);
+    const s=item.scale||1;
+    obj.scale.set(s,s,s);
+    if(item.id===state.selectedId){
+      selRing.visible=true;
+      selRing.position.set(item.x,0.04,item.z);
+      const r=Math.max(0.7,s*(item.type==="ship"?6:item.type==="building"?4.5:item.type==="armored"?3:item.type==="car"?2.2:1.0));
+      selRing.scale.set(r,r,1);
+    }
+  }
+
+  async function spawnItemMesh(item){
+    let proto=null;
+    if(item.customKey&&state.customTemplates[item.customKey]){
+      proto=state.customTemplates[item.customKey];
+    }else{
+      proto=await _loadBundledGlb(THREE,GLTFLoader,item.type);
+    }
+    if(!proto||!state.items.some(x=>x.id===item.id))return;
+    const clone=proto.clone(true);
+    clone.userData.itemId=item.id;
+    clone.traverse(o=>{o.userData.itemId=item.id;});
+    applyWhiteboxToObj(clone,state.whitebox);
+    syncItemTransform(item,clone);
+    objectsGroup.add(clone);
+    meshMap.set(item.id,clone);
+    renderOnce();
+  }
+
+  function rebuildAllMeshes(){
+    for(const obj of meshMap.values())objectsGroup.remove(obj);
+    meshMap.clear();
+    selRing.visible=false;
+    for(const item of state.items)spawnItemMesh(item);
+  }
+
+  function renderOnce(opts={}){
+    const isCam=opts.forceCamera||state.mode==="camera";
+    const clean=Boolean(opts.clean);
+    syncEnvironment();
+    syncOptCamera();
+    gridHelper.visible=!clean&&!isCam;
+    camHelper.visible=!clean&&!isCam;
+    camRigMesh.visible=!clean&&!isCam;
+    selRing.visible=!clean&&!isCam&&state.selectedId!=null&&meshMap.has(state.selectedId);
+    if(selRing.visible){
+      const sel=state.items.find(x=>x.id===state.selectedId);
+      if(sel)syncItemTransform(sel,meshMap.get(sel.id));
+    }
+    const activeCam=isCam?optCam:directorCam;
+    if(isCam&&!opts.square){
+      optCam.aspect=W/H;
+      optCam.updateProjectionMatrix();
+    }
+    renderer.render(scene,activeCam);
+    if(!clean){
+      hud.textContent=isCam
+        ?`镜头机位视角 · 半视场 ${(state.fovDeg||14).toFixed(1)}°（真实 WebGL 3D 白模）`
+        :"3D 导演视角（左键拖空白旋转 / 点击并拖拽白模移动 / 滚轮缩放）";
+    }
+  }
+
+  // --- Raycast select & ground-plane drag ---
+  const raycaster=new THREE.Raycaster();
+  const groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+  const pointer=new THREE.Vector2();
+  let dragItem=null;
+  const dragOffset=new THREE.Vector3();
+
+  function setPointer(ev){
+    const r=renderer.domElement.getBoundingClientRect();
+    pointer.x=((ev.clientX-r.left)/r.width)*2-1;
+    pointer.y=-((ev.clientY-r.top)/r.height)*2+1;
+  }
+
+  renderer.domElement.addEventListener("pointerdown",ev=>{
+    if(state.mode!=="director"||ev.button!==0||ev.shiftKey)return;
+    setPointer(ev);
+    raycaster.setFromCamera(pointer,directorCam);
+    const hits=raycaster.intersectObjects(objectsGroup.children,true);
+    if(hits.length){
+      const id=hits[0].object.userData.itemId;
+      const item=state.items.find(x=>x.id===id);
+      if(item){
+        state.selectedId=id;
+        dragItem=item;
+        controls.enabled=false;
+        const hitPt=new THREE.Vector3();
+        if(raycaster.ray.intersectPlane(groundPlane,hitPt)){
+          dragOffset.set(item.x-hitPt.x,0,item.z-hitPt.z);
+        }
+        syncInspector();
+        renderOnce();
       }
     }
-    if(hit&&state.mode==="director"&&!ev.shiftKey&&ev.button===0){
-      state.selectedId=hit.id;
-      const item=state.items.find(it=>it.id===hit.id);
-      const gPt=screenToGround(sx,sy);
-      drag={kind:"move",item,offsetX:gPt?item.x-gPt[0]:0,offsetZ:gPt?item.z-gPt[1]:0};
-      redraw();syncInspector();
-      return;
-    }
-    drag={
-      kind:(ev.shiftKey||ev.button===2)?"pan":"orbit",
-      sx:ev.clientX,sy:ev.clientY,
-      yaw:state.mode==="director"?state.orbitYaw:state.camYaw,
-      pitch:state.mode==="director"?state.orbitPitch:state.camPitch,
-      tgt:[...state.orbitTarget],
-    };
   });
 
-  canvas.addEventListener("pointermove",ev=>{
-    if(!drag)return;
-    const rect=canvas.getBoundingClientRect();
-    if(drag.kind==="move"&&drag.item){
-      const sx=(ev.clientX-rect.left)*(canvas.width/rect.width);
-      const sy=(ev.clientY-rect.top)*(canvas.height/rect.height);
-      const gPt=screenToGround(sx,sy);
-      if(gPt){
-        drag.item.x=Number((gPt[0]+drag.offsetX).toFixed(1));
-        drag.item.z=Number(Math.max(1.0,gPt[1]+drag.offsetZ).toFixed(1));
-        redraw();syncInspector();
-      }
-    }else if(drag.kind==="orbit"){
-      const dx=ev.clientX-drag.sx,dy=ev.clientY-drag.sy;
-      if(state.mode==="director"){
-        state.orbitYaw=drag.yaw+dx*0.008;
-        state.orbitPitch=Math.max(0.06,Math.min(1.42,drag.pitch+dy*0.008));
-      }else{
-        state.camYaw=Math.max(-60,Math.min(60,drag.yaw+dx*0.18));
-        state.camPitch=Math.max(-35,Math.min(35,drag.pitch-dy*0.18));
-      }
-      redraw();syncInspector();
-    }else if(drag.kind==="pan"&&state.mode==="director"){
-      const dx=(ev.clientX-drag.sx)*0.08,dy=(ev.clientY-drag.sy)*0.08;
-      state.orbitTarget=[drag.tgt[0]-dx,drag.tgt[1],Math.max(2,drag.tgt[2]+dy)];
-      redraw();
+  renderer.domElement.addEventListener("pointermove",ev=>{
+    if(!dragItem)return;
+    setPointer(ev);
+    raycaster.setFromCamera(pointer,directorCam);
+    const hitPt=new THREE.Vector3();
+    if(raycaster.ray.intersectPlane(groundPlane,hitPt)){
+      dragItem.x=Number((hitPt.x+dragOffset.x).toFixed(1));
+      dragItem.z=Number(Math.max(1.0,hitPt.z+dragOffset.z).toFixed(1));
+      const obj=meshMap.get(dragItem.id);
+      if(obj)syncItemTransform(dragItem,obj);
+      syncInspector();
+      renderOnce();
     }
   });
-  canvas.addEventListener("pointerup",()=>{drag=null;});
-  canvas.addEventListener("contextmenu",ev=>ev.preventDefault());
-  canvas.addEventListener("wheel",ev=>{
-    if(state.mode!=="director")return;
-    ev.preventDefault();
-    state.orbitDist=Math.max(6,Math.min(160,state.orbitDist*(ev.deltaY>0?1.12:0.89)));
-    redraw();
-  },{passive:false});
 
+  window.addEventListener("pointerup",()=>{
+    if(dragItem){dragItem=null;controls.enabled=true;}
+  });
+
+  controls.addEventListener("change",()=>{if(state.mode==="director")renderOnce();});
+
+  // --- Inspector ---
   function mkNum(label,val,step,onChange){
     const l=document.createElement("label");
     l.textContent=label;
     const inp=document.createElement("input");
     inp.type="number";inp.step=String(step);inp.value=String(val);
-    inp.oninput=()=>{const v=inp.valueAsNumber;if(Number.isFinite(v)){onChange(v);redraw();}};
+    inp.oninput=()=>{const v=inp.valueAsNumber;if(Number.isFinite(v)){onChange(v);renderOnce();}};
     l.append(inp);
     return l;
   }
@@ -621,18 +496,23 @@ function mountDirectorStage3D(container,state,options={}){
     if(sel){
       const cat=STAGE3D_CATALOG.find(c=>c.type===sel.type);
       const tag=document.createElement("strong");
-      tag.textContent=`已选：${cat?.name||sel.type}`;
+      tag.textContent=`已选：${sel.label||cat?.name||sel.type}`;
       props.append(
         tag,
-        mkNum("物距 Z(m)",sel.z,0.5,v=>{sel.z=Math.max(0.5,v);}),
-        mkNum("横向 X(m)",sel.x,0.5,v=>{sel.x=v;}),
-        mkNum("高度 Y(m)",sel.y,0.5,v=>{sel.y=Math.max(0,v);}),
-        mkNum("朝向 °",sel.yaw||0,5,v=>{sel.yaw=v;}),
-        mkNum("缩放",sel.scale||1,0.1,v=>{sel.scale=Math.max(0.2,v);}),
+        mkNum("物距 Z(m)",sel.z,0.5,v=>{sel.z=Math.max(0.5,v);const o=meshMap.get(sel.id);if(o)syncItemTransform(sel,o);}),
+        mkNum("横向 X(m)",sel.x,0.5,v=>{sel.x=v;const o=meshMap.get(sel.id);if(o)syncItemTransform(sel,o);}),
+        mkNum("高度 Y(m)",sel.y,0.5,v=>{sel.y=Math.max(0,v);const o=meshMap.get(sel.id);if(o)syncItemTransform(sel,o);}),
+        mkNum("朝向 °",sel.yaw||0,5,v=>{sel.yaw=v;const o=meshMap.get(sel.id);if(o)syncItemTransform(sel,o);}),
+        mkNum("缩放",sel.scale||1,0.1,v=>{sel.scale=Math.max(0.1,v);const o=meshMap.get(sel.id);if(o)syncItemTransform(sel,o);}),
       );
       const del=document.createElement("button");
       del.type="button";del.textContent="删除";
-      del.onclick=()=>{state.items=state.items.filter(x=>x.id!==sel.id);state.selectedId=state.items[0]?.id??null;redraw();syncInspector();};
+      del.onclick=()=>{
+        const o=meshMap.get(sel.id);if(o)objectsGroup.remove(o);meshMap.delete(sel.id);
+        state.items=state.items.filter(x=>x.id!==sel.id);
+        state.selectedId=state.items[0]?.id??null;
+        syncInspector();renderOnce();
+      };
       props.append(del);
     }else{
       const hint=document.createElement("span");
@@ -642,14 +522,97 @@ function mountDirectorStage3D(container,state,options={}){
     props.append(
       mkNum("机位高(m)",state.camHeight,0.2,v=>{state.camHeight=Math.max(0.3,v);}),
       mkNum("俯仰 °",Number(state.camPitch.toFixed(1)),1,v=>{state.camPitch=Math.max(-45,Math.min(45,v));}),
+      mkNum("偏航 °",Number(state.camYaw.toFixed(1)),1,v=>{state.camYaw=Math.max(-90,Math.min(90,v));}),
     );
   }
 
-  wrap.append(bar,canvas,props);
-  container.append(wrap);
+  // --- Toolbar events ---
+  presetSel.onchange=()=>{
+    const pr=STAGE3D_PRESETS.find(x=>x.id===presetSel.value);
+    if(!pr)return;
+    let nid=1;
+    state.camHeight=pr.camHeight;state.camPitch=pr.camPitch;state.camYaw=pr.camYaw;state.ground=pr.ground;
+    state.items=pr.items.map(it=>({id:nid++,...it}));
+    state.nextId=nid;state.selectedId=state.items[0]?.id??null;
+    presetSel.value="";
+    rebuildAllMeshes();syncInspector();renderOnce();
+  };
+
+  addSel.onchange=()=>{
+    const c=STAGE3D_CATALOG.find(x=>x.type===addSel.value);
+    if(!c)return;
+    const item={id:state.nextId++,type:c.type,x:Number(((Math.random()-0.5)*4).toFixed(1)),y:c.defaultY,z:c.defaultZ,yaw:0,scale:1.0};
+    state.items.push(item);state.selectedId=item.id;
+    addSel.value="";
+    spawnItemMesh(item);syncInspector();
+  };
+
+  importInput.onchange=()=>{
+    const file=importInput.files?.[0];
+    if(!file)return;
+    const ext=file.name.split(".").pop().toLowerCase();
+    const key="custom_"+Date.now();
+    const label=file.name.replace(/\.[^.]+$/,"").slice(0,18);
+    const finish=root=>{
+      const norm=_normalizeImportedObject(THREE,root,2.0);
+      state.customTemplates[key]=norm;
+      const item={id:state.nextId++,type:"custom",customKey:key,label,x:0,y:0,z:18,yaw:0,scale:1.0};
+      state.items.push(item);state.selectedId=item.id;
+      spawnItemMesh(item);syncInspector();
+    };
+    const reader=new FileReader();
+    if(ext==="obj"){
+      reader.onload=()=>{
+        try{finish(new OBJLoader().parse(String(reader.result||"")));}
+        catch(e){alert("OBJ 模型解析失败："+e.message);}
+      };
+      reader.readAsText(file);
+    }else{
+      reader.onload=()=>{
+        new GLTFLoader().parse(reader.result,"",gltf=>finish(gltf.scene),err=>alert("GLB/GLTF 模型解析失败："+err));
+      };
+      reader.readAsArrayBuffer(file);
+    }
+    importInput.value="";
+  };
+
+  modeBtn.onclick=()=>{
+    state.mode=state.mode==="director"?"camera":"director";
+    controls.enabled=state.mode==="director";
+    updateModeBtn();renderOnce();
+  };
+  updateModeBtn();
+
+  clayBtn.onclick=()=>{
+    state.whitebox=!state.whitebox;
+    for(const obj of meshMap.values())applyWhiteboxToObj(obj,state.whitebox);
+    updateClayBtn();renderOnce();
+  };
+  updateClayBtn();
+
+  illumSel.onchange=()=>{state.illumination=illumSel.value;renderOnce();};
+
+  renderBtn.onclick=()=>{
+    // Capture clean square 512x512 optical camera view
+    renderer.setSize(512,512,false);
+    optCam.aspect=1.0;
+    optCam.updateProjectionMatrix();
+    renderOnce({forceCamera:true,clean:true,square:true});
+    const pngB64=renderer.domElement.toDataURL("image/png");
+    renderer.setSize(W,H,false);
+    renderOnce();
+
+    const sel=state.items.find(it=>it.id===state.selectedId);
+    const focusZ=sel?Math.max(0.5,sel.z):(state.items.length?Math.max(0.5,Math.min(...state.items.map(i=>Math.max(0.5,i.z)))):20);
+    if(typeof options.onRenderToOptics==="function"){
+      options.onRenderToOptics({pngB64,objectDistanceM:Number(focusZ.toFixed(2)),illumination:state.illumination});
+    }
+  };
+
+  rebuildAllMeshes();
   syncInspector();
-  redraw();
-  return {redraw};
+  renderOnce();
+  return {redraw:renderOnce};
 }
 
 if(typeof module!=="undefined"&&module.exports){

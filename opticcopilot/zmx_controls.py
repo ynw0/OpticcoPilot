@@ -5,18 +5,21 @@ MAZH、EDGE 依据 OpticStudio 19.4 手册 312–313 页。数值由 Lens 的求
 
 
 from .design import Optimization, initial
+from .zos_runner import ASPHERE_TERMS, SURFACE_PARAMETERS
 
 
 RECORDS = {"PZUP", "PKUP", "PPAR", "VDSZ", "VCON", "VPAR", "MAZH", "EDGE"}
-TOROIDAL_PARAMS = ("radius_x", "a2", "a4", "a6", "a8", "a10", "a12", "a14")
+TOROIDAL_PARAMS = SURFACE_PARAMETERS["Toroidal"]
+LDE_TYPES = {"STANDARD": "Standard", "EVENASPH": "EvenAspheric",
+             "ODDASPHE": "OddAsphere", "TOROIDAL": "Toroidal"}
 
 
-def _asphere(row, number):
+def asphere_parameter(row, number):
     kind = row["TYPE"][0].upper()
-    power = number * (2 if kind == "EVENASPH" else 1)
-    if kind not in ("EVENASPH", "ODDASPHE") or not 3 <= power <= 10:
-        raise ValueError(f"{kind} 的参数 {number} 不能映射到 A3–A10。")
-    return f"a{power}"
+    columns = SURFACE_PARAMETERS[LDE_TYPES[kind]] if kind in ("EVENASPH", "ODDASPHE") else ()
+    if not 1 <= number <= len(columns) or columns[number-1] not in ASPHERE_TERMS:
+        raise ValueError(f"不支持 {kind} 的第 {number} 项非球面系数。")
+    return columns[number-1]
 
 
 def _decode(key, args, i, rows, scale, primary):
@@ -53,8 +56,8 @@ def _decode(key, args, i, rows, scale, primary):
         source, factor, column = int(args[0]), float(args[1]), int(args[2])
     elif key == "PPAR":
         number, source = int(args[0]), int(args[1])
-        parameter = _asphere(rows[i], number)
-        if not 1 <= source < len(rows)-1 or _asphere(rows[source], number) != parameter:
+        parameter = asphere_parameter(rows[i], number)
+        if not 1 <= source < len(rows)-1 or asphere_parameter(rows[source], number) != parameter:
             raise ValueError("非球面系数拾取要求源面与目标面的参数阶次相同。")
         factor, offset, column = float(args[2]), float(args[3])*scale**(1-int(parameter[1:])), int(args[4])
     elif key == "EDGE":
@@ -77,7 +80,7 @@ def _decode(key, args, i, rows, scale, primary):
             if column == 1 and not any(int(p[0]) == 1 and float(p[1]) for p in rows[i].get("parameters", [])):
                 return "radius_x", "fixed", "X 方向平直，无法作为有限半径变量"
             return TOROIDAL_PARAMS[column-1], "variable", {}
-        return _asphere(rows[i], int(args[0])), "variable", {}
+        return asphere_parameter(rows[i], int(args[0])), "variable", {}
     else:
         return {"VCON": "conic", "VDSZ": "gap"}[key], "variable", {}
     if column != 0:
@@ -137,17 +140,29 @@ def export_controls(lens, variables, line, scale, notes, configurations):
     initial(lens, variables)
     # 拾取两端须使用相同列号。联动面只有偶次项时沿用 EVENASPH，零值变量也保留列。
     terms = [r for r in lens.solves if r.parameter.startswith("a")]
+    pairs = [(r.surface, r.source) for r in terms if r.kind == "pickup"]
     terms.extend(v for v in variables if v.parameter.startswith("a") and not lens.surfaces[v.surface-1].is_toroidal)
     faces = {r.surface for r in terms}
-    faces.update(r.source for r in terms if getattr(r, "kind", None) == "pickup")
+    faces.update(src for _, src in pairs)
     for i in faces:
         if lens.surfaces[i-1].is_toroidal:
             raise ValueError(f"S{i} 的环曲面系数拾取暂不能写入 ZMX。")
-    odd = (any(int(r.parameter[1:]) % 2 for r in terms)
-           or any(any(lens.surfaces[i-1].asphere[::2]) for i in faces)
-           or any(o.surface in faces and o.parameter in ("a3", "a5", "a7", "a9")
-                  for cfg in configurations for o in cfg.offsets))
-    step = 1 if odd else 2
+    odd = {i for i, s in enumerate(lens.surfaces, 1) if any(s.asphere[::2])}
+    odd.update(r.surface for r in terms if int(r.parameter[1:]) % 2)
+    odd.update(o.surface for cfg in configurations for o in cfg.offsets
+               if o.surface in faces and o.parameter in ("a3", "a5", "a7", "a9"))
+    # 只有同列拾取的两端需要共用面型，逐条传递到整条拾取链。
+    previous = -1
+    while pairs and len(odd) != previous:
+        previous = len(odd)
+        for i, src in pairs:
+            if i in odd or src in odd:
+                odd.update((i, src))
+    for i in odd:
+        s = lens.surfaces[i-1]
+        if s.a9 or s.a10 or any(r.surface == i and r.parameter in ("a9", "a10") for r in terms):
+            raise ValueError(f"S{i} 的 ODDASPHE 仅支持 A1–A8，不能同时写入 A9 或 A10。")
+    steps = {i: 1 if i in odd else 2 for i in faces}
     for rule in lens.solves:
         i, key = rule.surface, rule.parameter
         code = None
@@ -163,7 +178,7 @@ def export_controls(lens, variables, line, scale, notes, configurations):
                 code = f"PZUP {src} {factor:.17g} {offset/scale:.17g} 0"
             elif key.startswith("a"):
                 power = int(key[1:])
-                code = f"PPAR {power//step} {src} {factor:.17g} {offset*scale**(power-1):.17g} 0"
+                code = f"PPAR {power//steps[i]} {src} {factor:.17g} {offset*scale**(power-1):.17g} 0"
         elif rule.kind == "edge" and rule.height_mm is not None:
             code = f"EDGE {rule.target_mm/scale:.17g} {rule.height_mm/scale:.17g}"
         elif rule.kind == "marginal_slope" and rule.wavelength_nm == primary:
@@ -185,10 +200,10 @@ def export_controls(lens, variables, line, scale, notes, configurations):
             elif key.startswith("q"):
                 controls[i][key] = f"XDAT {int(key[1:])+4}"
             elif key.startswith("a"):
-                controls[i][key] = f"VPAR {int(key[1:])//step}"
+                controls[i][key] = f"VPAR {int(key[1:])//steps[i]}"
             elif key == "clear":
                 notes.append(f"S{i} 通光半径变量仅导出当前口径。")
             else:
                 controls[i][key] = {"radius": "1 0 0 0", "gap": "VDSZ 0 0", "conic": "VCON"}[key]
         notes.append("ZMX 只保存共享变量标记，优化上下限留在本地工程。")
-    return controls, {i: step for i in faces}
+    return controls, steps

@@ -10,10 +10,10 @@ from .design import MAX_OPERANDS, Limits, Optimization, summary
 from .jobs import preview_lens, progress
 from .model import MAX_WAVELENGTHS, Lens, Model, field_identity
 from .zos_compare import ZosCompare, ZosOptimize, _json, local_cases, prepare_reference
-from .zos_runner import expected_readback, field_label, matches, spot_check
+from .zos_runner import ASPHERE_TERMS, VARIABLES, expected_readback, field_label, matches, spot_check
 
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(radius|gap|conic|clear|q[0-7])$")]
+Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(" + "|".join(VARIABLES) + r"|clear)$")]
 
 
 # 只取复算所需的报告字段，不接受客户端对匹配、合格或候选的判定。
@@ -88,7 +88,7 @@ class LdeSelection(Model):
     selected: list[Cell] = Field(
         default_factory=list,
         max_length=400,
-        description="留空先查看变化。指定要复算的单元格，如 S2.gap、S1.radius、S3.conic、S4.clear、S5.q0。",
+        description="留空先查看变化。指定要复算的单元格，如 S2.gap、S1.radius、S3.conic、S4.clear、S5.q0、S6.radius_x、S7.a4。",
     )
 
 
@@ -105,14 +105,8 @@ def _changes(ref, stage):
         if key in values or key not in expected:
             raise ValueError(f"LDE 报告有重复或未知字段 {key}。")
         values[key] = reading.actual
-    # 同一物理半径在 LDE 半口径与圆形通光孔径中各记录一次。
-    allowed = {
-        "Radius mm": "radius",
-        "Thickness mm": "gap",
-        "Conic": "conic",
-        "SemiDiameter mm": "clear",
-        **{f"Q{n} mm": f"q{n}" for n in range(8)},
-    }
+    allowed = {label: key for key, (_, label) in VARIABLES.items()}
+    allowed["SemiDiameter mm"] = "clear"
     changes = []
     blockers = []
     for key, baseline in expected.items():
@@ -121,6 +115,7 @@ def _changes(ref, stage):
             continue
         value = values[key]
         if key.endswith(".Outer mm"):
+            # 仅由固定半口径生成的同心外圆与 DIAM 联动。
             diameter = values.get(key.replace(".Outer mm", ".SemiDiameter mm"))
             if type(diameter) not in (float, int) or not matches(
                 key, float(diameter), value
@@ -130,21 +125,24 @@ def _changes(ref, stage):
         if matches(key, baseline, value):
             continue
         face, _, param = key.partition(".")
-        if not face.startswith("S") or param not in allowed:
+        parameter = allowed.get(param)
+        if not face.startswith("S") or not parameter or (
+            parameter.startswith("a") and parameter not in ASPHERE_TERMS and expected[face + ".Type"] != "Toroidal"
+        ):
             blockers.append(f"{key} 应为 {baseline}，回读为 {value}。")
             continue
         if type(value) not in (int, float) or not math.isfinite(value):
             blockers.append(f"{key} 不是有效数值。")
             continue
-        parameter = allowed[param]
         # ZOS-API 平面半径为零，本地平面用 null 表示。
+        radius = parameter in ("radius", "radius_x")
         changes.append(
             {
                 "cell": f"{face}.{parameter}",
                 "surface": int(face[1:]),
                 "parameter": parameter,
-                "before": None if parameter == "radius" and baseline == 0 else baseline,
-                "after": None if parameter == "radius" and value == 0 else value,
+                "before": None if radius and baseline == 0 else baseline,
+                "after": None if radius and value == 0 else value,
             }
         )
     return changes, blockers
@@ -160,11 +158,18 @@ def _evaluation(lens, plan, rings, *, mfe=False):
     for state in result.get("configurations", [result]):
         for line in state["lines"]:
             for field in line["fields"]:
+                axes = {}
+                if lens.has_toroid:
+                    for axis in ("x", "y"):
+                        focus = line.get("paraxial_axes", {}).get(axis, {})
+                        axes[f"efl_{axis}_mm"] = focus.get("efl_mm")
+                        axes[f"rms_{axis}_um"] = field[f"rms_{axis}_um"]
                 rows.append(
                     {
                         "configuration": state.get("name", "基准"),
                         "wavelength_nm": line["wavelength_nm"],
                         "efl_mm": line["efl_mm"],
+                        **axes,
                         **field_identity(field),
                         "rms_um": field["rms_um"],
                         "arrived": field["arrived"],

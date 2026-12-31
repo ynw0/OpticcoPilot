@@ -290,7 +290,25 @@ _ALIGNMENT = tuple(
     for side in ("BeforeSurface", "AfterSurface")
     for key in ("DecenterX", "DecenterY", "TiltX", "TiltY", "TiltZ")
 )
-_APERTURE_ZERO = ("MinimumRadius", "ApertureXDecenter", "ApertureYDecenter")
+# ZOS-API LDE Par1–Par8 按面型解释，列号不能由幂次单独决定。
+SURFACE_PARAMETERS = {
+    "EvenAspheric": tuple(f"a{n}" for n in range(2, 17, 2)),
+    "OddAsphere": tuple(f"a{n}" for n in range(1, 9)),
+    "Toroidal": ("radius_x", "a2", "a4", "a6", "a8", "a10", "a12", "a14"),
+}
+# 单独列出本地能编辑的普通非球面项。其余列也须核对为零。
+ASPHERE_TERMS = ("a3", "a4", "a5", "a6", "a7", "a8", "a10")
+
+
+def parameter_label(key):
+    return "RadiusOfRotation mm" if key == "radius_x" else f"{key.upper()} mm^{1-int(key[1:])}"
+
+
+def _parameter_cell(surface, key):
+    from zospy import constants
+
+    column = SURFACE_PARAMETERS[str(surface.Type)].index(key) + 1
+    return surface.GetSurfaceCell(getattr(constants.Editors.LDE.SurfaceColumn, f"Par{column}"))
 
 
 def expected_readback(ref):
@@ -333,10 +351,13 @@ def expected_readback(ref):
     for i, s in enumerate([*surfaces, None], 1):
         prefix = f"S{i}." if s else "Image."
         expected[prefix + "Type"] = (s or {}).get("type", "Standard")
-        if s and "coating" in s:
+        if s:
             expected[prefix + "Coating"] = s["coating"]
-            for j, coefficient in enumerate(s.get("parameters", []), 1):
-                expected[f"{prefix}Par{j}"] = coefficient
+            if s["type"] == "Toroidal":
+                expected[prefix + "Extrapolate"] = 0
+                expected[prefix + "ZernikeTerms"] = 0
+            for key, coefficient in s.get("parameters", {}).items():
+                expected[prefix + parameter_label(key)] = coefficient
         if s and "q" in s:
             expected[prefix + "QType"] = s["q_type"]
             expected[prefix + "NumberOfTerms"] = len(s["q"])
@@ -351,9 +372,8 @@ def expected_readback(ref):
         expected[prefix + "Thickness mm"] = s["gap"]
         expected[prefix + "Stop"] = s["stop"]
         expected[prefix + "SemiDiameter mm"] = s["clear"]
-        expected[prefix + "Aperture"] = "CircularAperture"
-        expected[prefix + "Outer mm"] = s["clear"]
-        expected.update({prefix + k: 0.0 for k in _APERTURE_ZERO})
+        expected[prefix + "Aperture"] = s["aperture"]
+        expected.update({prefix + k: v for k, v in s["aperture_settings"].items()})
         expected[prefix + "Material"] = s["material"]
         if s["material"] != "AIR":
             expected[prefix + "IndexCount"] = expected[prefix + "IndexValues"] = len(
@@ -366,7 +386,7 @@ def expected_readback(ref):
 
 def matches(key, expected, actual):
     if isinstance(expected, float):
-        if ".Par" in key or ".Q" in key:
+        if " mm^" in key or ".Q" in key or key.endswith(".RadiusOfRotation mm"):
             return type(actual) in (float, int) and math.isclose(actual, expected, rel_tol=1e-9)
         tol = 1e-7 if ".n(W" in key else 1e-8
         return type(actual) in (float, int) and math.isclose(
@@ -459,12 +479,9 @@ def _readback(system, ref):
             if check(name + "NumberOfTerms", term_count):
                 for n in range(term_count):
                     check(f"{name}Q{n} mm", float(q.GetAn(n)))
-        if same_type and name + "Par1" in expected:
-            from zospy import constants
-
-            for j in range(1, len(ref["surfaces"][i-1]["parameters"]) + 1):
-                column = getattr(constants.Editors.LDE.SurfaceColumn, f"Par{j}")
-                check(f"{name}Par{j}", float(s.GetSurfaceCell(column).DoubleValue))
+        if same_type and name + "ZernikeTerms" in expected:
+            check(name + "Extrapolate", int(s.SurfaceData.Extrapolate))
+            check(name + "ZernikeTerms", int(s.SurfaceData.NumberOfTerms))
         check(name + "Radius mm", 0.0 if math.isinf(s.Radius) else s.Radius)
         check(name + "Conic", s.Conic)
         tilt = s.TiltDecenterData
@@ -472,15 +489,19 @@ def _readback(system, ref):
             check(name + key, getattr(tilt, key))
         if image:
             continue
+        reference = ref["surfaces"][i-1]
+        if same_type:
+            for key in reference.get("parameters", {}):
+                check(name + parameter_label(key), float(_parameter_cell(s, key).DoubleValue))
         check(name + "Thickness mm", s.Thickness)
         check(name + "Stop", bool(s.IsStop))
         check(name + "SemiDiameter mm", s.SemiDiameter)
         aperture = s.ApertureData
-        if check(name + "Aperture", str(aperture.CurrentType)):
-            circle = aperture.CurrentTypeSettings
-            check(name + "Outer mm", circle.MaximumRadius)
-            for key in _APERTURE_ZERO:
-                check(name + key, getattr(circle, key))
+        if check(name + "Aperture", str(aperture.CurrentType)) and reference["aperture_settings"]:
+            settings = aperture.CurrentTypeSettings
+            for key in reference["aperture_settings"]:
+                attr = "MaximumRadius" if key == "Outer mm" else key
+                check(name + key, getattr(settings, attr))
         material = (s.Material or "AIR").upper()
         if check(name + "Material", material) and material != "AIR":
             size, indices = _read_surface_indices(lde, i, count)
@@ -767,6 +788,7 @@ VARIABLES = {
     "gap": ("ThicknessCell", "Thickness mm"),
     "radius": ("RadiusCell", "Radius mm"),
     "conic": ("ConicCell", "Conic"),
+    **{key: (None, parameter_label(key)) for key in (*ASPHERE_TERMS, *SURFACE_PARAMETERS["Toroidal"])},
     **{f"q{n}": (n, f"Q{n} mm") for n in range(8)},
 }
 
@@ -828,8 +850,13 @@ def _mfe(system, job, *, write=False):
         face, param = var["surface"], var["parameter"]
         surface = system.LDE.GetSurfaceAt(face)
         column = VARIABLES[param][0]
-        cell = surface.SurfaceData.AnCell(column) if isinstance(column, int) else getattr(surface, column)
-        if write and not cell.MakeSolveVariable():
+        if column is None:
+            cell = _parameter_cell(surface, param)
+        elif isinstance(column, int):
+            cell = surface.SurfaceData.AnCell(column)
+        else:
+            cell = getattr(surface, column)
+        if write and str(cell.Solve) != "Variable" and not cell.MakeSolveVariable():
             raise RuntimeError(f"无法将 S{face}.{param} 设为变量。")
         if str(cell.Solve) != "Variable":
             raise ValueError(f"回读的 S{face}.{param} 不是变量。")

@@ -3,6 +3,7 @@
 import math
 
 from .design import Limits, Optimization, resolved_configurations
+from .zmx_controls import asphere_parameter
 
 
 def _aperture(lens, scale):
@@ -62,11 +63,8 @@ def import_configurations(header, rows, lens, scale):
                 physical = {j: scale/v for j, v in values.items()}
             else:
                 if key == "PRAM":
-                    kind = rows[face]["TYPE"][0].upper()
-                    power = param * (2 if kind == "EVENASPH" else 1)
-                    if kind not in ("EVENASPH", "ODDASPHE") or not 3 <= power <= 10:
-                        raise ValueError(f"{target} 不支持 {kind} 参数 {param}。")
-                    name, factor = f"a{power}", scale**(1-power)
+                    name = asphere_parameter(rows[face], param)
+                    factor = scale**(1-int(name[1:]))
                 elif key == "THIC":
                     name, factor = "gap", scale
                 else:  # CONN
@@ -126,8 +124,10 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
                 raise ValueError(f"S{i} 的环曲面系数随结构变化，暂不能写入 PRAM。")
             surface = surfaces[i]
             step = 1 if surface["TYPE"] == "ODDASPHE" or any(any(s.asphere[::2]) for s in group) else 2
+            if step == 1 and any(s.a9 or s.a10 for s in group):
+                raise ValueError(f"S{i} 的 ODDASPHE 仅支持 A1–A8，不能写入含 A9 或 A10 的结构。")
             surface["TYPE"] = "ODDASPHE" if step == 1 else "EVENASPH"
-            for power in range(step, 11, step):
+            for power in range(step, min(8*step, 10)+1, step):
                 values = [getattr(s, f"a{power}", 0) * scale**(power-1) for s in group]
                 surface[f"PARM_{power//step}"] = values[0]
                 emit("PRAM", i, values, power//step)

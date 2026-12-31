@@ -272,7 +272,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
         raise ValueError("交互扩展无法核对当前工程。" + limit)
     exported = export_zmx(lens, line=primary)
     zmx = b64decode(exported["zmx"])
-    ref = None if limit else prescription_reference(lens, exported["primary_line"], zmx, analysis=True)
+    ref = None if limit else prescription_reference(lens, exported["primary_line"], zmx)
     with _zemax_lock, TemporaryDirectory() as tmp:
         path = Path(tmp) / "design.zmx"
         if mode == "standalone":

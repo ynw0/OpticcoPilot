@@ -476,6 +476,12 @@ function zosConnectionText(c) {
     : "未连接 OpticStudio"].join(" · ");
 }
 
+function zosParameterLabel(key) {
+  const names={gap:"面后间隔",conic:"圆锥系数",radius:"曲率半径",radius_x:"X 旋转半径",clear:"通光半径"};
+  const unit=key==="conic"?"":key.startsWith("a")?" mm^"+(1-Number(key.slice(1))):" mm";
+  return (names[key]||key.toUpperCase())+unit;
+}
+
 function zosMeritTable(panel,report) {
   const {optimization,dls}=report;
   if("max_rms_increase_um" in optimization)panel.append(reportElement("p","各场各色 RMS 允许增量　"+
@@ -493,7 +499,7 @@ function zosMeritTable(panel,report) {
   if(dls)panel.append(reportElement("p","原生 DLS 评价值 "+fmt(dls.before.merit,8)+" → "+fmt(dls.after.merit,8)));
   analysisTable(header,rows.map(row=>row.map(x=>typeof x==="number"?Number(x.toPrecision(8)):x)),panel);
   panel.append(reportElement("p","回读时检查变量范围　"+optimization.variables.map(v=>
-    "S"+v.surface+"."+v.parameter+" ["+v.lower+", "+v.upper+"]"+(v.parameter==="conic"?"":" mm")).join("　")));
+    "S"+v.surface+" "+zosParameterLabel(v.parameter)+" ["+v.lower+", "+v.upper+"]").join("　")));
 }
 
 const zosFieldColumns=["场号","视场类型","视场 X","视场 Y","单位"];
@@ -726,8 +732,7 @@ function offerLdeReview(panel,report,selection=[]) {
         message.textContent=optimized?"已核对当前优化方案，整组复核 "+result.changes.length+" 处变化。":
           result.changes.length+" 个可识别的几何差异 · 仅修改选中项。材料和光阑保持原值。";
         const output=document.createElement("div");
-        const names={gap:"面后间隔 mm",conic:"圆锥系数",radius:"曲率半径 mm",clear:"通光半径 mm"};
-        const rows=result.changes.map(x=>["S"+x.surface,names[x.parameter],x.before??"∞",x.after??"∞"]);
+        const rows=result.changes.map(x=>["S"+x.surface,zosParameterLabel(x.parameter),x.before??"∞",x.after??"∞"]);
         const columns=["面号","参数","当前值","回读值"];
         if(optimized)analysisTable(columns,rows,view);
         else {
@@ -796,10 +801,15 @@ function ldeEvaluation(panel,result) {
   const {before,after}=result;
   if(result.spot_check)zosSpotTable(panel,result.spot_check,true);
   if(result.optimization)zosMeritTable(panel,result);
-  const cols=["结构","波长 nm",...zosFieldColumns,"原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
+  const axes="rms_x_um" in before.conditions[0];
+  const focus=axes?["原 EFL X mm","新 EFL X mm","原 EFL Y mm","新 EFL Y mm",
+    "原 RMS X μm","新 RMS X μm","原 RMS Y μm","新 RMS Y μm"]:["原焦距 mm","新焦距 mm"];
+  const cols=["结构","波长 nm",...zosFieldColumns,...focus,"原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
   const rows=before.conditions.map((a,i)=>{
     const b=after.conditions[i];
-    return [a.configuration,a.wavelength_nm,...zosFieldValues(a),a.efl_mm,b.efl_mm,a.rms_um,b.rms_um,b.rms_um-a.rms_um,a.arrived,b.arrived,b.launched];
+    const values=axes?[a.efl_x_mm,b.efl_x_mm,a.efl_y_mm,b.efl_y_mm,
+      a.rms_x_um,b.rms_x_um,a.rms_y_um,b.rms_y_um]:[a.efl_mm,b.efl_mm];
+    return [a.configuration,a.wavelength_nm,...zosFieldValues(a),...values,a.rms_um,b.rms_um,b.rms_um-a.rms_um,a.arrived,b.arrived,b.launched];
   });
   panel.append(reportElement("h3","本地复核 · "+result.rings+" 环 · "+rows.length+" 个工况"),
     reportElement("p","最差 RMS 半径 "+fmt(before.worst_rms_um,4)+" → "+fmt(after.worst_rms_um,4)+" μm　评价值 "+

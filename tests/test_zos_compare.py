@@ -103,8 +103,8 @@ def test_http_status_and_validation(monkeypatch):
         with pytest.raises(ValueError):
             execute("zos_compare", invalid, lens())
     raw = lens().model_dump()
-    raw["surfaces"][0]["a4"] = 1e-8
-    with pytest.raises(ValueError, match="S1"):
+    raw["surfaces"][0].update(a3=1e-8, a10=1e-16)
+    with pytest.raises(ValueError, match="S1.*ODDASPHE"):
         execute("zos_compare", {}, Lens.model_validate(raw))
 
 
@@ -166,6 +166,7 @@ def native(monkeypatch):
         )
         return NS(
             Type="Standard",
+            Coating="",
             Radius=radius,
             Conic=0.0,
             Thickness=gap,
@@ -772,6 +773,7 @@ def dls(native):
     """模拟反远距 S4 像距目标，三个零权重监视行不参与优化。"""
     sys.modules["zospy"].constants = NS(
         Editors=NS(
+            LDE=NS(SurfaceColumn=NS(**{f"Par{i}": i for i in range(1, 9)})),
             MFE=NS(
                 MeritOperandType=NS(CTVA="CTVA", REAY="REAY"),
                 MeritColumn=NS(**{f"Param{i}": i for i in range(1, 9)}),
@@ -864,6 +866,67 @@ def dls(native):
     native.MFE = Editor()
     native.Tools = NS(OpenLocalOptimization=lambda: tool)
     return native
+
+
+def test_zero_asphere_variables_keep_independent_native_columns(dls):
+    plan = dls_plan()
+    plan["variables"].extend([
+        dict(surface=1, parameter="a10", lower=-1e-14, upper=1e-14),
+        dict(surface=2, parameter="a3", lower=-1e-6, upper=1e-6),
+    ])
+    even, odd = (dls.LDE.GetSurfaceAt(i) for i in (1, 2))
+    even.Type, odd.Type = "EvenAspheric", "OddAsphere"
+    cols = {n: NS(DoubleValue=0., Solve="Variable" if n == 5 else "Fixed") for n in range(1, 9)}
+    other = {n: NS(DoubleValue=0., Solve="Variable" if n == 3 else "Fixed") for n in range(1, 9)}
+    even.GetSurfaceCell, odd.GetSurfaceCell = cols.__getitem__, other.__getitem__
+    tool = dls.Tools.OpenLocalOptimization()
+    tool.Variables = 3
+    solve = tool.RunAndWaitForCompletion
+
+    def optimize():
+        solve()
+        cols[5].DoubleValue = 2e-16
+
+    tool.RunAndWaitForCompletion = optimize
+    result = execute("zos_optimize", {"mode": "standalone", "rings": 2, "plan": plan}, lens())
+    zmx = unpack(result)["design.zmx"].decode("utf-16")
+    assert "TYPE EVENASPH" in zmx and "VPAR 5" in zmx
+    assert "TYPE ODDASPHE" in zmx and "VPAR 3" in zmx
+    assert result["state"] == "optimized" and not result["native_issues"]
+    review = execute("zos_lde", {"report": result, "plan": plan}, lens())
+    assert review["candidate"]["surfaces"][0]["a10"] == 2e-16
+    assert set(review["selected"]) == {"S1.a10", "S4.gap"}
+
+
+def test_toroidal_columns_aperture_and_axis_review(dls):
+    raw = lens().model_dump()
+    raw["surfaces"][1].update(
+        surface_type="toroidal", radius_x=15., a14=1e-18,
+        apertures=[dict(shape="rectangle", half_x_mm=7., half_y_mm=8., offset_x_mm=.1)],
+    )
+    current = Lens.model_validate(raw)
+    face = dls.LDE.GetSurfaceAt(2)
+    face.Type = "Toroidal"
+    face.SurfaceData = NS(Extrapolate=0, NumberOfTerms=0)
+    columns = {1: 0., 8: 2e-18}
+    face.GetSurfaceCell = lambda n: NS(DoubleValue=columns.get(n, 0.))
+    aperture = face.ApertureData
+    aperture.CurrentType = "RectangularAperture"
+    aperture.CurrentTypeSettings = NS(XHalfWidth=7., YHalfWidth=8., ApertureXDecenter=.1, ApertureYDecenter=0.)
+    args = {"mode": "extension", "rings": 2}
+    report = execute("zos_compare", args, current)
+    review = execute("zos_lde", {"report": report, "selected": ["S2.a14"]}, current)
+    assert {r["cell"]: r["after"] for r in review["changes"]} == {"S2.radius_x": None, "S2.a14": 2e-18}
+    assert review["candidate"]["surfaces"][1]["radius_x"] == 15.
+    condition = review["after"]["conditions"][0]
+    assert condition["efl_x_mm"] and condition["efl_y_mm"]
+    assert math.hypot(condition["rms_x_um"], condition["rms_y_um"]) == pytest.approx(condition["rms_um"])
+    aperture.CurrentTypeSettings.ApertureXDecenter = 0.
+    face.SurfaceData.NumberOfTerms = 1
+    report = execute("zos_compare", args, current)
+    rejected = execute("zos_lde", {"report": report, "selected": ["S2.a14"]}, current)
+    assert rejected["state"] == "blocked"
+    assert {b.split()[0] for b in rejected["blockers"]} == {"S2.ApertureXDecenter", "S2.ZernikeTerms"}
 
 
 def test_dls_same_y_field_limits_and_reordered_samples(dls):

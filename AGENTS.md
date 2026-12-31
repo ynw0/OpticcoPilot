@@ -143,7 +143,9 @@ ruff format --check opticcopilot tests
 - [x] 同轴透射柱面与环曲面按边缘方向余弦分别标定双轴 FFT PSF/MTF，支持离焦、多色、圈入能量、几何 MTF 及 STREHL、MTFT/S、POLYT/S 评价。FFT 要求两轴标定有效且相邻通光点 OPD 差不超过半波。（imaging.py · fft_psf、aberrations.py、engineering.py、design.py、static/diagnostics.js，未运行测试）
 - [x] 同轴透射柱面与环曲面按物方锥角发射几何与波前实光线，复用 Optiland 有限共轭共同物点零光程。OPD、Zernike、波前扫描及评价按立体角加权，支持双轴发射角和全瞳权重 CSV。（dual_pupil.py · ObjectConeAimer、cone.py · cone_weights、aberrations.py · wavefront_pupil、static/diagnostics.js，未运行测试）
 - [x] 同轴物方光锥 FFT 按发射角映射计入切趾，惠更斯按参考球面元和物方立体角加权，报告相邻相位差和积分区域。FFT 限近似线性瞳映射，惠更斯面元按邻点估计。（imaging.py · fft_pupil、advanced_analysis.py · _cone_huygens、static/engineering.js，未运行测试）
-- [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
+- [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化。
+- [x] ZOS-API 逐光线对照和交互扩展核对柱面、环曲面、普通非球面的原生八列、单个面孔径及偏心。按 OpticStudio 19.4 和 ZOSPy 2.2.0 区分旋转半径、Y 偶次项及普通奇偶次项。（zos_compare.py · prescription_reference、zos_runner.py · _readback、zos_engine.py，未运行测试，待授权 Windows 核对柱面零半径、偏心孔径和逐光线交点）
+- [x] 上述面型接入独立实例 DLS 与 LDE 候选复算。ZMX 逐面选列，零初值变量保留列，同列拾取保持一致，环曲面按 X/Y 报告焦距、RMS 和 CSV。（zmx_controls.py · export_controls、zos_runner.py · _mfe、zos_lde.py · _changes / _evaluation、static/zemax.js，未运行测试，待核对混合奇偶次变量、微小系数重载及双轴复算）
 - [x] 复用 Optiland 0.7.0 支持 XY 多项式（Extended Polynomial）与 Zernike 自由曲面（Noll / Fringe / OSA），报告有效域（Zernike 单位圆盘与通光口径）及逐面交点残差/求交失败位置，接入面属性、XZ/YZ 表面截面、三维线框、实光线追迹、点列图及 ZMX XPOLYNOM/SZERNIKE/FZERNSAG 双向转换。（model.py · Surface.geometry / polynomial_matrix / local_geometry / validate_geometry / _toroidal_gap、imaging.py · _toroidal_mesh / trace、aberrations.py · trace_path / spot_matrix、spot_analysis.py、engineering.py · surface_data、zmx.py / zmx_export.py、static/app.js / workspace.js / desktop.js / diagnostics.js，未运行测试）
 - [ ] 支持网格矢高自由曲面（Grid Sag）及自由曲面系数优化变量。
 - [ ] 支持 GRIN 梯度折射率介质，按空间折射率分布积分路径及光程，提供步长控制。

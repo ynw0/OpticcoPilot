@@ -19,6 +19,7 @@ from .jobs import preview_lens, progress
 from .model import Lens, Model
 from .zemax_data import decode
 from .zmx import _parse
+from .zmx_controls import LDE_TYPES
 from .zmx_export import export_attachments, export_zmx, native_fields
 from .zmx_merit import export_merit
 
@@ -71,24 +72,47 @@ def probe(spec):
         return info
 
 
-def prescription_reference(lens, line, zmx, *, analysis=False):
+def _aperture_reference(surface):
+    if not surface.apertures:
+        if surface.clear_mode == "auto":
+            return "None", {}
+        return "CircularAperture", {
+            "Outer mm": surface.clear, "MinimumRadius": 0.0,
+            "ApertureXDecenter": 0.0, "ApertureYDecenter": 0.0,
+        }
+    # export_zmx 已确认能用单个原生孔径表达。独立孔径的外径不随 DIAM 联动。
+    region = surface.apertures[0]
+    offsets = dict(ApertureXDecenter=float(region.offset_x_mm), ApertureYDecenter=float(region.offset_y_mm))
+    suffix = "Obscuration" if region.operation == "subtract" else "Aperture"
+    if region.shape == "circle":
+        return "Circular" + suffix, dict(offsets, MinimumRadius=float(region.inner_mm), MaximumRadius=region.radius_mm)
+    if region.shape == "spider":
+        return "Spider", dict(offsets, NumberOfArms=region.arms, WidthOfArms=region.width_mm)
+    kind = {"rectangle": "Rectangular", "ellipse": "Elliptical"}[region.shape]
+    return kind + suffix, dict(offsets, XHalfWidth=region.half_x_mm, YHalfWidth=region.half_y_mm)
+
+
+def prescription_reference(lens, line, zmx, variables=()):
     """从导出文件取得原生材料名，几何和各波长折射率以当前处方为准。"""
     _, rows, _, _ = _parse(decode(zmx))
     surfaces = []
-    for s, row in zip(lens.surfaces, rows[1:-1], strict=True):
-        shape = {}
+    for i, (s, row) in enumerate(zip(lens.surfaces, rows[1:-1], strict=True), 1):
+        aperture, settings = _aperture_reference(s)
+        shape = dict(coating=row.get("COAT", [""])[0].upper(),
+                     aperture=aperture, aperture_settings=settings)
         if s.is_q:
+            terms = {v.parameter for v in variables if v.surface == i}
             shape.update(type="QTypeAsphere", q_type="Qbfs" if s.surface_type == "qbfs" else "Qcon",
-                         norm_radius=s.norm_radius, q=list(s.native_q()),
-                         coating=row.get("COAT", [""])[0].upper())
-        elif analysis:
+                         norm_radius=s.norm_radius, q=list(s.native_q(terms)))
+        else:
             kind = row["TYPE"][0].upper()
-            shape["type"] = {"STANDARD": "Standard", "EVENASPH": "EvenAsphere", "ODDASPHE": "OddAsphere"}[kind]
-            shape["coating"] = row.get("COAT", [""])[0].upper()
+            shape["type"] = LDE_TYPES[kind]
             if kind != "STANDARD":
-                # ZMX 省略零系数。其余参数也必须为零，否则可能误认另一支镜头。
-                coefficients = {int(k): float(v) for k, v, *_ in row.get("parameters", [])}
-                shape["parameters"] = [coefficients.get(j, 0.) for j in range(1, 11)]
+                # 从本地几何独立取值，连同 ZMX 省略的零值列逐项核对。
+                shape["parameters"] = {
+                    key: float(getattr(s, key, 0) or 0)
+                    for key in zos_runner.SURFACE_PARAMETERS[shape["type"]]
+                }
         surfaces.append(
             {
                 **shape,
@@ -118,10 +142,10 @@ def prescription_reference(lens, line, zmx, *, analysis=False):
     }
 
 
-def _reference(lens, line, rings, zmx):
+def _reference(lens, line, rings, zmx, variables=()):
     from optiland.distribution import HexagonalDistribution
 
-    ref = prescription_reference(lens, line, zmx)
+    ref = prescription_reference(lens, line, zmx, variables)
     grid = HexagonalDistribution()
     grid.generate_points(rings)
     pupil = np.column_stack((grid.x, grid.y)).tolist()
@@ -175,12 +199,6 @@ def _json(data):
 
 def _optimization(lens, spec, ref):
     plan = spec.plan
-    if plan.limits.configurations:
-        raise ValueError("ZOS-API DLS 仅支持单结构，不能忽略其他结构。")
-    plan.bounds(lens)
-    for var in plan.variables:
-        if var.parameter not in zos_runner.VARIABLES:
-            raise ValueError(f"S{var.surface}.{var.parameter} 不能设为原生 DLS 变量。")
     operands = plan.limits.operands
     if not any(op.weight for op in operands):
         raise ValueError("请在优化表中设置至少一行正权重评价操作数。")
@@ -251,14 +269,10 @@ def reference_limit(lens: Lens, *, analysis=False) -> str | None:
     for i, s in enumerate(lens.surfaces, 1):
         if s.is_coordinate_break:
             return f"S{i} 为坐标断点，当前无法回读核对坐标变换。"
-        if s.is_toroidal:
-            return f"S{i} 为柱面或环曲面，当前回读无法核对 X 旋转半径与 Y 向偶次项。"
         if s.is_freeform:
             return f"S{i} 为自由曲面，当前回读无法核对其扩展系数。"
-        if s.apertures:
-            return f"S{i} 带面孔径或遮光，当前回读只核对净半口径。"
-        if not analysis and (any(s.asphere) or s.coating == "film"):
-            return f"S{i} 对照仅支持无膜系的标准面及 Q 型面。"
+        if not analysis and s.coating == "film":
+            return f"S{i} 带薄膜，当前逐光线对照不核对膜层。"
     return None
 
 
@@ -279,17 +293,19 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
         > 150000
     ):
         raise ValueError("全部工况合计超过 150000 条光线，请减少瞳面环数。")
-    if isinstance(spec, ZosOptimize) and any(v.parameter.startswith("q") for v in spec.plan.variables):
-        # 在临时副本中为新增 Q 变量预留列，原镜头的声明项数保持不变。
-        spec.plan.check_variables(lens, require_bounds=True)
-        lens = lens.model_copy(deep=True)
-        for v in spec.plan.variables:
-            if v.parameter.startswith("q"):
-                s = lens.surfaces[v.surface-1]
-                s.q_count = len(s.native_q((v.parameter,)))
-    export = export_zmx(lens, spec.line)
+    variables = ()
+    if isinstance(spec, ZosOptimize):
+        if spec.plan.limits.configurations:
+            raise ValueError("ZOS-API DLS 仅支持单结构，不能忽略其他结构。")
+        spec.plan.bounds(lens)
+        variables = spec.plan.variables
+        for var in variables:
+            if var.parameter not in zos_runner.VARIABLES:
+                raise ValueError(f"S{var.surface}.{var.parameter} 不能设为原生 DLS 变量。")
+    # 导出和回读共用变量表，零值 A、Q 变量同样决定面型和参数列。
+    export = export_zmx(lens, spec.line, variables=variables)
     zmx = b64decode(export["zmx"])
-    ref, local = _reference(lens, export["primary_line"], spec.rings, zmx)
+    ref, local = _reference(lens, export["primary_line"], spec.rings, zmx, variables)
     if isinstance(spec, ZosOptimize):
         ref["optimization"] = _optimization(lens, spec, ref)
     return export, zmx, ref, local

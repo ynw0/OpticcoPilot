@@ -12,7 +12,7 @@ from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, glass_indices
 from .zemax_data import BUILTIN_COATING, coating_source, decode, files, film_stack, read
 from .zmx_configurations import import_configurations
-from .zmx_controls import RECORDS, bind_variables, glass_tokens, import_controls
+from .zmx_controls import RECORDS, asphere_parameter, bind_variables, glass_tokens, import_controls
 from .zmx_merit import MERIT_KEYS, import_merit
 
 
@@ -408,11 +408,9 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
             v = _number(record, 1)
             if not v:
                 continue
-            power = int(record[0]) * (2 if kind == "EVENASPH" else 1)
-            if kind == "STANDARD" or not 3 <= power <= 10:
-                raise ValueError(f"不支持 {kind} 的第 {record[0]} 项非零系数。")
+            key = asphere_parameter(row, int(record[0]))
             # z_mm(r) = scale * z_source(r/scale)，A_p 的量纲为长度的 1-p 次方。
-            surface["a"+str(power)] = v / scale**(power-1)
+            surface[key] = v / scale**(int(key[1:])-1)
     surface["coating"] = "fresnel" if previous != medium else "ideal"
     if row.get("COAT"):
         name = row["COAT"][0]

@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,6 +22,12 @@ class NativeSettings(Model):
         "report", "fft_mtf", "huygens_mtf", "focus_mtf", "fft_psf", "huygens_psf",
         "wavefront", "zernike", "ray_fan", "pupil_map", "transmission", "pop",
         "surface", "optimize", "hammer", "global", "spot", "detector", "catalog", "installed",
+        "field_curvature", "longitudinal", "relative_illumination", "lateral_color",
+        "geo_energy", "diff_energy", "geo_mtf", "geo_focus_mtf", "mtf_field",
+        "huygens_focus_mtf", "huygens_field_mtf", "rms_field", "rms_field_map",
+        "rms_focus", "rms_spectrum", "grid_distortion", "seidel",
+        "chromatic_focal_shift", "cardinal_points", "interferogram", "foucault",
+        "full_field", "fiber_coupling",
     ] = "report"
     analysis_id: str | None = Field(default=None, max_length=128)
     field: int = Field(default=1, ge=1)
@@ -255,6 +262,162 @@ def _run_analysis(system, analysis):
         return json.loads(result.to_json(), parse_constant=lambda _: None)
 
 
+
+_DIRECT_ANALYSIS_IDS = {
+    "field_curvature": "FieldCurvatureAndDistortion",
+    "longitudinal": "Longitudinal",
+    "relative_illumination": "RelativeIllumination",
+    "lateral_color": "LateralColor",
+    "geo_energy": "GeometricEncircledEnergy",
+    "diff_energy": "DiffractionEncircledEnergy",
+    "geo_mtf": "GeometricMtf",
+    "geo_focus_mtf": "GeometricThroughFocusMtf",
+    "mtf_field": "FftMtfvsField",
+    "huygens_focus_mtf": "HuygensThroughFocusMtf",
+    "huygens_field_mtf": "HuygensMtfvsField",
+    "rms_field": "RMSField",
+    "rms_field_map": "RMSFieldMap",
+    "rms_focus": "RMSFocus",
+    "rms_spectrum": "RMSLambdaDiagram",
+    "grid_distortion": "GridDistortion",
+    "seidel": "SeidelCoefficients",
+    "chromatic_focal_shift": "ChromaticFocalShift",
+    "cardinal_points": "CardinalPoints",
+    "interferogram": "Interferogram",
+    "foucault": "Foucault",
+    "full_field": "FullFieldAberration",
+    "fiber_coupling": "FiberCoupling",
+}
+
+
+def _apply_zos_settings(settings_obj, *, field=None, wavelength=None, **attrs):
+    if settings_obj is None:
+        return
+    if field is not None and hasattr(settings_obj, "Field"):
+        f_obj = settings_obj.Field
+        if field == "All" and hasattr(f_obj, "UseAllFields"):
+            f_obj.UseAllFields()
+        elif isinstance(field, int) and hasattr(f_obj, "SetFieldNumber"):
+            f_obj.SetFieldNumber(field)
+    if wavelength is not None and hasattr(settings_obj, "Wavelength"):
+        w_obj = settings_obj.Wavelength
+        if wavelength == "All" and hasattr(w_obj, "UseAllWavelengths"):
+            w_obj.UseAllWavelengths()
+        elif isinstance(wavelength, int) and hasattr(w_obj, "SetWavelengthNumber"):
+            w_obj.SetWavelengthNumber(wavelength)
+    for key, val in attrs.items():
+        if val is None or not hasattr(settings_obj, key):
+            continue
+        try:
+            setattr(settings_obj, key, val)
+        except Exception:
+            pass
+
+
+def _run_zos_direct(system, path, analysis_id_name: str, configure=None) -> dict:
+    """直接经 ZOS-API 读取 DataSeries / DataGrids / 文本，不依赖 ZOSPy 英文正则解析。"""
+    import zospy as zp
+    from zospy.analyses import new_analysis
+    from zospy.utils.zputils import unpack_datagrid, unpack_dataseries
+
+    ids = zp.constants.Analysis.AnalysisIDM
+    aid = getattr(ids, analysis_id_name, None)
+    if aid is None:
+        raise ValueError(f"当前 OpticStudio ZOS-API 未提供 {analysis_id_name}。")
+    analysis = new_analysis(system, aid)
+    try:
+        if configure is not None:
+            configure(analysis.Settings)
+        analysis.ApplyAndWaitForCompletion()
+        results = analysis.Results
+        if results is None:
+            raise ValueError(f"OpticStudio 未返回 {analysis_id_name} 结果。")
+        output = {
+            "id": analysis_id_name,
+            "messages": list(getattr(analysis, "messages", []) or []),
+            "series": [],
+            "grids": [],
+        }
+        for key, count, unpack in (
+            ("series", getattr(results, "NumberOfDataSeries", 0), unpack_dataseries),
+            ("grids", getattr(results, "NumberOfDataGrids", 0), unpack_datagrid),
+        ):
+            for i in range(int(count or 0)):
+                raw = results.DataSeries[i] if key == "series" else results.DataGrids[i]
+                frame = unpack(raw)
+                if frame.empty:
+                    continue
+                value = json.loads(frame.to_json(orient="split", double_precision=15))
+                value["axis"] = frame.index.name
+                value["description"] = str(getattr(raw, "Description", ""))
+                output[key].append(value)
+        if not output["series"] and not output["grids"]:
+            try:
+                output["text"] = analysis.get_text_output(
+                    str(path.with_suffix(".txt")), system.ZOS.get_txtfile_encoding()
+                )
+            except FileNotFoundError as exc:
+                raise ValueError(f"{analysis_id_name} 未返回曲线、网格或文本结果。") from exc
+            if not output["text"].strip():
+                raise ValueError(f"{analysis_id_name} 返回的文本结果为空。")
+        return output
+    finally:
+        analysis.Close()
+
+
+def _parse_ray_fan_series(series_list: list[dict]) -> dict:
+    """兼容中/英文 OpticStudio 的 RayFan DataSeries.Description。"""
+    tangential, sagittal = [], []
+    for i, item in enumerate(series_list):
+        desc = str(item.get("description") or "")
+        is_sag = bool(re.search(r"弧矢|sagittal|\bex\b|\bdx\b", desc, re.I))
+        is_tan = bool(re.search(r"子午|tangential|\bey\b|\bdy\b", desc, re.I))
+        m_field = re.search(r"(?:视场号|视场|field)\s*#?\s*(\d+)", desc, re.I)
+        field_num = int(m_field.group(1)) if m_field else (i // 2 + 1)
+        entry = {
+            "field_number": field_num,
+            "description": desc,
+            "data": {
+                "columns": item.get("columns", []),
+                "index": item.get("index", []),
+                "data": item.get("data", []),
+            },
+        }
+        if is_sag and not is_tan:
+            sagittal.append(entry)
+        elif is_tan and not is_sag:
+            tangential.append(entry)
+        elif i % 2 == 0:
+            tangential.append(entry)
+        else:
+            sagittal.append(entry)
+    return {"tangential": tangential, "sagittal": sagittal}
+
+
+def _run_ray_fan_direct(system, path, *, field="All", wavelength=1, number_of_rays=64, use_dashes=False) -> dict:
+    def configure(s):
+        _apply_zos_settings(
+            s,
+            field=field,
+            wavelength=wavelength,
+            NumberOfRays=int(number_of_rays),
+            UseDashes=bool(use_dashes),
+        )
+
+    raw = _run_zos_direct(system, path, "RayFan", configure=configure)
+    if not raw["series"]:
+        raise ValueError("OpticStudio 未返回 RayFan 曲线数据。")
+    return {
+        "data": _parse_ray_fan_series(raw["series"]),
+        "settings": {
+            "field": field,
+            "wavelength": wavelength,
+            "number_of_rays": int(number_of_rays),
+            "use_dashes": bool(use_dashes),
+        },
+    }
+
+
 def _native_analysis(system, path, settings, **options):
     from zospy import analyses as a
 
@@ -267,6 +430,29 @@ def _native_analysis(system, path, settings, **options):
         return _native_detector(system, settings)
     if op in ("optimize", "hammer", "global"):
         return _native_optimization(system, path, settings)
+    if op == "ray_fan":
+        return {"ray_fan": _run_ray_fan_direct(
+            system, path,
+            field=options.get("field", settings.field),
+            wavelength=options.get("wavelength", settings.wavelength),
+            number_of_rays=options.get("number_of_rays", 64),
+            use_dashes=options.get("use_dashes", False),
+        )}
+    if op in _DIRECT_ANALYSIS_IDS:
+        def _cfg(s):
+            _apply_zos_settings(
+                s,
+                field=options.get("field", settings.field if op in ("geo_energy", "diff_energy", "interferogram", "foucault", "fiber_coupling") else None),
+                wavelength=options.get("wavelength", settings.wavelength if op not in ("seidel", "cardinal_points", "chromatic_focal_shift", "lateral_color", "rms_spectrum") else None),
+                MaximumFrequency=options.get("maximum_frequency"),
+                UsePolarization=options.get("use_polarization"),
+                UseDashes=options.get("use_dashes"),
+                ShowDiffractionLimit=options.get("show_diffraction_limit"),
+                Frequency=options.get("frequency"),
+                DeltaFocus=options.get("delta_focus"),
+                NumberOfSteps=options.get("number_of_steps"),
+            )
+        return {op: _run_zos_direct(system, path, _DIRECT_ANALYSIS_IDS[op], configure=_cfg)}
     if op not in ("report", "surface", "transmission"):
         if settings.field > system.SystemData.Fields.NumberOfFields:
             raise ValueError("视场编号超出 OpticStudio 工程范围。")

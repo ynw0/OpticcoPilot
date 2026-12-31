@@ -181,19 +181,20 @@ def connection(mode, instance=None, opticstudio_directory=None):
         raise RuntimeError(f"ZOS-API {mode} 调用失败，{exc}") from exc
 
 
-def trace_rays(system, pupil, hx, hy, wavelength):
+def trace_rays(system, pupil, hx, hy, wavelength, surface=None):
     """ZOSPy 2.2 BatchRayTraceNormUnpol。结果按 1 起算的 rayNumber 对齐。"""
     from zospy.tools import BatchRayTraceNormUnpol
 
     count = len(pupil)
     px, py = zip(*pupil, strict=True)
+    target = system.LDE.NumberOfSurfaces - 1 if surface is None else int(surface)
     result = BatchRayTraceNormUnpol(
         hx=[hx] * count,
         hy=[hy] * count,
         px=list(px),
         py=list(py),
         wavelength=wavelength,
-        surface=system.LDE.NumberOfSurfaces - 1,
+        surface=target,
     ).run(system, close_current=False)
     if result.error_message:
         raise RuntimeError(f"原生批量追迹失败，{result.error_message}")

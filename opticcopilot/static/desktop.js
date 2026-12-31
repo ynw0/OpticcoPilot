@@ -1065,7 +1065,7 @@ function independentDisplay(state) {
 }
 function independentRequest(state) {
   const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray","opd","zernike"].includes(state.view)),engine=activeComputeEngine(state.win);
-  const engine_options={plot:state.win.dataset.plot};
+  const engine_options={plot:state.win.dataset.plot,view:state.view};
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
     if(!Number.isFinite(display.maximum_frequency)||display.maximum_frequency<0)throw Error("频率上限须为非负数。");

@@ -25,16 +25,47 @@ _ANALYSES = {
     "diffraction": "fft_psf",
     "aberrations": "ray_fan",
     "through_focus": "focus_mtf",
+    "full_field": "full_field",
+    "fiber_coupling": "fiber_coupling",
 }
-_ENGINEERING = {"fft_sections": "fft_psf", "huygens": "huygens_psf", "huygens_mtf": "huygens_mtf"}
+_WAVE_OPTICS = {
+    "interferogram": "interferogram",
+    "foucault": "foucault",
+}
+_ENGINEERING = {
+    "fft_sections": "fft_psf",
+    "huygens": "huygens_psf",
+    "huygens_mtf": "huygens_mtf",
+    "huygens_focus_mtf": "huygens_focus_mtf",
+    "huygens_field_mtf": "huygens_field_mtf",
+    "poly_mtf": "fft_mtf",
+    "poly_focus_mtf": "focus_mtf",
+    "geometric_mtf": "geo_mtf",
+    "geometric_focus_mtf": "geo_focus_mtf",
+    "mtf_field": "mtf_field",
+    "diffraction_energy": "diff_energy",
+    "geometric_energy": "geo_energy",
+    "rms_field": "rms_field",
+    "wave_field": "rms_field",
+    "wave_rms_map": "rms_field_map",
+    "field_map": "rms_field_map",
+    "wave_rms_focus": "rms_focus",
+    "wave_rms_spectrum": "rms_spectrum",
+    "grid_distortion": "grid_distortion",
+    "seidel": "seidel",
+    "axial_color": "chromatic_focal_shift",
+    "cardinal_points": "cardinal_points",
+}
 ZEMAX_CAPABLE_TOOLS = frozenset({
-    "analyze", "standard_spot", "single_ray", "polarization_ray",
-    "polarization_pupil_map", "polarization_transmission", "engineering", *_ANALYSES,
+    "analyze", "standard_spot", "spot_matrix", "single_ray", "polarization_ray",
+    "polarization_pupil_map", "polarization_transmission", "field_survey",
+    "footprint", "wave_optics", "engineering", *_ANALYSES,
 })
 
 
 class EngineOptions(Model):
     plot: Literal["both", "mtf", "spots"] = "both"
+    view: str | None = None
     wavelength: int | None = Field(default=None, ge=0)
     primary_line: int | None = Field(default=None, ge=0)
     field_number: int | None = Field(default=None, ge=1)
@@ -163,6 +194,70 @@ def _zemax_batch_spots(system, lens, spec, line_idx):
     return rows
 
 
+
+def _zemax_footprint(system, lens, spec, line_idx):
+    if spec.surface < 1 or spec.surface >= system.LDE.NumberOfSurfaces:
+        raise ValueError(f"面号 {spec.surface} 超出 OpticStudio 镜面范围。")
+    pupil = _coordinates(StandardSpot(sampling=spec.rings)).tolist()
+    coords = _zemax_field_coords(system, lens)
+    surface_obj = system.LDE.GetSurfaceAt(spec.surface)
+    semi_diam = float(getattr(surface_obj, "SemiDiameter", 0.0) or 0.0)
+    fields = []
+    max_r = 0.0
+    for idx, (hx, hy) in enumerate(coords):
+        rays = zos_runner.trace_rays(system, pupil, hx, hy, line_idx + 1, surface=spec.surface)
+        pts = [r["xy"] for r in rays if "xy" in r]
+        radii = [float(np.hypot(x, y)) for x, y in pts]
+        fmax = max(radii) if radii else 0.0
+        max_r = max(max_r, fmax)
+        fields.append({
+            **lens.field_info(idx),
+            "launched": len(pupil),
+            "arrived": len(pts),
+            "max_radius_mm": fmax,
+            "xy_mm": pts,
+        })
+    return {
+        "surface": spec.surface,
+        "wavelength_nm": lens.wavelengths[line_idx],
+        "semi_diameter_mm": semi_diam,
+        "max_radius_mm": max_r,
+        "fields": fields,
+    }
+
+
+def _zemax_spot_matrix(system, lens, spec, line_idx):
+    defocus = list(spec.defocus_mm or [0.0])
+    if len(defocus) > 11:
+        raise ValueError("离焦位置过多（最多 11 个）。")
+    last_before_img = system.LDE.GetSurfaceAt(system.LDE.NumberOfSurfaces - 2)
+    base_thick = float(last_before_img.Thickness)
+    spot_spec = StandardSpot(
+        sampling=spec.rings,
+        line=None,
+        reference="chief_ray" if "chief" in spec.reference else "centroid",
+        reference_line=line_idx,
+    )
+    slices = []
+    try:
+        for dz in defocus:
+            if dz != 0.0:
+                last_before_img.Thickness = base_thick + float(dz)
+            else:
+                last_before_img.Thickness = base_thick
+            slices.append({
+                "defocus_mm": float(dz),
+                "rows": _zemax_batch_spots(system, lens, spot_spec, line_idx),
+            })
+    finally:
+        last_before_img.Thickness = base_thick
+    return {
+        "reference": spec.reference,
+        "reference_nm": lens.wavelengths[line_idx],
+        "defocus_mm": [float(d) for d in defocus],
+        "slices": slices,
+    }
+
 def _verify_prescription(system, ref, stage):
     for check in zos_runner._readback(system, ref):
         if not check["match"]:
@@ -226,7 +321,22 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 "readback_note": limit,
                 "export_notes": exported["notes"],
             }
-            if name in ("analyze", "standard_spot"):
+            if name == "analyze" and options.view == "energy":
+                selected = NativeSettings(operation="geo_energy", field=1, wavelength=line + 1, grid=options.grid)
+                payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
+                payload["wavelength_nm"] = lens.wavelengths[line]
+                payload["native_analysis"] = _native_analysis(system, path, selected, field="All", wavelength=line + 1)
+            elif name == "field_survey":
+                payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
+                payload["wavelength_nm"] = lens.wavelengths[line]
+                ri = _native_analysis(system, path, NativeSettings(operation="relative_illumination", wavelength=line + 1), wavelength=line + 1)
+                lc = _native_analysis(system, path, NativeSettings(operation="lateral_color"))
+                payload["native_analysis"] = {**ri, **lc}
+            elif name == "footprint":
+                payload["footprint"] = _zemax_footprint(system, lens, spec, line)
+            elif name == "spot_matrix":
+                payload["spot_matrix"] = _zemax_spot_matrix(system, lens, spec, line)
+            elif name in ("analyze", "standard_spot"):
                 if name == "standard_spot" or options.plot != "mtf":
                     payload["rows"] = _zemax_batch_spots(system, lens, spec, line)
                     payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
@@ -312,8 +422,25 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     extra.update(jx=jx, jy=jy, x_phase=px_deg, y_phase=py_deg)
                 payload["native_analysis"] = _native_analysis(system, path, selected, **extra)
             else:
-                op = _ENGINEERING[spec.kind] if name == "engineering" else _ANALYSES[name]
-                all_fields = op == "ray_fan" or (op == "huygens_mtf" and spec.huygens_all_fields)
+                if name == "engineering":
+                    op = _ENGINEERING[spec.kind]
+                elif name == "wave_optics":
+                    op = _WAVE_OPTICS[spec.kind]
+                elif name == "aberrations":
+                    op = {"field": "field_curvature", "longitudinal": "longitudinal"}.get(options.view, "ray_fan")
+                else:
+                    op = _ANALYSES[name]
+                all_field_ops = {
+                    "ray_fan", "field_curvature", "longitudinal", "mtf_field",
+                    "huygens_field_mtf", "rms_field", "rms_field_map", "rms_focus",
+                    "rms_spectrum", "grid_distortion", "seidel", "chromatic_focal_shift",
+                    "cardinal_points", "full_field", "geo_mtf", "geo_focus_mtf",
+                }
+                all_fields = (
+                    op in all_field_ops
+                    or (op == "huygens_mtf" and spec.huygens_all_fields)
+                    or (name == "engineering" and spec.kind in ("poly_mtf", "poly_focus_mtf", "huygens_focus_mtf"))
+                )
                 if all_fields:
                     payload["field_deg"] = None
                     payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
@@ -327,6 +454,21 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 )
                 payload["wavelength_nm"] = lens.wavelengths[line]
                 extra = {"field": "All"} if all_fields else {}
+                if name == "engineering" and spec.kind in ("poly_mtf", "poly_focus_mtf"):
+                    extra["wavelength"] = "All"
+                    payload["wavelength_nm"] = None
+                    payload["wavelengths_nm"] = lens.wavelengths
+                    if spec.kind == "poly_mtf":
+                        extra["maximum_frequency"] = options.maximum_frequency or max(100.0, float(spec.frequency) * 1.25)
+                elif op in ("geo_mtf", "geo_focus_mtf", "mtf_field", "huygens_focus_mtf", "huygens_field_mtf"):
+                    extra.update(
+                        frequency=getattr(spec, "frequency", 50.0),
+                        maximum_frequency=options.maximum_frequency or max(100.0, float(getattr(spec, "frequency", 50.0)) * 1.25),
+                        use_polarization=options.use_polarization,
+                        use_dashes=options.use_dashes,
+                    )
+                    if op in ("geo_focus_mtf", "huygens_focus_mtf") and hasattr(spec, "steps") and hasattr(spec, "half_span_mm"):
+                        extra.update(number_of_steps=spec.steps, delta_focus=spec.half_span_mm / spec.steps)
                 if op == "focus_mtf":
                     extra.update(number_of_steps=spec.steps, delta_focus=spec.half_span_mm/spec.steps,
                                  use_polarization=options.use_polarization, use_dashes=options.use_dashes)
@@ -423,7 +565,7 @@ def run_with_engine(
     if engine not in ("zemax", "both"):
         raise ValueError(f"不支持的计算引擎：{engine}")
     spec = TOOLS[name][0].model_validate(args) if name in ZEMAX_CAPABLE_TOOLS else None
-    if spec is None or (name == "engineering" and spec.kind not in _ENGINEERING):
+    if spec is None or (name == "engineering" and spec.kind not in _ENGINEERING) or (name == "wave_optics" and spec.kind not in _WAVE_OPTICS):
         if engine == "zemax":
             raise ValueError("该分析尚无 Zemax 对应项，请选择 Optiland 原生引擎。")
         result = native_executor()

@@ -14,8 +14,8 @@ from pydantic import Field
 from scipy.ndimage import map_coordinates, rotate
 from scipy.signal import fftconvolve
 
-from .aberrations import _field, _system
-from .imaging import chief_intercept, chief_ray, fft_psf, field_axis, normalized_field, optic, shared_aperture
+from .aberrations import _system
+from .imaging import chief_intercept, chief_ray, fft_psf, field_axis, normalized_field, optic, selected_field as _field, shared_aperture
 from .model import Lens, Model, propagation_signs, require_coaxial, require_transmissive
 
 
@@ -124,6 +124,20 @@ class ImageSimulation(Model):
     include_distortion: bool = Field(default=True, description="是否施加真实主光线畸变与倍率色差")
     include_illumination: bool = Field(default=True, description="是否施加真实相对照度衰减")
     include_psf: bool = Field(default=True, description="是否施加空变衍射 FFT PSF 卷积")
+    spectral_mode: Literal[
+        "visible", "lltv", "lwir_white_hot", "lwir_black_hot", "lwir_ironbow",
+    ] = Field(
+        default="visible",
+        description="成像波段模式：visible(可见光)、lltv(微光夜视)、lwir_white_hot(长波红外白热)、lwir_black_hot(长波红外黑热)、lwir_ironbow(长波红外铁红伪彩)",
+    )
+    thermal_netd_mk: float = Field(default=50.0, ge=0.0, le=500.0, description="红外热像仪噪声等效温差 NETD（mK）")
+    motion_speed_mps: float = Field(default=0.0, ge=0.0, le=500.0, description="目标相对横向运动速度（m/s）")
+    motion_angle_deg: float = Field(default=0.0, ge=-180.0, le=180.0, description="目标运动模糊方向角（°）")
+    jitter_urad: float = Field(default=0.0, ge=0.0, le=5000.0, description="平台/吊舱残余角抖动 RMS（μrad）")
+    target_critical_dim_m: float | None = Field(
+        default=None, gt=0,
+        description="目标特征尺寸（m，用于 Johnson 准则探测/识别/辨认判读）",
+    )
 
 
 class FiberCoupling(Model):
@@ -150,6 +164,176 @@ class FiberCoupling(Model):
     scan_tilt_deg: float = Field(default=5.0, gt=0, le=30.0, description="倾斜扫描半幅（°）")
     scan_defocus_um: float = Field(default=50.0, gt=0, le=2000.0, description="轴向离焦扫描半幅（μm）")
     scan_points: int = Field(default=21, ge=5, le=81, description="每条失调扫描曲线的采样点数")
+
+
+def _apply_motion_and_jitter(
+    img: np.ndarray,
+    *,
+    efl_mm: float,
+    object_distance_m: float | None,
+    pixel_pitch_um: float,
+    exposure_ms: float,
+    motion_speed_mps: float,
+    motion_angle_deg: float,
+    jitter_urad: float,
+) -> tuple[np.ndarray, dict]:
+    """Apply linear target motion blur and high-frequency platform/gimbal jitter PSF."""
+    dist_m = float(object_distance_m) if (object_distance_m and object_distance_m > 0) else 50.0
+    exp_s = max(0.0, float(exposure_ms)) * 1e-3
+    pitch_um = max(0.1, float(pixel_pitch_um))
+    efl = max(0.5, abs(float(efl_mm)))
+
+    motion_blur_px = (efl * (float(motion_speed_mps) * exp_s / dist_m) * 1000.0) / pitch_um if motion_speed_mps > 0 else 0.0
+    jitter_blur_px = (efl * (float(jitter_urad) * 1e-6) * 1000.0) / pitch_um if jitter_urad > 0 else 0.0
+
+    out = img
+    if motion_blur_px > 0.35 or jitter_blur_px > 0.2:
+        # Build combined 2D kernel
+        half_m = int(math.ceil(motion_blur_px * 0.5))
+        half_j = int(math.ceil(jitter_blur_px * 3.0))
+        rad = max(2, min(48, half_m + half_j + 1))
+        ksize = 2 * rad + 1
+        kernel = np.zeros((ksize, ksize), dtype=float)
+        if motion_blur_px > 0.35:
+            steps = max(3, int(math.ceil(motion_blur_px * 3.0)))
+            ang = math.radians(float(motion_angle_deg))
+            ca, sa = math.cos(ang), math.sin(ang)
+            ts = np.linspace(-0.5 * motion_blur_px, 0.5 * motion_blur_px, steps)
+            for t in ts:
+                kx = rad + t * ca
+                ky = rad - t * sa
+                ix, iy = int(math.floor(kx)), int(math.floor(ky))
+                fx, fy = kx - ix, ky - iy
+                for dx, wx in ((0, 1.0 - fx), (1, fx)):
+                    for dy, wy in ((0, 1.0 - fy), (1, fy)):
+                        xx, yy = ix + dx, iy + dy
+                        if 0 <= xx < ksize and 0 <= yy < ksize:
+                            kernel[yy, xx] += wx * wy
+        else:
+            kernel[rad, rad] = 1.0
+        ksum = float(kernel.sum())
+        if ksum > 0:
+            kernel /= ksum
+        if jitter_blur_px > 0.2:
+            yy, xx = np.mgrid[-rad:rad + 1, -rad:rad + 1]
+            g = np.exp(-0.5 * (xx * xx + yy * yy) / (jitter_blur_px * jitter_blur_px))
+            g /= float(g.sum())
+            kernel = fftconvolve(kernel, g, mode="same")
+            ksum = float(kernel.sum())
+            if ksum > 0:
+                kernel /= ksum
+
+        if out.ndim == 3:
+            out = np.stack([fftconvolve(out[:, :, c], kernel, mode="same") for c in range(out.shape[2])], axis=-1)
+        else:
+            out = fftconvolve(out, kernel, mode="same")
+        out = np.clip(out, 0.0, 1.0)
+
+    return out, {
+        "efl_mm": float(efl),
+        "exposure_ms": float(exposure_ms),
+        "motion_speed_mps": float(motion_speed_mps),
+        "motion_angle_deg": float(motion_angle_deg),
+        "jitter_urad": float(jitter_urad),
+        "motion_blur_px": float(motion_blur_px),
+        "jitter_blur_px": float(jitter_blur_px),
+    }
+
+
+def _ironbow_lut(v: np.ndarray) -> np.ndarray:
+    """Map scalar [0,1] thermal intensity to Ironbow RGB palette."""
+    stops = np.array([0.0, 0.18, 0.38, 0.60, 0.80, 1.0], dtype=float)
+    r = np.interp(v, stops, [0.02, 0.18, 0.58, 0.90, 0.99, 1.00])
+    g = np.interp(v, stops, [0.01, 0.04, 0.10, 0.34, 0.78, 0.99])
+    b = np.interp(v, stops, [0.08, 0.42, 0.52, 0.16, 0.06, 0.88])
+    return np.stack([r, g, b], axis=-1)
+
+
+def _apply_spectral_mode(
+    img: np.ndarray,
+    inside: np.ndarray,
+    *,
+    spectral_mode: str,
+    thermal_netd_mk: float,
+) -> tuple[np.ndarray, dict | None]:
+    if spectral_mode == "visible":
+        return img, None
+    gray = (0.299 * img[:, :, 0] + 0.587 * img[:, :, 1] + 0.114 * img[:, :, 2]) if img.ndim == 3 else img.copy()
+    rng = np.random.default_rng(2026)
+
+    if spectral_mode == "lltv":
+        # Low-light image intensifier (P43 green phosphor + slight shot noise)
+        noise = rng.normal(0.0, 0.032, size=gray.shape)
+        val = np.clip(np.power(np.clip(gray, 0.0, 1.0), 0.78) * 1.15 + noise, 0.0, 1.0)
+        rgb = np.stack([val * 0.16, val * 0.96, val * 0.32], axis=-1)
+        rgb = np.where(inside[:, :, None], rgb, 0.0)
+        return np.clip(rgb, 0.0, 1.0), {"mode": "lltv", "label": "微光夜视 (P43)"}
+
+    # LWIR thermal modes (8-14 um): add NETD noise assuming 40 K display dynamic span
+    netd_k = max(0.0, float(thermal_netd_mk)) * 1e-3
+    sigma = netd_k / 40.0
+    if sigma > 0:
+        gray = np.clip(gray + rng.normal(0.0, sigma, size=gray.shape), 0.0, 1.0)
+    if spectral_mode == "lwir_black_hot":
+        inv = 1.0 - gray
+        rgb = np.stack([inv, inv, inv], axis=-1)
+        label = f"LWIR 黑热 (NETD {thermal_netd_mk:g} mK)"
+    elif spectral_mode == "lwir_ironbow":
+        rgb = _ironbow_lut(gray)
+        label = f"LWIR 铁红伪彩 (NETD {thermal_netd_mk:g} mK)"
+    else:
+        rgb = np.stack([gray, gray, gray], axis=-1)
+        label = f"LWIR 白热 (NETD {thermal_netd_mk:g} mK)"
+    rgb = np.where(inside[:, :, None], rgb, 0.0)
+    return np.clip(rgb, 0.0, 1.0), {
+        "mode": spectral_mode,
+        "label": label,
+        "thermal_netd_mk": float(thermal_netd_mk),
+    }
+
+
+def _compute_johnson_criteria(
+    *,
+    efl_mm: float,
+    object_distance_m: float | None,
+    target_critical_dim_m: float | None,
+    pixel_pitch_um: float,
+    motion_blur_px: float,
+    jitter_blur_px: float,
+    center_strehl: float | None,
+) -> dict | None:
+    if not object_distance_m or object_distance_m <= 0 or not target_critical_dim_m or target_critical_dim_m <= 0:
+        return None
+    efl = max(0.5, abs(float(efl_mm)))
+    pitch_um = max(0.1, float(pixel_pitch_um))
+    target_px = (float(target_critical_dim_m) * efl * 1000.0) / (float(object_distance_m) * pitch_um)
+    blur_sigma_px = math.sqrt((motion_blur_px ** 2) / 12.0 + jitter_blur_px ** 2)
+    # Optical resolution factor from Strehl (soft degradation)
+    opt_factor = math.sqrt(max(0.15, min(1.0, float(center_strehl)))) if center_strehl is not None else 1.0
+    resolved_cycles = (target_px * opt_factor) / (2.0 * math.sqrt(1.0 + blur_sigma_px ** 2))
+    det = resolved_cycles >= 1.0
+    rec = resolved_cycles >= 4.0
+    ident = resolved_cycles >= 6.4
+    if ident:
+        status_label, level = "可辨认 (ID)", "identification"
+    elif rec:
+        status_label, level = "可识别 (REC)", "recognition"
+    elif det:
+        status_label, level = "仅可探测 (DET)", "detection"
+    else:
+        status_label, level = "低于探测阈值", "none"
+    return {
+        "efl_mm": float(efl),
+        "critical_dim_m": float(target_critical_dim_m),
+        "object_distance_m": float(object_distance_m),
+        "target_pixels": float(target_px),
+        "resolved_cycles": float(resolved_cycles),
+        "detection": det,
+        "recognition": rec,
+        "identification": ident,
+        "level": level,
+        "status_label": status_label,
+    }
 
 
 def _encode_png_b64(img_float: np.ndarray) -> str:
@@ -736,9 +920,31 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     # 只在参考色覆盖的圆形视场内比较标准差，排除视场外的黑边。
     inside = rr_mm <= (full_height_mm if spec.include_distortion else ideal_h[-1])
 
+    try:
+        efl_mm = abs(float(ref_sys.paraxial.f2()))
+        if not math.isfinite(efl_mm) or efl_mm <= 0:
+            efl_mm = float(half_h_mm / max(1e-4, math.tan(math.radians(max_field))))
+    except Exception:
+        efl_mm = float(half_h_mm / max(1e-4, math.tan(math.radians(max_field))))
+
+    motion_info = None
+    if spec.motion_speed_mps > 0 or spec.jitter_urad > 0:
+        sim_img, motion_info = _apply_motion_and_jitter(
+            sim_img,
+            efl_mm=efl_mm,
+            object_distance_m=spec.object_distance_m,
+            pixel_pitch_um=float(sensor_pitch_um),
+            exposure_ms=float(spec.exposure_ms),
+            motion_speed_mps=float(spec.motion_speed_mps),
+            motion_angle_deg=float(spec.motion_angle_deg),
+            jitter_urad=float(spec.jitter_urad),
+        )
+
     illum_info = None
-    active_lux = spec.scene_lux if spec.scene_lux is not None else (
-        None if spec.illumination_preset == "daylight" else _ILLUMINATION_LUX.get(spec.illumination_preset)
+    active_lux = None if spec.spectral_mode.startswith("lwir_") else (
+        spec.scene_lux if spec.scene_lux is not None else (
+            None if spec.illumination_preset == "daylight" else _ILLUMINATION_LUX.get(spec.illumination_preset)
+        )
     )
     if active_lux is not None:
         try:
@@ -758,6 +964,24 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             auto_gain=bool(spec.auto_gain),
             preset=spec.illumination_preset,
         )
+
+    spectral_info = None
+    if spec.spectral_mode != "visible":
+        sim_img, spectral_info = _apply_spectral_mode(
+            sim_img, inside,
+            spectral_mode=spec.spectral_mode,
+            thermal_netd_mk=float(spec.thermal_netd_mk),
+        )
+
+    johnson_info = _compute_johnson_criteria(
+        efl_mm=efl_mm,
+        object_distance_m=spec.object_distance_m,
+        target_critical_dim_m=spec.target_critical_dim_m,
+        pixel_pitch_um=float(sensor_pitch_um),
+        motion_blur_px=float(motion_info["motion_blur_px"]) if motion_info else 0.0,
+        jitter_blur_px=float(motion_info["jitter_blur_px"]) if motion_info else 0.0,
+        center_strehl=ref_zones[0]["strehl"] if ref_zones else None,
+    )
 
     src_std = float(np.std(source_img[inside])) if inside.any() else 0.
     contrast_retention = float(np.std(sim_img[inside])) / src_std if src_std > 0 else None
@@ -782,8 +1006,12 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             "edge_strehl": ref_zones[-1]["strehl"] if ref_zones else None,
             "contrast_retention": contrast_retention,
         },
+        "efl_mm": float(efl_mm),
         "distance_simulation": dist_info,
         "illumination_simulation": illum_info,
+        "motion_simulation": motion_info,
+        "spectral_simulation": spectral_info,
+        "johnson_criteria": johnson_info,
         "psf_zones": ref_zones,
         "source_png_b64": _encode_png_b64(source_img),
         "simulated_png_b64": _encode_png_b64(sim_img),

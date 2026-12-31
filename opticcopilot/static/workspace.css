@@ -1219,3 +1219,21 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dSimImgWrap{flex:1;display:grid;place-items:center;min-height:240px;background:#0b1220;border-radius:6px;overflow:hidden;border:1px solid #cbd5e1}
 .stage3dSimImgWrap img{display:block;width:100%;max-width:360px;height:auto;object-fit:contain}
 .stage3dSimMetrics{display:grid;gap:3px;font-size:12px;color:#1c3d5e;padding-top:4px;border-top:1px solid #e2ecf5}
+
+.stage3dSimControls{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:11px;color:#274766;padding:4px 6px;background:#f4f8fc;border:1px solid #d9e6f3;border-radius:6px}
+.stage3dSimControls label{display:inline-flex;align-items:center;gap:3px}
+.stage3dSimControls input{width:54px;padding:2px 4px;font-size:11px;border:1px solid #bfd3e7;border-radius:4px;background:#fff;color:#143658}
+.stage3dJohnson{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;font-size:12px;background:#f1f5f9;border:1px solid #cbd5e1;color:#1e293b}
+.stage3dJohnsonBadge{font-weight:700;padding:1px 7px;border-radius:999px;font-size:11px;color:#fff;background:#64748b}
+.stage3dJohnsonBadge.lvl-identification{background:#15803d}
+.stage3dJohnsonBadge.lvl-recognition{background:#1d4ed8}
+.stage3dJohnsonBadge.lvl-detection{background:#b45309}
+.stage3dJohnsonBadge.lvl-none{background:#b91c1c}
+.stage3dSweepWrap{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid #d8e5f2}
+.stage3dSweepHead{display:flex;align-items:center;gap:6px;font-size:12px;color:#143658}
+.stage3dSweepHead strong{margin-right:auto}
+.stage3dSweepHead button{font-size:11px;padding:2px 7px;border:1px solid #b8d0e8;border-radius:5px;background:#fff;color:#143658;cursor:pointer}
+.stage3dSweepGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.stage3dSweepCard{background:#0b1220;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.stage3dSweepCard img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:contain}
+.stage3dSweepCap{padding:3px 6px;font-size:11px;color:#e2e8f0;background:#162235;line-height:1.35}

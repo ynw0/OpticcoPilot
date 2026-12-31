@@ -881,27 +881,32 @@ function openStage3DWindow() {
   const st=createStage3DState({fovDeg:maxField,illumination:"daylight",open:true});
   win._stage3dState=st;
   win._stage3dApi=mountDirectorStage3D(body,st,{
-    onSimulateFrame:async ({pngB64,objectDistanceM,illumination,refocus,imageSizePx})=>{
+    onSimulateFrame:async ({pngB64,objectDistanceM,illumination,refocus,imageSizePx,spectralMode,thermalNetdMk,exposureMs,motionSpeedMps,motionAngleDeg,jitterUrad,targetCriticalDimM})=>{
       const curLens=read();
       const mf=Math.max(5,...(curLens.fields||[14]).map(v=>Math.abs(Number(v)||0)));
       st.fovDeg=mf;
-      return await request("tool/image_simulation",{
-        lens:curLens,
-        args:{
-          target:"custom",
-          source_image_b64:pngB64,
-          object_distance_m:objectDistanceM,
-          preprojected_fov:true,
-          refocus_for_distance:Boolean(refocus),
-          illumination_preset:illumination||"daylight",
-          image_size_px:imageSizePx||256,
-          psf_grid:64,
-          psf_zones:3,
-          include_distortion:true,
-          include_illumination:true,
-          include_psf:true,
-        },
-      });
+      const args={
+        target:"custom",
+        source_image_b64:pngB64,
+        object_distance_m:objectDistanceM,
+        preprojected_fov:true,
+        refocus_for_distance:Boolean(refocus),
+        illumination_preset:illumination||"daylight",
+        spectral_mode:spectralMode||"visible",
+        thermal_netd_mk:Number(thermalNetdMk??50),
+        exposure_ms:Number(exposureMs??33.3),
+        motion_speed_mps:Number(motionSpeedMps??0),
+        motion_angle_deg:Number(motionAngleDeg??0),
+        jitter_urad:Number(jitterUrad??0),
+        image_size_px:imageSizePx||256,
+        psf_grid:64,
+        psf_zones:3,
+        include_distortion:true,
+        include_illumination:true,
+        include_psf:true,
+      };
+      if(targetCriticalDimM>0)args.target_critical_dim_m=Number(targetCriticalDimM);
+      return await request("tool/image_simulation",{lens:curLens,args});
     },
   });
   return win;

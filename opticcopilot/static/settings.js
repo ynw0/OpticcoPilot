@@ -531,19 +531,38 @@ async function settingsDialog(page,initial="") {
         const note=reportElement("small","");
         function describe(){
           const current=thinking[key];
-          note.textContent=current?.source?[current.source,...current.levels].join(" · "):"仅发送短题，可能产生费用";
+          if(!current?.source){note.textContent="仅发送极短探测请求，可能产生少量费用";return;}
+          const parts=[current.source];
+          if(current.levels?.length)parts.push("思考 "+current.levels.join("/"));
+          if(current.context_window)parts.push("上下文 "+fmt(current.context_window));
+          if(current.max_output_tokens)parts.push("输出 "+fmt(current.max_output_tokens));
+          const m=current.modalities;
+          if(m){
+            const mark=v=>v===true?"✓":v===false?"✗":"?";
+            parts.push("图像"+mark(m.image)+" 音频"+mark(m.audio)+" 视频"+mark(m.video));
+          }
+          note.textContent=parts.join(" · ");
         }
         describe();
-        const probe=control("探测思考等级",async()=>{
+        const probe=control("探测模型能力",async()=>{
           if(!f.endpoint.reportValidity())return;
           if(endpoint&&!model){note.textContent="请填写模型名称。";return;}
-          probe.disabled=true;note.textContent="正在核对服务目录与参数支持…";
+          probe.disabled=true;note.textContent="正在探测思考等级、长度上限与图像/音频/视频支持…";
           try{
             const found=await request("agent/probe",{provider:f.provider.value||null,endpoint,model,output_parameter:drafts[key].output_parameter},
               endpoint&&f.secret.value.trim()?{"X-Model-Key":f.secret.value.trim()}:{});
             if(!group.isConnected)return;
             const choice=thinking[key]?.choice??p.reasoning_effort;
             thinking[key]={...found,choice:found.levels.includes(choice)?choice:"auto"};
+            let updated=false;
+            if(found.context_window>0){drafts[key].context_window=found.context_window;updated=true;}
+            if(found.max_output_tokens>0){
+              drafts[key].max_output_tokens=found.max_output_tokens;
+              if(drafts[key].context_window<=found.max_output_tokens)
+                drafts[key].context_window=found.max_output_tokens*2;
+              updated=true;
+            }
+            if(updated){showLimits();return;}
             describe();note.textContent+=" · 保存后生效";
           }catch(e){note.textContent=e.message;}
           finally{probe.disabled=false;}

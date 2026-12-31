@@ -59,7 +59,8 @@ function parameterPicker(container,current,item,select,compensator=false) {
 }
 
 function hasDesignVariables(plan) {
-  return !!plan?.variables?.length || !!plan?.limits?.configurations?.some(c=>
+  return !!plan?.stages?.glass_surfaces?.length || !!plan?.stages?.asphere_surfaces?.length ||
+    !!plan?.variables?.length || !!plan?.limits?.configurations?.some(c=>
     c.offsets?.some(o=>o.lower!=null && o.upper!=null));
 }
 

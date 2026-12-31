@@ -8,6 +8,7 @@ import numpy as np
 from pydantic import Field, model_validator
 from scipy.optimize import brentq, differential_evolution, least_squares, minimize
 
+from .asphere_limits import SHAPE_METRICS, shape_value
 from .assembly import (
     BoreFields,
     axial_envelope,
@@ -343,7 +344,7 @@ class FieldRmsLimit(Model):
 
 MAX_OPERANDS = 80
 THICKNESS_METRICS = {"MINTH", "MINEDGE"}
-FACE_METRICS = {"IMGDIST", "EDGE", "GAP", "MINGAP", "BOREGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
+FACE_METRICS = SHAPE_METRICS | {"IMGDIST", "EDGE", "GAP", "MINGAP", "BOREGAP", "SPACER", "CURV", "CONIC"} | THICKNESS_METRICS
 SIZE_METRICS = {"IMGDIST", "TTL", "AXSPAN", "GAP", "EDGE", "MINGAP", "BOREGAP", "SPACER"} | THICKNESS_METRICS
 RAY_METRICS = {"REAR": ("xyz_mm", None), "REAX": ("xyz_mm", 0), "REAY": ("xyz_mm", 1), "REAZ": ("xyz_mm", 2),
                "REAA": ("lmn", 0), "REAB": ("lmn", 1), "REAC": ("lmn", 2),
@@ -357,7 +358,7 @@ SPOT_KEYS = {"RMS": "rms_um", "RMSX": "rms_x_um", "RMSY": "rms_y_um", "R80": "ee
 OPERAND_UNITS = {
     **dict.fromkeys((*SIZE_METRICS, *AXIS_FOCALS, "EFL", "BFL", "FOCUS_OFFSET", "EPD", "CHIEF", "CHRD", "YNIP",
                      "REAX", "REAY", "REAZ", "REAR", "OPL"), "mm"),
-    **dict.fromkeys((*SPOT_KEYS, "AIMERR"), "μm"),
+    **dict.fromkeys((*SPOT_KEYS, "AIMERR", "BFSDEV", "BFSRMS"), "μm"),
     **dict.fromkeys(("AOI", "CRA", "TCOB", "TCIM"), "°"),
     **dict.fromkeys(("DIST", "PUPX", "PUPY"), "%"),
     "CURV": "mm⁻¹", "WFE": "λ", "ZERN": "λ",
@@ -396,6 +397,7 @@ class Operand(BoreFields):
         "CHRD", "AIMERR", "YNIP", "VCX", "VCY", "VDX", "VDY", "VIGN", "PUPX", "PUPY",
         "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "IF",
         "EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "TTL", "IMGDIST", "EDGE", "GAP", "MINGAP", "MINTH", "MINEDGE", "AXSPAN", "SPACER", "BOREGAP",
+        "MAXSLOPE", "INFLECT", "SLOPEREV", "BFSDEV", "BFSRMS",
         "CURV", "CONIC", "WFE", "STREHL", "MECS", "MECT", "MECA", "FOUC",
     ]
     field_deg: float | None = Field(default=None, ge=0, lt=90)
@@ -570,6 +572,9 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
     if key in FACE_METRICS:
         i = operand.surface
         s = lens.surfaces[i - 1]
+        if key in SHAPE_METRICS:
+            yield shape_value(s, i, key, analyses)
+            return
         if key in ("CURV", "CONIC"):
             curvature = 1 / s.radius if s.radius else 0.0
             yield f"面 {i}", curvature if key == "CURV" else s.conic
@@ -978,7 +983,19 @@ class Limits(Model):
         return self.max_rms_um
 
 
+class Stages(Model):
+    glass_surfaces: list[int] = Field(default_factory=list, description="同时优化 nd/Vd 的玻璃入射面号")
+    catalog: str | None = Field(default=None, description="吸附目录，例如 agf:SCHOTT")
+    nd_range: tuple[Positive, Positive] = (1.4, 2.1)
+    vd_range: tuple[Positive, Positive] = (15, 100)
+    neighbors: int = Field(default=3, ge=1, le=50, description="每片按实际色散挑选的候选数")
+    asphere_surfaces: list[int] = Field(default_factory=list, description="多面同步逐阶放开 A4 至 max_order")
+    max_order: Literal[4, 6, 8, 10] = 8
+    edge_um: Positive = Field(default=10, description="每项边缘矢高相对初值的允许变化 μm")
+
+
 class Optimization(Model):
+    stages: Stages | None = Field(default=None, description="按曲率与焦面、间隔与模型玻璃、实材、多面升阶、完整评价分阶段执行")
     search_rings: int = Field(default=6, ge=2, le=64, description="优化搜索的六角瞳采样环数，不超过复核环数")
     method: Literal["least_squares", "dls", "orthogonal", "hammer", "differential_evolution"] = "least_squares"
     hammer_radius: float = Field(default=0.15, gt=0, le=1, description="本地 Hammer 初始扰动半径占变量区间的比例")
@@ -987,7 +1004,7 @@ class Optimization(Model):
     initial_damping: float = Field(default=0.01, ge=1e-12, le=1e12, description="DLS 初始无量纲阻尼")
     difference_step: float = Field(default=1e-5, ge=1e-10, le=0.1, description="DLS 差分步长占变量区间的比例")
     # ZMX 变量标记只指定参数。缺边界的变量可保存、编辑和回写，但不能进入求解器。
-    variables: list[Variable | Parameter] = Field(default_factory=list, max_length=30)
+    variables: list[Variable | Parameter] = Field(default_factory=list)
     limits: Limits = Field(default_factory=Limits)
     starts: int = Field(default_factory=lambda data: 6 if data.get("method") == "hammer" else 1,
                         ge=1, le=32, description="起点总数含当前设计，Hammer 默认 6，其他默认 1")
@@ -1045,8 +1062,6 @@ class Optimization(Model):
             raise ValueError("搜索环数不能超过复核环数。")
         # 差分进化必须有初始种群和至少一代试验向量。
         count = len(self.variables) + len(self.local_variables)
-        if count > 30:
-            raise ValueError("共享变量与结构独立变量合计最多 30 个。")
         if self.method == "orthogonal" and self.direction_tolerance >= self.direction_step:
             raise ValueError("正交下降的停止步长须小于初始步长。")
         if self.method == "hammer" and self.starts < 2:
@@ -1441,6 +1456,10 @@ def optimize(lens: Lens, plan: Optimization, *, record_trace=True):
     plan.limits.check_fields(lens)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
         raise ValueError("评价表只有零权重监视行，优化前请设置正权重目标。")
+    if plan.stages is not None:
+        from .stages import staged_optimize
+
+        return staged_optimize(lens, plan, record_trace=record_trace)
     x, bounds = plan.bounds(lens)
     before = summary(lens, plan.limits)
     baseline = _optimization_point(plan, "优化基准", x, lens=lens, report=before)
@@ -1538,12 +1557,25 @@ def optimize(lens: Lens, plan: Optimization, *, record_trace=True):
             elif not hammer:
                 start = rng.uniform(*bounds)
             elif (i+1) % 3 == 0:
-                start = global_points[(i+1)//3-1]
-                origin = dict(kind="latin_hypercube")
+                # 从未用分层起点中，优先走向离已访问起点和局部解最远的位置。
+                known = [r["initial"] for r in runs] + [r["alternative"]["point"] for r in runs if r["alternative"]]
+                distances = np.linalg.norm((global_points[:, None, :] - known)/(upper-lower), axis=2).min(axis=1)
+                pick = int(np.argmax(distances))
+                start = global_points[pick]
+                global_points = np.delete(global_points, pick, axis=0)
+                origin = dict(kind="latin_hypercube", separation=float(distances[pick]))
             else:
                 span = radius * (upper-lower)
                 start = rng.uniform(np.maximum(lower, anchor-span), np.minimum(upper, anchor+span))
                 origin = dict(kind="local", radius=radius, parent=selected, center=anchor.tolist())
+                # 全域探索未改善时，从新盆地的合格解朝当前最优解的反向外推。
+                previous = runs[-1]
+                if previous["origin"]["kind"] == "latin_hypercube" and previous["alternative"] and selected != i:
+                    other = np.asarray(previous["alternative"]["point"])
+                    delta = other-anchor
+                    if np.linalg.norm(delta/(upper-lower)) > radius:
+                        start = np.clip(start + delta*(1+rng.uniform()), lower, upper)
+                        origin.update(extrapolated_from=i)
             result = _solve(lens, plan, x, start, bounds, before, rng, i + 1, record_trace)
             points.extend(result.pop("points"))
             runs.append(
@@ -1608,6 +1640,14 @@ def optimize(lens: Lens, plan: Optimization, *, record_trace=True):
     }
 
 
+def _probe(lens, plan, point):
+    try:
+        candidate, settings = plan.at_point(lens, point)
+        return candidate, summary(candidate, settings, plan.search_rings)
+    except (ValueError, ArithmeticError) as exc:
+        return None, str(exc)
+
+
 def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
     limits = plan.limits
     counts = {"evaluations": 0, "invalid": 0}
@@ -1667,12 +1707,13 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
 
     feasible_points = {}
 
-    def evaluate(y):
+    def evaluate(y, computed=None):
         progress(f"起点 {run_number}/{plan.starts} · 已评价", counts["evaluations"])
         counts["evaluations"] += 1
         try:
-            candidate, settings = plan.at_point(lens, y)
-            report = summary(candidate, settings, plan.search_rings)
+            candidate, report = computed if computed is not None else _probe(lens, plan, y)
+            if candidate is None:
+                raise ValueError(report)
             values = residual(report)
             if not np.isfinite(values).all():
                 raise ValueError("优化残差非有限值。")
@@ -1693,7 +1734,22 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
         return values
 
     if plan.method in ("dls", "hammer"):
-        solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points)
+        from concurrent.futures import ThreadPoolExecutor
+        from . import compute_pool, jobs
+
+        parallel = len(x) > 1 and not jobs.is_worker_process() and not compute_pool.is_inprocess_mode()
+        if parallel:
+            pool = compute_pool.get_pool()
+            check = jobs.bound_cancel_check()
+
+            def parallel_probe(point):
+                return pool.run_callable("opticcopilot.design:_probe", lens, plan, point, cancel_check=check)
+
+            with ThreadPoolExecutor(max_workers=min(pool.max_workers, len(x))) as executor:
+                solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points,
+                                                batch=lambda probes: executor.map(parallel_probe, probes))
+        else:
+            solution = damped_least_squares(evaluate, start, bounds, plan, feasible_points)
     elif plan.method == "orthogonal":
         solution = orthogonal_descent(evaluate, start, bounds, plan, feasible_points)
     elif plan.method == "differential_evolution":

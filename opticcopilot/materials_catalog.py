@@ -331,7 +331,7 @@ def _inventory(include_codes=False, *, conflicts=None):
     return items
 
 
-def match_glasses(lens: Lens, spec: GlassMatch):
+def match_glasses(lens: Lens, spec: GlassMatch, *, reference=None):
     """Rank working-line index differences. Only substitute evaluates the lens."""
     if spec.surface > len(lens.surfaces):
         raise ValueError(f"S{spec.surface} 超出当前镜头的面号范围。")
@@ -342,7 +342,14 @@ def match_glasses(lens: Lens, spec: GlassMatch):
     target = [surface.index(i) for i in range(len(waves))]
     if all(n == 1 for n in target):
         raise ValueError(f"S{spec.surface} 面后为空气，请选择有玻璃或数值折射率的面。")
-    weights = lens.wavelength_weights or [1.0] * len(waves)
+    weights = list(lens.wavelength_weights or [1.0] * len(waves))
+    if reference is not None:
+        extra_weight = sum(weights) / len(weights)
+        for wave, index in zip(*reference, strict=True):
+            if wave not in waves:
+                waves += (wave,)
+                target.append(index)
+                weights.append(extra_weight)
     weight_sum = sum(weights)
     env = lens.environment
     temperature = env.temperature_c if env else None

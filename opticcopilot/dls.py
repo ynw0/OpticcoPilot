@@ -6,7 +6,7 @@ import numpy as np
 from scipy.optimize import OptimizeResult, lsq_linear
 
 
-def damped_least_squares(evaluate, start, bounds, plan, feasible_points):
+def damped_least_squares(evaluate, start, bounds, plan, feasible_points, *, batch=None):
     """用 BVLS 求解增广系统，按实际下降与线性预测的比值调整阻尼。"""
     lower, upper = np.asarray(bounds, dtype=float)
     width = upper - lower
@@ -23,11 +23,11 @@ def damped_least_squares(evaluate, start, bounds, plan, feasible_points):
                            accepted_steps=sum(s["accepted"] for s in steps))
         return OptimizeResult(x=x, success=success, message=message, dls=diagnostics)
 
-    def sample(point):
+    def sample(point, computed=None):
         nonlocal evaluations
         evaluations += 1
         try:
-            residual, merit = evaluate(point)
+            residual, merit = evaluate(point) if computed is None else evaluate(point, computed)
             cost = float(residual @ residual)
             if not math.isfinite(cost):
                 raise ValueError("残差平方和非有限值。")
@@ -51,23 +51,28 @@ def damped_least_squares(evaluate, start, bounds, plan, feasible_points):
             return finish("剩余预算不足一次线性化和试步")
         # 优先向区间较宽一侧差分。光线或几何无效时只尝试另一侧，绝不对惩罚常量求导。
         jac = np.empty((len(residual), len(x)))
-        for j in range(len(x)):
-            sign = 1 if upper[j] - x[j] >= x[j] - lower[j] else -1
-            for direction in (sign, -sign):
-                probe = x.copy()
-                probe[j] = np.clip(x[j] + direction * plan.difference_step * width[j],
-                                   lower[j], upper[j])
-                h = (probe[j] - x[j]) / width[j]
-                if h == 0:
-                    continue
-                if evaluations >= budget:
-                    return finish("差分评价预算用尽")
-                sampled = sample(probe)
-                if sampled is not None:
-                    jac[:, j] = (sampled[0] - residual) / h
-                    break
+        signs = np.where(upper-x >= x-lower, 1., -1.)
+        probes = np.tile(x, (len(x), 1))
+        np.fill_diagonal(probes, np.clip(x + signs*plan.difference_step*width, lower, upper))
+        reports = batch(probes) if batch else [None]*len(x)
+        retry = []
+        for j, (probe, report) in enumerate(zip(probes, reports, strict=True)):
+            h = (probe[j]-x[j])/width[j]
+            result = sample(probe, report)
+            if result is None or h == 0:
+                retry.append(j)
             else:
+                jac[:, j] = (result[0]-residual)/h
+        for j in retry:
+            if evaluations >= budget:
+                return finish("差分评价预算用尽")
+            probe = x.copy()
+            probe[j] = np.clip(x[j]-signs[j]*plan.difference_step*width[j], lower[j], upper[j])
+            h = (probe[j]-x[j])/width[j]
+            result = sample(probe) if h else None
+            if result is None:
                 return finish(f"变量 {j+1} 无有效差分方向")
+            jac[:, j] = (result[0]-residual)/h
 
         # Marquardt 列尺度，防止曲率半径与高阶非球面系数的量级差主导阻尼。
         scale = np.linalg.norm(jac, axis=0)

@@ -21,6 +21,7 @@ const metrics = {
   EFLX:"X 有效焦距 mm", EFLY:"Y 有效焦距 mm", BFLX:"X 后焦距 mm", BFLY:"Y 后焦距 mm",
   FOCUS_OFFSET:"近轴像面偏差 mm（正值在像面后）", FNO: "像方 F/#",
   WFNO:"工作 F/# · 四边缘", SFNO:"弧矢工作 F/# · X", TFNO:"子午工作 F/# · Y",
+  MAXSLOPE:"最大绝对斜率", INFLECT:"拐点数", SLOPEREV:"斜率反向变化量", BFSDEV:"最佳拟合球最大偏离 μm", BFSRMS:"最佳拟合球 RMS μm",
   CURV:"曲率 mm⁻¹", CONIC:"圆锥系数", TTL: "首面至像面 mm", GAP: "轴向间距 mm", EDGE: "公共半径处边厚 mm", MINGAP: "最小轴向间隙 mm",
   BOREGAP:"镜筒单边间隙 mm", SPACER:"平隔圈可用厚度 mm", MINTH:"全径最小片厚 mm", MINEDGE:"环带最小边厚 mm", AXSPAN:"镜组轴向包络 mm",
   ...rowMetrics,
@@ -184,7 +185,7 @@ function operandEditor(current, operands, number, select) {
           || (field === b && ["MIN","MAX"].includes(key));
       }
       const wasDisabled = surface.disabled;
-      surface.disabled = !ray && !chief && !["IMGDIST","CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
+      surface.disabled = !ray && !chief && !["IMGDIST","CURV","CONIC","MAXSLOPE","INFLECT","SLOPEREV","BFSDEV","BFSRMS","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","YNIP"].includes(key);
       surface.options[0].hidden = surface.options[0].disabled = !ray;
       surface.options[1].hidden = surface.options[1].disabled = !chief;
       if (chief && (wasDisabled || surface.value === "image")) surface.value = "all";
@@ -197,7 +198,7 @@ function operandEditor(current, operands, number, select) {
         input.parentElement.hidden=barrel;
         if (chief || key === "AIMERR") input.value = "0";
       }
-      wave.disabled = combined || ["IMGDIST","CURV","CONIC","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
+      wave.disabled = combined || ["IMGDIST","CURV","CONIC","MAXSLOPE","INFLECT","SLOPEREV","BFSDEV","BFSRMS","EDGE","GAP","MINGAP","BOREGAP","SPACER","MINTH","MINEDGE","AXSPAN","TTL"].includes(key);
       angle.disabled = wave.disabled || ["EPD", "EFL", "BFL", "EFLX", "EFLY", "BFLX", "BFLY", "FOCUS_OFFSET", "FNO", "YNIP"].includes(key);
       wave.disabled ||= ["POLYT","POLYS"].includes(key);
       freqInput.disabled = !contrast && !["MTFT", "MTFS", "POLYT", "POLYS"].includes(key);
@@ -514,9 +515,21 @@ function studyResult(name, data, entry=null) {
   const a = data.before ?? data, b = data.after ?? data;
   panel.append(b.rings+" 环 · 评价函数 " + (data.before ? fmt(a.merit, 6) + " → " : "") +
     fmt(b.merit, 6) + " · " + (b.violations.join("；") || "满足已设硬约束"));
-  if (data.trajectory) panel.append(bar(control("回放优化轨迹",()=>optimizationTrajectory(data)),
+  if(data.stages){
+    analysisTable(["阶段","变量数","评价次数","阶段初值","阶段末值","采用","求解状态"],data.stages.map(s=>[
+      s.stage,s.variables?.length??"—",s.evaluations,fmt(s.before,7),fmt(s.after,7),s.accepted?"是":"否",s.status??""
+    ]),panel);
+    for(const stage of data.stages){
+      if(stage.model_glass)analysisTable(["模型玻璃面","nd","Vd"],stage.model_glass.map(g=>
+        [g.surface,fmt(g.nd,7),fmt(g.vd,5)]),panel);
+      if(stage.trials)analysisTable(["实材组合","评价值","约束与追迹"],stage.trials.map(t=>[
+        Object.entries(t.materials).map(([n,v])=>"S"+n+" "+v).join(" · "),t.error?"—":fmt(t.merit,7),
+        t.error??(t.violations.join("、")||"通过")]),panel);
+    }
+  }
+  if (data.trajectory) panel.append(bar(control(data.stages?"回放最终阶段":"回放优化轨迹",()=>optimizationTrajectory(data)),
     data.evaluations+" 次搜索 · "+data.invalid+" 次无效搜索 · "+data.verification_evaluations+" 次加密复核"));
-  if (["orthogonal", "dls", "hammer"].includes(data.method)) solverReport(data, panel, entry, historical);
+  if (data.runs?.length && ["orthogonal", "dls", "hammer"].includes(data.method)) solverReport(data, panel, entry, historical);
   if (data.hammer) panel.append(bar(data.selected_start
     ? "以下为搜索入选方案的复核数据 · 起点 "+data.selected_start
     : "以下为原设计的复核数据"));
@@ -602,12 +615,12 @@ function hammerReport(data, panel, entry, labels, display, historical) {
   const source = {original:"原设计", local:"局部扰动", latin_hypercube:"全区间分层"};
   const stage = {terminal:"求解末点", shortlist:"搜索优选", backtrack:"回退"};
   const state = {pass:"合格",fail:"超限",invalid:"无法复核"};
-  const origin = r => r.origin.kind === "local"
+  const origin = r => r.origin.extrapolated_from ? "跨区外推 · 起点 "+r.origin.extrapolated_from : r.origin.kind === "local"
     ? (r.origin.parent ? "起点 "+r.origin.parent : "原设计")+" ±"+display(100*r.origin.radius)+"%"
     : source[r.origin.kind];
   const exportChecks = () => {
     const rows = data.runs.flatMap((r,i)=>r.verification.map((v,j)=>[
-      i+1,source[r.origin.kind],r.origin.parent,r.origin.radius,r.evaluations,j+1,stage[v.source],
+      i+1,origin(r),r.origin.parent,r.origin.radius,r.evaluations,j+1,stage[v.source],
       state[v.state],v.merit,v.rms_um,v.error||v.violations?.join("，"),...v.point
     ]));
     saveTableCsv("Hammer-复核",["起点","来源","父起点","归一半径","搜索次数","复核序号","复核来源",

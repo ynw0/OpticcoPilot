@@ -244,6 +244,9 @@ def _brief(data):
                 "axially_separated": sum(d.get("applicable") is False for d in dimensions),
                 "dimensions": sorted(dimensions, key=lambda d: (d["margin_mm"] is None, d["margin_mm"]))[:10],
                 "notice": "尺寸行按余量从小到大节选最多 10 项，完整结果见计算记录。"}
+    if data.get("stages"):
+        report["stages"] = [{k: v for k, v in row.items() if k not in ("variables", "trials")}
+                            for row in data["stages"]]
     for key in ("improved", "converged", "feasible", "method", "seed", "selected_start",
                 "raw_passed", "raw_unknown", "rescued", "incomplete_searches", "invalid",
                 "sample", "state", "shift", "reason", "error", "passed", "failed", "unknown", "trials", "wavelength_nm",

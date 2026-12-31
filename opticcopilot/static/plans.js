@@ -164,7 +164,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     container.append(el);
     return el;
   };
-  let method, starts, budget, scale, trials, damping, difference, step, tolerance, radius;
+  let method, starts, budget, scale, trials, damping, difference, step, tolerance, radius, readStages;
   if (optimizing) {
     const label = document.createElement("label");
     label.textContent = "优化方法";
@@ -224,6 +224,36 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       for (const input of fields.querySelectorAll("input")) input.disabled = options.hidden;
     };
     method.onchange();
+    const stage = plan.stages ?? {};
+    const toggle = document.createElement("input"), caption=document.createElement("label");
+    toggle.type="checkbox";toggle.checked=!!plan.stages;
+    caption.append(toggle,"分阶段优化");
+    const group=document.createElement("fieldset");
+    group.className="controls";group.style.gridColumn="1 / -1";
+    const legend=document.createElement("legend");
+    legend.textContent="曲率与焦面 → 间隔与玻璃 → 非球面升阶 → 完整评价";
+    group.append(legend);
+    const textField=(title,value,hint)=>{
+      const label=document.createElement("label"), input=document.createElement("input");
+      label.append(title,input);group.append(label);
+      input.value=value;input.placeholder=hint;
+      return input;
+    };
+    const glass=textField("模型玻璃面号",(stage.glass_surfaces??[]).join(", "),"如 1, 3");
+    const catalog=textField("吸附目录",stage.catalog??"","全部目录");
+    const neighbors=number(group,"每片候选数",stage.neighbors??3,true,true);
+    const nd=(stage.nd_range??[1.4,2.1]).map((n,i)=>number(group,i?"nd 上限":"nd 下限",n,true));
+    const vd=(stage.vd_range??[15,100]).map((n,i)=>number(group,i?"Vd 上限":"Vd 下限",n,true));
+    const aspheres=textField("升阶面号",(stage.asphere_surfaces??[]).join(", "),"如 2, 4, 6");
+    const order=select(group,[4,6,8,10].map(n=>[n,"升至 A"+n]),stage.max_order??8,"非球面最高阶");
+    const edge=number(group,"各项边缘变化 ±μm",stage.edge_um??10,true);
+    controls.append(caption,group);
+    toggle.onchange=()=>group.disabled=group.hidden=!toggle.checked;
+    toggle.onchange();
+    const numbers=input=>input.value.trim()?input.value.trim().split(/[,，\s]+/).map(Number):[];
+    readStages=()=>toggle.checked?{glass_surfaces:numbers(glass),catalog:catalog.value.trim()||null,
+      neighbors:neighbors(),nd_range:nd.map(get=>get()),vd_range:vd.map(get=>get()),
+      asphere_surfaces:numbers(aspheres),max_order:+order.value,edge_um:edge()}:null;
   } else {
     trials = number(controls, "抽样次数", plan.trials, true, true);
   }
@@ -518,6 +548,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     if (optimizing)
       Object.assign(next, {
         method: method.value,
+        stages: readStages(),
         search_rings: searchRings.valueAsNumber,
         ...(method.value === "orthogonal" ? {direction_step:step(), direction_tolerance:tolerance()} : {}),
         ...(method.value === "hammer" ? {hammer_radius:radius()} : {}),

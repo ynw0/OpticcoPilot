@@ -42,6 +42,13 @@ def _fit(surface, order):
                         max_abs_um=float(abs(error(radii[peak]))), peak_radius_mm=float(radii[peak] * surface.clear))
 
 
+def edge_variable(surface, number, power, edge_um):
+    span = edge_um / 1000 / surface.clear**power
+    name = f"a{power}"
+    center = getattr(surface, name)
+    return dict(surface=number, parameter=name, lower=center-span, upper=center+span)
+
+
 def _convert(lens, spec, number):
     if number > len(lens.surfaces):
         raise ValueError(f"S{number} 超出当前处方。")
@@ -67,10 +74,7 @@ def _convert(lens, spec, number):
     converted = Lens.model_validate(raw)
     plan = spec.plan.model_dump()
     for power in range(4, spec.max_order+1, 2):
-        name = f"a{power}"
-        span = spec.edge_um / 1000 / surface.clear**power
-        plan["variables"].append(dict(surface=number, parameter=name,
-                                      lower=target[name]-span, upper=target[name]+span))
+        plan["variables"].append(edge_variable(converted.surfaces[number-1], number, power, spec.edge_um))
     local = Optimization.model_validate(plan)
     local.check_variables(converted, require_bounds=True)
     return converted, local, fit

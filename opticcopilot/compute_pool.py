@@ -583,7 +583,8 @@ def _is_fanout_coordinator(name: str, args: dict[str, Any]) -> bool:
     return (
         name in ("candidate_study", "asphere_study")
         or (name == "substitute" and bool(args.get("optimization")))
-        or (name == "optimize" and int(args.get("starts") or 1) > 1 and args.get("method", "dls") != "hammer")
+        or (name == "optimize" and (args.get("stages") is not None or args.get("method") in ("dls", "hammer")
+                                    or int(args.get("starts") or 1) > 1))
     )
 
 

@@ -20,18 +20,6 @@ FIELD_TYPE_UNITS: dict[str, str] = {
 }
 
 
-def zemax_normalized_fields(points, mode="Radial"):
-    """按 OpticStudio 视场表的归一化方式转换为 Hx、Hy。"""
-    xy = np.asarray(points, dtype=float)
-    if mode == "Radial":
-        scale = np.linalg.norm(xy, axis=1).max()
-    elif mode == "Rectangular":
-        scale = np.abs(xy).max(axis=0)
-    else:
-        raise ValueError(f"不支持的 OpticStudio 视场归一化方式 {mode}。")
-    return np.divide(xy, scale, out=np.zeros_like(xy), where=scale != 0).tolist()
-
-
 class FieldConversion(Model):
     target_type: FieldType = Field(description="目标视场类型：angle / object_height / paraxial_image_height / real_image_height")
     line: int = Field(default=0, ge=0, description="换算与实像高反求使用的参考谱线索引，从 0 开始")

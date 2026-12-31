@@ -12,7 +12,6 @@ from pydantic import Field
 
 from . import zos_runner
 from .exchange import NativeSettings, _native_analysis, _run_analysis, _zemax_lock
-from .fields import zemax_normalized_fields
 from .jobs import progress
 from .model import Lens, Model
 from .spot_analysis import StandardSpot, _coordinates, _radii
@@ -81,25 +80,11 @@ class EngineOptions(Model):
     normalize: bool = False
 
 
-def _zemax_field_coords(system, lens):
-    """BatchRayTrace 的 Hx、Hy 以当前 OpticStudio 整张视场表归一化。"""
-    fields = system.SystemData.Fields
-    if fields.NumberOfFields != len(lens.fields):
-        raise ValueError("OpticStudio 视场数与当前处方不一致，无法按场号追迹。")
-    points = []
-    for number in range(1, fields.NumberOfFields + 1):
-        field = fields.GetField(number)
-        if field.Ignore:
-            raise ValueError(f"OpticStudio 已忽略 F{number}，请先核对视场表。")
-        points.append((field.X, field.Y))
-    return zemax_normalized_fields(points, str(fields.Normalization))
-
-
 def _zemax_single_ray(system, lens, spec):
     from .polarization import _INPUT_JONES, PolarizationRay, jones_parameters, resolve_input_state, transverse_stokes
 
     index = lens.field_index(spec.field_deg, spec.field_number)
-    hx, hy = _zemax_field_coords(system, lens)[index]
+    hx, hy = zos_runner.native_field_coords(system, len(lens.fields))[index]
     wave = spec.line + 1
     # 偏振接口不返回渐晕码，先用同场、同色、同瞳点的几何光线检查通光。
     ray = zos_runner.trace_rays(system, [(spec.px, spec.py)], hx, hy, wave)[0]
@@ -143,7 +128,7 @@ def _zemax_batch_spots(system, lens, spec, line_idx):
     pupil = _coordinates(sampling).tolist()
     lines = range(len(lens.wavelengths)) if sampling.line is None else [sampling.line]
     indices = sampling.field_indices(lens)
-    coords = _zemax_field_coords(system, lens)
+    coords = zos_runner.native_field_coords(system, len(lens.fields))
     weights = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     rows = []
     for index in indices:
@@ -192,7 +177,7 @@ def _zemax_footprint(system, lens, spec, line_idx):
     if spec.surface < 1 or spec.surface >= system.LDE.NumberOfSurfaces:
         raise ValueError(f"面号 {spec.surface} 超出 OpticStudio 镜面范围。")
     pupil = _coordinates(StandardSpot(sampling=spec.rings)).tolist()
-    coords = _zemax_field_coords(system, lens)
+    coords = zos_runner.native_field_coords(system, len(lens.fields))
     surface_obj = system.LDE.GetSurfaceAt(spec.surface)
     semi_diam = float(getattr(surface_obj, "SemiDiameter", 0.0) or 0.0)
     fields = []

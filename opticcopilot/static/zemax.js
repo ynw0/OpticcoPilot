@@ -52,7 +52,7 @@ function reviewZmx(report, name) {
   const next = report.candidate;
   const notes = document.createElement("p");
   notes.textContent = report.notes.join("\n") + "\n主波长 " + next.wavelengths[report.primary_line] +
-    " nm · 半视场 " + next.fields.join(" / ") + "°" +
+    " nm · " + FIELD_TYPE_META[next.field_type??"angle"].label + " " + next.fields.map((_,i)=>systemFieldLabel(next,i)).join(" / ") +
     (report.catalog_sources?.length ? "\nGCAT: " + report.catalog_sources.map(c=>c.catalog+" ("+({unavailable:"未提供","archive-no-match":"存档内无对应牌号"}[c.source]??(c.origin==="builtin"?"内置 AGF":c.source))+")").join(" → ") : "");
   const env=next.environment;
   const conditions=bar("原单位 "+report.source_unit+" · 工作台 mm · "+
@@ -496,13 +496,18 @@ function zosMeritTable(panel,report) {
     "S"+v.surface+"."+v.parameter+" ["+v.lower+", "+v.upper+"]"+(v.parameter==="conic"?"":" mm")).join("　")));
 }
 
+const zosFieldColumns=["场号","视场类型","视场 X","视场 Y","单位"];
+function zosFieldValues(r) {
+  return [r.field_number,FIELD_TYPE_META[r.field_type??"angle"].label,r.field_x,r.field_deg,r.field_unit];
+}
+
 function zosSpotTable(panel,check,reviewed) {
   const {rows,rings,max_rms_increase_um:limit}=check;
-  const header=["视场 °","波长 nm","发射","共同到达","原生前到达","原生后到达","原生错误数",
+  const header=[...zosFieldColumns,"波长 nm","发射","共同到达","原生前到达","原生后到达","原生错误数",
     "原生前 RMS μm","原生后 RMS μm","原生增量 μm","RMS 上限 μm","允许增量 μm","优化前最大落点差 μm"];
   if(reviewed)header.push("本地前到达","本地后到达","本地前 RMS μm","本地后 RMS μm","本地增量 μm","优化后最大落点差 μm");
   const data=rows.map(r=>{
-    const row=[r.field_deg,r.wavelength_nm,r.launched,r.common,r.arrived.native_before,r.arrived.native_after,r.native_errors,
+    const row=[...zosFieldValues(r),r.wavelength_nm,r.launched,r.common,r.arrived.native_before,r.arrived.native_after,r.native_errors,
       r.native_before_um,r.native_after_um,r.native_delta_um,r.rms_limit_um,limit,r.max_distance_before_um];
     if(reviewed)row.push(r.arrived.local_before,r.arrived.local_after,r.local_before_um,r.local_after_um,r.local_delta_um,r.max_distance_after_um);
     return row;
@@ -510,13 +515,13 @@ function zosSpotTable(panel,check,reviewed) {
   const name=reviewed?"双引擎光斑":"原生光斑";
   const section=document.createElement("section");
   section.className="zosSpots";
-  const columns=["视场 °","波长 nm","共同 / 发射","原生 RMS 前 → 后","原生增量"];
+  const columns=["视场","波长 nm","共同 / 发射","原生 RMS 前 → 后","原生增量"];
   if(reviewed)columns.push("本地 RMS 前 → 后","本地增量","最大落点差（后）");
   columns.push("RMS 上限");
   const num=x=>x==null?"—":String(Number(x.toPrecision(6)));
   const pair=(a,b)=>a==null?"—":num(a)+" → "+num(b);
   const table=reportTable(columns,rows.map(r=>[
-    r.field_deg,r.wavelength_nm,r.common+" / "+r.launched,pair(r.native_before_um,r.native_after_um),num(r.native_delta_um),
+    opticalFieldLabel(r),r.wavelength_nm,r.common+" / "+r.launched,pair(r.native_before_um,r.native_after_um),num(r.native_delta_um),
     ...(reviewed?[pair(r.local_before_um,r.local_after_um),num(r.local_delta_um),num(r.max_distance_after_um)]:[]),
     num(r.rms_limit_um)
   ]));
@@ -556,11 +561,14 @@ function zosComparisonTable(panel,report) {
   if(report.spot_check)zosSpotTable(panel,report.spot_check,false);
   if(report.optimization)zosMeritTable(panel,report);
   if(!report.comparisons.length)return;
-  const header=["视场 °","波长 nm","本地到达","原生到达","共同","错误","渐晕","本地 RMS μm","原生 RMS μm","最大偏差 μm"];
-  const data=report.comparisons.map(r=>[r.field_deg,r.wavelength_nm,r.local_arrived,r.native_arrived,r.common,
+  const header=["波长 nm","本地到达","原生到达","共同","错误","渐晕","本地 RMS μm","原生 RMS μm","最大偏差 μm"];
+  const data=report.comparisons.map(r=>[r.wavelength_nm,r.local_arrived,r.native_arrived,r.common,
     r.native_errors,r.native_vignetted,r.local_common_rms_um,r.native_common_rms_um,r.max_distance_um]);
-  panel.append(bar("两端 RMS 仅取共同到达的光线",control("对照 CSV",()=>saveTableCsv("ZOS-API 对照",header,data))));
-  analysisTable(header,data.map(row=>row.map(n=>n==null?"—":Number(n.toPrecision(7)))),panel);
+  const csvHeader=[...zosFieldColumns,"本地 Hx","本地 Hy","原生 Hx","原生 Hy",...header];
+  const csvRows=report.comparisons.map((r,i)=>[...zosFieldValues(r),r.local_hx,r.local_hy,r.native_hx,r.native_hy,...data[i]]);
+  panel.append(bar("两端 RMS 仅取共同到达的光线",control("对照 CSV",()=>saveTableCsv("ZOS-API 对照",csvHeader,csvRows))));
+  analysisTable(["视场",...header],data.map((row,i)=>[opticalFieldLabel(report.comparisons[i]),
+    ...row.map(n=>n==null?"—":Number(n.toPrecision(7)))]),panel);
 }
 
 function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
@@ -612,8 +620,8 @@ function zosReport(report,panel=info("ZOS-API 对照记录 · "+report.name)) {
   zosComparisonTable(panel,report);
   offerLdeReview(panel,report);
   panel.append(reportElement("h3","Optiland · 本地参考"));
-  analysisTable(["视场 °","波长 nm","发射","到达","RMS 半径 μm"],report.local.map(r=>[
-    r.field_deg,r.wavelength_nm,r.launched,r.arrived,fmt(r.rms_um,6)]),panel);
+  analysisTable(["视场","波长 nm","发射","到达","RMS 半径 μm"],report.local.map(r=>[
+    opticalFieldLabel(r),r.wavelength_nm,r.launched,r.arrived,fmt(r.rms_um,6)]),panel);
   for(const note of report.notes)panel.append(reportElement("p",note));
 }
 
@@ -651,7 +659,7 @@ async function openZosCompare() {
     message.textContent="";
     result.replaceChildren();
     hint.textContent=optimize()?
-      "需已保存单结构优化表与正权重 MFE 评价行。限无穷远 EPD 标准面和 Q 型面（增量填 0 禁止 RMS 增大）。":({
+      "需已保存单结构优化表与正权重 MFE 评价行。限 EPD、近轴瞄准。增量填 0 禁止任一场点 RMS 增大。":({
       prepare:"生成离线 ZMX 与 Windows 复算脚本，不启动 OpticStudio。",
       standalone:"调用本机授权 OpticStudio 独立实例并回读 .zos 复核。",
       extension:"只读连接已启用 Interactive Extension 的实例（0 = 默认），不修改原处方。"
@@ -788,10 +796,10 @@ function ldeEvaluation(panel,result) {
   const {before,after}=result;
   if(result.spot_check)zosSpotTable(panel,result.spot_check,true);
   if(result.optimization)zosMeritTable(panel,result);
-  const cols=["结构","波长 nm","视场 °","原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
+  const cols=["结构","波长 nm",...zosFieldColumns,"原焦距 mm","新焦距 mm","原 RMS μm","新 RMS μm","变化 μm","原到达","新到达","发射"];
   const rows=before.conditions.map((a,i)=>{
     const b=after.conditions[i];
-    return [a.configuration,a.wavelength_nm,a.field_deg,a.efl_mm,b.efl_mm,a.rms_um,b.rms_um,b.rms_um-a.rms_um,a.arrived,b.arrived,b.launched];
+    return [a.configuration,a.wavelength_nm,...zosFieldValues(a),a.efl_mm,b.efl_mm,a.rms_um,b.rms_um,b.rms_um-a.rms_um,a.arrived,b.arrived,b.launched];
   });
   panel.append(reportElement("h3","本地复核 · "+result.rings+" 环 · "+rows.length+" 个工况"),
     reportElement("p","最差 RMS 半径 "+fmt(before.worst_rms_um,4)+" → "+fmt(after.worst_rms_um,4)+" μm　评价值 "+

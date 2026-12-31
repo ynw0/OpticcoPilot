@@ -686,7 +686,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         functions["zoom_sweep"]["function"]["description"] += " 传空对象复跑已保存的完整行程，另设行程时须提交完整参数。"
         context += "\n已保存的变焦行程和结构表\n" + _without_shadow_pixels(zoom.model_dump_json(exclude_none=True))
     if working_plan is not None and plan is None:
-        context += "\n当前工作方案，保留结构与原有限值。缺少上下限的变量在用户给出边界前不能启动优化\n" + _without_shadow_pixels(working_plan.model_dump_json())
+        context += "\n当前工作方案，保留结构与原有限值。仅本地分阶段优化可用 edge_um 为 Q 系数自动定界，其余缺失边界由用户指定。原生 DLS 需要完整上下限。\n" + _without_shadow_pixels(working_plan.model_dump_json())
     if plan is not None:
         if lens is None:
             raise ValueError("锁定优化方案时需要指定镜头数据。")
@@ -786,7 +786,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         system += "当前为设计模式。"
         if "zos_compare" in functions:
             system += ("ZOS-API 对照默认 prepare 只给本地参考和离线包。仅用户要求原生复算时用 standalone，明确要求连接已打开工程时才用 extension。"
-                       "连接检测不代表完成计算。mismatch 未对照，incomplete 有光线缺失，compared 仍须核对实际偏差。不得称为通过全部指标。")
+                       "按场号、X/Y、field_unit 和谱线报告差异。mismatch 未对照，incomplete 有光线缺失，compared 仍须核对实际偏差。不得称为通过全部指标。")
         if "zos_optimize" in functions:
             system += "原生 DLS 用 zos_optimize，optimized 只代表原生评价值降低。必须用 zos_lde 按原工作方案复核，展示超限项和两端 RMS 增量最大的工况，检查 native_issues 和 blockers。候选由用户决定是否保留。"
         if "zmx_export" in functions:
@@ -1030,6 +1030,10 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name in ("zos_compare", "zos_optimize") and "zip" in data:
         visible = {k: v for k, v in data.items() if k not in ("zip", "checks")}
+        if len(data["comparisons"]) > 20:
+            comparable = [r for r in data["comparisons"] if r["max_distance_um"] is not None]
+            if comparable:
+                visible["max_distance_case"] = max(comparable, key=lambda r: r["max_distance_um"])
         differences = [{"stage": step["stage"], **row} for step in data["checks"]
                        for row in step["items"] if not row["match"]]
         visible.update(differences=differences[:10], difference_count=len(differences))

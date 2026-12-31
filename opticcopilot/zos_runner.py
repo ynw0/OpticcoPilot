@@ -181,6 +181,31 @@ def connection(mode, instance=None, opticstudio_directory=None):
         raise RuntimeError(f"ZOS-API {mode} 调用失败，{exc}") from exc
 
 
+def zemax_normalized_fields(points, mode="Radial"):
+    """ZMX 评价表、本机分析和独立复核包共用同一视场归一化。"""
+    if mode == "Radial":
+        sx = sy = max(math.hypot(x, y) for x, y in points)
+    elif mode == "Rectangular":
+        sx = max(abs(x) for x, _ in points)
+        sy = max(abs(y) for _, y in points)
+    else:
+        raise ValueError(f"不支持的 OpticStudio 视场归一化方式 {mode}。")
+    return [[x/sx if sx else 0., y/sy if sy else 0.] for x, y in points]
+
+
+def native_field_coords(system, count):
+    fields = system.SystemData.Fields
+    if fields.NumberOfFields != count:
+        raise ValueError("OpticStudio 视场数与当前镜头不一致，无法按场号追迹。")
+    points = []
+    for number in range(1, count + 1):
+        field = fields.GetField(number)
+        if field.Ignore:
+            raise ValueError(f"OpticStudio 已忽略 F{number}，请先核对视场表。")
+        points.append((field.X, field.Y))
+    return zemax_normalized_fields(points, str(fields.Normalization))
+
+
 def trace_rays(system, pupil, hx, hy, wavelength, surface=None):
     """ZOSPy 2.2 BatchRayTraceNormUnpol。结果按 1 起算的 rayNumber 对齐。"""
     from zospy.tools import BatchRayTraceNormUnpol
@@ -285,12 +310,19 @@ def expected_readback(ref):
                       "real_image_height": "RealImageHeight"}[ref.get("field_type", "angle")],
         "RayAiming": "Paraxial",
         "AdjustIndexToEnvironment": False,
-        "Infinite object": True,
         "Object.Material": "AIR",
     }
+    if ref.get("object_distance_mm") is None:
+        expected["Infinite object"] = True
+    else:
+        expected["Object.Thickness mm"] = ref["object_distance_mm"]
+    if "optimization" in ref:
+        # 原生 DLS 副本写入的 MFE 光线操作数采用径向 Hx、Hy。
+        expected["FieldNormalization"] = "Radial"
     unit = "°" if expected["FieldType"] == "Angle" else "mm"
     for i, y in enumerate(fields, 1):
-        expected[f"F{i}.X"] = ref["fields_x"][i-1] if ref.get("fields_x") else 0.
+        expected[f"F{i}.Ignore"] = False
+        expected[f"F{i}.X {unit}"] = ref["fields_x"][i-1]
         expected[f"F{i}.Y {unit}"] = y
         expected[f"F{i}.Weight"] = ref["field_weights"][i - 1]
         expected.update({f"F{i}.{key}": 0.0 for key in _FIELD_ZERO})
@@ -387,15 +419,21 @@ def _readback(system, ref):
     check("ApertureType", str(data.Aperture.ApertureType))
     check("EPD mm", data.Aperture.ApertureValue)
     check("FieldType", str(data.Fields.GetFieldType()))
+    if "FieldNormalization" in expected:
+        check("FieldNormalization", str(data.Fields.Normalization))
     check("RayAiming", str(data.RayAiming.RayAiming))
     check("AdjustIndexToEnvironment", bool(data.Environment.AdjustIndexToEnvironment))
     obj = lde.GetSurfaceAt(0)
-    check("Infinite object", obj.Thickness >= 1e10)
+    if "Infinite object" in expected:
+        check("Infinite object", obj.Thickness >= 1e10)
+    else:
+        check("Object.Thickness mm", obj.Thickness)
     check("Object.Material", (obj.Material or "AIR").upper())
     unit = "°" if expected["FieldType"] == "Angle" else "mm"
     for i in range(1, expected["Fields"] + 1):
         field = data.Fields.GetField(i)
-        check(f"F{i}.X", field.X)
+        check(f"F{i}.Ignore", bool(field.Ignore))
+        check(f"F{i}.X {unit}", field.X)
         check(f"F{i}.Y {unit}", field.Y)
         check(f"F{i}.Weight", field.Weight)
         for key in _FIELD_ZERO:
@@ -453,19 +491,29 @@ def _readback(system, ref):
     return checks
 
 
-def _case_rays(ref, system, case):
-    line, angle = case["line"], case["field_deg"]
+def field_label(case):
+    return f"F{case['field_number']} ({case['field_x']:g}, {case['field_deg']:g}){case['field_unit']}"
+
+
+_FIELD_KEYS = ("field_number", "field_type", "field_x", "field_deg", "field_unit")
+_FIELD_COLUMNS = ("field_number", "field_type", "field_x", "field_y", "field_unit")
+_CASE_KEYS = ("line", "field_number", "field_x", "field_deg")
+
+
+def _case_rays(ref, system, case, hx, hy):
+    line = case["line"]
     try:
-        return trace_rays(system, ref["pupil"], 0.0, case["hy"], line + 1)
+        return trace_rays(system, ref["pupil"], hx, hy, line + 1)
     except (ValueError, RuntimeError) as exc:
         wave = ref["wavelengths"][line]
-        raise RuntimeError(f"视场 {angle:g}°、波长 {wave:g} nm，{exc}") from exc
+        raise RuntimeError(f"{field_label(case)}、波长 {wave:g} nm，{exc}") from exc
 
 
 def _native_spots(ref, system):
+    coords = native_field_coords(system, len(ref["fields"]))
     samples = []
     for case in ref["cases"]:
-        rays = _case_rays(ref, system, case)
+        rays = _case_rays(ref, system, case, *coords[case["field_number"] - 1])
         for ray in rays:
             # 编号从 1 开始，指向 reference.json 内唯一一份有序瞳坐标。
             del ray["pupil"]
@@ -514,10 +562,10 @@ def spot_check(ref, cases, local_after=None):
         raise ValueError("原生 DLS 追迹工况数与参考不一致。")
     rows, issues = [], []
     for i, (case, sample) in enumerate(zip(ref["cases"], cases, strict=True)):
-        line, angle = case["line"], case["field_deg"]
+        line = case["line"]
         wave = ref["wavelengths"][line]
-        label = f"{angle:g}° / {wave:g} nm"
-        if (sample["line"], sample["field_deg"]) != (line, angle):
+        label = f"{field_label(case)} / {wave:g} nm"
+        if any(sample[key] != case[key] for key in _CASE_KEYS):
             raise ValueError(f"原生 DLS 第 {i + 1} 个工况应为 {label}。")
         before = _spot_values(sample["before"], count, label + " 原生优化前")
         after = _spot_values(sample["after"], count, label + " 原生优化后")
@@ -538,9 +586,9 @@ def spot_check(ref, cases, local_after=None):
         errors = sum(
             bool(r["error"]) for stage in ("before", "after") for r in sample[stage]
         )
-        limit = job["rms_limits_um"][ref["fields"].index(angle)]
+        limit = job["rms_limits_um"][case["field_number"] - 1]
         row = {
-            "field_deg": angle,
+            **{key: case[key] for key in _FIELD_KEYS},
             "wavelength_nm": wave,
             "launched": count,
             "common": common,
@@ -595,7 +643,7 @@ def _spot_csv(ref, cases):
     writer = csv.writer(out)
     writer.writerow(
         [
-            "field_deg",
+            *_FIELD_COLUMNS,
             "wave_nm",
             "ray",
             "px",
@@ -610,14 +658,14 @@ def _spot_csv(ref, cases):
             "after_y_mm",
         ]
     )
-    for case in cases:
+    for field, case in zip(ref["cases"], cases, strict=True):
         wave = ref["wavelengths"][case["line"]]
         for pupil, a, b in zip(
             ref["pupil"], case["before"], case["after"], strict=True
         ):
             writer.writerow(
                 [
-                    case["field_deg"],
+                    *(field[key] for key in _FIELD_KEYS),
                     wave,
                     a["number"],
                     *pupil,
@@ -633,11 +681,13 @@ def _spot_csv(ref, cases):
 
 
 def _paired(ref, system):
+    coords = native_field_coords(system, len(ref["fields"]))
     out = StringIO()
     csv_out = csv.writer(out)
     csv_out.writerow(
         [
-            "field_deg",
+            *_FIELD_COLUMNS,
+            "local_hx", "local_hy", "native_hx", "native_hy",
             "wave_nm",
             "ray",
             "px",
@@ -653,9 +703,10 @@ def _paired(ref, system):
     )
     rows = []
     for case in ref["cases"]:
-        line, angle = case["line"], case["field_deg"]
+        line = case["line"]
         wave = ref["wavelengths"][line]
-        rays = _case_rays(ref, system, case)
+        hx, hy = coords[case["field_number"] - 1]
+        rays = _case_rays(ref, system, case, hx, hy)
         left, right, distances = [], [], []
         arrived = 0
         for local, ray in zip(case["xy_mm"], rays, strict=True):
@@ -669,7 +720,8 @@ def _paired(ref, system):
                 distances.append(distance)
             csv_out.writerow(
                 [
-                    angle,
+                    *(case[key] for key in _FIELD_KEYS),
+                    case["hx"], case["hy"], hx, hy,
                     wave,
                     ray["number"],
                     *ray["pupil"],
@@ -683,7 +735,9 @@ def _paired(ref, system):
         common = len(left)
         rows.append(
             {
-                "field_deg": angle,
+                **{key: case[key] for key in _FIELD_KEYS},
+                "local_hx": case["hx"], "local_hy": case["hy"],
+                "native_hx": hx, "native_hy": hy,
                 "wavelength_nm": wave,
                 "launched": len(rays),
                 "local_arrived": sum(x is not None for x in case["xy_mm"]),
@@ -873,7 +927,7 @@ def _run_optimization(system, ref, folder, result):
         elif not item["match"]:
             issues.append(f"非变量 {key} 与基准不一致。")
     cases = [
-        {"line": case["line"], "field_deg": case["field_deg"], "before": a, "after": b}
+        {**{k: case[k] for k in _CASE_KEYS}, "before": a, "after": b}
         for case, a, b in zip(ref["cases"], original, optimized, strict=True)
     ]
     spots = spot_check(ref, cases)

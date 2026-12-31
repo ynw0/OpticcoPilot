@@ -312,6 +312,9 @@ ruff format --check opticcopilot tests
 
 ### 设计库、互操作与多物理场
 
+- [x] 按场号和二维坐标复核 ZOS-API 逐光线对照、原生 DLS 及 LDE 候选，保留各场 RMS 上限和导出明细。（zos_compare.py · local_cases、zos_runner.py · native_field_coords / spot_check、zos_lde.py、static/zemax.js，未运行测试。待核对同 Y 异 X、矩形与径向归一化、工况错序及逐场上限）
+- [x] ZOS-API 复核包支持有限物距、物高、近轴像高和实像高，按导出视场表写入 MFE 并回读物距、主波长和单位。（zmx_export.py · native_fields、zos_compare.py · prescription_reference / _optimization、zos_runner.py · _readback，未运行测试。待用 finite_relay 及非首参考色像高场在授权 Windows 上复核物点、MFE 和实光线交点）
+
 - [x] 本机 AGF 与膜系数据、离线镜头检索、受限单结构 ZMX 转换及外部原生工程复算入口。（catalogs.py、zmx.py、exchange.py，ZOS-API 未实机联调）
 - [x] 系统内置玻璃库统一分组：保留 Optiland 0.7.0 15 目录 1,752 条记录，将用户提供的原始 Glasscat 46 份 AGF（3,988 条材料记录，3,985 条代表波长色散通过；3 条原始异常不改造）按原字节打包为 `builtin_glasscat.zip`。内置 AGF 使用稳定 `agf:builtin-厂商:牌号`，与 Optiland 和既有自定义 AGF 不混用。ZMX 按原始目录优先、内置 AGF 次之、最后 Optiland 的顺序解析，同工作台/HTTP/MCP/澄光真实追迹、目录比较。BGF/GRIN 等非 AGF 不冒称支持。（catalogs.py · builtin_catalogs、catalog_code、catalog_validation，materials_catalog.py · _inventory，zmx.py · _glass_catalogs，static/workspace.js · chooseGlass；原始 46 份 AGF 字节一致，CDGM H-K9L 独立 Sellmeier 计算至 1e-12、真实落点至 1e-10 mm、无外源 ZMX、同名用户 AGF 隔离及旧回退验证；10 项相关测试通过，未运行全量、未构建、未进行浏览器或新 MCP 端到端测试。）
 - [x] 镜头数据编辑器从选中面或面后介质单元格选玻璃，按牌号或厂商搜索，显示面号、当前介质和来源，校验后应用。设计库保留完整玻璃目录。（static/workspace.js · chooseGlass、applyGlassToSurface、openGlassCatalog，materials_catalog.py · glass_catalog；Chromium 双高斯实测同名来源、取消、校验失败、应用、旧分析过期及撤销，工作台回归通过。全量 283 项通过，1 项缺授权 ZAR 样本跳过。）

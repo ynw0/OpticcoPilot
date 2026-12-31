@@ -186,7 +186,7 @@ TOOLS = {
     "zos_connection": (ZosConnection, "检查服务端 ZOS-API 环境。environment 不连接，standalone 实际启动独立实例，extension 只读连接交互扩展。读取授权和版本后断开。"),
     "zos_lde": (ZosLde, "report 传 ZOS-API 回读报告。交互扩展或指定文件先留空 selected 列出差异，再指定单元格复算。原生 DLS 须传原 plan 和包含 native_trace 的报告，留空 selected，整组复算同瞳点光斑。仅返回待审候选，不写回原生工程。"),
     "zos_optimize": (ZosOptimize, "将当前单结构优化方案的评价表和有界变量交给 ZOS-API。prepare 仅生成优化包，standalone 在授权 Windows 独立副本运行原生 DLS 并逐场逐色追迹。max_rms_increase_um 指定每个工况允许的 RMS 增量。结果须用 zos_lde 复核，不自动采用。"),
-    "zos_compare": (ZosCompare, "无穷远 EPD 标准面和 Q 型面的 ZOS-API 对照。prepare 仅生成复核包和本地参考，standalone 用已授权 Windows 独立实例回读 ZMX、保存重载 ZOS，extension 只读核对已打开的交互扩展。报告逐项差异及共同光线像面偏差，返回 ZIP。"),
+    "zos_compare": (ZosCompare, "有限或无穷远 EPD、近轴瞄准的标准面和 Q 型面。按场号对照二维场角、物高或像高。prepare 仅生成复核包和本地参考，standalone 在授权 Windows 保存重载 ZOS，extension 只读核对已打开工程。报告回读差异和共同光线落点偏差，返回 ZIP。"),
     "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，Qbfs 和 Qcon 采用原生 QED_TYPE，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，像方和近轴工作 F/# 按 working_fno_line 定义，柱面与环曲面的方向 F/# 逐结构导出固定入瞳直径，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),

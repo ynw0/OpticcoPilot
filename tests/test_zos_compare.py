@@ -102,12 +102,48 @@ def test_http_status_and_validation(monkeypatch):
     for invalid in ({"instance": 2}, {"rings": 0}, {"line": 1}):
         with pytest.raises(ValueError):
             execute("zos_compare", invalid, lens())
-    with pytest.raises(ValueError, match="无穷远"):
-        execute("zos_compare", {}, lens("finite_relay"))
     raw = lens().model_dump()
     raw["surfaces"][0]["a4"] = 1e-8
     with pytest.raises(ValueError, match="S1"):
         execute("zos_compare", {}, Lens.model_validate(raw))
+
+
+def test_finite_field_to_object_height_and_mfe():
+    current = lens("finite_relay")
+    plan = {
+        "variables": [{"surface": 5, "parameter": "gap", "lower": 50, "upper": 60}],
+        "limits": {"operands": [{"metric": "REAY", "field_number": 2, "target": 0}]},
+    }
+    report = execute("zos_optimize", {"plan": plan, "rings": 2}, current)
+    package = unpack(report)
+    ref = json.loads(package["reference.json"])
+    native = runner.expected_readback(ref)
+    assert native["Object.Thickness mm"] == 56
+    assert native["FieldType"] == "ObjectHeight"
+    height = 56 * math.tan(math.radians(4))
+    assert native["F2.Y mm"] == pytest.approx(height)
+    assert ref["cases"][1]["field_deg"] == 4 and ref["cases"][1]["field_unit"] == "°"
+    hy = height / (56 * math.tan(math.radians(8)))
+    assert report["optimization"]["rows"][0]["parameters"][3] == pytest.approx(hy)
+    assert ref["cases"][1]["hy"] == pytest.approx(hy)
+    zmx = package["design.zmx"].decode("utf-16")
+    assert "FTYP 1 " in zmx
+    assert float(next(row for row in zmx.splitlines() if row.startswith("YFLN ")).split()[2]) == pytest.approx(height)
+
+
+@pytest.mark.parametrize("kind,code", [("paraxial_image_height", 2), ("real_image_height", 3)])
+def test_image_height_uses_actual_reference_line(kind, code):
+    current = Lens.model_validate(dict(lens().model_dump(), wavelengths=[486., 546.], fields=[0., 1.],
+                                       field_type=kind, field_reference_line=1))
+    report = execute("zos_compare", {"line": 0, "rings": 2}, current)
+    files = unpack(report)
+    ref = json.loads(files["reference.json"])
+    assert ref["line"] == report["line"] == 1
+    assert f"FTYP {code} " in files["design.zmx"].decode("utf-16")
+    assert runner.expected_readback(ref)["W2.Primary"]
+    assert ref["cases"][-1]["field_unit"] == "mm"
+    if kind == "real_image_height":
+        assert ref["cases"][-1]["xy_mm"][0] == pytest.approx([0., 1.], abs=1e-8)
 
 
 @pytest.fixture
@@ -156,8 +192,10 @@ def native(monkeypatch):
         RayAiming=NS(RayAiming="Paraxial"),
         Fields=NS(
             NumberOfFields=3,
+            Normalization="Radial",
             GetFieldType=lambda: "Angle",
             GetField=lambda i: NS(
+                Ignore=False,
                 X=0.0,
                 Y=(i - 1) * 10.0,
                 Weight=1.0,
@@ -229,6 +267,7 @@ def native(monkeypatch):
             assert oss is system and not close_current
             args = self.params
             assert args["wavelength"] == 1 and args["surface"] == 5
+            system.launch_fields.append((args["hx"][0], args["hy"][0]))
             system.events.append("trace")
             rows = []
             for i in range(len(args["px"])):
@@ -267,7 +306,37 @@ def native(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "zospy", NS(ZOS=Api))
     monkeypatch.setitem(sys.modules, "zospy.tools", NS(BatchRayTraceNormUnpol=Batch))
+    system.launch_fields = []
     return system
+
+
+def same_y_fields(native):
+    current = Lens.model_validate(dict(lens().model_dump(), fields=[0., 4., 4.], fields_x=[0., 3., -3.]))
+    fields = native.SystemData.Fields
+    points = [fields.GetField(i) for i in range(1, 4)]
+    for field, point in zip(points, current.field_points(), strict=True):
+        field.X, field.Y = point
+    fields.GetField = lambda i: points[i - 1]
+    return current
+
+
+@pytest.mark.parametrize("mode,hx,hy", [("Radial", 0.6, 0.8), ("Rectangular", 1., 1.)])
+def test_same_y_fields_use_both_coordinates(native, mode, hx, hy):
+    current = same_y_fields(native)
+    native.SystemData.Fields.Normalization = mode
+    report = execute("zos_compare", {"mode": "extension", "rings": 1}, current)
+    assert native.launch_fields == [(0., 0.), (hx, hy), (-hx, hy)]
+    ref = json.loads(unpack(report)["reference.json"])
+    left, right = ref["cases"][1:]
+    assert left["hx"] == pytest.approx(0.6) and right["hx"] == pytest.approx(-0.6)
+    x, y = left["xy_mm"][0]
+    assert right["xy_mm"][0] == pytest.approx([-x, y], abs=1e-9)
+    csv_rows = list(csv.DictReader(StringIO(unpack(report)["paired.csv"].decode("utf-8-sig"))))
+    assert csv_rows[-1]["field_number"] == "3" and float(csv_rows[-1]["native_hx"]) == -hx
+    native.SystemData.Fields.GetField(3).X = 3.
+    changed = execute("zos_compare", {"mode": "extension", "rings": 1}, current)
+    assert changed["state"] == "mismatch" and len(native.launch_fields) == 3
+    assert any(item["key"] == "F3.X °" and not item["match"] for item in changed["checks"][0]["items"])
 
 
 def test_standalone_reopens_and_pairs_by_number(native):
@@ -797,6 +866,25 @@ def dls(native):
     return native
 
 
+def test_dls_same_y_field_limits_and_reordered_samples(dls):
+    current = same_y_fields(dls)
+    plan = dls_plan()
+    plan["limits"]["operands"] = plan["limits"]["operands"][:1]
+    plan["limits"]["field_rms"] = [
+        {"field_number": 2, "max_rms_um": 3.0},
+        {"field_number": 3, "max_rms_um": 1.99},
+    ]
+    report = execute("zos_optimize", {"mode": "standalone", "rings": 1, "plan": plan}, current)
+    assert dls.launch_fields == [(0., 0.), (0.6, 0.8), (-0.6, 0.8)] * 2
+    assert [r["rms_limit_um"] for r in report["spot_check"]["rows"]] == [None, 3., 1.99]
+    (issue,) = report["native_issues"]
+    assert "F3 (-3, 4)°" in issue
+    samples = report["native_trace"]["cases"]
+    samples[1], samples[2] = samples[2], samples[1]
+    reviewed = execute("zos_lde", {"report": report, "plan": plan}, current)
+    assert reviewed["state"] == "blocked" and "工况应为 F2" in str(reviewed["blockers"])
+
+
 def test_dls_http_and_full_recheck(dls):
     raw = lens().model_dump()
     client = TestClient(app)
@@ -1155,6 +1243,8 @@ def test_mfe_axis_focus_against_bounded_analytic_shift(name):
         samples.append(
             {
                 "line": case["line"],
+                "field_number": case["field_number"],
+                "field_x": case["field_x"],
                 "field_deg": case["field_deg"],
                 "before": points,
                 "after": points,
@@ -1209,7 +1299,7 @@ def test_dls_each_field_even_when_worst_decreases(dls, increase, blocked):
     assert reviewed["spot_check"]["rows"][2]["native_delta_um"] == pytest.approx(2)
     assert ("candidate" not in reviewed) == blocked
     if blocked:
-        assert "20° / 546 nm 原生 RMS" in str(reviewed["blockers"])
+        assert "F3 (0, 20)° / 546 nm 原生 RMS" in str(reviewed["blockers"])
     report["native_trace"]["max_rms_increase_um"] = 100
     with pytest.raises(ValueError, match="增量上限"):
         execute("zos_lde", {"report": report, "plan": plan}, lens())
@@ -1231,6 +1321,8 @@ def test_native_trace_rejects_damaged_reports(dls):
     for change, reason in [
         (lambda c: c.pop(), "工况数"),
         (lambda c: c.reverse(), "工况应为"),
+        (lambda c: c[1].update(field_number=3), "工况应为"),
+        (lambda c: c[1].update(field_x=0.5), "工况应为"),
         (lambda c: c[0]["before"].pop(), "预期 7 条"),
         (lambda c: c[1]["after"][1].update(number=1), "编号不符"),
         (lambda c: c[1]["after"][1].update(error=3), "交点与错误码"),
@@ -1293,5 +1385,5 @@ def test_native_rms_uses_stricter_field_limit(dls):
     )
     assert result["optimization"]["rms_limits_um"] == [3, 1.99, 3]
     (issue,) = result["native_issues"]
-    assert "10° / 546 nm" in issue and "1.99" in issue
+    assert "F2 (0, 10)° / 546 nm" in issue and "1.99" in issue
     assert "optimized.zos" not in unpack(result)

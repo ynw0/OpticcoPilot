@@ -5,7 +5,7 @@
 import math
 
 from .design import MAX_OPERANDS, Limits, Operand, Optimization
-from .fields import zemax_normalized_fields
+from .zos_runner import zemax_normalized_fields
 
 
 _DIMENSIONS = {"CT": "GAP", "CV": "CURV", "CO": "CONIC"}

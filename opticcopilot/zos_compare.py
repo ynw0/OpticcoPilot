@@ -14,12 +14,12 @@ from pydantic import Field, model_validator
 from . import zos_runner
 from .design import Optimization, summary
 from .exchange import _zemax_lock
-from .imaging import normalized_field, optic
+from .imaging import normalized_field_xy, optic
 from .jobs import preview_lens, progress
 from .model import Lens, Model
 from .zemax_data import decode
 from .zmx import _parse
-from .zmx_export import export_attachments, export_zmx
+from .zmx_export import export_attachments, export_zmx, native_fields
 from .zmx_merit import export_merit
 
 
@@ -38,7 +38,7 @@ class ZosConnection(Model):
 
 class ZosSampling(Model):
     line: int = Field(
-        default=0, ge=0, description="主波长索引，从 0 开始。对照覆盖全部谱线和视场"
+        default=0, ge=0, description="主波长索引，从 0 开始。像高场使用镜头的像高参考谱线。对照覆盖全部场号和谱线"
     )
     rings: int = Field(default=8, ge=1, le=32, description="六角瞳采样环数")
 
@@ -101,12 +101,14 @@ def prescription_reference(lens, line, zmx, *, analysis=False):
                 "indices": [s.index(i) for i in range(len(lens.wavelengths))],
             }
         )
+    field_type, points = native_fields(lens)
     return {
         "name": lens.name,
         "zmx_sha256": sha256(zmx).hexdigest(),
-        "fields": lens.fields,
-        "fields_x": lens.fields_x,
-        "field_type": lens.field_type,
+        "object_distance_mm": lens.object_distance_mm,
+        "fields": [y for _, y in points],
+        "fields_x": [x for x, _ in points],
+        "field_type": field_type,
         "field_weights": lens.field_weights or [1.0] * len(lens.fields),
         "wavelengths": lens.wavelengths,
         "wavelength_weights": lens.wavelength_weights or [1.0] * len(lens.wavelengths),
@@ -116,15 +118,15 @@ def prescription_reference(lens, line, zmx, *, analysis=False):
     }
 
 
-def _reference(lens, spec, zmx):
+def _reference(lens, line, rings, zmx):
     from optiland.distribution import HexagonalDistribution
 
-    ref = prescription_reference(lens, spec.line, zmx)
+    ref = prescription_reference(lens, line, zmx)
     grid = HexagonalDistribution()
-    grid.generate_points(spec.rings)
+    grid.generate_points(rings)
     pupil = np.column_stack((grid.x, grid.y)).tolist()
     cases, summary = local_cases(lens, pupil)
-    ref.update(rings=spec.rings, pupil=pupil, cases=cases)
+    ref.update(rings=rings, pupil=pupil, cases=cases)
     return ref, summary
 
 
@@ -134,9 +136,10 @@ def local_cases(lens, pupil):
     cases, summary = [], []
     for line, wave in enumerate(lens.wavelengths):
         system = optic(lens, line)
-        for angle in lens.fields:
-            hy = float(normalized_field(system, angle))
-            system.trace_generic(0.0, hy, px, py, system.primary_wavelength)
+        for i in range(len(lens.fields)):
+            field = lens.field_info(i)
+            hx, hy = map(float, normalized_field_xy(system, i))
+            system.trace_generic(hx, hy, px, py, system.primary_wavelength)
             group = system.surfaces
             x, y, power = (
                 np.asarray(a[-1]) for a in (group.x, group.y, group.intensity)
@@ -149,12 +152,14 @@ def local_cases(lens, pupil):
             stats = zos_runner.spot_stats([p for p in xy if p is not None])
             if stats is None:
                 raise ValueError(
-                    f"本地 {angle:g}°、{wave:g} nm 没有光线到达像面，不能建立参考。"
+                    f"本地 {zos_runner.field_label(field)}、{wave:g} nm 没有光线到达像面，不能建立参考。"
                 )
-            cases.append({"field_deg": angle, "line": line, "hy": hy, "xy_mm": xy})
+            cases.append({**field, "line": line, "hx": hx, "hy": hy, "xy_mm": xy})
             summary.append(
                 {
-                    "field_deg": angle,
+                    **field,
+                    "hx": hx,
+                    "hy": hy,
                     "wavelength_nm": wave,
                     "launched": len(xy),
                     "arrived": int(ok.sum()),
@@ -168,8 +173,8 @@ def _json(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _optimization(lens, spec):
-    plan, line = spec.plan, spec.line
+def _optimization(lens, spec, ref):
+    plan = spec.plan
     if plan.limits.configurations:
         raise ValueError("ZOS-API DLS 仅支持单结构，不能忽略其他结构。")
     plan.bounds(lens)
@@ -180,7 +185,8 @@ def _optimization(lens, spec):
     if not any(op.weight for op in operands):
         raise ValueError("请在优化表中设置至少一行正权重评价操作数。")
     notes = []
-    records, mapping = export_merit(lens, operands, 1.0, line, (), notes)
+    points = list(zip(ref["fields_x"], ref["fields"], strict=True))
+    records, mapping = export_merit(lens, operands, 1.0, ref["line"], (), notes, field_points=points)
     if not records:
         reasons = [
             f"第 {r['number']} 行 {r['metric']}：{r['reason']}"
@@ -233,14 +239,8 @@ def _optimization(lens, spec):
 
 
 def reference_limit(lens: Lens, *, analysis=False) -> str | None:
-    if not analysis and (lens.has_2d_fields or lens.field_type != "angle"):
-        return "逐光线对照按 Y 角度发射，二维场或高度场请使用原生分析窗口。"
-    if (
-        lens.object_distance_mm is not None
-        or lens.aperture_type != "EPD"
-        or lens.aiming != "paraxial"
-    ):
-        return "ZOS-API 逐光线对照目前限无穷远物距、EPD、近轴瞄准。"
+    if lens.aperture_type != "EPD" or lens.aiming != "paraxial":
+        return "ZOS-API 逐光线对照目前限 EPD、近轴瞄准。"
     if (
         lens.environment
         or lens.solves
@@ -253,6 +253,8 @@ def reference_limit(lens: Lens, *, analysis=False) -> str | None:
             return f"S{i} 为坐标断点，当前无法回读核对坐标变换。"
         if s.is_toroidal:
             return f"S{i} 为柱面或环曲面，当前回读无法核对 X 旋转半径与 Y 向偶次项。"
+        if s.is_freeform:
+            return f"S{i} 为自由曲面，当前回读无法核对其扩展系数。"
         if s.apertures:
             return f"S{i} 带面孔径或遮光，当前回读只核对净半口径。"
         if not analysis and (any(s.asphere) or s.coating == "film"):
@@ -287,9 +289,9 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
                 s.q_count = len(s.native_q((v.parameter,)))
     export = export_zmx(lens, spec.line)
     zmx = b64decode(export["zmx"])
-    ref, local = _reference(lens, spec, zmx)
+    ref, local = _reference(lens, export["primary_line"], spec.rings, zmx)
     if isinstance(spec, ZosOptimize):
-        ref["optimization"] = _optimization(lens, spec)
+        ref["optimization"] = _optimization(lens, spec, ref)
     return export, zmx, ref, local
 
 
@@ -306,7 +308,7 @@ def compare_zos(lens: Lens, spec: ZosCompare | ZosOptimize):
         "zmx_sha256": ref["zmx_sha256"],
         "reference_sha256": sha256(_json(ref)).hexdigest(),
         "rings": spec.rings,
-        "line": spec.line,
+        "line": ref["line"],
         "catalogs": export["catalogs"],
         "attachments": export["attachments"],
         "notes": export["notes"],

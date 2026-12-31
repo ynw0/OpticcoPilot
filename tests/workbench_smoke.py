@@ -223,6 +223,8 @@ def check_mfe(page):
     cases = [
         {
             "line": c["line"],
+            "field_number": c["field_number"],
+            "field_x": c["field_x"],
             "field_deg": c["field_deg"],
             "before": samples(c),
             "after": samples(c),
@@ -281,6 +283,8 @@ def check_mfe(page):
     with Path(download.value.path()).open(encoding="utf-8-sig", newline="") as stream:
         cases_csv = list(csv.DictReader(stream))
         assert len(cases_csv) == 3
+        assert [int(row["场号"]) for row in cases_csv] == [1, 2, 3]
+        assert all(row["单位"] == "°" and float(row["视场 X"]) == 0 for row in cases_csv)
         assert all(
             int(row["共同到达"]) == 217 and float(row["原生增量 μm"]) == 0
             for row in cases_csv

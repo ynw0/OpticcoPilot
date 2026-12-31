@@ -8,9 +8,9 @@ from pydantic import BaseModel, Field
 
 from .design import MAX_OPERANDS, Limits, Optimization, summary
 from .jobs import preview_lens, progress
-from .model import MAX_WAVELENGTHS, Lens, Model
+from .model import MAX_WAVELENGTHS, Lens, Model, field_identity
 from .zos_compare import ZosCompare, ZosOptimize, _json, local_cases, prepare_reference
-from .zos_runner import expected_readback, matches, spot_check
+from .zos_runner import expected_readback, field_label, matches, spot_check
 
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(radius|gap|conic|clear|q[0-7])$")]
@@ -60,6 +60,8 @@ class NativeRay(Model, strict=True):
 
 class NativeCase(Model, strict=True):
     line: int = Field(ge=0, lt=MAX_WAVELENGTHS)
+    field_number: int = Field(ge=1, le=20)
+    field_x: float
     field_deg: float
     before: list[NativeRay] = Field(min_length=1, max_length=3169)
     after: list[NativeRay] = Field(min_length=1, max_length=3169)
@@ -163,7 +165,7 @@ def _evaluation(lens, plan, rings, *, mfe=False):
                         "configuration": state.get("name", "基准"),
                         "wavelength_nm": line["wavelength_nm"],
                         "efl_mm": line["efl_mm"],
-                        "field_deg": field["field_deg"],
+                        **field_identity(field),
                         "rms_um": field["rms_um"],
                         "arrived": field["arrived"],
                         "launched": field["launched"],
@@ -303,7 +305,7 @@ def review_lde(lens: Lens, spec: ZosLde):
                 delta = b["rms_um"] - a["rms_um"]
                 if delta > increase:
                     blockers.append(
-                        f"{b['field_deg']:g}° / {b['wavelength_nm']:g} nm 本地 {rings} 环 RMS 增加 {delta:.8g} μm，超过允许增量 {increase:g} μm。"
+                        f"{field_label(b)} / {b['wavelength_nm']:g} nm 本地 {rings} 环 RMS 增加 {delta:.8g} μm，超过允许增量 {increase:g} μm。"
                     )
         if native.after.merit >= native.before.merit:
             blockers.append("原生 MFE 评价值未降低。")

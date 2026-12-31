@@ -123,6 +123,15 @@ def _film(layers, wave, index, materials, stacks):
     return name
 
 
+def native_fields(lens):
+    """ZMX、MFE 和原生回读共用的视场表，角度用度，高度用 mm。"""
+    if lens.field_type == "angle" and lens.object_distance_mm is not None:
+        from .fields import resolve_object_fields
+
+        return "object_height", resolve_object_fields(lens)["coords"]
+    return lens.field_type, lens.field_points()
+
+
 def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), variables=(), operands=()):
     from optiland.fileio.zemax.model import ZemaxDataModel
     from optiland.fileio.zemax.writer.encoder import ZemaxFileEncoder
@@ -142,30 +151,16 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     scale = MM_PER_UNIT[unit]
     env = lens.environment
     distance = lens.object_distance_mm / scale if lens.object_distance_mm else None
-    pts = lens.field_points()
-    if lens.field_type == "angle":
-        if distance:
-            x_exp = [distance * math.tan(math.radians(vx)) for vx, _ in pts]
-            y_exp = [distance * math.tan(math.radians(vy)) for _, vy in pts]
-            ftyp_export_code = "1"
-            opt_ftype = "object_height"
-        else:
-            x_exp = [vx for vx, _ in pts]
-            y_exp = [vy for _, vy in pts]
-            ftyp_export_code = "0"
-            opt_ftype = "angle"
-    else:
-        x_exp = [vx / scale for vx, _ in pts]
-        y_exp = [vy / scale for _, vy in pts]
-        ftyp_export_code = {"object_height": "1", "paraxial_image_height": "2", "real_image_height": "3"}[lens.field_type]
-        opt_ftype = "object_height" if distance else "angle"
-    y = y_exp
+    field_type, pts = native_fields(lens)
+    field_scale = 1 if field_type == "angle" else scale
+    x_exp = [x / field_scale for x, _ in pts]
+    y_exp = [y / field_scale for _, y in pts]
     aperture, aperture_value = export_aperture(lens, scale)
     model = ZemaxDataModel(
         name=_one_line(lens.name),
         aperture={aperture: aperture_value},
-        fields=dict(num_fields=len(y), type=opt_ftype, y=y,
-                    weights=lens.field_weights or [1]*len(y)),
+        fields=dict(num_fields=len(pts), type=field_type, x=x_exp, y=y_exp,
+                    weights=lens.field_weights or [1]*len(pts)),
         wavelengths=dict(data=[w/1000 for w in lens.wavelengths], primary_index=line),
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
@@ -263,12 +258,6 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         key, *args = record.split()
         if key == "UNIT":
             record = " ".join(["UNIT", unit, *args[1:]])
-        elif key == "FTYP" and args:
-            record = "FTYP " + " ".join([ftyp_export_code, *args[1:]])
-        elif key == "XFLN":
-            record = "XFLN " + _numbers(x_exp)
-        elif key == "YFLN":
-            record = "YFLN " + _numbers(y_exp)
         elif key == "WAVM" and lens.wavelength_weights:
             weight = lens.wavelength_weights[int(args[0])-1]
             record = f"WAVM {args[0]} {args[1]} {weight:.17g}"

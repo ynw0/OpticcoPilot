@@ -99,6 +99,10 @@ class ImageSimulation(Model):
         default=False,
         description="填写物距时是否自动近轴对焦到该物距（关闭则保持当前像面位置以观察真实离焦模糊）",
     )
+    preprojected_fov: bool = Field(
+        default=False,
+        description="源图是否已由 3D 白模导演台按当前镜头视场角完成透视投影（为真时跳过二次缩放，仅按物距追迹离焦与像差）",
+    )
     illumination_preset: Literal[
         "daylight", "overcast", "twilight", "urban_night",
         "full_moon", "quarter_moon", "starlight", "overcast_starlight", "custom_lux",
@@ -623,15 +627,16 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             float(spec.target_size_m) if spec.target_size_m is not None
             else float(_DEFAULT_TARGET_SIZE_M.get(spec.target, 1.0))
         )
-        fill_ratio = (eff_target_size_m / fov_width_m) if fov_width_m > 0 else 1.0
-        source_img = _scale_target_for_distance(
-            source_img,
-            fill_ratio,
-            is_scene=(spec.target in _SCENE_TARGETS),
-            illumination_preset=spec.illumination_preset,
-            scene_lux=spec.scene_lux,
-            object_distance_m=float(spec.object_distance_m),
-        )
+        fill_ratio = 1.0 if spec.preprojected_fov else ((eff_target_size_m / fov_width_m) if fov_width_m > 0 else 1.0)
+        if not spec.preprojected_fov:
+            source_img = _scale_target_for_distance(
+                source_img,
+                fill_ratio,
+                is_scene=(spec.target in _SCENE_TARGETS),
+                illumination_preset=spec.illumination_preset,
+                scene_lux=spec.scene_lux,
+                object_distance_m=float(spec.object_distance_m),
+            )
         pixels_on_target = float(fill_ratio * n)
         johnson_level = (
             "辨认 (Identification)" if pixels_on_target >= 12.0 else
@@ -647,6 +652,7 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             "gsd_mm": float(gsd_mm),
             "target_size_m": eff_target_size_m,
             "target_size_is_default": target_size_is_default,
+            "preprojected_fov": bool(spec.preprojected_fov),
             "fill_ratio": float(fill_ratio),
             "pixels_on_target": pixels_on_target,
             "johnson_level": johnson_level,

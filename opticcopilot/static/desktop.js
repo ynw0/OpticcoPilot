@@ -867,7 +867,7 @@ function independentParameterLabel(key,view) {
   if(view==="fiber_coupling"||view==="image_simulation"){
     const label={target:"靶标 / 场景",source_image_b64:"上传自定义图",image_size_px:"像面边长 px",
       psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",object_distance_m:"目标物距 m",
-      target_size_m:"目标物理宽 m",refocus_for_distance:"按物距自动对焦",
+      target_size_m:"目标物理宽 m",refocus_for_distance:"按物距自动对焦",preprojected_fov:"3D 导演台直出透视",
       illumination_preset:"照明条件",scene_lux:"自定义照度 lux",exposure_ms:"曝光时间 ms",
       quantum_efficiency:"量子效率 QE",read_noise_e:"读出噪声 e⁻",auto_gain:"自动增益 AGC",
       include_psf:"空变 PSF",include_illumination:"相对照度",include_distortion:"畸变与倍率色差",
@@ -1375,6 +1375,8 @@ function setupWindowSettings(state,details,spec){
     if(state.view==="opd")show("section_points",engine!=="zemax");
     if(state.view==="image_simulation"){
       show("source_image_b64",fields.target?.value==="custom");
+      show("preprojected_fov",false);
+      if(fields.target?.value!=="custom"&&fields.preprojected_fov)fields.preprojected_fov.checked=false;
       const lowLight=fields.illumination_preset&&fields.illumination_preset.value!=="daylight";
       show("scene_lux",fields.illumination_preset?.value==="custom_lux");
       for(const k of ["exposure_ms","quantum_efficiency","read_noise_e","auto_gain"])show(k,lowLight);

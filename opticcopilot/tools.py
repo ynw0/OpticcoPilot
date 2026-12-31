@@ -83,6 +83,7 @@ class Analysis(Model):
     include_mtf_curves: bool = Field(default=False, description="有 frequency 时一并保存各方向的原始频率与调制度数组")
     with_distortion: bool = False
     frequency: Positive | None = None
+    maximum_frequency: float = Field(default=0, ge=0, description="MTF 曲线上限 lp/mm，0 自动。读数频率单独用 frequency。")
     rings: int = Field(default=8, ge=2, le=64)
     grid: Literal[64, 128, 256, 512] = 128
 
@@ -263,7 +264,7 @@ TOOLS = {
     "zernike": (ZernikeAnalysis, "实光线主光线参考球 OPD 拟合。basis=osa 从 0 编号，fringe、standard、annular 从 1 编号。"
                 "terms 为项数，annular 的 obscuration 为遮拦半径比。scan=single 用 field_number（从 1 开始），fields 逐系统场点拟合，±X 或 ±Y 沿物方轴扫描可指定 field_points。"
                 "逐项返回有符号 λ 和 nm，附有效点数、条件数和拟合残差。"),
-    "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram，默认全视场、全波长共用参考叠加。field_number 从 1 开始选单场，line 从 0 开始选单波长，reference_line 指定多色主光线。可选颜色、符号、图格宽度与六角、方格、随机采样。include_points=true 返回各波长实际绝对落点，可选 OS 同瞳复算。"),
+    "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram，默认逐色瞄准、公共像面参考叠加。centroid_rms_um 为逐色质心半径，rms_um 相对所选参考。field_number 从 1 开始选单场，line 从 0 开始选单波长，reference_line 指定多色主光线。可选颜色、符号、图格宽度与六角、方格、随机采样。include_points=true 返回各波长实际绝对落点，可选 OS 同瞳复算。"),
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
         Wavefront,
@@ -324,7 +325,7 @@ TOOLS = {
     "analyze": (
         Analysis,
         "同轴透射柱面或环曲面不启用畸变，paraxial_axes 分列 XZ/YZ 近轴量。用 frequency 算双轴 FFT MTF，惠更斯积分用 engineering 的 huygens。"
-        "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统（含同轴反射与折反射）指定频率时以完整瞳面网格（num_rays=grid、FFT=2×grid）计算 T/S 单色 FFT MTF，多波长时同步复用 PSF 返回全视场复色光衍射 MTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点的折叠/离轴系统仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
+        "追迹当前镜头，按视场和波长返回几何 RMS 半径。同轴系统（含同轴反射与折反射）指定频率时以完整瞳面网格（num_rays=grid、FFT=2×grid）计算 T/S 单色 FFT MTF，多波长时同步复用 PSF 返回全视场复色光衍射 MTF 和该频点的复 OTF（频率单位 lp/mm）；含偏心、倾斜或坐标断点的折叠/离轴系统仅作实光线追迹，近轴量留空，且不支持畸变与 FFT MTF。",
     ),
     "compare": (
         Empty,

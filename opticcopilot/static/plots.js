@@ -234,7 +234,7 @@ function drawQualityAnalysis(L,table=$("quality"),title=$("mtftitle"),spots=$("s
   const monoWave = Number.isFinite(L.wavelength_nm) ? String(Number(L.wavelength_nm.toPrecision(12))) : String(L.wavelength_nm ?? "—");
   table.replaceChildren();
   title.textContent = hasMtf
-    ? (mode==="poly"?"复色 · ":"单色 "+monoWave+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
+    ? (mode==="poly"?"几何 "+monoWave+" nm · 复色 MTF ":"单色 "+monoWave+" nm · ") + mtfFields[0].mtf.T.at_lp_mm + " lp/mm"
     : monoWave+" nm · 几何追迹";
   fs.forEach((f, j) => {
     const mf = mtfFields[j];
@@ -444,11 +444,16 @@ function drawSpotMatrix(data, panel) {
 }
 
 // The backend combines Optiland's per-line native samples using one image-plane reference.
+function spotPupilLabel(data){
+  if(data.pupil_reference==="common")return "共用 "+textWave(data.reference_nm)+" nm 入瞳";
+  if(data.pupil_reference==="per_wavelength")return "逐谱线瞄准";
+  return "入瞳基准未记录";
+}
 function drawStandardSpot(data, panel) {
   const description=document.createElement("div"), waves=data.wavelengths_nm??[data.wavelength_nm];
   description.className="analysisMetaBar";
   description.textContent=[
-    data.engine,
+    data.engine,spotPupilLabel(data),
     waves.map(w=>Number.isFinite(+w)?String(Number((+w).toPrecision(6))):w).join("/")+" nm",
     data.reference==="chief_ray"?"主光线 "+(data.reference_nm??data.wavelength_nm)+" nm":"加权质心",
     ({hexapolar:data.sampling+" 环六角",uniform:data.sampling+"² 均匀",random:data.sampling+" 随机"}[data.distribution]),
@@ -477,15 +482,15 @@ function drawStandardSpot(data, panel) {
   analysisTable(["视场","综合 RMS μm","GEO μm","到达/发射","图格外点数","参考 X mm","参考 Y mm","说明"],
     data.fields.map(f=>[opticalFieldLabel(f),fmt(f.rms_um,6),fmt(f.geo_um,6),
       f.arrived+"/"+f.launched,f.outside_plot??"—",fmt(f.center_mm?.[0],6),fmt(f.center_mm?.[1],6),f.error??""]),panel);
-  analysisTable(["视场","波长 nm","权重","同参考 RMS μm","GEO μm","到达/发射"],
+  analysisTable(["视场","波长 nm","权重","逐色质心 RMS μm","所选参考 RMS μm","GEO μm","到达/发射"],
     data.fields.flatMap(f=>series(f).map(w=>[opticalFieldLabel(f),w.wavelength_nm,w.weight??1,
-      fmt(w.rms_um,6),fmt(w.geo_um,6),w.arrived+"/"+w.launched])),panel);
+      fmt(w.centroid_rms_um,6),fmt(w.rms_um,6),fmt(w.geo_um,6),w.arrived+"/"+w.launched])),panel);
   panel.append(bar(control("导出点列数据 CSV",()=>saveTableCsv("标准点列图",
-    ["波长 nm","场号","视场 X","视场 Y","视场单位","像面 X mm","像面 Y mm","相对参考 ΔX μm","相对参考 ΔY μm","相对强度"],
+    ["波长 nm","场号","视场 X","视场 Y","视场单位","像面 X mm","像面 Y mm","相对参考 ΔX μm","相对参考 ΔY μm","相对强度","入瞳参考 nm","逐色质心 RMS μm","所选参考 RMS μm"],
     data.fields.flatMap(f=>series(f).flatMap(w=>(w.spots_mm??[]).map(([x,y],i)=>
       [w.wavelength_nm,f.field_number??(f.field_index!=null?f.field_index+1:null),f.field_x,f.field_deg,f.field_unit??"°",
         x,y,f.center_mm?(x-f.center_mm[0])*1000:null,
-        f.center_mm?(y-f.center_mm[1])*1000:null,w.intensity[i]])))))));
+        f.center_mm?(y-f.center_mm[1])*1000:null,w.intensity[i],w.pupil_reference_nm,w.centroid_rms_um,w.rms_um])))))));
   if(data.comparison_error) panel.append("OS Optics 未复算："+data.comparison_error);
   const comparisons=data.comparisons??(data.comparison?[data.comparison]:[]);
   if(!comparisons.length)return;

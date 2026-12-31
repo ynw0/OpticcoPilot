@@ -15,7 +15,6 @@ from .imaging import (
     check_reference_sphere,
     fft_psf,
     require_wavefront,
-    selected_field as _field,
     chief_intercept,
     chief_ray,
     distortion,
@@ -557,6 +556,7 @@ def trace_path(system, lens, spec):
         "frames": [f.to_dict() for f in frames],
         "path": rows,
         "arrived": rows[-1]["passed"],
+        "first_failed_surface": None if rows[-1]["passed"] else rows[-1]["surface"],
     }
 
 
@@ -620,11 +620,11 @@ def footprint(lens: Lens, spec: Footprint, detail: bool):
     frames = surface_frames(lens)
     radius = selected.clear
     fields = []
-    for angle in lens.fields:
-        hx, hy = _field(system, lens, angle)
+    for field_index in range(len(lens.fields)):
+        hx, hy = normalized_field_xy(system, field_index)
         bundle = trace_bundle(system, lens, (hx, hy), spec.rings)
         live = np.ones(len(bundle.weight), dtype=bool)
-        row = dict(field_deg=angle, launched=len(live), losses=[])
+        row = dict(**lens.field_info(field_index), launched=len(live), losses=[])
         for number, index in mapping.items():
             hit = system.surfaces[index]
             xyz = np.column_stack((hit.x, hit.y, hit.z))
@@ -653,6 +653,7 @@ def footprint(lens: Lens, spec: Footprint, detail: bool):
         row["arrived"] = int(live.sum())
         fields.append(row)
     result = dict(surface=spec.surface, clear_mm=radius, fields=fields, rings=spec.rings,
+                  aiming=lens.aiming, pupil_reference="per_wavelength",
                   wavelength_nm=lens.wavelengths[spec.line], apertures=[a.model_dump() for a in selected.apertures])
     if detail and selected.apertures:
         result["mask"] = aperture_map(radius, selected.apertures)
@@ -675,11 +676,6 @@ def through_focus(lens: Lens, spec: FocusSeries):
     # 保持原始最大视场，避免改变 Optiland 的归一化视场和瞳坐标。
     index = lens.field_index(spec.field_deg, spec.field_number)
     data = fixed_object_fields(shared_aperture(lens)).model_dump(exclude={"solves"})
-    data["wavelengths"] = [lens.wavelengths[spec.line]]
-    data["wavelength_weights"] = None
-    for s, surface in zip(data["surfaces"], lens.surfaces, strict=True):
-        if isinstance(surface.n, list):
-            s["n"] = surface.index(spec.line)
     gap = lens.surfaces[-1].gap
     samples = []
     for dz in np.linspace(-spec.half_span_mm, spec.half_span_mm, 2 * spec.steps + 1):
@@ -689,15 +685,23 @@ def through_focus(lens: Lens, spec: FocusSeries):
         try:
             shifted = Lens.model_validate(data)
             row["ttl_mm"] = sum(s.gap for s in shifted.surfaces)
-            result = trace(shifted, spec.rings, frequency=spec.frequency, grid=spec.grid)
-            field = result[0]["fields"][index]
+            result = trace(shifted, spec.rings, frequency=spec.frequency, grid=spec.grid,
+                           _focus_case=(spec.line, index))
+            field = result[0]["fields"][0]
             row.update(rms_um=field["rms_um"], arrived=field["arrived"],
                        launched=field["launched"], T=field["mtf"]["T"]["value"],
                        S=field["mtf"]["S"]["value"])
         except (ValueError, ArithmeticError) as exc:
             row["error"] = str(exc)
         samples.append(row)
-    return {"samples": samples, **lens.field_info(index),
+    extrema = {}
+    for key, choose in (("rms_um", min), ("T", max), ("S", max)):
+        best = choose((row for row in samples if row.get(key) is not None),
+                      key=lambda row: row[key], default=None)
+        if best is not None:
+            extrema[key] = best
+    return {"samples": samples, "sampled_optima": extrema, **lens.field_info(index),
+            "rings": spec.rings, "pupil_grid": spec.grid, "fft_grid": spec.grid*2,
             "wavelength_nm": lens.wavelengths[spec.line], "frequency": spec.frequency}
 
 
@@ -865,14 +869,14 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                 system = optic(current, i)
                 diameters.append(float(np.asarray(system.paraxial.EPD()).item()))
                 fields = []
-                for (x, y), field in zip(lens.field_points(), system.fields.get_field_coords(), strict=True):
+                for index, field in enumerate(system.fields.get_field_coords()):
                     progress(f"点列矩阵 · {name} · {wave:g} nm", count, total)
                     count += 1
                     try:
                         cell, xy = _matrix_rays(system, current, field, spec.rings, use_chief)
                     except (ValueError, ArithmeticError) as exc:
                         cell, xy = dict(error=str(exc)[:250]), None
-                    cell.update(field_deg=y, field_x=x, field_unit=lens.field_unit)
+                    cell.update(lens.field_info(index))
                     fields.append((cell, xy))
                 block.append(fields)
             for i, fields in enumerate(block):
@@ -896,6 +900,7 @@ def spot_matrix(lens: Lens, spec: SpotMatrix, detail: bool):
                         cell["spots_um"] = offsets.tolist()
                 lines.append(dict(configuration=name, dz_mm=dz, wavelength_nm=current.wavelengths[i], epd_mm=diameters[i], fields=rows))
     return dict(lines=lines, extent_um=extent, reference=spec.reference,
+                aiming=lens.aiming, pupil_reference="per_wavelength",
                 cone_sampling=lens.cone_sampling if lens.aperture_type == "objectCone" else None,
                 aperture_reference_nm=lens.wavelengths[lens.working_fno_line] if lens.uses_fno else None,
                 reference_nm=lens.wavelengths[spec.line] if common else None, rings=spec.rings)

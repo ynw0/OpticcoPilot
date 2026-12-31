@@ -458,7 +458,7 @@ function buildRibbon() {
 const analysisPresetLabels={
   rings:"瞳面环数",grid:"FFT 采样",frequency:"空间频率 lp/mm",
   spotDistribution:"点列瞳采样",spotSampling:"点列采样密度",spotColor:"点列颜色",
-  spotSymbols:"区分符号",spotReference:"点列参考",spotScale:"图格宽 μm",
+  spotSymbols:"区分符号",spotReference:"点列参考",spotPupil:"入瞳瞄准",spotScale:"图格宽 μm",
   spotAiry:"Airy 圆",spotCompare:"OS Optics 同瞳复算",
   matrixReference:"矩阵参考",matrixDz:"离焦 mm",span:"离焦 ±mm",steps:"单侧步数",
   zernBasis:"Zernike 制式",zernTerms:"拟合项数",zernMask:"遮拦比 ε",zernScan:"视场方向",zernPoints:"扫描点数",
@@ -474,7 +474,7 @@ function analysisPresetControls(view) {
   if(waveViews.has(view))return [...windowSamplingKeys(view),"removeTilt",...waveParameterKeys(view)];
   const sampling=huygensViews.includes(view)||["object_cone","cardinal_points","working_fno"].includes(view)?windowSamplingKeys(view):commonSamplingIds;
   const ids=[...sampling,...({
-    standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotScale","spotAiry","spotCompare"],
+    standard_spot:["spotDistribution","spotSampling","spotColor","spotSymbols","spotReference","spotPupil","spotScale","spotAiry","spotCompare"],
     spot_matrix:["matrixReference","matrixDz"], through_focus:["span","steps"],
     opd:["cutPoints","removeTilt"],zernike:["removeTilt",...Object.values(zernControls)],field:["projection"],ray:["px","py"],
     full_field:["removeTilt",...fullFieldControls],

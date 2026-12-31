@@ -1036,9 +1036,9 @@ function analysisOptions() {
   showZernikeOptions(view);
   for(const id of fullFieldControls)$(id).parentElement.hidden=view!=="full_field";
   $("fullFieldHint").hidden=view!=="full_field";
-  for(const label of ["spotWaveLabel","spotFieldLabel","spotColorLabel","spotSymbolsLabel","spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotRefWaveLabel","spotScaleLabel","spotAiryLabel","spotCompareLabel"])
+  for(const label of ["spotWaveLabel","spotFieldLabel","spotColorLabel","spotSymbolsLabel","spotReferenceLabel","spotDistributionLabel","spotSamplingLabel","spotRefWaveLabel","spotPupilLabel","spotScaleLabel","spotAiryLabel","spotCompareLabel"])
     $(label).hidden=view!=="standard_spot";
-  if(view==="standard_spot") $("spotRefWave").disabled=$("spotWave").value!=="";
+  if(view==="standard_spot") $("spotPupil").disabled=$("spotRefWave").disabled=$("spotWave").value!=="";
   $("matrixLabel").hidden=$("defocusLabel").hidden=$("configLabel").hidden=view!=="spot_matrix";
   if (view==="spot_matrix") {
     const picker=$("matrixConfig"), old=picker.value;
@@ -1108,7 +1108,7 @@ function analysisRequest(view,plot) {
   } else if (view==="standard_spot") {
     Object.assign(args,{line:$("spotWave").value===""?null:+$("spotWave").value,
       field_number:$("spotField").value===""?null:+$("spotField").value,
-      reference_line:+$("spotRefWave").value,reference:$("spotReference").value,
+      pupil_reference:$("spotPupil").value,reference_line:+$("spotRefWave").value,reference:$("spotReference").value,
       distribution:$("spotDistribution").value,sampling:$("spotSampling").valueAsNumber,
       color_by:$("spotColor").value,symbols:$("spotSymbols").checked,plot_scale_um:$("spotScale").valueAsNumber,
       airy_disk:$("spotAiry").checked,compare_os:$("spotCompare").checked});
@@ -1243,10 +1243,12 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
   }
   if (view === "through_focus") {
     const axis = data.samples.map(v => v.dz_mm);
+    const best=focusOptimaRows(data);
+    if(best.length)drawTable(["采样极值","离焦 mm","RMS μm","MTF T","MTF S"],best);
     panel.append(bar(control("导出离焦扫描 CSV",()=>saveTableCsv("离焦扫描",
-      ["波长 nm","场号","视场 X","视场 Y","视场单位","频率 lp/mm","环数","FFT 网格","单侧步数","单侧范围 mm",
+      ["波长 nm","场号","视场 X","视场 Y","视场单位","频率 lp/mm","环数","瞳面网格","FFT 网格","单侧步数","单侧范围 mm",
        "离焦 mm","首面至像面 mm","RMS μm","MTF T","MTF S","到达数","发射数","错误原因"],
-      data.samples.map(v=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,data.frequency,args.rings,args.grid,args.steps,args.half_span_mm,
+      data.samples.map(v=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,data.frequency,data.rings??args.rings,data.pupil_grid??args.grid,data.fft_grid,args.steps,args.half_span_mm,
         v.dz_mm,v.ttl_mm,v.rms_um,v.T,v.S,v.arrived,v.launched,v.error??""])))));
     drawChart("FFT MTF · " + data.frequency + " lp/mm / 离焦 mm", axis,
       ["T","S"].map(key => ({name:key, y:data.samples.map(v => v[key] ?? null)})));
@@ -1261,7 +1263,7 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     canvas.width = canvas.height = 720;
     canvas.className = "psf";
     const ctx = canvas.getContext("2d");
-    const rejected=data.fields.flatMap(f=>(f.lost_points??[]).map(p=>({...p,field_deg:f.field_deg})));
+    const rejected=data.fields.flatMap(f=>(f.lost_points??[]).map(p=>({...p,field:opticalFieldLabel(f)})));
     const extent=rejected.reduce((max,p)=>p.xy_mm?Math.max(max,...p.xy_mm.map(Math.abs)):max,data.clear_mm);
     const scale=320/extent, rim=scale*data.clear_mm;
     ctx.translate(360, 360);
@@ -1287,8 +1289,8 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     });
     panel.append(canvas,"第 "+data.surface+" 面 · 局部 X/Y · 净半口径 "+data.clear_mm+" mm · 彩点为通过光线"+
       (data.mask?"，灰色为遮挡区":"")+(rejected.some(p=>p.xy_mm)?"，橙叉为本面首次失效的有效交点":""));
-    const header=["面号","波长 nm","半视场 °","环数","净半口径 mm","通过数","发射数","最大半径 mm","外圆余量 mm","本面入射","到达像面","备注"];
-    const row=f=>[data.surface,data.wavelength_nm,f.field_deg,data.rings??args.rings,data.clear_mm,
+    const header=["面号","波长 nm","场号","视场 X","视场 Y","视场单位","环数","净半口径 mm","通过数","发射数","最大半径 mm","外圆余量 mm","本面入射","到达像面","备注"];
+    const row=f=>[data.surface,data.wavelength_nm,f.field_number,f.field_x,f.field_deg,f.field_unit,data.rings??args.rings,data.clear_mm,
       f.passed,f.launched,f.radius_mm,f.margin_mm,f.incident,f.arrived,f.error??(f.passed===0?"无通光":"")];
     const points=control("导出逐点足迹 CSV",()=>saveTableCsv("光线足迹-逐点",
       [...header,"落点序号（返回顺序）","X mm","Y mm"],
@@ -1296,14 +1298,14 @@ function surveyPlots(view, data, args={}, panel=$("diagnostic")) {
     points.disabled=!data.fields.some(f=>Array.isArray(f.xy_mm));
     panel.append(bar(control("导出逐视场足迹 CSV",()=>saveTableCsv("光线足迹-逐视场",header,data.fields.map(row))),points));
     if(data.fields.some(f=>!Array.isArray(f.xy_mm)))panel.append("部分视场未返回逐点明细，未补造落点。");
-    drawTable(["半视场 °","通过 / 发射","本面入射","到达像面","最大半径 mm","外圆余量 mm"],
-      data.fields.map(f=>[f.field_deg,f.passed+" / "+f.launched,f.incident??"—",f.arrived??"—",fmt(f.radius_mm,5),fmt(f.margin_mm,5)]));
+    drawTable(["视场","通过 / 发射","本面入射","到达像面","最大半径 mm","外圆余量 mm"],
+      data.fields.map(f=>[opticalFieldLabel(f),f.passed+" / "+f.launched,f.incident??"—",f.arrived??"—",fmt(f.radius_mm,5),fmt(f.margin_mm,5)]));
     panel.querySelectorAll("tbody tr").forEach((row, i) => row.style.color = palette(i));
     if(rejected.length)panel.append(bar(control("导出本面失效光线 CSV",()=>saveTableCsv("本面失效光线",
-      ["面号","波长 nm","半视场 °","发射序号","局部 X mm","局部 Y mm","原因"],
-      rejected.map(p=>[data.surface,data.wavelength_nm,p.field_deg,p.ray,p.xy_mm?.[0],p.xy_mm?.[1],p.reason])))));
-    const losses=data.fields.flatMap(f=>(f.losses??[]).map(p=>[data.wavelength_nm,f.field_deg,
+      ["面号","波长 nm","视场","发射序号","局部 X mm","局部 Y mm","原因"],
+      rejected.map(p=>[data.surface,data.wavelength_nm,p.field,p.ray,p.xy_mm?.[0],p.xy_mm?.[1],p.reason])))));
+    const losses=data.fields.flatMap(f=>(f.losses??[]).map(p=>[data.wavelength_nm,opticalFieldLabel(f),
       p.surface==="image"?"像面":p.surface,p.reason,p.count]));
-    if(losses.length)opticalTable(panel,"逐面首次失效统计",["波长 nm","半视场 °","面","原因","光线数"],losses);
+    if(losses.length)opticalTable(panel,"逐面首次失效统计",["波长 nm","视场","面","原因","光线数"],losses);
   }
 }

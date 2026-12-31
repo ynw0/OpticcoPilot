@@ -1066,6 +1066,27 @@ function drawZemaxAnalysis(comp,card,nativeData=null){
     }
   }
 }
+function fftComparisonTable(comp){
+  const d=comp.mtf_comparison;
+  const notes=[];
+  if(d.rows){
+    const [lo,hi]=d.zemax_interval;
+    notes.push((d.wavelength_nm==null?"复色":textWave(d.wavelength_nm)+" nm")+" · "+d.frequency+" lp/mm"+
+      (lo===hi?"":" · Zemax 由 "+lo+"–"+hi+" lp/mm 线性插值"));
+    notes.push("Optiland 逐谱线瞄准，瞳面 "+d.pupil_grid+"，FFT "+d.fft_grid+"，"+textPolLabel(d.polarization)+
+      "。Zemax 主波长 "+textWave(comp.primary_wavelength_nm)+" nm，采样 "+comp.args.grid+
+      (comp.options.use_polarization?"，启用偏振":"，忽略偏振"));
+    if(d.weakest){
+      const {optiland:a,zemax:b}=d.weakest;
+      const label=(r,k)=>opticalFieldLabel(r)+" "+r.axis+" "+textNum(r[k]);
+      notes.push("所选场最低 MTF　Optiland "+label(a,"optiland")+"　Zemax "+label(b,"zemax")+
+        (a.field_number!==b.field_number?"　最弱场不同":a.axis!==b.axis?"　最弱方向不同":""));
+    }
+  }
+  if(d.reason)notes.push(d.reason);
+  return {notes,headers:["视场","方向","Optiland","Zemax","Zemax − Optiland"],
+    rows:(d.rows??[]).map(r=>[opticalFieldLabel(r),r.axis,textNum(r.optiland),textNum(r.zemax),textNum(r.delta)])};
+}
 function renderEngineComparison(comp, host=null, nativeData=null) {
   if (host) host.replaceChildren();
   if (!comp) return null;
@@ -1101,6 +1122,11 @@ function renderEngineComparison(comp, host=null, nativeData=null) {
       card.append(reportElement("small","下方依次显示 Zemax 和 Optiland 结果。"));
     }
     if (comp.readback_note) card.append(reportElement("p",comp.readback_note));
+    if(comp.mtf_comparison){
+      const table=fftComparisonTable(comp);
+      for(const note of table.notes)card.append(reportElement("p",note));
+      if(table.rows.length)analysisTable(table.headers,table.rows,card);
+    }
     if(comp.fft_mtf&&zemaxFieldLabel(comp)){
       card.append(reportElement("p","FFT MTF · "+zemaxFieldLabel(comp)));
     }else if(comp.native_analysis?.huygens_mtf){

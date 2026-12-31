@@ -71,6 +71,21 @@ def test_focus_and_vertex_reference_independent(distance):
     assert lens.model_dump() == before
 
 
+def test_focus_samples_retain_selected_field_spectrum_and_paired_mtf():
+    lens = window_lens()
+    args = dict(line=1, field_number=2, steps=1, half_span_mm=0.05, rings=3, grid=128, frequency=30)
+    scan = execute("through_focus", args, lens)
+    full = execute("analyze", dict(rings=3, grid=128, frequency=30), lens)
+    field = full["lines"][1]["fields"][1]
+    assert scan["field_number"] == 2 and scan["wavelength_nm"] == lens.wavelengths[1]
+    zero = scan["samples"][1]
+    assert zero["rms_um"] == pytest.approx(field["rms_um"])
+    for axis in ("T", "S"):
+        assert zero[axis] == pytest.approx(field["mtf"][axis]["value"])
+        assert scan["sampled_optima"][axis] == max(scan["samples"], key=lambda row: row[axis])
+    assert scan["sampled_optima"]["rms_um"] == min(scan["samples"], key=lambda row: row["rms_um"])
+
+
 def test_mechanical_requirement_needs_an_explicit_reference():
     lens = window_lens()
     for op in [
@@ -139,7 +154,9 @@ def test_trace_curve_is_in_the_action_not_the_model_context():
                 }
             ]
         else:
-            field = json.loads(message["content"])["lines"][0]["fields"][0]
+            report = json.loads(message["content"])
+            assert report["record_number"] == 1
+            field = report["lines"][0]["fields"][0]
             assert "modulation" not in field["mtf"]["T"]
             assert field["mtf"]["T"]["at_lp_mm"] == 50
         return httpx.Response(200, json={"choices": [{"message": result}]})

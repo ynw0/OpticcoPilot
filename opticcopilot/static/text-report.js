@@ -50,6 +50,12 @@ function textDate(iso) {
   return d.toISOString().slice(0, 10);
 }
 
+function focusOptimaRows(data){
+  const labels={rms_um:"RMS 最小",T:"T 最大",S:"S 最大"};
+  return Object.entries(data.sampled_optima??{}).map(([k,r])=>[
+    labels[k],textNum(r.dz_mm,5),textNum(r.rms_um,5),textNum(r.T),textNum(r.S)
+  ]);
+}
 function formatAnalyzeText(entry, options = {}) {
   const res = entry.result ?? {};
   const linesData = res.lines ?? [];
@@ -63,7 +69,7 @@ function formatAnalyzeText(entry, options = {}) {
   const mode = hasPoly && options.mtfMode !== "mono" ? "poly" : "mono";
   const mtfFields = mode === "poly" ? poly.fields : L.fields;
   const hasMtf = Boolean(mtfFields?.[0]?.mtf);
-  const rings = entry.args?.rings ?? "—";
+  const rings = res.rings ?? entry.args?.rings ?? "—";
   const pGrid = (mode === "poly" ? poly.pupil_grid : L.pupil_grid) ?? entry.args?.grid ?? "—";
   const fGrid = (mode === "poly" ? poly.fft_grid : L.fft_grid) ?? (Number.isFinite(pGrid) ? pGrid * 2 : "—");
   const out = [];
@@ -79,6 +85,7 @@ function formatAnalyzeText(entry, options = {}) {
   out.push(`镜头 : ${lensData.name || "未命名"}`);
   out.push(`日期 : ${textDate(entry.analysis_window?.created)}`);
   if (mode === "poly" && poly) {
+    out.push("几何与近轴数据取自 "+textWave(L.wavelength_nm)+" nm，仅 MTF 和 OTF 为复色。");
     const wsUm = poly.wavelengths_nm.map(w => w / 1000);
     const wMin = Math.min(...wsUm).toFixed(4), wMax = Math.max(...wsUm).toFixed(4);
     out.push(`波长 : ${wMin} 到 ${wMax} μm (${poly.wavelengths_nm.map(textWave).join(" / ")} nm，权重 ${poly.wavelength_weights.join(" / ")})`);
@@ -87,7 +94,7 @@ function formatAnalyzeText(entry, options = {}) {
   }
   out.push(`采样 : 几何追迹 ${rings} 环` + (hasMtf ? `，瞳面 ${pGrid}×${pGrid}，FFT ${fGrid}×${fGrid}` : ""));
   if (L.fields?.[0]?.cone_sampling) out.push("物方光锥   "+coneSamplingLabel(L.fields[0].cone_sampling)+"   立体角加权");
-  out.push(`偏振 : ${textPolLabel(poly?.polarization ?? lensData.polarization)}   光线瞄准 : ${textAimLabel(poly?.aiming ?? lensData.aiming)}`);
+  out.push(`偏振 : ${textPolLabel(res.polarization ?? poly?.polarization ?? lensData.polarization)}   光线瞄准 : ${textAimLabel(res.aiming ?? poly?.aiming ?? lensData.aiming)}`);
   out.push("面   : 像面");
   if (L.coaxial !== false && Number.isFinite(L.efl_mm)) {
     out.push(`近轴 : EFL = ${textNum(L.efl_mm, 6)} mm   BFL = ${textNum(L.bfl_mm, 6)} mm   EPD = ${textNum(L.epd_mm, 6)} mm`);
@@ -102,8 +109,7 @@ function formatAnalyzeText(entry, options = {}) {
       textNum(p.image_fno)+"   近轴工作 F/# "+textNum(p.paraxial_working_fno));
   }
   if (hasMtf) {
-    out.push("空间频率 : 周期/mm");
-    out.push("模值大小是相对于 1.0.");
+    out.push("MTF 读数频率 "+textWave(mtfFields[0].mtf.T.at_lp_mm)+" lp/mm");
   }
 
   out.push("");
@@ -142,6 +148,16 @@ function formatAnalyzeText(entry, options = {}) {
   }
 
   if (hasMtf && options.plot !== "spots") {
+    if(mtfFields.some(f=>f.mtf?.T?.otf_real!=null)){
+      out.push("", "复 OTF · "+(mode==="poly"?"以 "+textWave(poly.wavelengths_nm[0])+" nm 主光线为原点":"单色 PSF 坐标"),
+        textTable(["视场","方向","频率 lp/mm","实部","虚部","相位 °"],
+          mtfFields.flatMap(f=>["T","S"].flatMap(axis=>{
+            const c=f.mtf?.[axis];
+            return [...(c.adjacent_otf??[]),c].sort((a,b)=>a.at_lp_mm-b.at_lp_mm).map(p=>[
+              opticalFieldLabel(f),axis,textWave(p.at_lp_mm),textNum(p.otf_real,8),
+              textNum(p.otf_imag,8),textNum(p.phase_deg,4)]);
+          }))));
+    }
     for (const mf of mtfFields) {
       out.push("", "视场 "+opticalFieldLabel(mf));
       if (mf.error) {
@@ -175,6 +191,7 @@ function formatStandardSpotText(entry) {
     "",
     `镜头 : ${entry.lens?.name || "未命名"}`,
     `引擎 : ${d.engine || "Optiland"}`,
+    spotPupilLabel(d),
     `波长 : ${waves.map(textWave).join(" / ")} nm`,
     `参考 : ${d.reference === "chief_ray" ? "主光线 " + textWave(d.reference_nm ?? d.wavelength_nm) + " nm" : "加权质心"}`,
     `采样 : ${d.distribution || "—"} (${d.sampling ?? "—"})，每视场发射 ${d.launched_per_field ?? "—"} 条`,
@@ -191,12 +208,12 @@ function formatStandardSpotText(entry) {
     "",
     "逐波长指标：",
     textTable(
-      ["视场", "波长 nm", "权重", "RMS μm", "GEO μm", "到达/发射"],
+      ["视场", "波长 nm", "权重", "逐色质心 RMS μm", "所选参考 RMS μm", "GEO μm", "到达/发射"],
       (d.fields ?? []).flatMap(f => (f.wavelengths ?? []).map(w => [
         opticalFieldLabel(f), textNum(w.wavelength_nm, 3), textNum(w.weight ?? 1, 3),
-        textNum(w.rms_um, 6), textNum(w.geo_um, 6), `${w.arrived}/${w.launched}`,
+        textNum(w.centroid_rms_um, 6), textNum(w.rms_um, 6), textNum(w.geo_um, 6), `${w.arrived}/${w.launched}`,
       ])),
-      [true, true, true, true, true, true],
+      [true, true, true, true, true, true, true],
     ),
   ];
   return out.join("\n");
@@ -334,6 +351,11 @@ function formatAnalysisText(entry, options = {}) {
   const lines=["Zemax · "+(comp.opticstudio??"OpticStudio")+" · "+(entry.lens?.name??"")];
   if(comp.message)lines.push(comp.message);
   if(comp.readback_note)lines.push(comp.readback_note);
+  if(comp.mtf_comparison){
+    const table=fftComparisonTable(comp);
+    lines.push(...table.notes);
+    if(table.rows.length)lines.push(textTable(table.headers,table.rows));
+  }
   if(comp.single_ray||comp.polarization_ray)lines.push(...zemaxRayLines(comp.single_ray??comp.polarization_ray));
   if(comp.rows?.length)lines.push(textTable(["视场","波长 nm","通过","发射","RMS μm","GEO μm","ΔRMS μm"],
     comp.rows.map((r,i)=>[opticalFieldLabel(r),textWave(r.wavelength_nm),r.arrived,r.launched,textNum(r.rms_um),
@@ -374,6 +396,8 @@ function formatOptilandText(entry, options = {}) {
       `镜头 : ${entry.lens?.name || "未命名"}`,
       `波长 : ${textWave(d.wavelength_nm)} nm   视场 : ${opticalFieldLabel(d)}   频率 : ${d.frequency} lp/mm`,
       "",
+      ...(d.fft_grid?["几何追迹 "+d.rings+" 环，瞳面网格 "+d.pupil_grid+"，FFT "+d.fft_grid]:[]),
+      ...(focusOptimaRows(d).length?[textTable(["采样极值","离焦 mm","RMS μm","MTF T","MTF S"],focusOptimaRows(d)),""]:[]),
       textTable(
         ["离焦 mm", "总长 mm", "通过/发射", "RMS μm", "MTF T", "MTF S", "备注"],
         (d.samples ?? []).map(s => [

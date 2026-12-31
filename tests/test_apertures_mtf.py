@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from opticcopilot.aberrations import Diffraction, diffraction
+from opticcopilot.agent import tool_content
 from opticcopilot.api import app
 from opticcopilot.imaging import (
     AutoAperture,
@@ -22,6 +23,7 @@ from opticcopilot.model import (
 )
 from opticcopilot.zmx import convert as convert_zmx
 from opticcopilot.zmx_export import export_zmx
+from opticcopilot.zos_engine import _fft_mtf_comparison
 
 ROOT = Path(__file__).resolve().parents[1]
 DOUBLE_GAUSS_PATH = ROOT / "opticcopilot" / "double_gauss.json"
@@ -292,6 +294,25 @@ def test_cooke_triplet_fft_mtf_matches_opticstudio_reference():
                 assert err_t < 0.006, f"20° @ 40 T={t_vals[freq]:.4f} vs {ref_t}"
     assert max_err < 0.008, f"max MTF diff {max_err:.4f} >= 0.008"
 
+    # 用同一组 OpticStudio 参考值检查列映射，故意反转视场和方向顺序。
+    order = [(angle, k) for angle in reversed(cooke_550.fields) for k in (1, 0)]
+    frame = dict(index=[20, 40, 60],
+                 columns=[[f"视场：{angle:.2f} (度)", ("子午", "弧矢")[k]] for angle, k in order],
+                 data=[[OPTICSTUDIO_COOKE_550[angle][freq][k] for angle, k in order] for freq in (20, 40, 60)])
+    native = dict(lines=lines, polarization=cooke_550.polarization)
+    comparison = dict(args={"frequency": 40}, options={"wavelength": None}, prescription_checked=True,
+                      field_points=[cooke_550.field_info(i) for i in range(len(cooke_550.fields))],
+                      fft_mtf={"data": frame})
+    paired = _fft_mtf_comparison(native, comparison)
+    assert max(abs(r["delta"]) for r in paired["rows"]) == pytest.approx(max(
+        abs(f["mtf"][axis]["value"] - OPTICSTUDIO_COOKE_550[f["field_deg"]][40][k])
+        for f in line["fields"] for k, axis in enumerate(("T", "S"))))
+    assert paired["weakest"]["zemax"]["zemax"] == OPTICSTUDIO_COOKE_550[20.0][40][0]
+    frame["data"][1][1] = None
+    assert "weakest" not in _fft_mtf_comparison(native, comparison)
+    comparison["args"]["frequency"] = 61
+    assert "未外推" in _fft_mtf_comparison(native, comparison)["reason"]
+
 
 def test_double_gauss_grid128_converges_to_grid256():
     dg = _load_lens(DOUBLE_GAUSS_PATH)
@@ -311,6 +332,7 @@ def test_analyze_lens_polychromatic_mtf_and_ts_inversion():
         cooke,
         rings=rings,
         frequency=20.0,
+        maximum_frequency=70.0,
         grid=128,
         detail=True,
         include_mtf_curves=True,
@@ -332,6 +354,9 @@ def test_analyze_lens_polychromatic_mtf_and_ts_inversion():
         )
         # Smooth 1 lp/mm curve spacing
         freqs = np.asarray(f_row["mtf"]["T"]["frequency"])
+        assert freqs[-1] == 70
+        assert f_row["mtf"]["T"]["at_lp_mm"] == 20
+        assert [r["at_lp_mm"] for r in f_row["mtf"]["T"]["adjacent_otf"]] == [19, 21]
         assert len(freqs) > 50
         assert np.all(np.diff(freqs) <= 1.0 + 1e-9)
 
@@ -340,6 +365,24 @@ def test_analyze_lens_polychromatic_mtf_and_ts_inversion():
     poly_20 = poly["fields"][2]["mtf"]
     assert mono_550_20["T"]["value"] > mono_550_20["S"]["value"]
     assert poly_20["S"]["value"] > poly_20["T"]["value"]
+    for reading in [*mono_550_20.values(), *poly_20.values()]:
+        otf = complex(reading["otf_real"], reading["otf_imag"])
+        assert abs(otf) == pytest.approx(reading["value"])
+        assert np.angle(otf, deg=True) == pytest.approx(reading["phase_deg"])
+
+    weakest = min((c["value"], f["field_number"], axis)
+                  for f in poly["fields"] for axis, c in f["mtf"].items())
+    for lines in (payload["lines"], payload["lines"] * 10):
+        brief = json.loads(tool_content("analyze", dict(payload, lines=lines)))
+        visible = brief["polychromatic_mtf"]
+        assert visible["wavelength_weights"] == poly["wavelength_weights"]
+        assert visible["missing_mtf"] == 0
+        assert tuple(visible["min_mtf"][k] for k in ("value", "field_number", "axis")) == weakest
+        for f, original in zip(visible["fields"], poly["fields"], strict=True):
+            for axis, curve in f["mtf"].items():
+                assert "modulation" not in curve
+                assert curve["otf_real"] == original["mtf"][axis]["otf_real"]
+    assert "modulation" in poly_20["S"]
 
     # Single-wavelength lens omits polychromatic_mtf
     dg = _load_lens(DOUBLE_GAUSS_PATH)

@@ -161,6 +161,10 @@ ruff format --check opticcopilot tests
 
 ### 像质、像差与波前
 
+- [x] 统一标准点列图、点列矩阵、足迹与诊断的逐色瞄准，分列逐色和公共参考 RMS，按场点核对通光计数。（spot_analysis.py · standard_spot，aberrations.py · spot_matrix / footprint，未运行测试。待核对同环数逐色计数、质心 RMS 及原生共用入瞳复现。）
+- [x] 把复色与单色 FFT MTF、带符号 OTF、诊断和离焦读数的真实条件传给澄光与工作台，标清报告中几何数据所属谱线，离焦扫描只计算目标场色。（imaging.py · analyze_lens，agent.py · tool_content，diagnosis.py · diagnose，aberrations.py · through_focus，未运行测试。待复核长记录回查、邻频复 OTF 和非首场离焦极值。）
+- [x] 双引擎在共同频率逐场对照复色 T/S 和最弱场，列明采样与偏振条件差别。（zos_engine.py · _fft_mtf_comparison，desktop.js · independentRequest，未运行测试。待在 Windows 上用 ZOS-API 核对独立读数频率、逐场列匹配和缺测显示。）
+
 - [x] 统一 FFT 随视场曲线、二维视场图与单场 PSF 的频率读数。支持 2–100 个场点扫描，不改镜头视场表，逐点保留失败原因。（engineering.py · _field_mtf / engineering，未运行测试。待核对 21、100 点、原场点、截光及双轴不同截止频率。）
 
 - [x] 复查 b03c2a1、78eae26、07c4fb3。像高参考谱线由工作台设置并映射 ZMX PWAV。逐色和离焦复算保持物点，主追迹、点列矩阵、自动口径、工作 F/# 和惠更斯全场分析按 X/Y 取光线。两向像移均进入多色复 OTF。（fields.py、imaging.py · fixed_object_fields / analyze_lens、aberrations.py、advanced_analysis.py、pupil.py、zmx.py / zmx_export.py、static/app.js，未运行测试）

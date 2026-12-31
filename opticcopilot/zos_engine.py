@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from base64 import b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -245,6 +246,11 @@ def _verify_prescription(system, ref, stage):
             )
 
 
+def _check_mtf_units(system):
+    if system.SystemData.Aperture.AFocalImageSpace or str(system.SystemData.Units.MTFUnits) != "CyclesPerMillimeter":
+        raise ValueError("MTF 需要有焦像空间，且 OpticStudio 的 MTF 单位为 cycles/mm。")
+
+
 def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: EngineOptions) -> dict:
     mode = settings["zos_mode"]
     instance = settings["zos_instance"] if mode == "extension" else None
@@ -320,11 +326,13 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                     payload["reference"] = spec.reference if name == "standard_spot" else "per_line_centroid"
                     payload["reference_nm"] = lens.wavelengths[line]
                 if name == "analyze" and options.plot != "spots" and (options.plot == "mtf" or spec.frequency):
+                    _check_mtf_units(system)
                     if mtf_index is not None:
                         payload.update(lens.field_info(mtf_index))
                     else:
                         payload["field_points"] = [lens.field_info(i) for i in range(len(lens.fields))]
-                    mtf_max_freq = options.maximum_frequency
+                    mtf_max_freq = spec.maximum_frequency or options.maximum_frequency
+                    payload["primary_wavelength_nm"] = lens.wavelengths[primary]
                     if not mtf_max_freq and spec.frequency:
                         mtf_max_freq = max(100.0, float(spec.frequency) * 1.25)
                     payload["fft_mtf"] = _native_analysis(
@@ -457,8 +465,7 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
                 elif op == "ray_fan":
                     extra.update(number_of_rays=(spec.points-1)//2, use_dashes=options.use_dashes)
                 elif op == "huygens_mtf":
-                    if system.SystemData.Aperture.AFocalImageSpace or str(system.SystemData.Units.MTFUnits) != "CyclesPerMillimeter":
-                        raise ValueError("惠更斯 MTF 需要有焦像空间，且 OpticStudio 的 MTF 单位为 cycles/mm。")
+                    _check_mtf_units(system)
                     extra.update(image_sampling=f"{options.image_grid}x{options.image_grid}",
                                  image_delta=spec.huygens_pitch_um, use_polarization=options.use_polarization,
                                  use_dashes=options.use_dashes)
@@ -479,7 +486,71 @@ def _run_zemax_for_tool(name: str, spec, lens: Lens, settings: dict, options: En
             return payload
 
 
+def _fft_mtf_comparison(native, zos):
+    """按场值及方向匹配 ZOSPy 的多级列名。只在相邻的有效频点之间插值。"""
+    freq = zos["args"]["frequency"]
+    options = zos["options"]
+    line = options["wavelength"]
+    if line is None and len(native["lines"]) == 1:
+        line = 0
+    source = native.get("polychromatic_mtf") if line is None else native["lines"][line]
+    if not zos["prescription_checked"] or not source:
+        return {"reason": "处方未核对或缺少对应谱段的 MTF，未作差。"}
+    fields = zos.get("field_points") or [source["fields"][zos["field_number"]-1]]
+    if any(f["field_x"] or f["field_type"] != "angle" for f in fields):
+        return {"reason": "仅对照 Y 轴角度场，其他场的方向或坐标基准不同。"}
+    frame = zos["fft_mtf"].get("data")
+    if not isinstance(frame, dict) or not frame.get("index") or not frame.get("columns"):
+        return {"reason": "缺少可匹配的 Zemax 频率或方向列。"}
+    x = np.asarray(frame["index"], dtype=float)
+    if not np.all(np.diff(x) > 0) or not x[0] <= freq <= x[-1]:
+        return {"reason": f"Zemax 频率轴无法覆盖 {freq:g} lp/mm，未外推。"}
+    hi = int(np.searchsorted(x, freq))
+    lo = hi if x[hi] == freq else hi - 1
+    values = {}
+    axes = {"子午": "T", "切向": "T", "tangential": "T", "t": "T",
+            "弧矢": "S", "sagittal": "S", "s": "S"}
+    for i, column in enumerate(frame["columns"]):
+        if not isinstance(column, (list, tuple)) or len(column) != 2:
+            continue
+        title, label = column
+        axis = axes.get(str(label).strip().lower())
+        match = re.match(r"\s*(?:视场|Field)\s*[:：]\s*([-+]?\d+(?:[.,]\d+)?)\s*(?:\(|°|$)", str(title), re.I)
+        if not axis or not match:
+            continue
+        angle = match[1].replace(",", ".")
+        tolerance = 0.5 * 10 ** -len(angle.partition(".")[2])
+        matches = [f for f in fields if abs(f["field_deg"] - float(angle)) <= tolerance]
+        if len(matches) != 1:
+            continue
+        key = matches[0]["field_number"], axis
+        pair = [frame["data"][k][i] for k in (lo, hi)]
+        if key in values or any(v is None or not np.isfinite(v) for v in pair):
+            values[key] = None
+        else:
+            values[key] = float(pair[0] if lo == hi else np.interp(freq, x[lo:hi+1], pair))
+    rows = []
+    for f in fields:
+        n = f["field_number"]
+        for axis in ("T", "S"):
+            curve = source["fields"][n-1]["mtf"][axis]
+            a = curve["value"] if curve["at_lp_mm"] == freq else None
+            b = values.get((n, axis))
+            rows.append(dict(**f, axis=axis, optiland=a, zemax=b,
+                             delta=None if a is None or b is None else b-a))
+    result = dict(rows=rows, frequency=freq, wavelength_nm=source.get("wavelength_nm"),
+                  polarization=native["polarization"], pupil_grid=source["pupil_grid"],
+                  fft_grid=source["fft_grid"], zemax_interval=[float(x[lo]), float(x[hi])])
+    if any(r["delta"] is None for r in rows):
+        result["reason"] = "部分视场或方向缺测或无法唯一匹配，不判定最弱场。"
+    else:
+        result["weakest"] = {key: min(rows, key=lambda r: r[key]) for key in ("optiland", "zemax")}
+    return result
+
+
 def _attach_deltas(name: str, native_result: dict, zos_payload: dict) -> dict:
+    if name == "analyze" and "fft_mtf" in zos_payload and zos_payload["args"]["frequency"] is not None:
+        zos_payload["mtf_comparison"] = _fft_mtf_comparison(native_result, zos_payload)
     if "rows" not in zos_payload:
         return zos_payload
     if name == "analyze":

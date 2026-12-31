@@ -94,6 +94,25 @@ def _three_color_lens():
     return type(double_gauss()).model_validate(lens)
 
 
+def test_spot_counts_and_monochromatic_centroids_share_the_same_pupil():
+    lens = _three_color_lens()
+    matrix = execute("spot_matrix", {"rings": 12}, lens)
+    standard = execute("standard_spot", {"sampling": 12, "reference_line": 1}, lens)
+    assert standard["pupil_reference"] == matrix["pupil_reference"] == "per_wavelength"
+    for j, line in enumerate(matrix["lines"]):
+        footprint = execute("footprint", {"line": j, "surface": 1, "rings": 12}, lens)
+        for field, cell, hit in zip(standard["fields"], line["fields"], footprint["fields"], strict=True):
+            wave = field["wavelengths"][j]
+            assert wave["pupil_reference_nm"] == line["wavelength_nm"]
+            assert field["field_number"] == cell["field_number"] == hit["field_number"]
+            assert wave["launched"] == cell["launched"] == hit["launched"]
+            assert wave["arrived"] == cell["arrived"] == hit["arrived"]
+            assert wave["centroid_rms_um"] == pytest.approx(cell["rms_um"], abs=1e-8)
+            assert wave["rms_um"] == pytest.approx(
+                np.hypot(cell["rms_um"], 1000 * np.linalg.norm(np.subtract(cell["centroid_mm"], field["center_mm"])))
+            )
+
+
 @pytest.mark.parametrize("reference", ["chief_ray", "centroid"])
 def test_polychromatic_standard_spot_keeps_common_image_reference(reference):
     lens = _three_color_lens()
@@ -105,6 +124,7 @@ def test_polychromatic_standard_spot_keeps_common_image_reference(reference):
                 "args": {
                     "reference": reference,
                     "reference_line": 1,
+                    "pupil_reference": "common",
                     "sampling": 8,
                     "symbols": True,
                     "airy_disk": True,
@@ -236,6 +256,7 @@ def test_optiland_cooke_triplet_native_sample_absolute_hits():
         "standard_spot",
         {
             "reference_line": 1,
+            "pupil_reference": "common",
             "sampling": 21,
             "distribution": "uniform",
             "include_points": True,

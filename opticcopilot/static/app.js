@@ -779,7 +779,7 @@ $("line").onchange = () =>
     }
   });
 
-for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotDistribution","spotSampling","spotAiry","spotCompare","spotWave","spotField","spotColor","spotSymbols","spotRefWave","spotScale"]) {
+for (const id of ["matrixReference","matrixConfig","matrixDz","cutPoints","spotReference","spotPupil","spotDistribution","spotSampling","spotAiry","spotCompare","spotWave","spotField","spotColor","spotSymbols","spotRefWave","spotScale"]) {
   $(id).oninput=()=>{
     if(id==="spotDistribution"){
       const distribution=$("spotDistribution").value, input=$("spotSampling");

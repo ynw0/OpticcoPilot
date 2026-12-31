@@ -7,7 +7,7 @@ from pydantic import Field
 
 from .cone import cone_bundle
 from .engines import os_project
-from .imaging import chief_intercept, normalized_field_xy, optic
+from .imaging import chief_intercept, normalized_field_xy, optic, shared_aperture
 from .jobs import progress
 from .model import Lens, Model, require_coaxial
 
@@ -15,6 +15,9 @@ from .model import Lens, Model, require_coaxial
 class StandardSpot(Model):
     line: int | None = Field(default=None, ge=0, description="null 表示全部波长")
     reference_line: int = Field(default=0, ge=0, description="多波长主光线参考谱线")
+    pupil_reference: Literal["per_wavelength", "common"] = Field(
+        default="per_wavelength", description="逐色瞄准，与点列矩阵相同。common 用参考谱线共用入瞳，复现 Optiland 原生多色点列。"
+    )
     field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始。优先于 field_deg，两者留空表示全场")
     field_deg: float | None = Field(default=None, description="旧接口，仅用于能唯一定位场点的 Y 值")
     reference: Literal["chief_ray", "centroid"] = "chief_ray"
@@ -417,15 +420,29 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         diagram = ConeDiagram
 
     progress("Optiland 多波长点列图", 0, 1)
-    system = optic(lens, reference_line, all_wavelengths=len(lines) > 1)
-    spot = diagram(
-        system,
-        fields=indices[0] if len(indices) == 1 else "all",
-        num_rings=_sample_count(spec),
-        distribution=spec.distribution,
-        reference="chief_ray",
-    )
-    native = spot.data
+    lens = shared_aperture(lens)
+    common = len(lines) > 1 and spec.pupil_reference == "common"
+
+    def build(line):
+        return diagram(
+            optic(lens, line, all_wavelengths=common),
+            fields=indices[0] if len(indices) == 1 else "all",
+            num_rings=_sample_count(spec),
+            distribution=spec.distribution,
+            reference="chief_ray",
+        )
+
+    # 先追迹绝对像面坐标，再统一参考中心。各色单独平移会消掉倍率色差。
+    spot = build(reference_line)
+    system = spot.optic
+    if common:
+        native = spot.data
+    else:
+        native = [[] for _ in indices]
+        for line in lines:
+            data = spot.data if line == reference_line else build(line).data
+            for group, (sample,) in zip(native, data, strict=True):
+                group.append(sample)
     airs = []
     if spec.airy_disk:
         rx, ry = spot.airy_disc_x_y(system.primary_wavelength)
@@ -514,12 +531,19 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
             series = {
                 "line": line,
                 "wavelength_nm": lens.wavelengths[line],
+                "pupil_reference_nm": lens.wavelengths[reference_line if common else line],
                 "weight": weights[line],
                 "arrived": len(points),
                 "launched": count,
                 "rms_um": rms,
                 "geo_um": geo,
+                "centroid_rms_um": None,
             }
+            if len(points):
+                centroid = np.average(points, axis=0, weights=ray_weights)
+                series["centroid_mm"] = centroid.tolist()
+                series["centroid_rms_um"] = float(1000 * np.sqrt(np.average(
+                    np.sum((points-centroid)**2, axis=1), weights=ray_weights)))
             if detail or spec.include_points:
                 series.update(spots_mm=points.tolist(), intensity=intensity.tolist())
                 if cone:
@@ -549,6 +573,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
         "wavelength_nm": lens.wavelengths[lines[0]] if len(lines) == 1 else None,
         "wavelengths_nm": [lens.wavelengths[i] for i in lines],
         "reference_nm": lens.wavelengths[reference_line],
+        "pupil_reference": "common" if common else "per_wavelength",
+        "aiming": lens.aiming,
         "epd_mm": float(np.asarray(system.paraxial.EPD()).item()),
         "reference": spec.reference,
         "distribution": spec.distribution,
@@ -588,7 +614,7 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                 _os_comparison(
                     lens,
                     spec.model_copy(update={"line": line}),
-                    system,
+                    system if common or line == reference_line else optic(lens, line),
                     coords,
                     detail or spec.include_points,
                     indices,

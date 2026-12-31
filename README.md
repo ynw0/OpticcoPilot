@@ -227,11 +227,13 @@ HTTP 使用 `POST /api/tool/reverse_elements`，MCP 工具同名。传入 `lens`
 
 标准点列图的「计算视场」可选全部或一个系统场号。图、表、文本和落点 CSV 保留场号、X、Y 和单位，同 Y 不同 X 的场点分格显示。HTTP/MCP/澄光共用 `standard_spot`，默认全场、全波长。单场用 `field_number`（从 1 开始），单波长用 `line`（从 0 开始）。场号优先，旧参数 `field_deg` 仅在 Y 唯一时可用。各色共用 `reference_line` 指定的主光线或 `reference=centroid` 指定的谱线加权质心，保留综合色及各色相对同一参考的 RMS/GEO。
 
+标准点列图默认按各自谱线瞄准入瞳（`pupil_reference=per_wavelength`）。同一工况可按场号和谱线与点列矩阵、足迹图的像面到达数核对。`centroid_rms_um` 相对该谱线质心，`rms_um` 相对所选公共参考。复现 Optiland 原生多色点列或旧记录时，选「共用参考谱线」（`common`），并指定原来的 `reference_line`。
+
 `distribution` 可选 hexapolar/uniform/random；`sampling` 为六角环数、方格每轴点数（允许偶数），或随机等效六角环密度。随机使用 Optiland 原生随机瞳点，不宣称等同 Zemax 的扰动算法。图格与 RMS/GEO 单位 μm，`color_by=wavelength/field`、`symbols`、`plot_scale_um`（0 自动，全宽）、`airy_disk` 可调。使用 Optiland 原生 DataMaterial 装载已有各谱线的 n/k，统一主谱线的孔径与入瞳；SpotDiagram 一次组织全部视场与波长。物方锥角时通过 Optiland 0.7.0 的 SpotData 接入按角度发射的实光线，Airy 椭圆使用光锥四向边缘的实光线方向，任一边缘光线被截时不绘制。HTTP 返回图和明细；MCP/澄光用 `include_points=true` 获取各色绝对落点和配对坐标；界面支持 CSV/JSON、报告和副窗。
 
 `compare_os=true` 仍调用 OS Optics 公共同瞳追迹，按选中各谱线逐条对照独立参考的 RMS/GEO 和绝对落点。物方光锥、随机采样或偶数方格且主光线参考时，OS 同瞳复算不适用，不影响标准点列图。标准点列图目前是像面局部坐标，非完整 Zemax 所有设置及算法的等价实现。
 
-可导入 `examples/cooke_triplet_optiland.json` 复算 Optiland 0.7.0 自带 `optiland.samples.objectives.CookeTriplet`，原生曲率、厚度和 Hikari SK16 / SCHOTT F2 玻璃，EPD 10 mm，0/14/20°，480/550/650 nm。上游无实体通光半径，本文件按 64 环真实足迹向上取整补充无截光半径。参考谱线 550 nm、方格每轴 21 点、三色每场 939 条实际光线，工作台与 Optiland 原生样例 2817 个绝对像面落点逐点一致；实际主光线像高 0/12.41979467/18.13602593 mm。Zemax 的采样及渐晕/通光设置不一定相同，不宣称两个软件 RMS/GEO 已完全一致。
+可导入 `examples/cooke_triplet_optiland.json` 复算 Optiland 0.7.0 自带 `optiland.samples.objectives.CookeTriplet`，原生曲率、厚度和 Hikari SK16 / SCHOTT F2 玻璃，EPD 10 mm，0/14/20°，480/550/650 nm。上游无实体通光半径，本文件按 64 环真实足迹向上取整补充无截光半径。共用参考谱线 550 nm、方格每轴 21 点、三色每场 939 条实际光线，工作台与 Optiland 原生样例 2817 个绝对像面落点逐点一致；实际主光线像高 0/12.41979467/18.13602593 mm。Zemax 的采样及渐晕/通光设置不一定相同，不宣称两个软件 RMS/GEO 已完全一致。
 
 **分析 → 点列图矩阵** 可选基准、基准加指定结构或全部结构。离焦以 mm 输入，多个位置用逗号隔开，例如 `-0.2,0,0.2`，正值远离末面。修改后点重新计算。各色参考分别使用自身质心或主光线。公共参考使用同结构、同离焦、同视场下工作谱线的质心或主光线。横向色移建议选工作谱线质心，查看 ΔY。质心 RMS 描述光斑自身大小，参考 RMS 同时包含相对参考点的偏移。无光线或参考点无效时保留缺失原因。一次图形请求最多返回 200 万条采样光线。
 
@@ -367,6 +369,10 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。分析窗口的 Zemax 点列支持二维场，独立逐光线对照和 OS Optics 同瞳复算仍限一维角度场。
 
 多色 FFT MTF 从各色 PSF 求复 OTF。一维曲线和三维曲面在同一离散频率网格上分别做线性和双线性插值，再计入 X、Y 主光线像移，按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
+
+FFT MTF 窗口可分别设置读数频率 `frequency` 和曲线上限 `maximum_frequency`，单位 lp/mm。澄光按频率分别收到复色与单色 T/S。文本报告标明几何数据所用谱线，列出读数的复 OTF 及已采样的相邻点。仅凭 MTF 模值接近零不能认定对比度反转。离焦扫描按指定场号、谱线计算，`sampled_optima` 分列最小 RMS 与 T、S 各自峰值所在的完整采样行。
+
+双引擎 FFT MTF 对照在处方核对通过后，按 Y 轴角度场和 T/S 匹配 Zemax 原生列。优先取同频采样，落在两点间时标记线性插值，不外推。任一方向缺测时保留可用读数，省略最弱场排名。
 
 **像面模拟**　在分析窗口设置靶标、单色或 RGB、传感器半高、采样和分区数。仅适用于一维角度视场的旋转对称透射镜头。按主光线像高映射，复用 Optiland 相对照度和各区 FFT PSF，按传感器像元面积累计能量。启用退化项时，视场外没有输入光。RGB 为长、中、短波的通道示意，双波长时 R、G 共用长波，不能用于比色。工具 `image_simulation` 的 `target=custom` 可传入 PNG/JPEG 的 `source_image_b64`。
 

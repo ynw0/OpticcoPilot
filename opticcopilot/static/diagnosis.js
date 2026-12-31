@@ -83,8 +83,8 @@ function diagnosisDialog() {
 function diagnosisPanel(data) {
   const panel=info("像质诊断 · "+data.lens_name), sampling=data.sampling, worst=data.worst;
   panel.classList.add("opticalDiagnosis");
-  const mtf=data.metric==="mtf", metric=mtf?"MTF · "+sampling.frequency_lp_mm+" lp/mm":"RMS μm";
-  const condition=r=>[r.configuration,r.wavelength_nm+" nm",opticalFieldLabel(r),r.axis].filter(Boolean).join(" · ");
+  const mtf=data.metric==="mtf", metric=mtf?"单色 MTF · "+sampling.frequency_lp_mm+" lp/mm":"逐色质心 RMS μm";
+  const condition=r=>[r.configuration,textWave(r.wavelength_nm)+" nm",opticalFieldLabel(r),r.axis].filter(Boolean).join(" · ");
   const num=n=>String(+n.toPrecision(7)),evidence=data.evidence;
   function parameter(t) {
     const surface=t.group_end?"S"+t.surface+"–S"+t.group_end+" 镜组位移 mm":
@@ -95,7 +95,8 @@ function diagnosisPanel(data) {
   const trial=data.recommended==null?null:data.trials[data.recommended];
   panel.append(bar(reportElement("strong","最差 "+metric+"　"+num(worst.value)),condition(worst),
     "通光 "+worst.arrived+"/"+worst.launched,control("导出诊断 JSON",()=>download(data,"像质诊断-"+data.lens_name))),
-    reportElement("p","瞳面 "+sampling.rings+" 环　FFT "+sampling.grid+"　初始评价 "+num(data.merit)+
+    reportElement("p","瞳面 "+sampling.rings+" 环"+(mtf?"　瞳面网格 "+sampling.grid+"　FFT "+(2*sampling.grid):"")+
+      (data.min_ray_fraction!=null?"　方案最低通光比例 "+num(100*data.min_ray_fraction)+"%":"")+"　初始评价 "+num(data.merit)+
       "　硬约束超限 "+data.violations.length+" 项　复算试步 "+data.trials.length+" 次"));
   if(data.violations.length)panel.append(expandable("查看原设计超限项",()=>data.violations.join("\n")));
   if(trial)panel.append(reportElement("p","建议复核 "+parameter(trial)+"　"+num(trial.original)+" → "+num(trial.value)+
@@ -121,6 +122,7 @@ function diagnosisPanel(data) {
     tabs.push(button);nav.append(button);
   }
   tab("逐面贡献",()=>{
+    body.append(reportElement("strong",condition(evidence.condition??worst)));
     if(evidence.seidel){
       body.append(reportElement("p",evidence.seidel.note));
       showSeidelTable(body,evidence.seidel,worst.wavelength_nm);
@@ -130,11 +132,12 @@ function diagnosisPanel(data) {
   });
   tab("实光线",()=>{
     for(const r of evidence.rays) {
-      const title="Px "+r.px+" · Py "+r.py;
+      const title="Px "+r.px+" · Py "+r.py+
+        (r.first_failed_surface==null?"":" · 首次失效 "+(r.first_failed_surface==="image"?"像面":"S"+r.first_failed_surface));
       if(r.error){body.append(reportElement("p",title+"　"+r.error));continue;}
       opticalTable(body,title,["面号","X mm","Y mm","Z mm","入射角 °","状态"],
         r.path.map(p=>[p.surface==="image"?"像面":p.surface,...(p.xyz_mm??[null,null,null]),
-          p.incidence_deg,p.passed?"通过":"未通过"]));
+          p.incidence_deg,p.passed?"通过":p.error??"未通过"]));
     }
   });
   if(data.trials.length||data.skipped.length)tab("变量试调",()=>{

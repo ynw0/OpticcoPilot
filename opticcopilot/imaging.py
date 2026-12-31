@@ -604,9 +604,34 @@ def _otf_from_psf(image, pixel_um, frequencies, offset_mm=(0., 0.)):
     return out[0], out[1]
 
 
-def _mtf_frequency_grid(frequency: float, cutoff: float) -> np.ndarray:
+def _otf_reading(otf, frequency, cutoff):
+    """当前频点的归一化复 OTF，零模值的相位无定义。"""
+    valid = frequency <= cutoff
+    return {
+        "at_lp_mm": frequency,
+        "value": min(1., float(abs(otf))) if valid else None,
+        "range_lp_mm": [0., float(cutoff)],
+        "otf_real": float(otf.real) if valid else None,
+        "otf_imag": float(otf.imag) if valid else None,
+        "phase_deg": float(np.angle(otf, deg=True)) if valid and otf != 0 else None,
+    }
+
+
+def _attach_mtf_curve(reading, frequencies, otf):
+    reading.update(frequency=frequencies.tolist(), modulation=np.clip(np.abs(otf), 0., 1.).tolist())
+    if reading["value"] is None or reading["at_lp_mm"] > frequencies[-1]:
+        return
+    # 保留读数两侧的真实采样，避免由单点模值推断过零。
+    i = int(np.searchsorted(frequencies, reading["at_lp_mm"]))
+    reading["adjacent_otf"] = [
+        _otf_reading(otf[j], float(frequencies[j]), reading["range_lp_mm"][1])
+        for j in (i-1, i+1) if 0 <= j < len(frequencies)
+    ]
+
+
+def _mtf_frequency_grid(frequency: float, cutoff: float, maximum_frequency=0) -> np.ndarray:
     """生成平滑的频率采样轴（≤250 lp/mm 时按 1 lp/mm 均匀采样，并包含目标读数频率）。"""
-    top = min(float(cutoff), max(100.0, float(frequency) * 1.25))
+    top = min(float(cutoff), maximum_frequency or max(100.0, float(frequency) * 1.25))
     if not math.isfinite(top) or top <= 0:
         return np.array([0.0], dtype=float)
     if top <= 250.0:
@@ -666,6 +691,7 @@ def trace(
     rings=8,
     *,
     frequency=None,
+    maximum_frequency=0,
     grid=128,
     detail=False,
     with_distortion=False,
@@ -674,6 +700,7 @@ def trace(
     check_tir=False,
     include_mtf_curves=False,
     _psf_cache=None,
+    _focus_case=None,
 ):
     coaxial = lens.is_coaxial
     if with_distortion:
@@ -688,6 +715,8 @@ def trace(
     mesh = _toroidal_mesh(lens) if detail and (lens.has_toroid or lens.has_freeform) else None
     result = []
     for line, wave in enumerate(lens.wavelengths):
+        if _focus_case is not None and line != _focus_case[0]:
+            continue
         o = optic(lens, line)
         epd = float(np.asarray(o.paraxial.EPD()).item())
         fields = []
@@ -717,6 +746,8 @@ def trace(
 
         field_points = lens.field_points()
         for f_idx, (fx_val, angle) in enumerate(field_points):
+            if _focus_case is not None and f_idx != _focus_case[1]:
+                continue
             hx_f, hy_f = normalized_field_xy(o, f_idx)
             flabel = f"({fx_val:g}, {angle:g}){lens.field_unit}" if lens.has_2d_fields else f"{angle:g}{lens.field_unit}"
             try:
@@ -795,8 +826,8 @@ def trace(
             row["mean_intensity"] = float(power[ok].sum())
             fields.append(row)
         if detail or with_chief or frequency is not None:
-            for f_idx, field in enumerate(fields):
-                hx_f, hy_f = normalized_field_xy(o, f_idx)
+            for field in fields:
+                hx_f, hy_f = normalized_field_xy(o, field["field_number"]-1)
                 field["chief"] = chief_ray(o, field["field_deg"], None if coaxial else image_frame, final_sign, hx=hx_f, hy=hy_f)
         if with_distortion and not lens.has_2d_fields and lens.field_type == "angle":
             fields[0]["distortion_pct"] = None
@@ -805,7 +836,8 @@ def trace(
             ):
                 field["distortion_pct"] = sample["percent"]
         if frequency is not None:
-            for f_idx, row in enumerate(fields):
+            for row in fields:
+                f_idx = row["field_number"] - 1
                 if row["chief"] is None:
                     row["mtf"] = {
                         axis: {"at_lp_mm": frequency, "value": None, "range_lp_mm": None,
@@ -828,24 +860,19 @@ def trace(
                 row["mtf"] = {}
                 for axis_idx, label in enumerate(("T", "S")):
                     cutoff = psf_data["cutoff_lp_mm"][axis_idx]
-                    mod_eval = np.clip(np.abs(base_otf[axis_idx]), 0.0, 1.0)
-                    item = {
-                        "at_lp_mm": frequency,
-                        "value": float(mod_eval[0]) if frequency <= cutoff else None,
-                        "range_lp_mm": [0.0, float(cutoff)],
-                    }
+                    item = _otf_reading(base_otf[axis_idx][0], frequency, cutoff)
                     if extra_frequencies:
+                        mod_eval = np.clip(np.abs(base_otf[axis_idx]), 0.0, 1.0)
                         item["samples"] = [
                             {"frequency": freq, "value": float(mod_eval[k + 1]) if freq <= cutoff else None}
                             for k, freq in enumerate(extra_frequencies)
                         ]
                     if want_curves:
-                        curve_f = _mtf_frequency_grid(frequency, cutoff)
+                        curve_f = _mtf_frequency_grid(frequency, cutoff, maximum_frequency)
                         curve_otf = _otf_from_psf(
                             psf_data["image"], psf_data["pixel_um"], curve_f
                         )
-                        curve_m = np.clip(np.abs(curve_otf[axis_idx]), 0.0, 1.0)
-                        item.update(frequency=curve_f.tolist(), modulation=curve_m.tolist())
+                        _attach_mtf_curve(item, curve_f, curve_otf[axis_idx])
                     row["mtf"][label] = item
         paraxial = first_order(lens, line) if coaxial and not lens.has_toroid and not lens.has_freeform else {"efl_mm": None, "bfl_mm": None, "abcd": None}
         output = dict(
@@ -906,6 +933,7 @@ def analyze_lens(
     *,
     rings=8,
     frequency=None,
+    maximum_frequency=0,
     grid=128,
     detail=False,
     with_distortion=False,
@@ -917,13 +945,15 @@ def analyze_lens(
         lens,
         rings=rings,
         frequency=frequency,
+        maximum_frequency=maximum_frequency,
         grid=grid,
         detail=detail,
         with_distortion=with_distortion,
         include_mtf_curves=include_mtf_curves,
         _psf_cache=cache if frequency is not None and lens.is_coaxial and len(lens.wavelengths) > 1 else None,
     )
-    payload: dict = {"lines": lines}
+    payload: dict = {"lines": lines, "rings": rings, "aiming": lens.aiming,
+                     "pupil_reference": "per_wavelength", "polarization": lens.polarization}
     if frequency is not None and lens.is_coaxial and len(lens.wavelengths) > 1:
         weights_cfg = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
         want_curves = bool(detail or include_mtf_curves)
@@ -984,22 +1014,16 @@ def analyze_lens(
             for axis_idx, (label, otf_val, cutoff) in enumerate(
                 (("T", otf_at_t, min_cut_t), ("S", otf_at_s, min_cut_s))
             ):
-                val = float(min(1.0, abs(otf_val) / total_weight)) if frequency <= cutoff else None
-                item: dict = {
-                    "at_lp_mm": frequency,
-                    "value": val,
-                    "range_lp_mm": [0.0, float(cutoff)],
-                }
+                item = _otf_reading(otf_val / total_weight, frequency, cutoff)
                 if want_curves:
-                    curve_f = _mtf_frequency_grid(frequency, cutoff)
+                    curve_f = _mtf_frequency_grid(frequency, cutoff, maximum_frequency)
                     otf_curve = np.zeros(len(curve_f), dtype=complex)
                     for psf_data, offset_xy, w in weighted:
                         ot, os_ = _otf_from_psf(
                             psf_data["image"], psf_data["pixel_um"], curve_f, offset_xy,
                         )
                         otf_curve += w * (ot if axis_idx == 0 else os_)
-                    mod_curve = np.clip(np.abs(otf_curve) / total_weight, 0.0, 1.0)
-                    item.update(frequency=curve_f.tolist(), modulation=mod_curve.tolist())
+                    _attach_mtf_curve(item, curve_f, otf_curve / total_weight)
                 mtf_out[label] = item
             poly_fields.append({
                 **field_meta,

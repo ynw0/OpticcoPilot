@@ -60,7 +60,10 @@ def _surface_evidence(lens, worst):
     field_lens = lens.model_copy(update={"fields": [0.0, angle] if angle else [0.0],
                                          "fields_x": None, "field_weights": None}) if seidel else lens
     system = optic(field_lens, line)
-    data = dict(yni=yni_contributions(lens, line, system), rays=[])
+    condition = dict(configuration=worst["configuration"], wavelength_nm=worst["wavelength_nm"],
+                     aiming=lens.aiming, pupil_reference="per_wavelength",
+                     **field_identity(worst))
+    data = dict(condition=condition, yni=yni_contributions(lens, line, system), rays=[])
     try:
         if not seidel:
             raise ValueError("逐面三级像差诊断仅支持非负 Y 方向的一维角度场。")
@@ -75,9 +78,9 @@ def _surface_evidence(lens, worst):
         sample = dict(px=px, py=py)
         try:
             ray = single_ray(lens, SingleRay(line=line, field_number=worst["field_number"], px=px, py=py))
-            sample.update(arrived=ray["arrived"], path=[
+            sample.update(arrived=ray["arrived"], first_failed_surface=ray["first_failed_surface"], path=[
                 dict(surface=p["surface"], xyz_mm=p["xyz_mm"] if p["passed"] else None,
-                     incidence_deg=p["incidence_deg"], passed=p["passed"]) for p in ray["path"]
+                     incidence_deg=p["incidence_deg"], passed=p["passed"], error=p.get("error")) for p in ray["path"]
             ])
         except (ValueError, ArithmeticError) as exc:
             sample["error"] = str(exc)
@@ -98,6 +101,7 @@ def diagnose(lens: Lens, spec: Diagnosis):
         problem = Lens.model_validate(state["lens"])
     report = dict(kind="diagnose", lens_name=lens.name,
                   sampling={**spec.model_dump(exclude={"plan"}), "rings": base["rings"]},
+                  min_ray_fraction=plan.limits.min_ray_fraction,
                   metric="rms_um" if spec.frequency_lp_mm is None else "mtf", worst=worst,
                   readings=readings, merit=base["merit"], violations=base["violations"],
                   evidence=_surface_evidence(problem, worst), trials=[], skipped=[], recommended=None)

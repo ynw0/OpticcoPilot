@@ -177,11 +177,31 @@ class Exchange(Model):
     history_summary: HistorySummary | None = None
 
 
-def _trace_extrema(line):
-    fields = line["fields"]
-
+def _analysis_line(line):
+    fields = []
+    for field in line["fields"]:
+        row = {k: v for k, v in field.items() if k not in ("paths", "rays_xyz_mm", "spots_um", "energy")}
+        if "mtf" in field:
+            row["mtf"] = {axis: {k: v for k, v in curve.items() if k not in ("frequency", "modulation")}
+                          for axis, curve in field["mtf"].items()}
+            for curve in row["mtf"].values():
+                if "adjacent_otf" in curve:
+                    curve["adjacent_otf"] = [{k: p[k] for k in ("at_lp_mm", "otf_real", "otf_imag")}
+                                             for p in curve["adjacent_otf"]]
+        fields.append(row)
+    result = {k: v for k, v in line.items() if k not in ("profiles_mm", "toroidal_sag_mm", "frames")}
+    result["fields"] = fields
     mtf = [{**field_identity(f), "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
            for f in fields for axis, curve in f.get("mtf", {}).items()]
+    if mtf:
+        valid = [r for r in mtf if r["value"] is not None]
+        result.update(min_mtf=min(valid, key=lambda r: r["value"], default=None), missing_mtf=len(mtf)-len(valid))
+    return result
+
+
+def _trace_extrema(line):
+    # 同一个场可能同时在多个极值中出现，几何摘要不重复携带复 OTF。
+    fields = [{k: v for k, v in f.items() if k != "mtf"} for f in line["fields"]]
     result = {k: line[k] for k in ("wavelength_nm", "epd_mm", "efl_mm", "bfl_mm")}
     if "paraxial_axes" in line:
         result["paraxial_axes"] = {axis: {k: v for k, v in row.items() if k != "abcd"}
@@ -195,9 +215,10 @@ def _trace_extrema(line):
             result[f"max_{key}"] = {**field_identity(worst), "value": worst[key]}
     result.update(field_count=len(fields), max_rms=max(fields, key=lambda f: f["rms_um"]),
                   lowest_throughput=min(fields, key=lambda f: f["arrived"] / f["launched"]))
-    if mtf:
-        valid = [r for r in mtf if r["value"] is not None]
-        result.update(min_mtf=min(valid, key=lambda r: r["value"], default=None), missing_mtf=len(mtf)-len(valid))
+    result.update({k: line[k] for k in ("pupil_grid", "fft_grid", "min_mtf", "missing_mtf") if k in line})
+    if weakest := result.get("min_mtf"):
+        row = next(f for f in line["fields"] if field_identity(f) == field_identity(weakest))
+        result["min_mtf"] = {**weakest, **row["mtf"][weakest["axis"]]}
     if any(f.get("distortion_pct") is not None for f in fields):
         result["max_distortion"] = max((f for f in fields if f.get("distortion_pct") is not None),
                                        key=lambda f: abs(f["distortion_pct"]))
@@ -323,7 +344,8 @@ def _brief(data):
                           glass_sources=data.get("glass_sources", []), catalog_sources=data.get("catalog_sources", []))
     if "opl_reference" in data:
         path = data["path"]
-        report.update(arrived=data["arrived"], px=data["px"], py=data["py"],
+        report.update(arrived=data["arrived"], px=data["px"], py=data["py"], **field_identity(data),
+                      wavelength_nm=data["wavelength_nm"], first_failed_surface=data.get("first_failed_surface"),
                       opl_reference=data["opl_reference"], last_surface=path[-1],
                       max_incidence=max((r for r in path if r["passed"] and r["incidence_deg"] is not None),
                                         key=lambda r: r["incidence_deg"], default=None))
@@ -336,6 +358,7 @@ def _brief(data):
                  for l in data["lines"] for f in l["fields"]]
         valid = [f for f in cells if "reference_rms_um" in f]
         report.update(reference=data["reference"], reference_nm=data["reference_nm"],
+                      rings=data["rings"], aiming=data.get("aiming"), pupil_reference=data.get("pupil_reference"),
                       cell_count=len(cells), missing=len(cells)-len(valid),
                       worst_reference_rms=max(valid, key=lambda f: f["reference_rms_um"], default=None))
     if "pupil_peaks" in data:
@@ -363,6 +386,7 @@ def _brief(data):
                 report[metric] = dict(valid=len(values), worst=worst[metric], x=worst["x"], y=worst["y"])
     if data.get("kind") == "standard_spot":
         report.update(engine=data["engine"], reference=data["reference"],
+                      pupil_reference=data.get("pupil_reference"), aiming=data.get("aiming"),
                       plot_scale_um=data["plot_scale_um"], auto_plot_scale_um=data["auto_plot_scale_um"],
                       reference_nm=data["reference_nm"], wavelengths_nm=data["wavelengths_nm"],
                       distribution=data["distribution"], sampling=data["sampling"],
@@ -754,6 +778,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         "用户引用的 @S 加数字表示本轮镜头中从 1 起算的面号，先核对引用是否仍与当前镜头匹配。"
         "先识别系统类型、目标和硬约束。百分数不能自动解释成奈奎斯特频率比例或良率。禁止添加占位约束、删除失效的验收项或把软目标当作硬约束。"
         "violations 为空只表示未检测到已配置硬约束的违反，soft_residual_count 是有非零残差的软目标采样数。"
+        "多色像质先按频率报告 polychromatic_mtf 的最弱场和 T/S，再分列单色与几何结果，缺测须注明。关键结论标注对应的 record_number。仿真结果不得称为实物测量。"
+        "MTF 近零不能证明过零或反相，须查同一参考的复 OTF 与邻频符号。EFL 为近轴量。"
+        "足迹、三级像差和通光数须核对场、谱线、采样与瞄准，mean_intensity 是相对通量，通光条数比取 arrived/launched。离焦极值按 sampled_optima 同行列出位移和 T/S。"
         "BFL 是从最后一面起算的近轴后焦距。机械后焦须确认基准面，用 IMGDIST 指定 surface 至像面，含后续保护窗。"
         "表格逐行读取，引用时包含行名和原值。带结构的口径是外形尺寸，不可移到后焦或入瞳。"
         "原结构值只作参考，空白格、表格错行与公差栏含义不清时先澄清。"
@@ -805,7 +832,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         system += ("\n需求转评价表用 merit_wizard，只能使用已确认的工程需求。区分已映射、未映射、冲突、未复算与实测超限。"
                    "草案不会更新工作方案。指引用户在优化向导审阅和保留，不得声称已应用或把部分覆盖说成全部达标。")
     if "diagnose" in functions:
-        system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 看最低 FFT MTF。"
+        system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 看逐色最低 FFT MTF。复色最弱场用 analyze。"
                    "引用最差结构、谱线、视场、方向和截光证据。区分三级项的正负抵消与试调后的实测收益。"
                    "YNI 仅用于近轴冷反射分析。建议只针对已复算的试步，说明硬约束和新最差工况。"
                    "试调不修改工作版本，未找到改善不能推出目标不可行。")
@@ -954,15 +981,9 @@ def tool_content(name, data):
         )
         return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "analyze" and "lines" in data:
-        # Keep the engine curves in the local action. The model only needs
-        # the requested frequency and the measured range, even in a small case.
-        visible = {"lines": [
-            {**line, "fields": [
-                {**field, "mtf": {axis: {k: v for k, v in curve.items() if k not in ("frequency", "modulation")}
-                                  for axis, curve in field["mtf"].items()}} if "mtf" in field else field
-                for field in line["fields"]
-            ]} for line in data["lines"]
-        ]}
+        visible = dict(data, lines=[_analysis_line(line) for line in data["lines"]])
+        if "polychromatic_mtf" in data:
+            visible["polychromatic_mtf"] = _analysis_line(data["polychromatic_mtf"])
     if name == "wave_optics" and "maps" in data:
         visible = {k: v for k, v in data.items() if k != "maps"}
         visible["map_names"] = list(data["maps"])
@@ -1069,11 +1090,14 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "diagnose" and "evidence" in data:
         evidence = data["evidence"]
-        rays = [dict(px=r["px"], py=r["py"], error=r.get("error"), last=r["path"][-1] if "path" in r else None)
+        rays = [dict(px=r["px"], py=r["py"], error=r.get("error"),
+                     first_failed_surface=r.get("first_failed_surface"), last=r["path"][-1] if "path" in r else None)
                 for r in evidence["rays"]]
         visible = {k: data[k] for k in ("metric", "sampling", "worst", "merit", "recommended", "skipped")}
         visible.update(
             violations=data["violations"][:6], violation_count=len(data["violations"]), rays=rays,
+            evidence_condition=evidence.get("condition", data["worst"]),
+            min_ray_fraction=data.get("min_ray_fraction"),
             seidel=({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
                     if "seidel" in evidence else evidence["seidel_error"]),
             max_abs_yni=max(evidence["yni"], key=lambda row: abs(row["yni_mm"])),
@@ -1123,10 +1147,14 @@ def tool_content(name, data):
         visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
     content = json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if len(content) > 25000 and name == "analyze" and "lines" in data:
-        return json.dumps({
-            "notice": "逐谱线保留最差实测工况，缺测另计。完整数据见运行日志。",
-            "lines": [_trace_extrema(line) for line in data["lines"]],
-        }, ensure_ascii=False, allow_nan=False, default=_json_default)
+        visible.update(notice="单色节选最差工况。缺测另计，完整数据可用 read_record 回查。",
+                       lines=[_trace_extrema(line) for line in visible["lines"]])
+        if poly := visible.get("polychromatic_mtf"):
+            for field in poly["fields"]:
+                field.pop("sources", None)
+                for curve in field["mtf"].values():
+                    curve.pop("adjacent_otf", None)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if len(content) > 25000 and name == "through_focus" and "samples" in data:
         # Keep the whole focus sweep, including gaps in the samples.
         keys = ["dz_mm", "ttl_mm", "rms_um", "T", "S", "arrived", "launched", "error"]
@@ -1190,9 +1218,9 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        full = ("mcp" in result or name in ("full_field", "optimize", "asphere_study", "reverse_elements")
+        full = ("mcp" in result or name in ("analyze", "diagnose", "full_field", "optimize", "asphere_study", "reverse_elements")
                 or (name == "engineering" and result.get("kind") in ("object_cone", "working_fno", "huygens_mtf")))
-        text = json.dumps(result, ensure_ascii=False) if full else tool_content(name, result)
+        text = json.dumps(result, ensure_ascii=False, default=_json_default) if full else tool_content(name, result)
         text = _without_shadow_pixels(text)
         info = action_index(spec.number, action)
     if spec.offset > len(text):
@@ -1701,7 +1729,10 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if name in ("zos_compare", "zos_optimize"):
                         args.setdefault("line", line)
                         raw = json.dumps(args, ensure_ascii=False)
-                    if name in ("full_field", "footprint") or (
+                    if name == "standard_spot":
+                        args.setdefault("reference_line", line if args.get("line") is None else args["line"])
+                        raw = json.dumps(args, ensure_ascii=False)
+                    if name in ("full_field", "footprint", "spot_matrix", "through_focus", "aberrations") or (
                         name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points", "working_fno", "huygens_mtf")
                     ):
                         args.setdefault("line", line)
@@ -1883,6 +1914,9 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                                 plan = working_plan
                             revision += 1
                     content = _without_shadow_pixels(tool_content(name, data))
+                    if name in ("analyze", "diagnose", "standard_spot", "spot_matrix", "through_focus",
+                                "footprint", "aberrations", "single_ray"):
+                        content = json.dumps(dict(record_number=len(actions)+1, **json.loads(content)), ensure_ascii=False)
                 except jobs.PauseRequested:
                     return checkpoint(calls[index:])
                 except (KeyError, ValueError, RuntimeError, ArithmeticError, TimeoutError) as exc:

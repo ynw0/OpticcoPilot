@@ -1247,7 +1247,7 @@ def assess(results, limits, operands=()):
             if abs(line["efl_mm"] - limits.efl_mm) > limits.efl_tolerance_mm:
                 failures.append(f"{wave} nm 焦距超差")
         for f in line["fields"]:
-            label = f"{wave} nm / {field_label(f)}"
+            label = f"{wave:.12g} nm / {field_label(f)}"
             ratio = _distortion_ratio(f, limits)
             if ratio is not None and ratio > 1:
                 failures.append(f"{label} 畸变 {f['distortion_pct']:.6g}% 超限")

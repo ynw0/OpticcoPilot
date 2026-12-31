@@ -906,12 +906,13 @@ function closeIndependentAnalyses() {
   for(const win of independentWindows())closeWindow(win);
 }
 const independentParameterControls={
-  rings:"rings",grid:"grid",frequency:"frequency",distribution:"spotDistribution",sampling:"spotSampling",
+  rings:"rings",grid:"grid",frequency:"frequency",distribution:"spotDistribution",sampling:"spotSampling",pupil_reference:"spotPupil",
   color_by:"spotColor",symbols:"spotSymbols",plot_scale_um:"spotScale",airy_disk:"spotAiry",compare_os:"spotCompare",
   half_span_mm:"span",steps:"steps",section_points:"cutPoints",remove_tilt:"removeTilt",projection:"projection",
   px:"px",py:"py",energy_reference:"energy_reference"
 };
 function independentParameterLabel(key,view) {
+  if(view==="quality"&&key==="frequency")return "读数频率 lp/mm";
   if(view==="fiber_coupling"||view==="image_simulation"){
     const label={target:"靶标 / 场景",source_image_b64:"上传自定义图",image_size_px:"像面边长 px",
       psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",object_distance_m:"目标物距 m",
@@ -935,7 +936,7 @@ function independentParameterLabel(key,view) {
   const labels={
     px:"归一化瞳坐标 Px",py:"归一化瞳坐标 Py",input_state:"入射偏振",
     jx:"Jx 振幅",jy:"Jy 振幅",x_phase_deg:"X 相位 °",y_phase_deg:"Y 相位 °",
-    beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",field_deg:"计算视场",
+    beam_a:"测量臂",beam_b:"参考臂",shadow_image:"实测阴影图",kind:"分析类型（固定）",line:"计算谱线",reference_line:"参考谱线",pupil_reference:"入瞳瞄准",field_deg:"计算视场",
     surface:"面号（从 1 开始）",with_distortion:"计算畸变",configurations:"独立结构参数 JSON",
     selected_configuration:"结构名（空白为所有已选结构）",
     reference:"参考基准",defocus_mm:"离焦位置 mm（逗号分隔）",field_points:"视场点数（0 使用系统视场）",
@@ -1167,7 +1168,7 @@ function independentRequest(state) {
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
     if(!Number.isFinite(display.maximum_frequency)||display.maximum_frequency<0)throw Error("频率上限须为非负数。");
-    if(display.maximum_frequency>0)args.frequency=display.maximum_frequency;
+    if(display.maximum_frequency>0)args.maximum_frequency=display.maximum_frequency;
     Object.assign(engine_options,{wavelength:display.mtfMode==="mono"?display.line:null,
       field_number:display.mtfFieldNumber,maximum_frequency:display.maximum_frequency});
   }
@@ -1433,7 +1434,7 @@ function setupWindowSettings(state,details,spec){
     if(fields.mtfMode){
       show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");
       show("with_distortion",engine!=="zemax");
-      show("frequency",false);
+      show("frequency",engine!=="zemax");
       show("rings",engine!=="zemax"||win.dataset.plot!=="mtf");
     }
     if(state.view==="rms_field"){
@@ -1445,7 +1446,9 @@ function setupWindowSettings(state,details,spec){
       fields.sampling.parentElement.firstChild.textContent=({hexapolar:"环数",uniform:"每轴点数",random:"等效环数"})[fields.distribution.value];
       const uniform=fields.distribution.value==="uniform";
       fields.sampling.min=uniform?3:2;
-      show("reference_line",fields.line.value===""&&fields.reference.value==="chief_ray");
+      show("pupil_reference",fields.line.value===""&&engine!=="zemax");
+      show("reference_line",fields.line.value===""&&(fields.reference.value==="chief_ray"||
+        (engine!=="zemax"&&(fields.pupil_reference?.value==="common"||fields.airy_disk.checked))));
       show("compare_os",engine!=="zemax");
       show("airy_disk",engine!=="zemax");
       show("symbols",engine!=="zemax");
@@ -1528,6 +1531,7 @@ function createIndependentAnalysis(spec,current=read()) {
   state.includeConfigurations=!!args.configurations?.length;
   state.configurations=view==="spot_matrix"&&!state.includeConfigurations?
     handLimits().configurations??[]:args.configurations??[];
+  if(view==="standard_spot")args.pupil_reference??="per_wavelength";
   if(view==="rms_field")Object.assign(args,{rms_data:"spot",rms_reference:"centroid",orientation:"+Y",
     all_wavelengths:false,field_points:17,remove_tilt:true,...args});
   const params=view==="interferogram"?{...pupilDefaults,...args}:
@@ -1535,6 +1539,7 @@ function createIndependentAnalysis(spec,current=read()) {
     view==="opd"?{rings:15,section_points:65,...args}:
     view==="polarization_ray"?{jx:1,jy:0,x_phase_deg:0,y_phase_deg:0,...args}:args;
   for(const [key,value] of Object.entries(params)){
+    if(view==="quality"&&key==="maximum_frequency")continue;
     if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
       if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
     }else addIndependentParameter(state,key,value);
@@ -1563,7 +1568,7 @@ function createIndependentAnalysis(spec,current=read()) {
     huygens:{zos_grid:128,image_grid:128,...psf},
     huygens_mtf:{zos_grid:128,image_grid:128,use_polarization:false,use_dashes:true}})[view]??{};
   if(view==="quality"&&plot!=="spots"&&args.frequency){
-    for(const [key,value] of Object.entries({mtfMode:"poly",mtfFieldNumber:null,maximum_frequency:0}))
+    for(const [key,value] of Object.entries({mtfMode:"poly",mtfFieldNumber:null,maximum_frequency:args.maximum_frequency??0}))
       addIndependentParameter(state,key,value,true);
     zos={show_diffraction_limit:false,use_polarization:false,use_dashes:false};
   }

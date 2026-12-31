@@ -6,10 +6,10 @@ import numpy as np
 from pydantic import Field
 
 from .aberrations import SingleRay, seidel_contributions, single_ray, yni_contributions
-from .design import Optimization, Variable, summary
+from .design import Optimization, Variable, field_label, summary
 from .imaging import optic
 from .jobs import progress
-from .model import Lens, Model, Positive, require_coaxial, require_transmissive
+from .model import Lens, Model, Positive, field_identity, require_coaxial, require_transmissive
 from .reporting import _mtf_at
 
 
@@ -35,7 +35,7 @@ def _measure(lens, limits, spec):
         for line in state["lines"]:
             for field in line["fields"]:
                 condition = dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
-                                 field_deg=field["field_deg"], arrived=field["arrived"], launched=field["launched"])
+                                 **field_identity(field), arrived=field["arrived"], launched=field["launched"])
                 if frequency is None:
                     readings.append(dict(condition, axis=None, value=field["rms_um"]))
                 else:
@@ -45,7 +45,7 @@ def _measure(lens, limits, spec):
                         if value is None:
                             reason = "主光线未通过" if field["chief"] is None else f"采样范围 {reading['range_lp_mm']} lp/mm"
                             raise ValueError(f"{condition['configuration']} · {line['wavelength_nm']:g} nm · "
-                                             f"{field['field_deg']:g}° {axis}，{frequency:g} lp/mm 缺测，{reason}。")
+                                             f"{field_label(field)} {axis}，{frequency:g} lp/mm 缺测，{reason}。")
                         readings.append(dict(condition, axis=axis, value=value))
     # 配置、谱线、场点、方向的顺序对所有试步固定。保留原最差点和试步后重新选出的最差点。
     index = (max if frequency is None else min)(range(len(readings)), key=lambda j: readings[j]["value"])
@@ -56,10 +56,14 @@ def _surface_evidence(lens, worst):
     line = lens.wavelengths.index(worst["wavelength_nm"])
     angle = worst["field_deg"]
     # Optiland 用最大场归一化主光线。只更改分析场，不重解依赖原场点的镜头。
-    field_lens = lens.model_copy(update={"fields": [0.0, angle] if angle else [0.0], "field_weights": None})
+    seidel = not lens.has_2d_fields and lens.field_type == "angle" and angle >= 0
+    field_lens = lens.model_copy(update={"fields": [0.0, angle] if angle else [0.0],
+                                         "fields_x": None, "field_weights": None}) if seidel else lens
     system = optic(field_lens, line)
     data = dict(yni=yni_contributions(lens, line, system), rays=[])
     try:
+        if not seidel:
+            raise ValueError("逐面三级像差诊断仅支持非负 Y 方向的一维角度场。")
         if not np.ravel(system.paraxial.marginal_ray()[1])[-1]:
             raise ValueError("像方近轴边缘光线平行于轴，三级像差系数无定义。")
         data["seidel"] = seidel_contributions(field_lens, system.aberrations.seidels_per_surface())
@@ -70,7 +74,7 @@ def _surface_evidence(lens, worst):
         px, py = (side, 0) if worst["axis"] == "S" else (0, side)
         sample = dict(px=px, py=py)
         try:
-            ray = single_ray(lens, SingleRay(line=line, field_deg=angle, px=px, py=py))
+            ray = single_ray(lens, SingleRay(line=line, field_number=worst["field_number"], px=px, py=py))
             sample.update(arrived=ray["arrived"], path=[
                 dict(surface=p["surface"], xyz_mm=p["xyz_mm"] if p["passed"] else None,
                      incidence_deg=p["incidence_deg"], passed=p["passed"]) for p in ray["path"]

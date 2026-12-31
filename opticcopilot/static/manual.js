@@ -101,7 +101,7 @@ function tuneSurface() {
         if (state.name) text.push(state.name+" · "+fmt(old.merit,6)+" → "+fmt(state.merit,6));
         state.lines.forEach((line,i)=>line.fields.forEach((f,j)=>{
           const prior=old.lines[i].fields[j];
-          text.push(line.wavelength_nm+" nm · "+f.field_deg+"°  RMS "+
+          text.push(line.wavelength_nm+" nm · "+opticalFieldLabel(f)+"  RMS "+
             fmt(prior.rms_um)+" → "+fmt(f.rms_um)+" μm"+
             (line.paraxial_axes?"   X "+fmt(prior.rms_x_um)+" → "+fmt(f.rms_x_um)+
               "   Y "+fmt(prior.rms_y_um)+" → "+fmt(f.rms_y_um)+" μm":""));
@@ -471,27 +471,27 @@ function renderEngineeringReport(data) {
       ...(["imageFNO","workingFNO"].includes(input.aperture_type)?[
         ["F/# 参考波长 nm",input.wavelengths[input.working_fno_line??0]],
         ...(input.surfaces.some(s=>s.surface_type==="toroidal")?[["F/# 方向",(input.fno_axis??"y").toUpperCase()+"Z"]]:[])]:[]),
-      ["视场 °",input.fields],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
+      ["视场",input.fields.map((_,i)=>systemFieldLabel(input,i)).join(" / ")],["波长 nm",input.wavelengths],["视场权重",input.field_weights ?? "等权"],
       ["波长权重",input.wavelength_weights ?? "等权"],["环境",input.environment ?? "未声明温压"],
       ["偏振 / 瞄准",input.polarization+" / "+input.aiming],["几何采样","六角环 "+data.sampling.rings+
         (input.aperture_type==="objectCone"&&input.cone_sampling?" · "+coneSamplingLabel(input.cone_sampling)+" · 立体角加权":"")],
       ["FFT 网格",data.sampling.fft_grid+" × "+data.sampling.fft_grid],
-      ["MTF 观察频率 lp/mm",data.sampling.frequency_lp_mm],["畸变 / 点列参考","f-tan / 质心"],
+      ["MTF 观察频率 lp/mm",data.sampling.frequency_lp_mm],["畸变 / 点列参考",data.sampling.distortion_reference?"f-tan / 质心":"— / 质心"],
     ]),
     reportElement("h3","最差工况（仅有效实测结果）"),
-    reportTable(["指标","结构","波长 nm","视场 °","数值"],Object.entries(data.worst).map(([key,r])=>
-      [reportMetrics[key] ?? key,r?.configuration,r?.wavelength_nm,r?.field_deg,r?.[key]])),
+    reportTable(["指标","结构","波长 nm","视场","数值"],Object.entries(data.worst).map(([key,r])=>
+      [reportMetrics[key] ?? key,r?.configuration,r?.wavelength_nm,r?opticalFieldLabel(r):null,r?.[key]])),
     reportElement("h3","逐结构逐色逐场结果"),
-    reportTable(["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达/发射"],data.conditions.map(r=>
-      [r.configuration,r.wavelength_nm,r.field_deg,...Object.keys(reportMetrics).map(k=>r[k]),r.arrived+"/"+r.launched])),
+    reportTable(["结构","波长 nm","视场",...Object.values(reportMetrics),"到达/发射"],data.conditions.map(r=>
+      [r.configuration,r.wavelength_nm,opticalFieldLabel(r),...Object.keys(reportMetrics).map(k=>r[k]),r.arrived+"/"+r.launched])),
     reportElement("h3","硬约束判定 · "+reportStatus[data.constraints_status]),
     reportElement("p",data.complete ? "已完成各声明工况复算。" : "未完成全部工况；不可据局部结果宣称通过。"));
   if(data.mtf_coverage) {
     const {measured,expected,missing}=data.mtf_coverage;
     article.append(reportElement("p",(data.execution_complete?"结构计算结束":"部分结构计算失败")+
       " · MTF 有效观测 "+measured+" / "+expected+"（逐色、逐场、T/S）"));
-    if(missing.length)article.append(reportTable(["结构","波长 nm","视场 °","方向","频段 lp/mm","缺测原因"],
-      missing.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,r.axis,r.range_lp_mm?.join(" – "),r.reason])));
+    if(missing.length)article.append(reportTable(["结构","波长 nm","视场","方向","频段 lp/mm","缺测原因"],
+      missing.map(r=>[r.configuration,r.wavelength_nm,opticalFieldLabel(r),r.axis,r.range_lp_mm?.join(" – "),r.reason])));
   }
   if(args.project_requirements) {
     const requirement=document.createElement("details");
@@ -688,8 +688,8 @@ function reportData(data) {
 
 function reportCsv(data) {
   saveTableCsv(data.input.lens.name+"-engineering",
-    ["结构","波长 nm","视场 °",...Object.values(reportMetrics),"到达","发射","观察频率 lp/mm","MTF 有效方向数","MTF 应测方向数","报告完整"],
-    data.conditions.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,
+    ["结构","波长 nm","视场",...Object.values(reportMetrics),"到达","发射","观察频率 lp/mm","MTF 有效方向数","MTF 应测方向数","报告完整"],
+    data.conditions.map(r=>[r.configuration,r.wavelength_nm,opticalFieldLabel(r),
       ...Object.keys(reportMetrics).map(k=>r[k]),r.arrived,r.launched,data.sampling.frequency_lp_mm,
       data.mtf_coverage?.measured,data.mtf_coverage?.expected,data.complete?"是":"否"]));
 }

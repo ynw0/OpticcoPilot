@@ -290,18 +290,18 @@ function configurationReport(before,after,panel=$("diagnostic")) {
   };
   pick.onchange();
 }
-const lineColumns=["λ nm","视场 °","EFL mm","入瞳 mm","RMS μm","到达","发射","通量","畸变 %","lp/mm","MTF T","MTF S",
+const lineColumns=["λ nm","视场","EFL mm","入瞳 mm","RMS μm","到达","发射","通量","畸变 %","lp/mm","MTF T","MTF S",
   "RMS X μm","RMS Y μm","EFL X mm","EFL Y mm","BFL X mm","BFL Y mm"];
 function lineRows(s) {
-  return s.lines.flatMap(l=>l.fields.map(f=>[l.wavelength_nm,f.field_deg,l.efl_mm,l.epd_mm,
+  return s.lines.flatMap(l=>l.fields.map(f=>[l.wavelength_nm,opticalFieldLabel(f),l.efl_mm,l.epd_mm,
     f.rms_um,f.arrived,f.launched,f.mean_intensity,f.distortion_pct,f.mtf?.T.at_lp_mm,
     f.mtf?.T.value,f.mtf?.S.value,f.rms_x_um,f.rms_y_um,
     ...["efl_mm","bfl_mm"].flatMap(k=>["x","y"].map(axis=>l.paraxial_axes?l.paraxial_axes[axis][k]:l[k]))]));
 }
 function showLines(s,detail) {
-  analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>n==null?"—":+n.toPrecision(7))),detail);
+  analysisTable(lineColumns,lineRows(s).map(row=>row.map(n=>typeof n==="number"?+n.toPrecision(7):n??"—")),detail);
 }
-const operandCsvHeader=["结构","行号","指标","条件","关系","目标","原值","复核值","归一残差","平方贡献","硬约束状态","单位","原值来源","复核值来源"];
+const operandCsvHeader=["结构","行号","指标","条件","关系","目标","原值","复核值","归一残差","平方贡献","硬约束状态","单位","原值来源","复核值来源","场号","视场 X","视场 Y","视场单位"];
 function operandPairs(a,b) {
   const key=v=>JSON.stringify([v.number,v.metric,v.scope]);
   const originals=new Map();
@@ -317,7 +317,7 @@ function operandCsvRows(a,b) {
     b.name??"基准",v.number,v.metric,v.scope,v.relation,v.target,old?.value,v.value,
     v.residual,v.contribution,v.applicable===false?"轴向分离":v.hard===true?(v.violated===true?"超限":v.violated===false?"通过":"未判定"):
       v.hard===false?"非硬约束":"",
-    v.unit,old?.source_scope,v.source_scope,
+    v.unit,old?.source_scope,v.source_scope,v.field_number,v.field_x,v.field_deg,v.field_unit,
   ]);
 }
 function operandReport(a,b,container=$("diagnostic")) {

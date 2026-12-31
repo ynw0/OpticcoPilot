@@ -173,7 +173,8 @@ class Criterion(BoreFields):
     priority: Priority
     configuration: str | None = Field(default=None, min_length=1, pattern=r"\S")
     surface: int | None = Field(default=None, ge=1)
-    field_deg: float | None = Field(default=None, ge=0, lt=90, description="明确的物方半场角 °")
+    field_number: int | None = Field(default=None, ge=1, description="明确指定的系统场号，从 1 开始")
+    field_deg: float | None = Field(default=None, gt=-90, lt=90, description="物方 Y 场角 °")
     wavelength_nm: float | None = Field(default=None, gt=0)
     frequency_lp_mm: float | None = Field(default=None, gt=0, description="该行 MTF 的观察频率")
     inner_radius_mm: float | None = Field(default=None, ge=0, description="边缘环带或隔圈内半径 mm")
@@ -379,7 +380,7 @@ def validate_requirements(record: RequirementsRecord):
                 if criterion.metric != "other"
                 else criterion.name.casefold(),
                 (criterion.scope.strip().casefold(), (criterion.configuration or "").strip(), criterion.surface,
-                 criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm, criterion.outer_radius_mm,
+                 criterion.field_number, criterion.field_deg, criterion.wavelength_nm, criterion.frequency_lp_mm, criterion.inner_radius_mm, criterion.outer_radius_mm,
                  *(row[k] for k in BoreFields.model_fields)),
                 row["unit"],
             )

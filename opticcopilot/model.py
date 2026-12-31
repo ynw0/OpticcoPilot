@@ -700,6 +700,10 @@ def _propagation_signs(surfaces) -> list[int]:
     return signs
 
 
+def field_identity(field):
+    return {k: field[k] for k in ("field_number", "field_x", "field_deg", "field_type", "field_unit") if k in field}
+
+
 class Lens(Model):
     name: str = Field(min_length=1, max_length=120)
     epd: Positive | None = None
@@ -758,6 +762,10 @@ class Lens(Model):
         return bool(self.fields_x and any(x != 0 for x in self.fields_x))
 
     @property
+    def has_axial_y_fields(self):
+        return self.field_type == "angle" and not self.has_2d_fields and self.fields[0] == 0
+
+    @property
     def field_unit(self):
         return "°" if self.field_type == "angle" else "mm"
 
@@ -765,12 +773,14 @@ class Lens(Model):
         xs = self.fields_x if self.fields_x is not None else [0.0] * len(self.fields)
         return [(float(x), float(y)) for x, y in zip(xs, self.fields, strict=True)]
 
-    def field_index(self, y: float, number: int | None = None) -> int:
+    def field_index(self, y: float | None, number: int | None = None) -> int:
         """工作台和 OpticStudio 场号从 1 开始。旧调用只有 Y 时须能唯一定位。"""
         if number is not None:
             if not 1 <= number <= len(self.fields):
                 raise ValueError(f"场号 {number} 超出当前视场表（1 至 {len(self.fields)}）。")
             return number - 1
+        if y is None:
+            raise ValueError("请指定场号或视场 Y 值。")
         if y not in self.fields:
             raise ValueError(f"镜头数据中没有 Y={y:g}{self.field_unit} 的视场。")
         if self.fields.count(y) > 1:

@@ -50,7 +50,7 @@ from .llm_client import (
     infer_provider,
 )
 from .merit_wizard import WizardSettings, check_agent_plan
-from .model import Lens, Model
+from .model import Lens, Model, field_identity
 from .reverse_elements import ReverseRange
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
 from .subagents import AdoptCandidate, SpawnSubagents, run_subagents
@@ -180,10 +180,7 @@ class Exchange(Model):
 def _trace_extrema(line):
     fields = line["fields"]
 
-    def point(f):
-        return {key: f[key] for key in ("field_number", "field_x", "field_deg", "field_unit") if key in f}
-
-    mtf = [{**point(f), "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
+    mtf = [{**field_identity(f), "axis": axis, "value": curve["value"], "at_lp_mm": curve["at_lp_mm"]}
            for f in fields for axis, curve in f.get("mtf", {}).items()]
     result = {k: line[k] for k in ("wavelength_nm", "epd_mm", "efl_mm", "bfl_mm")}
     if "paraxial_axes" in line:
@@ -195,7 +192,7 @@ def _trace_extrema(line):
         for axis in ("x", "y"):
             key = f"rms_{axis}_um"
             worst = max(fields, key=lambda f: f[key])
-            result[f"max_{key}"] = {**point(worst), "value": worst[key]}
+            result[f"max_{key}"] = {**field_identity(worst), "value": worst[key]}
     result.update(field_count=len(fields), max_rms=max(fields, key=lambda f: f["rms_um"]),
                   lowest_throughput=min(fields, key=lambda f: f["arrived"] / f["launched"]))
     if mtf:
@@ -564,8 +561,8 @@ def extract_requirements(task: str, *, history=(), attachments=(), settings=None
         "优先采用用户最近明确修订的条件，区分未决冲突；已有镜头、样例和默认值都不是用户要求。"
         "使用指定结构提交：purpose 是用户用途，requirements 用明确指标、工况 scope、原始数值与原始单位，"
         "硬约束与优化目标仅按用户措辞区分，不确定则 unspecified。range 给 value 和 upper，± 给中心值 value 和公差幅值 upper；"
-        "明确的结构名、起始面号、物方半场角 °、工作波长 nm 和该行 MTF 频率 lp/mm，分别填入 configuration、surface、"
-        "field_deg、wavelength_nm、frequency_lp_mm。不要把已分列的条件重复写入 scope，无法确定的限定保留在 scope。"
+        "明确的结构名、起始面号、系统场号或物方半场角 °、工作波长 nm 和该行 MTF 频率 lp/mm，分别填入 configuration、surface、"
+        "field_number（从 1 开始）或 field_deg、wavelength_nm、frequency_lp_mm。不要把已分列的条件重复写入 scope，无法确定的限定保留在 scope。"
         "区分公共半径处边厚 edge_thickness、全径最小片厚 min_thickness、环带最小边厚 min_rim、相邻面最小间隙 min_gap，"
         "指定环带内半径换成 mm 填入 inner_radius_mm。平隔圈轴向可用空间用 spacer_capacity，"
         "只在明确给出两片间空气面号和隔圈内外半径（inner_radius_mm、outer_radius_mm）时映射，厚度要求用下限。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"

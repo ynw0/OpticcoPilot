@@ -1033,7 +1033,7 @@ function qualityArgs(design, useWindowSampling=true, plot="both") {
     return {...sampled,with_distortion:false};
   return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
 }
-const numberedFieldViews=new Set(["ray","polarization_ray","psf","fft_sections","through_focus","huygens","huygens_mtf",
+const numberedFieldViews=new Set(["interferogram","contrast_loss","foucault","ray","polarization_ray","psf","fft_sections","through_focus","huygens","huygens_mtf",
   "opd","zernike","object_cone","wave_rms_spectrum","wave_rms_focus",
   "huygens_focus_mtf","poly_mtf","geometric_mtf","poly_focus_mtf","geometric_focus_mtf","mtf3d"]);
 function initialPolarization(fallback){

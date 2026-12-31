@@ -5,6 +5,7 @@
 import math
 
 from .design import MAX_OPERANDS, Limits, Operand, Optimization
+from .fields import zemax_normalized_fields
 
 
 _DIMENSIONS = {"CT": "GAP", "CV": "CURV", "CO": "CONIC"}
@@ -25,19 +26,14 @@ def _factor(metric, scale):
     return 1/scale if metric == "CURV" else 1.0
 
 
-def _fields(lens):
-    # 物高视场归一化时，物距在分子分母中约去。
-    heights = ([math.tan(math.radians(a)) for a in lens.fields]
-               if lens.field_type == "angle" and lens.object_distance_mm is not None else lens.fields)
-    if lens.has_2d_fields:
-        raise ValueError("二维视场的逐光线操作数需要同时指定 Hx、Hy")
-    maximum = max(map(abs, heights)) or 1
-    return [y/maximum for y in heights]
+def _field_selector(lens, index):
+    return {"field_number": index+1} if lens.has_2d_fields else {"field_deg": lens.fields[index]}
 
 
-def _check_wfno_field(lens):
-    if (0., 0.) not in lens.field_points() or lens.fields.count(0.) != 1:
-        raise ValueError("WFNO 需要可唯一定位的轴上场点 (0, 0)")
+def _axis(lens):
+    if (0., 0.) not in lens.field_points():
+        raise ValueError("WFNO 需要轴上场点 (0, 0)")
+    return lens.field_points().index((0., 0.))
 
 
 def _decode(lens, code, args, scale, primary):
@@ -68,11 +64,10 @@ def _decode(lens, code, args, scale, primary):
     if code in ("EFLX", "EFLY") and (face != 1 or wave != len(lens.surfaces) or hx or hy or px or py):
         raise ValueError(f"{code} 仅映射第 1 面到末光学面的整组焦距")
     if code == "WFNO":
-        _check_wfno_field(lens)
         # OpticStudio Samples / sc_asphere1.zmx 的 WFNO 没有面、视场、波长或瞳坐标参数。
         if any((face, wave, hx, hy, px, py)):
             raise ValueError("WFNO 仅映射无附加参数的轴上主波长工作 F/#")
-        params["field_deg"] = 0.0
+        params.update(_field_selector(lens, _axis(lens)))
     if code in _PRIMARY:
         params["wavelength_nm"] = lens.wavelengths[primary]
     if code == "YNIP":
@@ -89,11 +84,11 @@ def _decode(lens, code, args, scale, primary):
         image = len(lens.surfaces)+1
         if not 1 <= face <= image:
             raise ValueError(f"无法定位 S{face} 的光线")
-        fields = [a for a, y in zip(lens.fields, _fields(lens), strict=True)
-                  if math.isclose(y, hy, abs_tol=1e-10)]
-        if hx != 0 or len(fields) != 1:
+        fields = [i for i, (x, y) in enumerate(zemax_normalized_fields(lens.field_points()))
+                  if math.isclose(x, hx, abs_tol=1e-10) and math.isclose(y, hy, abs_tol=1e-10)]
+        if len(fields) != 1:
             raise ValueError(f"归一化视场 ({hx:g}, {hy:g}) 不能唯一对应现有视场")
-        params.update(surface=None if face == image else face, field_deg=fields[0], px=px, py=py)
+        params.update(surface=None if face == image else face, px=px, py=py, **_field_selector(lens, fields[0]))
     factor = _factor(metric, scale)
     return Operand(metric=metric, target=target*factor, weight=weight, scale=factor, **params)
 
@@ -108,6 +103,8 @@ def import_merit(header, lens, plan, scale, primary, omitted, notes):
                 raise ValueError("结构专属评价行不能直接应用于所有结构")
             if code == "DMFS" and len(args) == 10 and not any(map(float, args)):
                 continue  # 默认评价区分隔行，保留其后操作数的顺序。
+            if code in _RAYS and lens.has_2d_fields and any(map(float, header["FTYP"][4:])):
+                raise ValueError("二维光线操作数仅映射默认径向归一化的视场表")
             op = _decode(lens, code, args, scale, primary)
             row["operand"] = op.model_dump()
             mapped.append(op)
@@ -129,7 +126,7 @@ def import_merit(header, lens, plan, scale, primary, omitted, notes):
     return plan, dict(rows=rows, active=active, mapped=len(mapped), limit=MAX_OPERANDS)
 
 
-def _encode(lens, op, scale, primary):
+def _encode(lens, op, scale, primary, field_coords):
     if op.hard:
         raise ValueError("本地硬约束不能改写成软目标")
     if op.metric in _DIMENSIONS.values():
@@ -139,8 +136,7 @@ def _encode(lens, op, scale, primary):
         if code is None or op.relation != "=":
             raise ValueError("没有等价的独立原生操作数")
     if code == "WFNO":
-        _check_wfno_field(lens)
-        if op.field_deg != 0 and (op.field_deg is not None or len(lens.fields) > 1):
+        if tuple(op.field_indices(lens)) != (_axis(lens),):
             raise ValueError("WFNO 需要限定为轴上视场，不能把离轴或多场约束改为轴上目标")
     if code in _PRIMARY and len(lens.wavelengths) > 1 and op.wavelength_nm != lens.wavelengths[primary]:
         raise ValueError("该操作数需要限定为当前主波长")
@@ -150,7 +146,7 @@ def _encode(lens, op, scale, primary):
     weight = op.weight * (factor/op.scale)**2
     if not math.isfinite(target) or not math.isfinite(weight) or (op.weight and not weight):
         raise ValueError("目标值或权重超出输出单位可表示范围")
-    waves, fields = [0], [0]
+    waves, fields = [0], [(0., 0.)]
     face = op.surface or 0
     if code in ("EFLX", "EFLY"):
         # 此处两整数列是 Surf1、Surf2，波长固定为主波长。
@@ -159,17 +155,18 @@ def _encode(lens, op, scale, primary):
         waves = [i for i, w in enumerate(lens.wavelengths, 1) if op.wavelength_nm in (None, w)]
     if code in _RAYS:
         face = op.surface or len(lens.surfaces)+1
-        fields = [y for a, y in zip(lens.fields, _fields(lens), strict=True) if op.field_deg in (None, a)]
-    return [f"{code} {face} {w} 0 {hy:.17g} {op.px:.17g} {op.py:.17g} {target:.17g} {weight:.17g} 0 0"
-            for w in waves for hy in fields]
+        fields = [field_coords[i] for i in op.field_indices(lens)]
+    return [f"{code} {face} {w} {hx:.17g} {hy:.17g} {op.px:.17g} {op.py:.17g} {target:.17g} {weight:.17g} 0 0"
+            for w in waves for hx, hy in fields]
 
 
-def export_merit(lens, operands, scale, primary, configurations, notes):
+def export_merit(lens, operands, scale, primary, configurations, notes, *, field_points=None):
     if not operands:
         return [], []
     if configurations:
         notes.append("多重结构评价表未写出。可选择仅导出基准镜头及其评价行。")
         return [], []
+    field_coords = zemax_normalized_fields(field_points if field_points is not None else lens.field_points())
     records, rows = [], []
     for i, op in enumerate(operands, 1):
         row = dict(number=i, metric=op.metric)
@@ -177,7 +174,7 @@ def export_merit(lens, operands, scale, primary, configurations, notes):
             if op.configuration is not None or op.row_a is not None:
                 raise ValueError("结构专属评价行和行间运算仅保存在本地工程中")
             Limits(operands=[op]).check_fields(lens)
-            lines = _encode(lens, op, scale, primary)
+            lines = _encode(lens, op, scale, primary, field_coords)
             records.extend(lines)
             row["records"] = lines
         except (ValueError, OverflowError) as exc:

@@ -5,7 +5,7 @@ from scipy.stats import qmc
 
 from .design import Optimization, optimize, summary
 from .jobs import progress
-from .model import Lens, Model
+from .model import Lens, Model, field_identity
 from .reporting import on_reference_conditions
 
 
@@ -30,7 +30,7 @@ def _score(trial):
     states = after.get("configurations") or [after]
     fields = [
         dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
-             field_deg=f["field_deg"], rms_um=f["rms_um"], ray_fraction=f["arrived"] / f["launched"])
+             **field_identity(f), rms_um=f["rms_um"], ray_fraction=f["arrived"] / f["launched"])
         for state in states for line in state["lines"] for f in line["fields"]
     ]
     pupils = [line["epd_mm"] for state in states for line in state["lines"]]

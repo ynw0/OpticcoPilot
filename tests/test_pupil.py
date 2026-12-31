@@ -81,6 +81,16 @@ def test_displaced_disk_and_real_stop_intersections():
     assert tilted["edges"][12]["stop_mm"] == pytest.approx([0, 2], abs=1e-6)
 
 
+def test_horizontal_pupil_shift_by_field_number():
+    base = stopped_lens()
+    angle = base.fields[1]
+    lens = Lens.model_validate(dict(base.model_dump(), fields=[0, 0, 0], fields_x=[0, angle, -angle]))
+    # 玻璃前表面光束沿 X 平移 ±1 mm，折算到半径 5 mm 的入瞳，VDX 为 ∓0.2。
+    settings = dict(pupil_tolerance=1e-7)
+    report = execute("merit", dict(operands=[dict(metric="VDX", target=0, pupil_sampling=settings)]), lens)
+    assert [r["value"] for r in report["operands"]] == pytest.approx([0, -0.2, 0.2], abs=2e-7)
+
+
 def test_pupil_operand_values():
     lens = stopped_lens()
     metrics = ["VIGN", "VCX", "VCY", "VDX", "VDY", "PUPX", "PUPY"]

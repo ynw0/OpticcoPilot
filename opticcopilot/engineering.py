@@ -510,7 +510,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             require_coaxial(lens, "同轴工程分析", allow_toroidal=spec.kind in {
                 "rms_field", "geometric_mtf", "geometric_focus_mtf", "geometric_energy", "field_map"})
         require_transmissive(lens, "工程分析")
-    all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map", "field_map")
+    all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map", "field_map", "vignetting", "working_fno")
                   or (spec.kind == "huygens_mtf" and spec.huygens_all_fields))
     field_info = {}
     if spec.kind in NUMBERED_FIELD_KINDS and not all_fields:
@@ -541,7 +541,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         progress("完成", 1, 1)
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind == "vignetting":
-        result = spec.boundary(lens, spec.line, lens.fields, spec.rings)
+        result = spec.boundary(lens, spec.line, range(len(lens.fields)), spec.rings)
         progress("完成", 1, 1)
         return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind in WAVE_KINDS | ENERGY_KINDS | TRANSFER_KINDS | {"poly_mtf", "spectrum", "rms_field", "mtf_field"}:

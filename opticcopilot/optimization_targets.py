@@ -54,7 +54,7 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
         fields = lens.field_weights or [1] * len(lens.fields)
         wave_sum, field_sum = sum(waves), sum(fields)
         for wave, w in zip(lens.wavelengths, waves, strict=True):
-            for field, f in zip(lens.fields, fields, strict=True):
+            for number, f in enumerate(fields, 1):
                 weight = spec.weight * (w / wave_sum) * (f / field_sum)
                 if weight == 0:
                     raise ValueError("工况权重过小，无法保留正权重，请调整权重。")
@@ -62,7 +62,7 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
                     Operand(
                         metric="RMS",
                         wavelength_nm=wave,
-                        field_deg=field,
+                        field_number=number,
                         target=0,
                         weight=weight,
                         scale=scale,
@@ -80,10 +80,12 @@ def optimization_targets(lens: Lens, spec: OptimizationTargets):
             )
         )
     if spec.max_axis_rms_um is not None:
+        if (0., 0.) not in lens.field_points():
+            raise ValueError("轴上 RMS 上限需要视场表中有 (0, 0) 场点。")
         rows.append(
             Operand(
                 metric="RMS",
-                field_deg=0,
+                field_number=lens.field_points().index((0., 0.))+1,
                 relation="<=",
                 target=spec.max_axis_rms_um,
                 hard=True,

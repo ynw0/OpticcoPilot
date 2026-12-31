@@ -205,6 +205,8 @@ TOOLS = {
     "merit": (
         Limits,
         (
+            "operands 和 field_rms 使用 field_number 选场（从 1 开始），旧 field_deg 仅匹配唯一 Y。操作数省略视场时逐场展开。"
+            "二维场的 CHIEF、CRA 是 Y 分量，MTFS、MTFT 沿固定 X、Y 取样。"
             "RMSX、RMSY 为实光线相对质心的方向 RMS（μm），EFLX、EFLY、BFLX、BFLY 为整组方向焦距（mm）。"
             "WFNO、SFNO、TFNO 为指定谱线和视场的四边缘、弧矢、子午实光线工作 F/#，忽略面孔径。"
             "按 verification_rings（默认 12 环）复算基准和 configurations 中每个结构。报告逐结构操作数、光线和约束，以及加权评价函数。"

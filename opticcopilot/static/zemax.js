@@ -5,14 +5,15 @@ function reviewZmxMerit(report, adopt) {
   const group=document.createElement("details"), title=document.createElement("summary");
   title.textContent="评价函数 · "+mapped+" / "+rows.length+" 行可转换 · "+(active?"已加入工程":"未自动采用");
   group.open=!active;
-  const columns=["行号","原始操作数","本地指标","面","波长 nm","视场 °","Px","Py","关系","目标","尺度","权重","说明"];
+  const lens=report.candidate;
+  const columns=["行号","原始操作数","本地指标","面","波长 nm","视场","Px","Py","关系","目标","尺度","权重","说明"];
   const records=rows.map(({line,record,operand:o,reason})=>{
     const ray=o&&(o.metric.startsWith("REA")||o.metric==="AOI");
-    return [line,record,o?.metric??"",o?.surface??(ray?"像面":""),o?.wavelength_nm??"",o?.field_deg??"",
+    const number=o&&planFieldNumber(lens,o);
+    return [line,record,o?.metric??"",o?.surface??(ray?"像面":""),o?.wavelength_nm??"",number?systemFieldLabel(lens,number-1):"",
       ray?o.px:"",ray?o.py:"",o?.relation??"",o?.target??"",o?.scale??"",o?.weight??"",
       reason??(o?.weight===0?"仅监视":"")];
   });
-  const lens=report.candidate;
   const tools=bar(control("导出评价行 CSV",()=>saveTableCsv(lens.name+"-评价转换",columns,records)));
   const result=document.createElement("div");
   if(mapped && mapped<=limit) {
@@ -82,15 +83,15 @@ function reviewZmx(report, name) {
   const heading = document.createElement("summary");
   heading.textContent = "Optiland 实光线 · 六角采样 " + report.rings + " 环";
   const axes=report.lines.some(line=>line.paraxial_axes);
-  const rayColumns=["λ nm","视场 °",...(axes?["入瞳 X mm","入瞳 Y mm"]:["入瞳 mm","焦距 mm"]),"像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm",
+  const rayColumns=["λ nm","视场",...(axes?["入瞳 X mm","入瞳 Y mm"]:["入瞳 mm","焦距 mm"]),"Y 像高 mm","RMS μm","到达","发射","平均透过强度","RMS X μm","RMS Y μm",
     ...(axes?["EFL X mm","EFL Y mm","BFL X mm","BFL Y mm"]:[])];
   const rayRows=report.lines.flatMap(line=>line.fields.map(field=>[
-    line.wavelength_nm,field.field_deg,...(axes?[line.paraxial_axes?.x.epd_mm,line.epd_mm]:[line.epd_mm,line.efl_mm]),field.image_height_mm,
+    line.wavelength_nm,opticalFieldLabel(field),...(axes?[line.paraxial_axes?.x.epd_mm,line.epd_mm]:[line.epd_mm,line.efl_mm]),field.image_height_mm,
     field.rms_um,field.arrived,field.launched,field.mean_intensity,field.rms_x_um,field.rms_y_um,
     ...(axes?["efl_mm","bfl_mm"].flatMap(k=>[line.paraxial_axes?.x[k],line.paraxial_axes?.y[k]]):[])
   ]));
   rays.append(heading,bar(control("导出实光线 CSV",()=>saveTableCsv(next.name+"-实光线",rayColumns,rayRows))));
-  analysisTable(rayColumns,rayRows.map(row=>row.map((v,i)=>i===6||i===7?v:fmt(v,i===8?6:4))),rays);
+  analysisTable(rayColumns,rayRows.map(row=>row.map((v,i)=>i===1||i===6||i===7?v:fmt(v,i===8?6:4))),rays);
   rays.hidden = !report.lines.length;
   rays.open = true;
   const skipped = document.createElement("details");

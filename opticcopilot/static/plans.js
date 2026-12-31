@@ -1,5 +1,13 @@
 "use strict";
 
+function planFieldNumber(lens,item){
+  if(item.field_number!=null&&item.field_deg!=null)throw Error("场号和旧版 Y 视场不能同时填写。");
+  const n=item.field_number??legacyFieldNumber(item.field_deg,lens.fields);
+  if(n!==""&&(!Number.isInteger(n)||n<1||n>lens.fields.length))
+    throw Error("原视场不存在或对应多个场点，请在方案中指定当前场号。");
+  return n;
+}
+
 // 仅复制真实编辑器参数，允许电子表格完整精度的 TSV 往返。
 // 导入先按表的固定字段解析，再通过完整方案校验，不修改其他草稿字段。
 const planTableFields={
@@ -10,7 +18,7 @@ const planTableFields={
     ["configuration","configuration"],["row_a","optional"],["row_b","optional"],["condition_row","optional"],["inner_radius_mm","optional"],["outer_radius_mm","optional"],
     ["diameter_mm","optional"],["start_mm","optional"],["end_mm","optional"],["inner_diameter_mm","optional"],
     ...Object.keys(pupilControls).map(key=>[key,"optional"]),
-    ["basis","basis"],["terms","optional"],["obscuration","optional"],["wave_settings","json"]]
+    ["basis","basis"],["terms","optional"],["obscuration","optional"],["wave_settings","json"],["field_number","optional"]]
 };
 function planRowsText(kind,rows) {
   const fields=planTableFields[kind];
@@ -25,7 +33,7 @@ function parsePlanRows(kind,text) {
   if(!lines.length)throw Error("请粘贴数据行。");
   const split=line=>line.split("\t").map(s=>s.trim());
   const header=split(lines[0]).join("\t");
-  const widths=kind==="operands"?[13,17,18,19,23,27,30,keys.length]:kind==="deviations"?[6,keys.length]:[keys.length];
+  const widths=kind==="operands"?[13,17,18,19,23,27,30,31,keys.length]:kind==="deviations"?[6,keys.length]:[keys.length];
   if(widths.some(n=>header===keys.slice(0,n).join("\t")))lines.shift();
   if(!lines.length)throw Error("只有表头，未导入任何行。");
   return lines.map((line,i)=>{
@@ -121,9 +129,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
   const key = optimizing ? "variables" : "deviations";
   const limits = plan.limits ?? {};
   const fields = current.fields;
+  const rmsByNumber = new Map();
   for (const item of limits.field_rms ?? []) {
-    if (!fields.includes(item.field_deg))
-      throw Error("镜头数据视场已变更，请先核对参数框中的视场约束。");
+    const n=planFieldNumber(current,item);
+    if(!n||rmsByNumber.has(n))throw Error("逐场 RMS 限值缺少场号或场号重复。");
+    rmsByNumber.set(n,item.max_rms_um);
   }
   const controls = $("solver");
   controls.replaceChildren();
@@ -425,11 +435,11 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     ),
   ]);
   $("fieldLimits").replaceChildren();
-  const fieldInputs = fields.map((angle) =>
+  const fieldInputs = fields.map((_,i) =>
     number(
       $("fieldLimits"),
-      angle + "°",
-      limits.field_rms?.find((item) => item.field_deg === angle)?.max_rms_um,
+      systemFieldLabel(current,i),
+      rmsByNumber.get(i+1),
     ),
   );
   const getOperands = operandEditor(current, limits.operands ?? [], number, select);
@@ -540,9 +550,9 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
         configurations: getConfigs(),
         operands,
         ...Object.fromEntries(getLimits.map(([k, get]) => [k, get()])),
-        field_rms: fields.flatMap((field_deg, i) => {
+        field_rms: fields.flatMap((_, i) => {
           const max_rms_um = fieldInputs[i]();
-          return max_rms_um === undefined ? [] : [{ field_deg, max_rms_um }];
+          return max_rms_um === undefined ? [] : [{ field_number:i+1, max_rms_um }];
         }),
       },
     };
@@ -572,8 +582,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
       ||(p.end_surface??null)!==(previous[i].end_surface??null)||(p.zernike_j??null)!==(previous[i].zernike_j??null))))
       throw Error("已启用协方差矩阵，增删或重排误差项前请先关闭相关矩阵。");
     if(isOperand)operands.forEach((op,i)=>{
-      if((op.field_deg!=null&&!current.fields.includes(op.field_deg))||
-        (op.wavelength_nm!=null&&!current.wavelengths.includes(op.wavelength_nm))||
+      planFieldNumber(current,op);
+      if((op.wavelength_nm!=null&&!current.wavelengths.includes(op.wavelength_nm))||
         (op.surface!=null&&(!Number.isInteger(op.surface)||op.surface<1||op.surface>current.surfaces.length)))
         throw Error("第 "+(i+1)+" 行操作数条件与当前镜头不匹配。");
     });
@@ -899,7 +909,7 @@ function openOptimizationWizard(current, draft, append) {
         rows.map((r,i)=>[data.existing_count+i+1,metrics[r.metric],
           r.metric==="BOREGAP" ? "S"+r.surface+" · "+boreLabel(r) :
           r.surface ? "S"+r.surface+(r.inner_radius_mm==null?"":r.outer_radius_mm!=null? " · r "+r.inner_radius_mm+"–"+r.outer_radius_mm+" mm":" · r ≥ "+r.inner_radius_mm+" mm") : r.row_a ? "#"+r.row_a :
-          [r.wavelength_nm && r.wavelength_nm+" nm",r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
+          [r.wavelength_nm && r.wavelength_nm+" nm",r.field_number!=null?systemFieldLabel(current,r.field_number-1):r.field_deg!=null && r.field_deg+"°"].filter(Boolean).join(" / ") || "全部适用条件",
           r.relation,r.target,r.scale,+r.weight.toPrecision(8),r.hard?"是":"否"]),preview);
       if(data.dimensions.length)dimensionPreview(preview,data.dimensions);
       apply.disabled=false;

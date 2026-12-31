@@ -14,9 +14,9 @@ const metrics = {
   RMS: "RMS 半径 μm", R80: "R80 μm", GEO: "最大半径 μm", PASS: "通光比例",
   RMSX:"X 方向 RMS μm", RMSY:"Y 方向 RMS μm",
   FLUX: "透过通量比例", POLYT:"多色 T MTF", POLYS:"多色 S MTF",
-  MECS:"MECS 弧矢剪切 MTF", MECT:"MECT 子午剪切 MTF", MECA:"MECA 平均剪切 MTF", FOUC:"FOUC 阴影 RMS 差",
-  MTFT: "子午 MTF", MTFS: "弧矢 MTF", DIST: "绝对畸变 %", CHIEF: "主光线像高 mm",
-  CRA: "主光线角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
+  MECS:"MECS X 剪切 MTF", MECT:"MECT Y 剪切 MTF", MECA:"MECA 平均剪切 MTF", FOUC:"FOUC 阴影 RMS 差",
+  MTFT: "T / Y MTF", MTFS: "S / X MTF", DIST: "绝对畸变 %", CHIEF: "主光线 Y 像高 mm",
+  CRA: "主光线 Y 角 °", WFE: "波前 RMS λ", STREHL: "Strehl 比",
   EPD: "入瞳直径 mm", EFL: "有效焦距 mm", BFL: "末面至无穷远物近轴焦点 mm", IMGDIST:"指定面顶点至像面 mm",
   EFLX:"X 有效焦距 mm", EFLY:"Y 有效焦距 mm", BFLX:"X 后焦距 mm", BFLY:"Y 后焦距 mm",
   FOCUS_OFFSET:"近轴像面偏差 mm（正值在像面后）", FNO: "像方 F/#",
@@ -61,7 +61,8 @@ function operandEditor(current, operands, number, select) {
       if (!selected?.section) config.value = selected?.value ?? op.configuration ?? "";
     };
     tr.refreshConfigs();
-    const angle = choice(options(current.fields), op.field_deg, "视场");
+    const angle = choice([["","全部"],...current.fields.map((_,i)=>[i+1,systemFieldLabel(current,i)])],
+      planFieldNumber(current,op), "视场");
     const wave = choice(options(current.wavelengths), op.wavelength_nm, "波长");
     for (const el of [angle, wave]) {
       if (el.selectedIndex === -1) throw Error("操作数指定的视场或波长已变更，请核对参数框。");
@@ -223,7 +224,7 @@ function operandEditor(current, operands, number, select) {
       row_a: a.disabled ? null : +a.value, row_b: b.disabled ? null : +b.value,
       condition_row: condition.disabled ? null : +condition.value,
       scale: scale(), weight: weight(), hard: !hard.disabled && hard.checked,
-      field_deg: !angle.disabled && angle.value !== "" ? +angle.value : null,
+      field_number: !angle.disabled && angle.value !== "" ? +angle.value : null,
       wavelength_nm: !wave.disabled && wave.value ? +wave.value : null,
       surface: surface.disabled || ["image","all"].includes(surface.value) ? null : +surface.value,
       px:isRay(metric.value) ? px() : 0, py:isRay(metric.value) ? py() : 0,
@@ -273,7 +274,7 @@ function glassPowerTable(panel,data,rows){
 function exportGlassConditions(data) {
   const ref=data.reference, states=ref.configurations??[ref];
   const headers=[
-    "面号","原介质","完整牌号","状态","原因","同条件重优化","复核环数","结构","波长 nm","视场 °",
+    "面号","原介质","完整牌号","状态","原因","同条件重优化","复核环数","结构","波长 nm","视场",
     "原材料焦距 mm","替换后焦距 mm","原材料 RMS μm","替换后 RMS μm","ΔRMS μm",
     "原材料到达数","原材料发射数","替换后到达数","替换后发射数","原材料相对通量","替换后相对通量"
   ];
@@ -289,7 +290,7 @@ function exportGlassConditions(data) {
       const base=states[i].lines[j];
       line.fields.forEach((field,k)=>{
         const old=base.fields[k];
-        rows.push([...common,state.name,line.wavelength_nm,field.field_deg,base.efl_mm,line.efl_mm,
+        rows.push([...common,state.name,line.wavelength_nm,opticalFieldLabel(field),base.efl_mm,line.efl_mm,
           old.rms_um,field.rms_um,field.delta_rms_um,old.arrived,old.launched,field.arrived,field.launched,
           old.mean_intensity,field.mean_intensity]);
       });
@@ -315,7 +316,7 @@ function glassTrialPanel(entry,code=entry.result.selected_glass) {
   const baseLabel=data.reoptimized ? "原材料同条件重优化" : "原处方";
   panel.append(bar(pick,control("导出逐工况 CSV",()=>exportGlassConditions(data))),
     reportElement("p","基准为"+baseLabel+"　·　"+data.reference_material.glass+"　·　"+ref.rings+" 环复核"),detail);
-  const location=p=>p.configuration+" · "+p.wavelength_nm+" nm · "+p.field_deg+"°";
+  const location=p=>p.configuration+" · "+p.wavelength_nm+" nm · "+opticalFieldLabel(p);
   function draw(){
     const row=data.samples[pick.selectedIndex], comparison=row.field_comparison, alt=row.alternative;
     detail.replaceChildren();

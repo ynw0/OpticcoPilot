@@ -98,6 +98,7 @@ select[aria-label="镜筒剖面"]{max-width:65%}
 #planForm td{padding:4px}
 #variableHeader th:first-child{width:13%}
 #operandTable td:first-child select:first-child{min-width:12em}
+#operandTable td:nth-child(2) select{min-width:10em}
 #operandTable td:first-child strong{display:inline-block;width:3em;margin-top:5px;color:var(--dim)}
 #operandTable td:first-child select:last-child{width:calc(100% - 3em);margin-top:4px}
 #operandTable .operandFormula:not([hidden]){display:flex;gap:8px;text-align:left}

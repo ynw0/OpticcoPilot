@@ -84,7 +84,7 @@ function diagnosisPanel(data) {
   const panel=info("像质诊断 · "+data.lens_name), sampling=data.sampling, worst=data.worst;
   panel.classList.add("opticalDiagnosis");
   const mtf=data.metric==="mtf", metric=mtf?"MTF · "+sampling.frequency_lp_mm+" lp/mm":"RMS μm";
-  const condition=r=>[r.configuration,r.wavelength_nm+" nm",r.field_deg+"°",r.axis].filter(Boolean).join(" · ");
+  const condition=r=>[r.configuration,r.wavelength_nm+" nm",opticalFieldLabel(r),r.axis].filter(Boolean).join(" · ");
   const num=n=>String(+n.toPrecision(7)),evidence=data.evidence;
   function parameter(t) {
     const surface=t.group_end?"S"+t.surface+"–S"+t.group_end+" 镜组位移 mm":
@@ -147,8 +147,8 @@ function diagnosisPanel(data) {
         t.worst?.value,t.gain,t.worst?condition(t.worst):null,t.merit,t.error||t.violations.join(" / ")||"满足"]));
   });
   tab("全部工况",()=>{
-    opticalTable(body,"全部工况 · "+metric,["结构","波长 nm","视场 °","方向","到达","发射",metric],
-      data.readings.map(r=>[r.configuration,r.wavelength_nm,r.field_deg,r.axis,r.arrived,r.launched,r.value]));
+    opticalTable(body,"全部工况 · "+metric,["结构","波长 nm","视场","方向","到达","发射",metric],
+      data.readings.map(r=>[r.configuration,r.wavelength_nm,opticalFieldLabel(r),r.axis,r.arrived,r.launched,r.value]));
   });
   tabs[0].click();
 }

@@ -468,16 +468,16 @@ function candidateComparisonPanel(bundle) {
     const metrics=Object.keys(data.conditions[0]?.metrics??{});
     const number=value=>value==null?"—":String(value);
     if(data.conditions.length){
-      panel.append(reportTable(["结构","波长 nm","视场 °",...metrics.map(key=>reportMetrics[key]??key)],
+      panel.append(reportTable(["结构","波长 nm","视场",...metrics.map(key=>reportMetrics[key]??key)],
         data.conditions.map(row=>[
-          row.configuration,row.wavelength_nm,row.field_deg,...metrics.map(key=>{
+          row.configuration,row.wavelength_nm,opticalFieldLabel(row),...metrics.map(key=>{
             const metric=row.metrics[key];
             return number(metric.before)+" → "+number(metric.after)+"；Δ "+number(metric.delta);
           })
         ])));
       for(const row of data.conditions)
         for(const [key,metric] of Object.entries(row.metrics))
-          csvRows.push([entry.id,entry.name,row.configuration,row.wavelength_nm,row.field_deg,key,
+          csvRows.push([entry.id,entry.name,row.configuration,row.wavelength_nm,opticalFieldLabel(row),key,
             metric.before,metric.after,metric.delta,data.complete?"完成":"部分工况缺失",null]);
     }else panel.append("引擎没有返回可配对的工况指标。");
     for(const [side,report] of [["参考",data.before],["候选",data.after]])
@@ -496,7 +496,7 @@ function candidateComparisonPanel(bundle) {
   panel.append(bar(
     control("导出完整复算 JSON",()=>download(bundle,"候选同工况复算")),
     control("导出指标 CSV",()=>saveTableCsv("候选同工况复算",[
-      "档案 ID","名称","结构","波长 nm","视场 °","指标","参考","候选","差异","状态","失败原因"
+      "档案 ID","名称","结构","波长 nm","视场","指标","参考","候选","差异","状态","失败原因"
     ],csvRows)),
     control("返回工程候选档案",()=>candidateArchiveDialog())));
 }
@@ -608,7 +608,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
       const scope=[op.configuration,op.condition_row?"条件 #"+op.condition_row:"",
         op.row_a?"A #"+op.row_a:"",op.row_b?"B #"+op.row_b:"",
         op.surface?"S"+op.surface:"",op.wavelength_nm?op.wavelength_nm+" nm":"",
-        op.field_deg!=null?op.field_deg+"°":""].filter(Boolean).join(" / ");
+        op.field_number!=null?"F"+op.field_number:op.field_deg!=null?op.field_deg+"°":""].filter(Boolean).join(" / ");
       rows.push({category:"operand",label,key:op.metric,face:op.surface??null,
         text:label+" "+op.relation+" "+op.target+" · "+scope+" · 权重 "+op.weight+" · 尺度 "+op.scale});
     }
@@ -697,8 +697,8 @@ async function reviewCandidate() {
     line.fields.forEach((field, j) => {
       const next = other.fields[j];
       rows.push(
-        field.field_deg +
-          "°　RMS " +
+        opticalFieldLabel(field) +
+          "　RMS " +
           fmt(field.rms_um, 2) +
           " → " +
           fmt(next.rms_um, 2) +
@@ -726,7 +726,7 @@ async function reviewCandidate() {
             " → " +
             fmt(next.mtf[dir].value),
         );
-      if (field.field_deg !== 0)
+      if (field.distortion_pct!=null&&next.distortion_pct!=null)
         rows.push(
           "畸变 " +
             fmt(field.distortion_pct) +
@@ -958,7 +958,7 @@ function showRequirementReport(panel, report) {
   normalized.textContent = [
     "单位转换后（不改写原始记录）",
     ...report.normalized_requirements.map(r=>r.name+" "+[r.scope,r.configuration,r.surface&&"S"+r.surface,
-      r.field_deg!=null?r.field_deg+"°":"",r.wavelength_nm&&r.wavelength_nm+" nm",
+      r.field_number!=null?"F"+r.field_number:r.field_deg!=null?r.field_deg+"°":"",r.wavelength_nm&&r.wavelength_nm+" nm",
       r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm",r.inner_radius_mm!=null?"内半径 "+r.inner_radius_mm+" mm":"",r.outer_radius_mm!=null?"外半径 "+r.outer_radius_mm+" mm":"",
       r.diameter_mm!=null?boreLabel(r):""].filter(Boolean).join(" · ")+" "+r.priority+" "+r.relation+
       " "+JSON.stringify(r.value)+(r.upper==null?"":(r.relation==="±"?" ± ":" 至 ")+r.upper)+" "+r.unit+
@@ -1033,7 +1033,7 @@ function openRequirementsReview(initial) {
     {key:"unit",label:"原始单位"},...imageColumn,{key:"source",label:"用户原话/补充",wide:true},
     {key:"upper_unit",label:"上限单位",condition:true},
     {key:"configuration",label:"结构名",condition:true},
-    ...[["surface","面号"],["field_deg","半场角 °"],["wavelength_nm","波长 nm"],
+    ...[["surface","面号"],["field_number","场号"],["field_deg","Y 场角 °"],["wavelength_nm","波长 nm"],
         ["frequency_lp_mm","频率 lp/mm"],["inner_radius_mm","环带内半径 mm"],["outer_radius_mm","隔圈外半径 mm"],
         ["diameter_mm","镜片外径 mm"],["start_mm","筒段起点 Z mm"],["end_mm","筒段终点 Z mm"],
         ["inner_diameter_mm","筒内径 mm"],["weight","权重"],["scale","尺度"]]

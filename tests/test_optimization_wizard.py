@@ -20,6 +20,16 @@ def example(name="singlet"):
     return Lens.model_validate_json(path.read_bytes())
 
 
+def test_weighted_rms_and_axis_use_system_field_numbers():
+    lens = Lens.model_validate(dict(example().model_dump(), fields=[0, 0, 0], fields_x=[-3, 0, 3],
+                                    field_weights=[1, 2, 1]))
+    result = execute("optimization_targets", {"max_axis_rms_um": 20}, lens)
+    rows = Optimization.model_validate(result["plan"]).limits.operands
+    assert [r.field_number for r in rows] == [1, 2, 3, 2]
+    assert [r.weight for r in rows[:3]] == pytest.approx([0.25, 0.5, 0.25])
+    assert rows[-1].hard and rows[-1].target == 20
+
+
 def reviewed(**overrides):
     item = {
         "metric": "EFL",
@@ -152,7 +162,7 @@ def test_preserves_previous_rows_structure_bounds_and_seed():
     new = draft.limits.operands[result["existing_count"] :]
     assert [r.metric for r in new] == ["RMS", "MAX", "RMS", "TTL", "EFL", "EFL"]
     assert new[1].row_a == 3 and new[1].scale == 8 and new[0].weight == 0
-    assert new[2].field_deg == 0 and new[2].hard
+    assert new[2].field_number == 1 and new[2].hard
     assert [(r.relation, r.target) for r in new[-2:]] == [(">=", 49), ("<=", 51)]
     for state in execute("merit", draft.limits.model_dump(), lens)["configurations"]:
         assert state["operands"][4]["value"] == max(

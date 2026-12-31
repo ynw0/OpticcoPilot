@@ -657,7 +657,7 @@ function updateMode() {
   $("agentSource").title="切回当前镜头";
   if (mode === "optimize" || mode === "tolerance")
     $("desc").textContent +=
-      ' 可在 limits 中添加 "field_rms": [{"field_deg": 0, "max_rms_um": 20}]，限制指定视场的 RMS 半径。';
+      ' 可在 limits 中添加 "field_rms": [{"field_number": 1, "max_rms_um": 20}]，限制指定视场的 RMS 半径。';
   $("sourceBlock").hidden = mode !== "reference";
   $("args").placeholder =
     mode === "continue" ? "继续讨论候选设计…" : "描述需求、提问或直接说想改什么…";

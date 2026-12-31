@@ -2,7 +2,7 @@
 
 function worstRmsText(worst) {
   return "最差 RMS "+Number(worst.rms_um.toPrecision(7))+" μm · "+worst.configuration+
-    " · "+worst.wavelength_nm+" nm · "+worst.field_deg+"°";
+    " · "+worst.wavelength_nm+" nm · "+opticalFieldLabel(worst);
 }
 
 function trajectoryButton(action) {
@@ -67,11 +67,11 @@ function optimizationTrajectory(data,job=null) {
   const winner=control("定位入选复核点",()=>{pause();focus(chosen);});
   const csv=control("导出轨迹 CSV",()=>{
     const header=["起点","阶段","来源","评价序号","采样环数","评价函数","加权 RMS μm","最差 RMS μm",
-      "结构","波长 nm","视场 °","超限项数","首项超限","失败原因","入选复核点",...labels];
+      "结构","波长 nm","视场","超限项数","首项超限","失败原因","入选复核点",...labels];
     saveTableCsv(data?"优化轨迹":"优化轨迹-局部记录",header,points.map(p=>{
       const w=p.worst_rms;
       return [p.start,p.stage,sources[p.source],p.evaluation,p.rings,p.merit,p.rms_um,w?.rms_um,w?.configuration,
-        w?.wavelength_nm,w?.field_deg,p.violations,p.first_violation,p.error,p.selected?"是":"",...p.values];
+        w?.wavelength_nm,w?opticalFieldLabel(w):"",p.violations,p.first_violation,p.error,p.selected?"是":"",...p.values];
     }));
   });
   const controls=bar(statusLine,follow,stop,winner,csv);

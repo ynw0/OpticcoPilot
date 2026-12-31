@@ -83,7 +83,7 @@ function meritWizardPanel(data,body=null){
       (Array.isArray(r.value)?r.value.join(", "):r.value??"—")+extra+" "+r.unit;
   }
   function scope(r){
-    return [r.scope,r.configuration,r.surface&&"S"+r.surface,r.field_deg!=null?r.field_deg+"°":"",
+    return [r.scope,r.configuration,r.surface&&"S"+r.surface,r.field_number!=null?"F"+r.field_number:r.field_deg!=null?r.field_deg+"°":"",
       r.wavelength_nm&&r.wavelength_nm+" nm",r.frequency_lp_mm&&r.frequency_lp_mm+" lp/mm",
       r.inner_radius_mm!=null?"内半径 "+r.inner_radius_mm+" mm":"",r.outer_radius_mm!=null?"外半径 "+r.outer_radius_mm+" mm":"",
       r.diameter_mm!=null?boreLabel(r):""].filter(Boolean).join(" · ");

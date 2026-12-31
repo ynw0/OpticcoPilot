@@ -8,16 +8,17 @@ from pydantic import Field
 from scipy.fft import fft, fftfreq, ifft
 from scipy.ndimage import map_coordinates
 
-from .aberrations import SingleRay, _field, trace_path, wavefront_pupil
-from .design import Configuration, WaveSettings, resolved_configurations
-from .imaging import chief_intercept, optic, phase_step
+from .aberrations import SingleRay, trace_path, wavefront_pupil
+from .design import Configuration, WaveSettings, field_label, resolved_configurations
+from .imaging import chief_intercept, normalized_field_xy, optic, phase_step
 from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 
 
 class WaveOptics(WaveSettings):
     line: int = Field(default=0, ge=0)
-    field_deg: float = Field(default=0, ge=0, lt=90)
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始")
+    field_deg: float = Field(default=0, description="省略场号时按视场表中唯一的 Y 值选择")
     kind: Literal["interferogram", "foucault", "contrast_loss"]
     configurations: list[Configuration] = Field(default_factory=list)
     beam_a: str | None = Field(default="基准", description="干涉图测量臂，填基准或结构名，null 为理想球面波")
@@ -41,13 +42,13 @@ def _grid(values, valid):
     return np.where(valid, values, None).tolist()
 
 
-def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | None = None):
+def _wave(lens, line, index, n, remove_tilt, *, interferometer: WaveOptics | None = None):
     from optiland.distribution import UniformDistribution
 
     if lens.polarization != "ignore":
         raise ValueError("该分析使用标量复瞳，不能表示偏振分量的相对相位。请先选择忽略偏振。")
     system = optic(lens, line)
-    field = _field(system, lens, angle)
+    field = normalized_field_xy(system, index)
     pupil = UniformDistribution()
     pupil.generate_points(n)
     fx, fy = pupil.x, pupil.y
@@ -55,14 +56,14 @@ def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | Non
     if interferometer:
         pupil.x = interferometer.sx + interferometer.sr*fx
         pupil.y = interferometer.sy + interferometer.sr*fy
-        ray = trace_path(system, lens, SingleRay(line=line, field_deg=angle))
+        ray = trace_path(system, lens, SingleRay(line=line, field_number=index+1))
         if not ray["arrived"]:
-            raise ValueError(f"{angle:g}° 主光线在面 {ray['path'][-1]['surface']} 未通过。")
+            raise ValueError(f"F{index+1} 主光线在面 {ray['path'][-1]['surface']} 未通过。")
         chief = ray["path"][-1]
         stats.update(chief_opl_mm=chief["opl_mm"], opl_reference=ray["opl_reference"],
                      chief_xy_mm=chief["xyz_mm"][:2])
     elif chief_intercept(system, field) is None:
-        raise ValueError(f"{angle:g}° 主光线未通过，无法建立波前参考球。")
+        raise ValueError(f"F{index+1} 主光线未通过，无法建立波前参考球。")
     _, data, values, passed, _, weights = wavefront_pupil(lens, system, field, n, remove_tilt, pupil)
     if interferometer and interferometer.vertex_reference:
         # 在参考球上将球心从主光线交点移向像面顶点。取光程一阶变化，主光线相位不变。
@@ -89,7 +90,7 @@ def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | Non
     return system, field, w, intensity, stats
 
 
-def _interferogram(lens, spec):
+def _interferogram(lens, spec, index):
     if np.hypot(spec.sx, spec.sy) + spec.sr > 1 + 1e-14:
         raise ValueError("子孔径须在全瞳内，中心偏移量与半径 Sr 之和不能超过 1。")
     if spec.vertex_reference and spec.fringe_scale != 1:
@@ -109,7 +110,7 @@ def _interferogram(lens, spec):
         try:
             base = lens if name == "基准" else configs[name].build(lens)
             system, field, w, intensity, stats = _wave(
-                base, spec.line, spec.field_deg, spec.grid, spec.remove_tilt, interferometer=spec)
+                base, spec.line, index, spec.grid, spec.remove_tilt, interferometer=spec)
             if spec.exit_projection and projection is None:
                 projection = _exit_projection(system, field, spec)
                 projection["beam"] = name
@@ -296,17 +297,18 @@ def _complex_pupil(waves, intensity):
 def wave_optics(lens: Lens, spec: WaveOptics):
     require_coaxial(lens, "同轴标量波前分析（干涉图、傅科、对比度损失）")
     require_transmissive(lens, "标量波前分析（干涉图、傅科、对比度损失）")
-    if spec.line >= len(lens.wavelengths) or spec.field_deg not in lens.fields:
-        raise ValueError("谱线或视场不在当前镜头中。")
-    common = dict(kind=spec.kind, grid=spec.grid, field_deg=spec.field_deg,
+    if spec.line >= len(lens.wavelengths):
+        raise ValueError("谱线不在当前镜头中。")
+    index = lens.field_index(spec.field_deg, spec.field_number)
+    common = dict(kind=spec.kind, grid=spec.grid, **lens.field_info(index),
                   wavelength_nm=lens.wavelengths[spec.line], reference="chief_ray_sphere", remove_tilt=spec.remove_tilt)
     if spec.kind == "interferogram":
-        result = _interferogram(lens, spec)
+        result = _interferogram(lens, spec, index)
         if spec.vertex_reference:
             common["reference"] = "image_vertex_tilt"
     else:
         progress("追迹实光线波前", 0, 2)
-        system, field, waves, intensity, stats = _wave(lens, spec.line, spec.field_deg, spec.grid, spec.remove_tilt)
+        system, field, waves, intensity, stats = _wave(lens, spec.line, index, spec.grid, spec.remove_tilt)
         knife = spec.kind == "foucault"
         along_x = spec.block_side in ("left", "right") if knife else spec.direction == "sagittal"
         axis = 1 if along_x else 0
@@ -330,16 +332,15 @@ def wave_operand_values(lens, operands):
         for line, wave in enumerate(lens.wavelengths):
             if op.wavelength_nm not in (None, wave):
                 continue
-            for angle in lens.fields:
-                if op.field_deg in (None, angle):
-                    key = (line, angle, settings.grid, settings.remove_tilt)
-                    groups.setdefault(key, []).append((number, op, settings))
+            for index in op.field_indices(lens):
+                key = (line, index, settings.grid, settings.remove_tilt)
+                groups.setdefault(key, []).append((number, op, settings))
 
-    for (line, angle, grid, remove_tilt), group in groups.items():
-        scope = f"{lens.wavelengths[line]} nm / {angle}° / {grid} × {grid}"
+    for (line, index, grid, remove_tilt), group in groups.items():
+        scope = f"{lens.wavelengths[line]} nm / {field_label(lens.field_info(index))} / {grid} × {grid}"
         scope += " / 去活塞和倾斜" if remove_tilt else " / 保留活塞和倾斜"
         try:
-            system, field, waves, intensity, stats = _wave(lens, line, angle, grid, remove_tilt)
+            system, field, waves, intensity, stats = _wave(lens, line, index, grid, remove_tilt)
         except ValueError as exc:
             raise ValueError(f"{scope} · 波前追迹失败，{exc}") from exc
         pupil = _complex_pupil(waves, intensity)
@@ -374,5 +375,5 @@ def wave_operand_values(lens, operands):
                     value = sum(mtf[axis, op.frequency_lp_mm] for axis in axes)/len(axes)
             except ValueError as exc:
                 raise ValueError(f"第 {number} 行 {op.metric} · {label}，{exc}") from exc
-            results[number].append((label, value))
+            results[number].append((label, value, index))
     return results

@@ -10,7 +10,7 @@ from pydantic import Field
 
 from .design import Limits, _single_summary, resolved_configurations
 from .jobs import progress
-from .model import Lens, Model, Positive, require_coaxial, require_transmissive
+from .model import Lens, Model, Positive, field_identity, require_coaxial, require_transmissive
 
 
 class VersionInfo(Model):
@@ -69,14 +69,14 @@ def _condition_rows(name, lines, frequency):
                 {
                     "configuration": name,
                     "wavelength_nm": line["wavelength_nm"],
-                    "field_deg": field["field_deg"],
+                    **field_identity(field),
                     "efl_mm": line["efl_mm"],
                     "bfl_mm": line["bfl_mm"],
                     "epd_mm": line["epd_mm"],
                     "rms_um": field["rms_um"],
                     "r80_um": field["ee80_um"],
                     "geo_um": field["geo_um"],
-                    "distortion_pct": field["distortion_pct"],
+                    "distortion_pct": field.get("distortion_pct"),
                     "image_height_mm": field["image_height_mm"],
                     "chief_angle_deg": field["chief"]["angle_deg"]
                     if field["chief"]
@@ -93,7 +93,7 @@ def _condition_rows(name, lines, frequency):
                 if rows[-1]["mtf_" + axis.lower()] is None:
                     bounds = field["mtf"][axis]["range_lp_mm"]
                     missing.append({
-                        "configuration": name, "field_deg": field["field_deg"],
+                        "configuration": name, **field_identity(field),
                         "wavelength_nm": line["wavelength_nm"], "axis": axis,
                         "range_lp_mm": bounds,
                         "reason": "主光线未通过" if field["chief"] is None else "观察频率超出采样范围",
@@ -117,10 +117,8 @@ def _worst(rows):
         available = [r for r in rows if r[metric] is not None]
         if available:
             row = order(available, key=lambda r: key(r[metric]))
-            worst[metric] = {
-                k: row[k]
-                for k in ("configuration", "wavelength_nm", "field_deg", metric)
-            }
+            worst[metric] = {**field_identity(row), "configuration": row["configuration"],
+                             "wavelength_nm": row["wavelength_nm"], metric: row[metric]}
         else:
             worst[metric] = None
     return worst
@@ -206,7 +204,7 @@ def professional_report(lens: Lens, spec: ReportSpec):
             "rings": spec.rings,
             "fft_grid": spec.grid,
             "frequency_lp_mm": spec.frequency_lp_mm,
-            "distortion_reference": "f-tan",
+            "distortion_reference": "f-tan" if lens.has_axial_y_fields else None,
             "spot_reference": "centroid",
         },
         "constraints_status": status,
@@ -236,6 +234,9 @@ _CONDITIONS = (
     "aiming",
     "wavelengths",
     "fields",
+    "fields_x",
+    "field_type",
+    "field_reference_line",
 )
 
 
@@ -303,7 +304,7 @@ def version_compare(lens: Lens, spec: VersionCompareSpec):
     after = professional_report(
         compared, spec.report.model_copy(update={"version": spec.other_version})
     )
-    key = lambda r: (r["configuration"], r["wavelength_nm"], r["field_deg"])
+    key = lambda r: (r["configuration"], r["wavelength_nm"], r["field_number"])
     new_rows = {key(r): r for r in after["conditions"]}
     metrics = (
         "efl_mm",
@@ -325,7 +326,7 @@ def version_compare(lens: Lens, spec: VersionCompareSpec):
             {
                 "configuration": old["configuration"],
                 "wavelength_nm": old["wavelength_nm"],
-                "field_deg": old["field_deg"],
+                **field_identity(old),
                 "metrics": {
                     metric: {
                         "before": old[metric],

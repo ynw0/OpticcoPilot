@@ -80,8 +80,8 @@ function result(name, r) {
         );
         line.fields.forEach((field, j) =>
           report.push(
-            field.field_deg +
-              "°　RMS " +
+            opticalFieldLabel(field) +
+              "　RMS " +
               fmt(before.fields[j].rms_um, 2) +
               " → " +
               fmt(field.rms_um, 2) +

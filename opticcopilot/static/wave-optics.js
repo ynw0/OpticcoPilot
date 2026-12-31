@@ -147,7 +147,7 @@ function drawWaveOptics(panel,d,args){
   const num=x=>Number.isFinite(x)?Number(x.toPrecision(7)):"—";
   const n=d.grid,keys=Object.keys(d.maps),pos=i=>2*i/(n-1)-1;
   const names={interferogram:"干涉图",foucault:"傅科刀口",contrast_loss:"对比度损失"};
-  const title=names[d.kind]+" · "+d.wavelength_nm+" nm · "+d.field_deg+"°";
+  const title=names[d.kind]+" · "+d.wavelength_nm+" nm · "+opticalFieldLabel(d);
   const rows=[["参考基准",d.vertex_reference?"像面顶点 · 一阶倾斜":"主光线参考球"],
     ["去活塞和倾斜",d.remove_tilt?"是":"否"],["每轴采样",n]];
   const {sx=0,sy=0,sr=1,projection}=d;
@@ -299,7 +299,7 @@ function drawWaveOptics(panel,d,args){
     if(e.type==="click"){index.value=(cut.value==="x"?y:x)+1;drawSection();}
   };
   const settings=Object.keys(waveInputs).filter(k=>d[k]!=null||d.comparison?.[k]!=null);
-  const meta=[d.kind,d.grid,d.wavelength_nm,d.field_deg,d.remove_tilt,d.reference,...beams,
+  const meta=[d.kind,d.grid,d.wavelength_nm,d.field_number,d.field_x,d.field_deg,d.field_unit??"°",d.remove_tilt,d.reference,...beams,
     d.frequency_lp_mm,d.calibration_radius,d.comparison?.reference_name,...settings.map(k=>d[k]??d.comparison[k]),
     ...Object.values(extra)];
   function* csv(){
@@ -307,7 +307,7 @@ function drawWaveOptics(panel,d,args){
       yield [...meta,...(local?[pos(x),pos(y)]:[]),px(x),py(y),...keys.map(k=>d.maps[k][y][x])];
   }
   const exportData=control("全部图层 CSV",()=>saveTableCsv(title,[
-    "分析","每轴点数","波长 nm","视场 °","去活塞和倾斜","参考基准","测量臂","参考臂","频率 lp/mm","标定弦半径","实测图",
+    "分析","每轴点数","波长 nm","场号","视场 X","视场 Y","视场单位","去活塞和倾斜","参考基准","测量臂","参考臂","频率 lp/mm","标定弦半径","实测图",
     ...settings.map(k=>waveInputs[k][1]),...Object.keys(extra),...(local?["Fx","Fy"]:[]),"Px","Py",
     ...keys.map(k=>waveMapLabels[k])],csv()));
   mode.onchange=scale.onchange=render;
@@ -334,7 +334,8 @@ function addWaveCriterion(data,args,metric){
       for(const key of waveParameterKeys("foucault"))settings[key]=args[key];
     }
     openPlan("optimize","merit",null,false,{
-      metric,configuration:"基准",field_deg:data.field_deg,wavelength_nm:data.wavelength_nm,
+      metric,configuration:"基准",wavelength_nm:data.wavelength_nm,
+      ...(data.field_number!=null?{field_number:data.field_number}:{field_deg:data.field_deg}),
       frequency_lp_mm:knife?null:data.frequency_lp_mm,wave_settings:settings,
       relation:"=",target:knife?0:1,scale:1,weight:1
     });

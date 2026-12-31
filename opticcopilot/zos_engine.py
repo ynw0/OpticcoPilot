@@ -12,6 +12,7 @@ from pydantic import Field
 
 from . import zos_runner
 from .exchange import NativeSettings, _native_analysis, _run_analysis, _zemax_lock
+from .fields import zemax_normalized_fields
 from .jobs import progress
 from .model import Lens, Model
 from .spot_analysis import StandardSpot, _coordinates, _radii
@@ -91,15 +92,7 @@ def _zemax_field_coords(system, lens):
         if field.Ignore:
             raise ValueError(f"OpticStudio 已忽略 F{number}，请先核对视场表。")
         points.append((field.X, field.Y))
-    xy = np.asarray(points, dtype=float)
-    mode = str(fields.Normalization)
-    if mode == "Radial":
-        scale = np.linalg.norm(xy, axis=1).max()
-    elif mode == "Rectangular":
-        scale = np.abs(xy).max(axis=0)
-    else:
-        raise ValueError(f"不支持的 OpticStudio 视场归一化方式 {mode}。")
-    return np.divide(xy, scale, out=np.zeros_like(xy), where=scale != 0).tolist()
+    return zemax_normalized_fields(points, str(fields.Normalization))
 
 
 def _zemax_single_ray(system, lens, spec):

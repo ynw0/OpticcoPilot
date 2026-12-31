@@ -12,6 +12,28 @@ from opticcopilot.tools import execute
 singlet = Lens.model_validate_json((Path(__file__).parents[1] / "examples/singlet.json").read_text())
 
 
+def test_merit_separates_mirrored_fields_and_rms_limits():
+    lens = Lens.model_validate(dict(singlet.model_dump(), fields=[0, 4, 4], fields_x=[0, 3, -3]))
+    report = execute("merit", {
+        "operands": [dict(metric="REAX", target=0), dict(metric="REAX", field_number=3, target=0)],
+        "field_rms": [dict(field_number=2, max_rms_um=1e-9), dict(field_number=3, max_rms_um=1e4)],
+    }, lens)
+    rows = report["operands"]
+    assert [(r["field_number"], r["field_x"], r["field_deg"]) for r in rows] == [
+        (1, 0, 0), (2, 3, 4), (3, -3, 4), (3, -3, 4)
+    ]
+    # 旋转对称镜头，镜像场的中心瞳光线在像面上的 X 落点互为相反数。
+    assert abs(rows[1]["value"]) > 1
+    assert rows[2]["value"] == pytest.approx(-rows[1]["value"], abs=1e-8)
+    assert rows[3]["value"] == rows[2]["value"]
+    assert len(report["violations"]) == 1 and "F2 (3, 4)°" in report["violations"][0]
+    with pytest.raises(ValueError, match="多个 X"):
+        execute("merit", {"operands": [dict(metric="RMS", field_deg=4, target=0)]}, lens)
+    with pytest.raises(ValueError, match="同一场点"):
+        execute("merit", {"field_rms": [dict(field_number=1, max_rms_um=20),
+                                        dict(field_deg=0, max_rms_um=10)]}, lens)
+
+
 @pytest.mark.parametrize("distance,initial", [(None, 0), (100, 100)])
 def test_axial_path_and_merit(distance, initial):
     lens = Lens.model_validate(dict(singlet.model_dump(), object_distance_mm=distance))

@@ -351,7 +351,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                 if parameter.startswith("a") and not getattr(s, parameter):
                     column = TOROIDAL_PARAMS.index(parameter)+1 if s.is_toroidal else int(parameter[1:])//steps[index]
                     lines.extend([f"  PARM {column} 0", "  "+code])
-    merit_records, merit_rows = export_merit(lens, operands, scale, line, configurations, notes)
+    merit_records, merit_rows = export_merit(
+        lens, operands, scale, line, configurations, notes, field_points=list(zip(x_exp, y_exp, strict=True))
+    )
     raw = _text(lines + merit_records + config_records)
     if model.glass_catalogs:
         notes.append("请在目标软件确认 GCAT 目录版本与牌号。未附 AGF 的目录需由目标软件提供。")

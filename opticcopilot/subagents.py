@@ -28,7 +28,7 @@ from pydantic import Field, field_validator
 from . import compute_pool, jobs
 from .design import Limits, Optimization
 from .llm_client import ExecutionBudget, TokenUsage
-from .model import Lens, Model, Positive
+from .model import Lens, Model, Positive, field_identity
 from .toolsets import TOOLSETS, ToolsetName
 
 # 子 Agent 严格禁止的工具（防弹窗冲突、防递归爆炸、防独占外部资源争抢）。
@@ -193,13 +193,12 @@ def _extract_optical_metrics(raw: dict[str, Any]) -> dict[str, Any]:
             if line.get("efl_mm") is not None:
                 efls.append(float(line["efl_mm"]))
             for fld in line.get("fields") or []:
-                fdeg = fld.get("field_deg")
                 rms = fld.get("rms_um")
                 if rms is not None:
                     rval = float(rms)
                     if worst_rms is None or rval > worst_rms:
                         worst_rms = rval
-                        worst_rms_case = {"configuration": cfg_name, "wavelength_nm": wl, "field_deg": fdeg, "rms_um": rval}
+                        worst_rms_case = {"configuration": cfg_name, "wavelength_nm": wl, **field_identity(fld), "rms_um": rval}
                 launched = fld.get("launched")
                 arrived = fld.get("arrived")
                 if launched:
@@ -222,7 +221,7 @@ def _extract_optical_metrics(raw: dict[str, Any]) -> dict[str, Any]:
                                 worst_mtf_case = {
                                     "configuration": cfg_name,
                                     "wavelength_nm": wl,
-                                    "field_deg": fdeg,
+                                    **field_identity(fld),
                                     "axis": axis,
                                     "mtf": mval,
                                     "at_lp_mm": curve.get("at_lp_mm"),

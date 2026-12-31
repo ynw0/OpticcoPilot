@@ -19,7 +19,7 @@ from .assembly import (
     spacer_capacity,
 )
 from .dls import damped_least_squares
-from .imaging import optic, polychromatic, shared_aperture, trace
+from .imaging import normalized_field_xy, optic, polychromatic, shared_aperture, trace
 from .jobs import preview_lens, progress
 from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import (
@@ -29,6 +29,7 @@ from .model import (
     Positive,
     SurfaceParameter,
     element_power_terms,
+    field_identity,
     glass_indices,
     _rotation_x,
     _rotation_y,
@@ -348,8 +349,20 @@ class Deviation(Parameter):
 
 
 class FieldRmsLimit(Model):
-    field_deg: float = Field(ge=0, lt=90, description="镜头数据中的物方半视场角，单位 °")
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始")
+    field_deg: float | None = Field(default=None, description="兼容旧方案，仅限视场表中唯一的 Y 值")
     max_rms_um: Positive
+
+    @model_validator(mode="after")
+    def check_field(self):
+        if (self.field_number is None) == (self.field_deg is None):
+            raise ValueError("逐场 RMS 上限需指定一个系统场号或唯一的视场 Y 值。")
+        return self
+
+
+def field_label(field):
+    x, y = (str(field[k]).removesuffix(".0") for k in ("field_x", "field_deg"))
+    return f"F{field['field_number']} ({x}, {y}){field['field_unit']}"
 
 
 MAX_OPERANDS = 80
@@ -410,7 +423,8 @@ class Operand(BoreFields):
         "MAXSLOPE", "INFLECT", "SLOPEREV", "BFSDEV", "BFSRMS",
         "CURV", "CONIC", "WFE", "STREHL", "MECS", "MECT", "MECA", "FOUC",
     ]
-    field_deg: float | None = Field(default=None, ge=0, lt=90)
+    field_number: int | None = Field(default=None, ge=1, description="系统场号，从 1 开始。场号与 Y 均省略时逐场展开")
+    field_deg: float | None = Field(default=None, description="兼容旧方案，仅限视场表中唯一的 Y 值")
     wavelength_nm: Positive | None = None
     surface: int | None = Field(default=None, ge=1)
     inner_radius_mm: float | None = Field(default=None, ge=0, description="MINEDGE 环带内半径，或 SPACER 隔圈内半径（mm）")
@@ -433,8 +447,16 @@ class Operand(BoreFields):
     row_b: int | None = Field(default=None, ge=1, description="第二来源行，MIN/MAX 只填 row_a")
     condition_row: int | None = Field(default=None, ge=1, description="仅 IF，条件行满足自身关系时选 A，否则选 B")
 
+    def field_indices(self, lens):
+        if self.field_number is None and self.field_deg is None:
+            return range(len(lens.fields))
+        return (lens.field_index(self.field_deg, self.field_number),)
+
     @model_validator(mode="after")
     def check_scope(self):
+        if self.field_number is not None and self.field_deg is not None:
+            raise ValueError("操作数的 field_number 与 field_deg 只能指定一个。")
+        has_field = self.field_number is not None or self.field_deg is not None
         if self.configuration is not None:
             self.configuration = self.configuration.strip()
         if self.metric in ROW_METRICS:
@@ -442,7 +464,7 @@ class Operand(BoreFields):
                 raise ValueError("MIN/MAX 只引用行 A，其他组合运算须指定行 A 和行 B。")
             if (self.metric == "IF") != (self.condition_row is not None):
                 raise ValueError("仅 IF 必须指定条件行。")
-            if self.wavelength_nm is not None or self.field_deg is not None:
+            if self.wavelength_nm is not None or has_field:
                 raise ValueError("组合运算的谱线和视场由来源行指定。")
         elif any(ref is not None for ref in (self.row_a, self.row_b, self.condition_row)):
             raise ValueError("仅组合运算可以引用评价行。")
@@ -492,7 +514,7 @@ class Operand(BoreFields):
             raise ValueError("仅 MINEDGE 和 SPACER 可以指定内半径。")
         if self.metric in FACE_METRICS | SIZE_METRICS and self.wavelength_nm is not None:
             raise ValueError("结构尺寸不指定谱线。")
-        if self.metric in FACE_METRICS | SIZE_METRICS | AXIS_FOCALS | {"EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"} and self.field_deg is not None:
+        if self.metric in FACE_METRICS | SIZE_METRICS | AXIS_FOCALS | {"EPD", "EFL", "BFL", "FOCUS_OFFSET", "FNO", "YNIP"} and has_field:
             raise ValueError("结构和近轴量不指定视场。")
         if self.hard and not self.weight:
             raise ValueError("零权重仅监视，不能设为硬约束。")
@@ -569,10 +591,10 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
     key = operand.metric
     if key in ("POLYT", "POLYS"):
         freq = operand.frequency_lp_mm
-        for angle in lens.fields:
-            if operand.field_deg in (None, angle):
-                sample = combined[angle, freq]
-                yield f"多色 / {display(angle)}° / {display(freq)} lp/mm", sample[key[-1]][0]
+        for index in operand.field_indices(lens):
+            sample = combined[index, freq]
+            label = field_label(lens.field_info(index))
+            yield f"多色 / {label} / {display(freq)} lp/mm", sample[key[-1]][0], index
         return
     if key in ("TTL", "IMGDIST"):
         start = operand.surface or 1
@@ -630,17 +652,18 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
             value = line["bfl_mm"] if key == "BFL" else line["efl_mm"]
             yield f"{display(wave)} nm", abs(value) / line["epd_mm"] if key == "FNO" else value
             continue
-        for f in line["fields"]:
+        for index in operand.field_indices(lens):
+            f = line["fields"][index]
             angle = f["field_deg"]
-            if operand.field_deg not in (None, angle) or (key == "DIST" and not angle):
+            if key == "DIST" and not angle:
                 continue
-            label = f"{display(wave)} nm / {display(angle)}°"
+            label = f"{display(wave)} nm / {field_label(f)}"
             if key in RAY_METRICS or key in TELECENTRIC_METRICS or key == "CHRD":
                 from .aberrations import SingleRay, single_ray
 
-                ray = (i, angle, operand.px, operand.py)
+                ray = (i, index, operand.px, operand.py)
                 if ray not in paths:
-                    spec = SingleRay(line=i, field_deg=angle, px=operand.px, py=operand.py)
+                    spec = SingleRay(line=i, field_number=index+1, px=operand.px, py=operand.py)
                     paths[ray] = single_ray(lens, spec)["path"]
                 if key == "CHRD":
                     # 按处方面数展开，不能因主光线中途被挡而漏掉后续约束。
@@ -651,7 +674,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                             raise ValueError(
                                 f"{label} · CHRD 主光线未通过 S{path[-1]['surface']}，无法评价 S{face}。"
                             )
-                        yield f"{label} / S{face} / {lens.aiming} / mm", math.hypot(*path[face - 1]["xyz_mm"][:2])
+                        yield f"{label} / S{face} / {lens.aiming} / mm", math.hypot(*path[face - 1]["xyz_mm"][:2]), index
                     continue
                 dest = operand.surface or "image"
                 label += f" / {dest} / P({display(operand.px)},{display(operand.py)})"
@@ -662,19 +685,20 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                     value = math.hypot(*hit["xyz_mm"][:2])
                 elif key in TELECENTRIC_METRICS:
                     # 仅对完整到达像面的中心瞳光线判定物方、像方远心偏差。
-                    label = f"{display(wave)} nm / {display(angle)}° / " + ("物方" if key == "TCOB" else "像方")
+                    label = f"{display(wave)} nm / {field_label(f)} / " + ("物方" if key == "TCOB" else "像方")
                     value = (paths[ray][0] if key == "TCOB" else hit)["axis_angle_deg"]
                 else:
                     group, axis = RAY_METRICS[key]
                     value = hit[group] if axis is None else hit[group][axis]
             elif key in WORKING_FNOS:
-                # 视场位于 YZ，X 为弧矢，Y 为子午。仅在本轮、本结构内复用光束。
+                # X/Y 为固定瞳轴。仅在本轮、本结构内复用光束。
                 model = ("working_fno", i)
-                scope = ("working_fno", i, angle)
+                scope = ("working_fno", i, index)
                 if model not in analyses:
                     analyses[model] = optic(lens, i, ignore_apertures=True)
                 if scope not in analyses:
-                    analyses[scope] = working_field(analyses[model], lens, angle)
+                    system = analyses[model]
+                    analyses[scope] = working_field(system, lens, angle, normalized_field_xy(system, index))
                 row = analyses[scope]
                 value = row[WORKING_FNOS[key]]
                 if value is None:
@@ -692,9 +716,9 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                 value = f["chief"] and f["chief"]["angle_deg" if key == "CRA" else "height_mm"]
             elif key in VIGNETTING_METRICS or key == "AIMERR":
                 sampling = operand.pupil_sampling or PupilSampling()
-                scope = ("vignetting", i, angle, *sampling.model_dump().values())
+                scope = ("vignetting", i, index, *sampling.model_dump().values())
                 if scope not in analyses:
-                    boundary = sampling.boundary(lens, i, [angle], rings)
+                    boundary = sampling.boundary(lens, i, [index], rings)
                     # 同一轮评价只复用判据，避免跨色跨场缓存全部边缘光线和通光区间。
                     pupil = boundary["fields"][0]
                     analyses[scope] = dict(stop=boundary["stop"], **{
@@ -728,10 +752,10 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
             elif key in ("PUPX", "PUPY"):
                 from .pupil import pupil_aberrations
 
-                scope = ("pupil", i, angle)
+                scope = ("pupil", i, index)
                 if scope not in analyses:
                     system = optic(lens, i)
-                    field = system.fields.get_field_coords()[lens.fields.index(angle)]
+                    field = normalized_field_xy(system, index)
                     _, peaks = pupil_aberrations(system, [field])
                     analyses[scope] = peaks[0]
                 label += " / 257 点 / %"
@@ -740,9 +764,9 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                     raise ValueError(f"{label} · {key} 光阑截面有光线被挡或无效。")
             elif key == "ZERN":
                 basis = operand.zernike_settings or ZernikeSettings()
-                scope = ("ZERN", i, angle, basis.basis, basis.count, basis.obscuration)
+                scope = ("ZERN", i, index, basis.basis, basis.count, basis.obscuration)
                 if scope not in analyses:
-                    spec = ZernikeAnalysis(line=i, field_deg=angle, rings=rings, **basis.model_dump())
+                    spec = ZernikeAnalysis(line=i, field_number=index+1, rings=rings, **basis.model_dump())
                     try:
                         analyses[scope] = zernike(lens, spec)["coefficients"]
                     except ValueError as exc:
@@ -754,13 +778,13 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                     label += f" · ε={basis.obscuration:g}"
                 value = term["waves"]
             elif key in ("WFE", "STREHL"):
-                scope = (key, i, angle)
+                scope = (key, i, index)
                 if scope not in analyses:
                     if key == "WFE":
-                        spec = Wavefront(line=i, field_deg=angle, remove_tilt=True, rings=rings)
+                        spec = Wavefront(line=i, field_number=index+1, remove_tilt=True, rings=rings)
                         analyses[scope] = wavefront(lens, spec, False)["rms_waves"]
                     else:
-                        spec = Diffraction(line=i, field_deg=angle, grid=grid)
+                        spec = Diffraction(line=i, field_number=index+1, grid=grid)
                         analyses[scope] = diffraction(lens, spec, False)["strehl"]
                 value = analyses[scope]
                 label += f" / {rings} 环" if key == "WFE" else f" / 瞳面 {grid} × {grid}"
@@ -770,7 +794,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
                 value = f["arrived"] / f["launched"]
             else:
                 value = f[SPOT_KEYS[key]]
-            yield label, value
+            yield label, value, index
 
 
 def _operand_report(lens, rows, operands, rings, grid=128):
@@ -784,10 +808,11 @@ def _operand_report(lens, rows, operands, rings, grid=128):
         wave_values = wave_operand_values(lens, wave_rows)
     for op in operands.values():
         if op.metric in ("POLYT", "POLYS"):
-            for angle in lens.fields:
-                key = (angle, op.frequency_lp_mm)
-                if op.field_deg in (None, angle) and key not in combined:
-                    combined[key] = polychromatic(lens, angle, [op.frequency_lp_mm], rings, grid)["mtf"]
+            for index in op.field_indices(lens):
+                key = (index, op.frequency_lp_mm)
+                if key not in combined:
+                    combined[key] = polychromatic(lens, lens.fields[index], [op.frequency_lp_mm],
+                                                 rings, grid, field_number=index+1)["mtf"]
     for number, operand in operands.items():
         unit = units[number] = _row_unit(number, operand, units)
         extra = {}
@@ -850,7 +875,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
         if not values:
             raise ValueError(f"第 {number} 行 {operand.metric} 没有匹配的分析条件。")
         start = len(report)
-        for label, value in values:
+        for label, value, *field_index in values:
             if extra.get("applicable") is False:
                 # 未进入筒段，不存在径向间隙。保留固定长度残差向量，不给实测值补零。
                 error = 0.0
@@ -867,6 +892,7 @@ def _operand_report(lens, rows, operands, rings, grid=128):
                 raise ValueError(f"第 {number} 行 {operand.metric} 在 {label} 的平方贡献超出范围。")
             report.append({
                 "number": number, "metric": operand.metric, "scope": label,
+                **(lens.field_info(field_index[0]) if field_index else {}),
                 "unit": unit, **extra,
                 "value": value, "target": operand.target, "relation": operand.relation,
                 "residual": residual, "contribution": residual**2,
@@ -913,7 +939,7 @@ class Limits(Model):
                 if self.operands[ref - 1].configuration not in (None, op.configuration):
                     raise ValueError(f"第 {number} 行与来源行 {ref} 的结构范围不匹配。")
             units[number] = _row_unit(number, op, units)
-        if len({item.field_deg for item in self.field_rms}) != len(self.field_rms):
+        if len({(item.field_number, item.field_deg) for item in self.field_rms}) != len(self.field_rms):
             raise ValueError("同一视场不能重复指定 RMS 上限。")
         if (self.efl_mm is None) != (self.efl_tolerance_mm is None):
             raise ValueError("请同时指定焦距及允许偏差。")
@@ -945,6 +971,8 @@ class Limits(Model):
                     "EDGE", "BOREGAP", "AXSPAN",
                 }:
                     raise ValueError(f"第 {i} 行 {op.metric} 不适用于柱面或环曲面。焦距用 EFLX/Y、BFLX/Y，间隙用 MINGAP。")
+        if not lens.has_axial_y_fields and (self.max_distortion_pct is not None or any(op.metric == "DIST" for op in self.operands)):
+            raise ValueError("f-tan 畸变评价需要从轴上开始的一维角度视场。")
         if self.max_distortion_pct is not None and len(lens.fields) == 1:
             raise ValueError("畸变约束至少需要一个离轴视场。")
         glass = glass_surfaces(lens) if any(op.metric in THICKNESS_METRICS | {"AXSPAN", "SPACER"} for op in self.operands) else []
@@ -971,22 +999,21 @@ class Limits(Model):
                     outer = max(s.clear for s in lens.surfaces[op.surface-1:op.surface+1])
                     if op.inner_radius_mm > outer:
                         raise ValueError(f"第 {i} 行 S{op.surface} 环带内半径超过 {outer:g} mm。")
-            if op.field_deg is not None and op.field_deg not in lens.fields:
-                raise ValueError(f"第 {i} 行视场不在当前设计中。")
+            try:
+                indices = op.field_indices(lens)
+            except ValueError as exc:
+                raise ValueError(f"第 {i} 行视场无效，{exc}") from exc
             if op.wavelength_nm is not None and op.wavelength_nm not in lens.wavelengths:
                 raise ValueError(f"第 {i} 行波长不在当前设计中。")
-            if op.metric == "DIST" and (len(lens.fields) == 1 or op.field_deg == 0):
+            if op.metric == "DIST" and not any(lens.fields[k] for k in indices):
                 raise ValueError(f"第 {i} 行畸变需要离轴视场。")
-        for item in self.field_rms:
-            if item.field_deg not in lens.fields:
-                raise ValueError(
-                    f"镜头数据中没有 {item.field_deg:g}° 视场，无法应用 RMS 上限。"
-                )
+        if len({lens.field_index(item.field_deg, item.field_number) for item in self.field_rms}) != len(self.field_rms):
+            raise ValueError("场号和视场 Y 指向了同一场点，不能重复指定 RMS 上限。")
 
-    def rms_limit(self, field_deg: float) -> float | None:
+    def rms_limit(self, field_deg: float, field_number: int | None = None) -> float | None:
         # 局部要求只能收紧已有的全局要求。
         for item in self.field_rms:
-            if item.field_deg == field_deg:
+            if (item.field_number == field_number if item.field_number is not None else item.field_deg == field_deg):
                 if self.max_rms_um is None:
                     return item.max_rms_um
                 return min(self.max_rms_um, item.max_rms_um)
@@ -1194,7 +1221,8 @@ def _evaluate(lens, limits, ops, rings, observation=None, *, grid=128, report=Fa
         frequency=limits.frequency_lp_mm or observation or (freqs[0] if freqs else None),
         extra_frequencies=freqs,
         with_chief=report or any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
-        with_distortion=(coaxial and report) or limits.max_distortion_pct is not None or any(o.metric == "DIST" for o in ops),
+        with_distortion=(coaxial and report and lens.has_axial_y_fields) or limits.max_distortion_pct is not None
+                        or any(o.metric == "DIST" for o in ops),
     )
 
 
@@ -1219,13 +1247,13 @@ def assess(results, limits, operands=()):
             if abs(line["efl_mm"] - limits.efl_mm) > limits.efl_tolerance_mm:
                 failures.append(f"{wave} nm 焦距超差")
         for f in line["fields"]:
-            label = f"{wave} nm / {f['field_deg']}°"
+            label = f"{wave} nm / {field_label(f)}"
             ratio = _distortion_ratio(f, limits)
             if ratio is not None and ratio > 1:
                 failures.append(f"{label} 畸变 {f['distortion_pct']:.6g}% 超限")
             if f["arrived"] / f["launched"] < limits.min_ray_fraction:
                 failures.append(label + " 通光比例不足")
-            limit = limits.rms_limit(f["field_deg"])
+            limit = limits.rms_limit(f["field_deg"], f["field_number"])
             if limit is not None and f["rms_um"] > limit:
                 failures.append(
                     f"{label} RMS 半径 {f['rms_um']:.6g} μm 超过上限 {limit:g} μm"
@@ -1440,7 +1468,7 @@ def _optimization_point(plan, stage, values, *, start=None, evaluation=None, len
         point.update(merit=report["merit"], rms_um=report["weighted_rms_um"],
                      violations=len(report["violations"]),
                      worst_rms=dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
-                                    field_deg=field["field_deg"], rms_um=field["rms_um"]))
+                                    **field_identity(field), rms_um=field["rms_um"]))
         if report["violations"]:
             point["first_violation"] = report["violations"][0]
     preview_lens(lens, stage, plan=plan, trial=point)
@@ -1701,7 +1729,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
                         ),
                     ]
                 )
-                limit = local.rms_limit(f["field_deg"])
+                limit = local.rms_limit(f["field_deg"], f["field_number"])
                 if limit is not None:
                     result.append(100 * max(0.0, f["rms_um"] / limit - 1))
                 ratio = _distortion_ratio(f, local)
@@ -2939,7 +2967,8 @@ def compare_fields(reference, after):
             for ref, field in zip(old["fields"], new["fields"], strict=True):
                 delta = field["rms_um"] - ref["rms_um"]
                 point = dict(
-                    configuration=name, wavelength_nm=new["wavelength_nm"], field_deg=field["field_deg"],
+                    configuration=name, wavelength_nm=new["wavelength_nm"],
+                    **field_identity(field),
                     reference_rms_um=ref["rms_um"], rms_um=field["rms_um"], delta_rms_um=delta,
                 )
                 count += 1
@@ -2950,7 +2979,8 @@ def compare_fields(reference, after):
                     if increase is None or delta > increase["delta_rms_um"]:
                         increase = point
                 values = {k: field[k] for k in (
-                    "field_deg", "rms_um", "arrived", "launched", "mean_intensity", "passed_weight", "distortion_pct", "mtf"
+                    "field_number", "field_x", "field_deg", "field_unit", "field_type",
+                    "rms_um", "arrived", "launched", "mean_intensity", "passed_weight", "distortion_pct", "mtf"
                 ) if k in field}
                 fields.append(dict(values, delta_rms_um=delta))
             lines.append(dict(wavelength_nm=new["wavelength_nm"], efl_mm=new["efl_mm"], fields=fields))

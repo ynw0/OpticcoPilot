@@ -113,6 +113,20 @@ def test_unknown_or_negative_rows_are_not_silently_stripped():
     assert output["merit_rows"][1]["reason"]
 
 
+def test_merit_radial_hx_hy_round_trip():
+    source = DESIGN.replace("YFLN 0 1 2", "XFLN 0 0.3 -0.3\nYFLN 0 0.4 0.4")
+    lens = Lens.model_validate(convert(source.encode())["candidate"])
+    op = Operand(metric="REAX", field_number=3, wavelength_nm=550, target=0)
+    output = export_zmx(lens, 1, operands=[op])
+    assert output["merit_count"] == 1
+    record = output["merit_rows"][0]["records"][0].split()
+    # 最大物高半径 5 mm，F3 为 (-3, 4) mm。
+    assert list(map(float, record[3:5])) == pytest.approx([-0.6, 0.8], abs=1e-12)
+    restored = convert(b64decode(output["zmx"]))
+    rows = Optimization.model_validate(restored["candidate_plan"]).limits.operands
+    assert len(rows) == 1 and rows[0].field_number == 3
+
+
 def test_ray_expansion_and_monitor_only():
     lens = Lens.model_validate(convert(DESIGN.encode())["candidate"])
     monitor = Operand(metric="REAB", target=0, weight=0)

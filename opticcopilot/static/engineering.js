@@ -714,8 +714,8 @@ function drawPupilBoundary(panel,data) {
   if(data.fields.some(f=>f.bands))mode.add(new Option("通光区间","bands"));
   const num=v=>typeof v==="number"?Number(v.toPrecision(7)):v??"—";
   const labels={inner:"内缘",outer:"外缘",nominal:"单位瞳边缘",center:"中心"};
-  const summary=["视场 °","通光面积比","面积误差估计","收敛","实际方位","窄带数","状态","VCX","VCY","VDX","VDY","中心残差 μm","边缘最大残差 μm","初采样数","初采样首截光面 / 条数","总追迹数"];
-  const stats=f=>[f.field_deg,f.area_fraction,f.estimated_error,
+  const summary=["视场","通光面积比","面积误差估计","收敛","实际方位","窄带数","状态","VCX","VCY","VDX","VDY","中心残差 μm","边缘最大残差 μm","初采样数","初采样首截光面 / 条数","总追迹数"];
+  const stats=f=>[opticalFieldLabel(f),f.area_fraction,f.estimated_error,
     f.error?"无效":f.converged==null?"固定采样":f.converged?"已收敛":"未收敛",
     f.actual_spokes??(f.error?null:data.spokes),f.narrow_count,
     f.error??(f.simple?"单一外缘":f.edges.length?"中心遮挡或多段通光":"采样未发现通光"),
@@ -742,7 +742,7 @@ function drawPupilBoundary(panel,data) {
       ["波长 nm","瞄准","光阑面","目标半径 mm","EPD mm","入瞳 Z mm","初始方位数","径向分段","半径容差","加密上限","面积比容差",...summary,...columns],rows);
   }
   pick.setAttribute("aria-label","入瞳视场");
-  data.fields.forEach((f,i)=>pick.add(new Option(f.field_deg+"°",i)));
+  data.fields.forEach((f,i)=>pick.add(new Option(opticalFieldLabel(f),i)));
   const toolbar=bar(pick,mode,data.wavelength_nm+" nm · "+data.aiming+" · 光阑 S"+data.stop+" · 目标半径 "+
     num(data.stop_scale_mm)+" mm · 入瞳 Z "+num(data.pupil_z_mm)+" mm · "+data.spokes+" 方位 × "+data.rings+
     " 环 · 半径容差 "+data.tolerance+(data.pupil_refinements?" · 最多 "+data.pupil_refinements+" 级 · 面积比容差 "+data.pupil_area_tolerance:""),
@@ -775,8 +775,8 @@ function drawPupilBoundary(panel,data) {
       fold("通光区间 "+sorted.length+" 段 · 最窄 "+num(sorted[0].width)+"（"+num(sorted[0].azimuth_deg)+"°） · 窄带阈值 1/"+data.rings,
         bandHeader,sorted,band);
     }
-    fold("视场 "+f.field_deg+"° · 查看 "+list.length+" 条光线",header,list,row);
-    const condition=data.wavelength_nm+" nm · "+f.field_deg+"°";
+    fold(opticalFieldLabel(f)+" · 查看 "+list.length+" 条光线",header,list,row);
+    const condition=data.wavelength_nm+" nm · "+opticalFieldLabel(f);
     if(mode.value==="bands")return drawPupilBands(plot,f.bands,num,condition);
     const canvas=document.createElement("canvas"), caption=document.createElement("figcaption");
     canvas.width=800; canvas.height=600; canvas.className="fieldMap";

@@ -27,7 +27,7 @@ _METRICS = {
     "min_thickness": "MINTH", "min_rim": "MINEDGE", "axial_span": "AXSPAN", "spacer_capacity": "SPACER",
     "bore_gap": "BOREGAP",
 }
-_SELECTORS = ("configuration", "surface", "field_deg", "wavelength_nm", "frequency_lp_mm",
+_SELECTORS = ("configuration", "surface", "field_number", "field_deg", "wavelength_nm", "frequency_lp_mm",
               "inner_radius_mm", "outer_radius_mm", *BoreFields.model_fields)
 
 
@@ -44,16 +44,33 @@ def _criteria(lens, row):
         raise ValueError("仅映射等式、含端点的不等式、区间和 ± 公差。")
     scope = row["scope"].strip()
     selector = {k: row[k] for k in _SELECTORS}
+    if selector["field_deg"] is not None and (selector["field_number"] is not None or lens.field_type != "angle"):
+        raise ValueError("指定场号或使用高度视场时不能同时填写 Y 场角。")
     if scope in ("轴上", "边缘", "边缘视场"):
-        angle = 0 if scope == "轴上" else lens.fields[-1]
-        if (not angle and scope != "轴上") or selector["field_deg"] not in (None, angle):
-            raise ValueError("文字视场与镜头场点或指定场角不一致。")
-        selector["field_deg"] = angle
+        points = lens.field_points()
+        if scope == "轴上":
+            if (0., 0.) not in points:
+                raise ValueError("视场表中没有轴上场点 (0, 0)。")
+            index = points.index((0., 0.))
+        else:
+            radii = [x*x+y*y for x, y in points]
+            edge = max(radii)
+            if selector["field_number"] is not None:
+                index = lens.field_index(None, selector["field_number"])
+                if not edge or radii[index] != edge:
+                    raise ValueError("指定场号不是边缘视场。")
+            elif not edge or radii.count(edge) != 1:
+                raise ValueError("边缘视场不能唯一定位，请按场号添加评价行。")
+            else:
+                index = radii.index(edge)
+        if selector["field_number"] not in (None, index+1) or selector["field_deg"] not in (None, lens.fields[index]):
+            raise ValueError("文字视场与指定场点不一致。")
+        selector.update(field_number=index+1, field_deg=None)
     elif scope:
         key = {"全视场": "field_deg", "全部视场": "field_deg", "全部谱线": "wavelength_nm",
                "全波长": "wavelength_nm", "全部结构": "configuration"}.get(scope)
-        if not key or selector[key] is not None:
-            raise ValueError("请把文字工况填入结构、面号、场角、波长或频率列，核对后清空文字工况。")
+        if not key or selector[key] is not None or (key == "field_deg" and selector["field_number"] is not None):
+            raise ValueError("请把文字工况填入结构、面号、场号、场角、波长或频率列，核对后清空文字工况。")
     if metric in MTF_METRICS and not selector["frequency_lp_mm"]:
         raise ValueError("请为此 MTF 行指定频率 lp/mm。")
     if metric == "IMGDIST" and not selector["surface"]:
@@ -84,9 +101,11 @@ def _merge_rows(lens, limits, existing, row):
     proposed = _criteria(lens, row)
     Limits(configurations=limits.configurations, operands=proposed).check_fields(lens)
     linked, additions = [], []
+    omit = {"scale", "weight", "field_number", "field_deg"}
     for op in proposed:
         for number, old in enumerate(existing, 1):
-            if old.weight and old.model_dump(exclude={"scale", "weight"}) == op.model_dump(exclude={"scale", "weight"}):
+            if (old.weight and old.model_dump(exclude=omit) == op.model_dump(exclude=omit)
+                    and tuple(old.field_indices(lens)) == tuple(op.field_indices(lens))):
                 if (row["scale"] and old.scale != op.scale) or (row["weight"] and old.weight != op.weight):
                     raise ValueError(f"评价行 #{number} 的权重或尺度不同，保留原行，请手工核对。")
                 linked.append(number)
@@ -137,7 +156,7 @@ def hard_conflicts(operands, limits, lens):
             if op.metric == "EFL" and local.efl_mm is not None:
                 lo, hi = local.efl_mm-local.efl_tolerance_mm, local.efl_mm+local.efl_tolerance_mm
             elif op.metric == "RMS":
-                upper = [local.rms_limit(f) for f in lens.fields if op.field_deg in (None, f)]
+                upper = [local.rms_limit(lens.fields[k], k+1) for k in op.field_indices(lens)]
                 hi = min((value for value in upper if value is not None), default=None)
             elif op.metric == "DIST":
                 hi = local.max_distortion_pct
@@ -152,7 +171,7 @@ def hard_conflicts(operands, limits, lens):
             if not prior.hard or prior.relation == op.relation:
                 continue
             low, high = (op, prior) if op.relation == ">=" else (prior, op)
-            if low.target <= high.target:
+            if low.target <= high.target or set(op.field_indices(lens)).isdisjoint(prior.field_indices(lens)):
                 continue
             if any(a is not None and b is not None and a != b for a, b in
                    ((getattr(op, k), getattr(prior, k)) for k in _SELECTORS if k not in ("inner_radius_mm", "outer_radius_mm"))):

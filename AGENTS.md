@@ -175,7 +175,8 @@ ruff format --check opticcopilot tests
 - [x] 波前与固定瞳轴 OPD 截面、Zernike 按场号选点。Zernike 按系统场表或物方轴扫描，独立窗、文本、历史、快照、CSV 和澄光保留场点及失败原因。（aberrations.py · wavefront / _zernike_fields / zernike，static/desktop.js、diagnostics.js、zernike.js、text-report.js、workspace.js、agent.py · tool_content，未运行测试）
 - [x] Zemax 波前图提取零坐标的原生双轴截面。单场及逐场调用 ZernikeStandardCoefficients，方向扫描调用 ZernikeCoefficientsVsField，按返回坐标绘制及导出。（zos_engine.py · _run_zemax_for_tool，static/analysis-view.js · zemaxTables / drawZemaxZernike，未运行测试）
 - [ ] 复核二维波前。在 examples/singlet.json 设置 (0,0)、(3,4)、(−3,4)°，归一化 F2/F3 应为 (±0.6,0.8)，绝对误差 ≤ 1e−12。同谱线、同采样下 Px 截面镜像，OPD 差 ≤ 1e−7 λ。核对单场与逐场、负向扫描、有限物距和像高场单位、截光断线、预设和历史回读。在授权 Windows OpticStudio 逐项对照波前网格、标准系数和方向扫描的场密度、符号与单位。
-- [ ] 扩展单场操作数和其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
+- [x] 评价函数、逐场 RMS 限值和优化按系统场号选点，区分同 Y 不同 X 的场点。同步编辑器、方案、澄光、报告和导出。（design.py · Operand.field_indices / _operand_report / Limits.rms_limit、pupil.py · pupil_boundary、wave_optics.py · wave_operand_values、static/studies.js · operandEditor、zmx_merit.py · _encode / _decode，未运行测试）
+- [ ] 扩展其余分析窗，按视场序号区分同 Y 不同 X 的场点。核对二维场的局部子午方向、交叉方向余弦、各色瞳映射和独立 ZOS-API 对照。
 - [x] 修正 26cf702 的径向空变像面模拟。传感器像元按覆盖面积积分，分区在源像素端加权，RGB 通道共用参考色理想像高。照度、主光线和 PSF 失败时返回对应条件。（image_fiber.py · image_simulation、static/diagnostics.js / desktop.js，未运行测试）
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）
@@ -502,6 +503,8 @@ ruff format --check opticcopilot tests
 - [x] 加深全站字体对比度：将主正文、次级文字（`--dim`）、表单标签、占位提示、镜头数据表、功能区菜单、设置与工具权限卡片及助手侧栏的浅灰文字统一加深至高对比深色系。（static/style.css、static/workspace.css、static/workbench.css；按规范未运行测试，待浏览器刷新核对观感）
 
 ### 待验证事项
+
+- [ ] 运行 tests/test_ray_operands.py、test_optimization_wizard.py、test_zmx_merit.py 新增用例。双凸透镜 F2/F3 为 (±3,4)°，546 nm 中心瞳 REAX 之和应在 ±1e−8 mm 内，限值只触发 F2。复核同 Y 的逐场选择与旧 TSV，在 Windows OpticStudio 对照物高 (−3,4) mm、最大场半径 5 mm 的 F3 归一化 (−0.6,0.8)，容差 1e−12。
 
 - [ ] 复核 tests/test_advanced_analysis.py 的双谱线零离焦 T/S 与三维 MTF 正负频率中线，比较异向像素间距下的 X/Y 边界，另查奇数点惠更斯在 Nyquist 附近的共轭频点。
 

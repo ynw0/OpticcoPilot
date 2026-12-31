@@ -7,7 +7,7 @@ import numpy as np
 from pydantic import Field
 from scipy.optimize.elementwise import find_root
 
-from .imaging import aperture_axes, normalized_field, optic, selected_field
+from .imaging import aperture_axes, normalized_field_xy, optic, selected_field
 from .jobs import progress
 from .model import Model, require_coaxial, require_transmissive
 
@@ -74,9 +74,9 @@ def working_fno(lens, line):
     system = optic(lens, line, ignore_apertures=True)
     axes = aperture_axes(lens, line, system)
     rows = []
-    for (x, y), field in zip(lens.field_points(), system.fields.get_field_coords(), strict=True):
-        row = working_field(system, lens, y, field)
-        rows.append(dict(row, field_x=x, field_unit=lens.field_unit))
+    for index, field in enumerate(system.fields.get_field_coords()):
+        row = working_field(system, lens, lens.fields[index], field)
+        rows.append(dict(row, **lens.field_info(index)))
         progress("工作 F/#", len(rows), len(lens.fields))
     return dict(kind="working_fno", wavelength_nm=lens.wavelengths[line], stop_surface=int(system.surfaces.stop_index),
                 aiming=lens.aiming, aperture_type=lens.aperture_type, object_distance_mm=lens.object_distance_mm,
@@ -94,17 +94,17 @@ class PupilSampling(Model):
     pupil_refinements: int = Field(default=0, ge=0, le=5, description="方位及径向最大加密级数，0 固定采样")
     pupil_area_tolerance: float = Field(default=1e-4, ge=1e-8, le=0.1, description="通光面积比的绝对误差目标")
 
-    def boundary(self, lens, line, angles, rings):
-        return pupil_boundary(lens, line, angles, spokes=self.pupil_spokes, rings=rings,
+    def boundary(self, lens, line, indices, rings):
+        return pupil_boundary(lens, line, indices=indices, spokes=self.pupil_spokes, rings=rings,
                               tolerance=self.pupil_tolerance, depth=self.pupil_refinements,
                               area_tolerance=self.pupil_area_tolerance)
 
 
-def _trace(system, hy, px, py, clear):
+def _trace(system, field, px, py, clear):
     """外圆使用平方半径余量，遮光区用原生 contains 括住通断边界。"""
     from optiland.physical_apertures import RadialAperture
 
-    system.trace_generic(0.0, hy, px, py, system.primary_wavelength)
+    system.trace_generic(*field, px, py, system.primary_wavelength)
     group = system.surfaces
     x, y, intensity = map(np.asarray, (group.x, group.y, group.intensity))
     margin = clear[:, None]**2 - (x[1:-1]**2 + y[1:-1]**2)
@@ -260,8 +260,8 @@ def _integrate_spokes(spokes, depth, area_tolerance, evaluate):
     return weights/total, history
 
 
-def _boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, tolerance, depth, area_tolerance):
-    hy = float(normalized_field(system, angle))
+def _boundary(system, index, clear, pupil_z, stop_scale, spokes, rings, tolerance, depth, area_tolerance):
+    field = normalized_field_xy(system, index)
     size = spokes*2**depth
     angles = np.arange(size)*360/size
     dx, dy = np.cos(np.radians(angles)), np.sin(np.radians(angles))
@@ -270,9 +270,9 @@ def _boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, toleranc
 
     def probe(radius, ux, uy):
         nonlocal launched
-        progress(f"有效瞳 · {angle:g}° · 已追迹", launched)
+        progress(f"有效瞳 · F{index+1} · 已追迹", launched)
         launched += radius.size
-        signed, surface = _trace(system, hy, radius*ux, radius*uy, clear)
+        signed, surface = _trace(system, field, radius*ux, radius*uy, clear)
         if not np.isfinite(signed).all():
             i = int(np.flatnonzero(~np.isfinite(signed))[0])
             raise ValueError(f"P({radius[i]*ux[i]:.6g}, {radius[i]*uy[i]:.6g}) 在面 {surface[i]} "
@@ -352,7 +352,7 @@ def _boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, toleranc
                               weight=float(weights[k]), area_fraction=float(weights[k])*(r*r-inner*inner)))
             inner, entrance = 0., None
     area = final["area_fraction"]
-    return dict(field_deg=angle, launched=launched, center=chief, edges=edges, bands=bands,
+    return dict(hx=field[0], hy=field[1], launched=launched, center=chief, edges=edges, bands=bands,
                 sampled=spokes*rings+1, first_clips={str(i): int(counts[i]) for i in np.flatnonzero(counts)},
                 factors=factors, area_fraction=area, simple=simple, history=history,
                 actual_spokes=final["spokes"], estimated_error=final.get("estimated_error"),
@@ -361,7 +361,7 @@ def _boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, toleranc
                 max_edge_error_um=max((e["aim_error_um"] for e in edges), default=None))
 
 
-def pupil_boundary(lens, line, angles, *, spokes=48, rings=12, tolerance=1e-5, depth=0, area_tolerance=1e-4):
+def pupil_boundary(lens, line, angles=None, *, indices=None, spokes=48, rings=12, tolerance=1e-5, depth=0, area_tolerance=1e-4):
     """每次仅用所选谱线，沿用镜头的孔径、物距、实体通光半径与瞄准模式。"""
     from optiland.rays.ray_aiming.initialization import get_stop_radius_strategy
 
@@ -387,15 +387,19 @@ def pupil_boundary(lens, line, angles, *, spokes=48, rings=12, tolerance=1e-5, d
             raise ValueError(f"光阑基准求解失败，{exc}") from exc
         if not math.isfinite(stop_scale) or stop_scale == 0:
             raise ValueError("光阑瞄准基准无效。")
-        for angle in angles:
+        if indices is None:
+            indices = range(len(lens.fields)) if angles is None else [lens.field_index(y) for y in angles]
+        for index in indices:
+            row = lens.field_info(index)
             try:
                 # Optiland 的稳健瞄准会沿用邻场的初值。逐场独立起算，和单场评价复核一致。
                 if rows and lens.aiming == "robust":
                     system = optic(lens, line)
-                rows.append(_boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, tolerance,
-                                      depth, area_tolerance))
+                row.update(_boundary(system, index, clear, pupil_z, stop_scale, spokes, rings, tolerance,
+                                     depth, area_tolerance))
             except (ValueError, ArithmeticError, UserWarning) as exc:
-                rows.append(dict(field_deg=angle, error=str(exc), edges=[], factors=None, area_fraction=None))
+                row.update(error=str(exc), edges=[], factors=None, area_fraction=None)
+            rows.append(row)
     note = "Optiland 实光线 · 入瞳坐标投影至近轴入瞳平面。面积为归一化单位瞳内的通光面积估计，不含透过率权重。"
     if any(s.apertures for s in lens.surfaces):
         note += "组合孔径按实际通断分段。窄缝与支架可能落在采样间，请同时加密方位和径向采样。"

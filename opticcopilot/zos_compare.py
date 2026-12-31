@@ -226,7 +226,7 @@ def _optimization(lens, spec):
         "plan_sha256": sha256(_json(normalized)).hexdigest(),
         "variables": normalized["variables"],
         "max_rms_increase_um": spec.max_rms_increase_um,
-        "rms_limits_um": [plan.limits.rms_limit(angle) for angle in lens.fields],
+        "rms_limits_um": [plan.limits.rms_limit(angle, i) for i, angle in enumerate(lens.fields, 1)],
         "min_ray_fraction": plan.limits.min_ray_fraction,
         "rows": rows,
     }

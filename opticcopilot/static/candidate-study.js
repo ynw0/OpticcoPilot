@@ -170,20 +170,22 @@ function studyCurves(panel,measured,initial=null){
     const selected=metric.value;
     metric.replaceChildren(...Array.from(values.keys(),key=>new Option(key,key)));
     if(values.has(selected))metric.value=selected;
-    const value=values.get(metric.value),angles=fields(measured[0]).map(f=>f.field_deg);
+    const value=values.get(metric.value),points=fields(measured[0]);
+    const xy=points.some(f=>f.field_x);
+    const angles=points.map((f,i)=>xy?i+1:f.field_deg);
     const series=measured.map(t=>({name:t.label,y:fields(t).map(value)}));
     plot.replaceChildren();
-    chart(metric.value+" / 物方半视场 °",angles,series,plot);
+    chart(metric.value+(xy?" / 场号":" / 视场 "+(points[0].field_unit??"°")),angles,series,plot);
     if(series.length===2) {
       const [a,b]=series;
-      plot.append(reportTable(["视场 °",a.name,b.name,"差值"],angles.map((angle,i)=>[
-        angle,a.y[i],b.y[i],a.y[i]==null||b.y[i]==null ? null : b.y[i]-a.y[i]
+      plot.append(reportTable(["视场",a.name,b.name,"差值"],points.map((f,i)=>[
+        opticalFieldLabel(f),a.y[i],b.y[i],a.y[i]==null||b.y[i]==null ? null : b.y[i]-a.y[i]
       ])));
     }
     plot.append(control("导出当前曲线 CSV",()=>saveTableCsv("多方案-"+metric.value.replaceAll("/","-"),
-      ["结构","波长 nm","视场 °","指标",...series.map(s=>s.name)],
-      angles.map((angle,i)=>[config.selectedOptions[0].text,states(measured[0])[0].lines[+wave.value].wavelength_nm,
-        angle,metric.value,...series.map(s=>s.y[i])]))));
+      ["结构","波长 nm","视场","指标",...series.map(s=>s.name)],
+      points.map((f,i)=>[config.selectedOptions[0].text,states(measured[0])[0].lines[+wave.value].wavelength_nm,
+        opticalFieldLabel(f),metric.value,...series.map(s=>s.y[i])]))));
   }
   config.onchange=wave.onchange=metric.onchange=draw;
   panel.append(bar("结构",config,"波长",wave,"指标",metric),plot);
@@ -245,10 +247,10 @@ function candidateStudyPanel(data){
     const extra=asphere?["面号","最高阶","每项边缘范围 ±μm","拟合 RMS μm","拟合峰值 μm","峰值半径 mm",
       "转换后加权 RMS μm","仅转换 ΔRMS μm","Δ评价","Δ加权 RMS μm","最终 |Δz| 采样峰值 μm"]:[];
     saveTableCsv(title,["序号","方案","来源","排名","状态","初始评价","复核评价","加权 RMS μm",
-      "最差 RMS μm","最差结构","最差 λ nm","最差视场 °","最小通光比例","最小入瞳 mm","最大入瞳 mm","最小焦距 mm","最大焦距 mm",
+      "最差 RMS μm","最差结构","最差 λ nm","最差视场","最小通光比例","最小入瞳 mm","最大入瞳 mm","最小焦距 mm","最大焦距 mm",
       "搜索次数","无效搜索","额外复核次数","求解收敛","原因",...extra],data.scores.map(s=>[
       s.number,s.name,s.origin,s.rank,names[s.state],s.initial_merit,s.merit,s.weighted_rms_um,s.worst_rms?.rms_um,
-      s.worst_rms?.configuration,s.worst_rms?.wavelength_nm,s.worst_rms?.field_deg,s.min_ray_fraction,
+      s.worst_rms?.configuration,s.worst_rms?.wavelength_nm,s.worst_rms?opticalFieldLabel(s.worst_rms):null,s.min_ray_fraction,
       s.epd_range_mm?.[0],s.epd_range_mm?.[1],s.efl_range_mm?.[0],s.efl_range_mm?.[1],
       s.evaluations,s.invalid,s.verification_evaluations,s.converged,
       s.error??s.violations.join("、"),...(asphere?[s.surface,data.max_order,data.edge_um,s.fit?.rms_um,
@@ -272,7 +274,7 @@ function candidateStudyPanel(data){
     if(t.initial)detail.append(expandable("初始设计与方案",()=>JSON.stringify({lens:t.initial,plan:t.initial_plan},null,2)));
     if(s.state==="error"){detail.append(reportElement("p",s.error));return;}
     const w=s.worst_rms;
-    detail.append(reportElement("p","最差 RMS　"+w.configuration+" · "+w.wavelength_nm+" nm · "+w.field_deg+"° · "+
+    detail.append(reportElement("p","最差 RMS　"+w.configuration+" · "+w.wavelength_nm+" nm · "+opticalFieldLabel(w)+" · "+
       fmt(w.rms_um,5)+" μm　最低通光 "+fmt(s.min_ray_fraction*100,3)+"%"));
     detail.append(reportElement("p","实际入瞳 "+s.epd_range_mm.map(v=>fmt(v,4)).join(" 至 ")+" mm　焦距 "+
       s.efl_range_mm.map(v=>fmt(v,4)).join(" 至 ")+" mm"));
@@ -438,7 +440,7 @@ function reversePanel(data,body=null){
   for(const v of after.violations)panel.append(reportElement("p",v));
   const point=data.largest_rms_increase??data.worst_rms;
   panel.append(reportElement("strong",(data.largest_rms_increase?"RMS 增幅最大":"翻转后 RMS 最大")+" · "+
-    point.configuration+" · "+point.wavelength_nm+" nm · "+point.field_deg+"° · "+
+    point.configuration+" · "+point.wavelength_nm+" nm · "+opticalFieldLabel(point)+" · "+
     fmt(point.reference_rms_um)+" → "+fmt(point.rms_um)+" μm"));
   studyCurves(panel,[{label:"翻转前",report:before},{label:"翻转后",report:after}],point);
   const paraxial=document.createElement("details");

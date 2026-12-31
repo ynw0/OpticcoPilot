@@ -860,6 +860,7 @@ function openStage3DWindow() {
     if(win._stage3dState){
       win._stage3dState.fovDeg=maxField;
       win._stage3dApi?.redraw?.();
+      win._stage3dApi?.simulate?.();
     }
     openWindow(win.id,"3D 仿真");
     return win;
@@ -867,9 +868,9 @@ function openStage3DWindow() {
   win=document.createElement("section");
   win.id="stage3dWindow";
   win.className="stage3dWindow";
-  win.style.top="5%";
-  win.style.left="10%";
-  win.style.width="min(880px, 86vw)";
+  win.style.top="4%";
+  win.style.left="3%";
+  win.style.width="min(1160px, 94vw)";
   const body=document.createElement("div");
   body.style.padding="8px 10px 10px";
   win.append(body);
@@ -880,20 +881,28 @@ function openStage3DWindow() {
   const st=createStage3DState({fovDeg:maxField,illumination:"daylight",open:true});
   win._stage3dState=st;
   win._stage3dApi=mountDirectorStage3D(body,st,{
-    onRenderToOptics:({pngB64,objectDistanceM,illumination})=>{
-      let imgWin=independentWindows().find(w=>w.independentAnalysis?.view==="image_simulation");
-      if(!imgWin)imgWin=openAnalysis("image_simulation");
-      const state=imgWin?.independentAnalysis;
-      if(!state)return;
-      if(state.fields.target)state.fields.target.value="custom";
-      if(state.fields.source_image_b64)state.fields.source_image_b64.dataset.b64=pngB64;
-      if(state.fields.preprojected_fov)state.fields.preprojected_fov.checked=true;
-      if(state.fields.object_distance_m)state.fields.object_distance_m.value=String(objectDistanceM);
-      if(state.fields.illumination_preset&&illumination)state.fields.illumination_preset.value=illumination;
-      state.sync?.();
-      openWindow(imgWin.id,state.title);
-      updateIndependentAnalysis(imgWin);
-    }
+    onSimulateFrame:async ({pngB64,objectDistanceM,illumination,refocus,imageSizePx})=>{
+      const curLens=read();
+      const mf=Math.max(5,...(curLens.fields||[14]).map(v=>Math.abs(Number(v)||0)));
+      st.fovDeg=mf;
+      return await request("tool/image_simulation",{
+        lens:curLens,
+        args:{
+          target:"custom",
+          source_image_b64:pngB64,
+          object_distance_m:objectDistanceM,
+          preprojected_fov:true,
+          refocus_for_distance:Boolean(refocus),
+          illumination_preset:illumination||"daylight",
+          image_size_px:imageSizePx||256,
+          psf_grid:64,
+          psf_zones:3,
+          include_distortion:true,
+          include_illumination:true,
+          include_psf:true,
+        },
+      });
+    },
   });
   return win;
 }

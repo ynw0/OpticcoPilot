@@ -1,16 +1,14 @@
 "use strict";
 
-// Offline WebGL (Three.js) 3D Simulation Stage (3D 仿真) for OpticcoPilot.
-// Supports 22 bundled Blender .glb models across people, vehicles, ships, UAVs, and environments,
-// plus external .glb / .gltf / .obj import, multi-terrain/weather/illumination, and UAV EO pod (A2G / A2A) modes.
+// Offline WebGL (Three.js) 3D Simulation Stage (3D 仿真) with live inline optical sensor simulation.
+// Supports 22 bundled .glb models, external .glb/.gltf/.obj import, multi-terrain/platform/UAV-pod modes,
+// and physically graded fog (visibility), rain (小/中/大/暴), and snow (小/中/大/暴) particles & extinction.
 
 const STAGE3D_CATALOG=[
-  // 人员目标
   {type:"person",group:"人员目标",name:"常规行人",glb:"/sim_models/person.glb",defaultZ:18,defaultY:0},
   {type:"camo_person",group:"人员目标",name:"林地迷彩人员",glb:"/sim_models/camo_person.glb",defaultZ:24,defaultY:0},
   {type:"patrol_person",group:"人员目标",name:"边防巡逻员",glb:"/sim_models/patrol_person.glb",defaultZ:22,defaultY:0},
   {type:"prone_person",group:"人员目标",name:"卧姿隐蔽人员",glb:"/sim_models/prone_person.glb",defaultZ:20,defaultY:0},
-  // 车辆与舰船
   {type:"car",group:"车辆与舰船",name:"民用轿车",glb:"/sim_models/car.glb",defaultZ:28,defaultY:0},
   {type:"suv_patrol",group:"车辆与舰船",name:"巡逻越野车",glb:"/sim_models/suv_patrol.glb",defaultZ:32,defaultY:0},
   {type:"truck",group:"车辆与舰船",name:"重型运输卡车",glb:"/sim_models/truck.glb",defaultZ:40,defaultY:0},
@@ -18,11 +16,9 @@ const STAGE3D_CATALOG=[
   {type:"tank",group:"车辆与舰船",name:"履带装甲车",glb:"/sim_models/tank.glb",defaultZ:52,defaultY:0},
   {type:"ship",group:"车辆与舰船",name:"海面大型船只",glb:"/sim_models/ship.glb",defaultZ:110,defaultY:0},
   {type:"speedboat",group:"车辆与舰船",name:"高速快艇",glb:"/sim_models/speedboat.glb",defaultZ:65,defaultY:0},
-  // 航空与无人机
   {type:"drone",group:"航空与无人机",name:"多旋翼无人机",glb:"/sim_models/drone.glb",defaultZ:22,defaultY:8},
   {type:"fixed_wing_uav",group:"航空与无人机",name:"固定翼无人机",glb:"/sim_models/fixed_wing_uav.glb",defaultZ:75,defaultY:55},
   {type:"helicopter",group:"航空与无人机",name:"低空直升机",glb:"/sim_models/helicopter.glb",defaultZ:90,defaultY:35},
-  // 环境与设施
   {type:"tree",group:"环境与设施",name:"针叶松树",glb:"/sim_models/tree.glb",defaultZ:24,defaultY:0},
   {type:"bush",group:"环境与设施",name:"灌木丛",glb:"/sim_models/bush.glb",defaultZ:18,defaultY:0},
   {type:"rock",group:"环境与设施",name:"山地/戈壁岩块",glb:"/sim_models/rock.glb",defaultZ:26,defaultY:0},
@@ -31,6 +27,34 @@ const STAGE3D_CATALOG=[
   {type:"fence",group:"环境与设施",name:"边境铁丝网",glb:"/sim_models/fence.glb",defaultZ:26,defaultY:0},
   {type:"radar_station",group:"环境与设施",name:"雷达/光电台站",glb:"/sim_models/radar_station.glb",defaultZ:60,defaultY:0},
   {type:"chart",group:"环境与设施",name:"光学靶板",glb:"/sim_models/chart.glb",defaultZ:10,defaultY:0},
+];
+
+// 雾等级（国标 GB/T 27964 / WMO 能见度标准）
+const STAGE3D_FOG_LEVELS=[
+  {id:"clear",name:"无雾 (20 km)",visM:20000,tint:null},
+  {id:"mist",name:"轻雾/霭 (2 km)",visM:2000,tint:0xcfd9e2},
+  {id:"fog_moderate",name:"大雾 (500 m)",visM:500,tint:0xd2dbe2},
+  {id:"fog_dense",name:"浓雾 (150 m)",visM:150,tint:0xd9e0e6},
+  {id:"fog_extreme",name:"强浓雾 (40 m)",visM:40,tint:0xe1e6eb},
+  {id:"sandstorm",name:"沙尘暴 (800 m)",visM:800,tint:0xc7ab7e},
+];
+
+// 雨等级（小/中/大/暴）
+const STAGE3D_RAIN_LEVELS=[
+  {id:"none",name:"无雨",visM:Infinity,count:0,len:0,opacity:0},
+  {id:"light",name:"小雨",visM:8000,count:450,len:0.55,opacity:0.32},
+  {id:"moderate",name:"中雨",visM:4000,count:1200,len:0.85,opacity:0.45},
+  {id:"heavy",name:"大雨",visM:1800,count:2600,len:1.25,opacity:0.58},
+  {id:"storm",name:"暴雨",visM:700,count:4800,len:1.75,opacity:0.72},
+];
+
+// 雪等级（小/中/大/暴）
+const STAGE3D_SNOW_LEVELS=[
+  {id:"none",name:"无雪",visM:Infinity,count:0,size:0,opacity:0},
+  {id:"light",name:"小雪",visM:6000,count:450,size:2.2,opacity:0.55},
+  {id:"moderate",name:"中雪",visM:2500,count:1300,size:2.8,opacity:0.70},
+  {id:"heavy",name:"大雪",visM:900,count:2800,size:3.6,opacity:0.82},
+  {id:"blizzard",name:"暴雪",visM:350,count:5200,size:4.5,opacity:0.92},
 ];
 
 const STAGE3D_PLATFORMS=[
@@ -43,7 +67,7 @@ const STAGE3D_PLATFORMS=[
 const STAGE3D_PRESETS=[
   {
     id:"border_patrol",name:"边防哨所与边境巡逻",
-    camHeight:11.5,camPitch:-10,camYaw:0,ground:"desert",weather:"clear",illumination:"daylight",
+    camHeight:11.5,camPitch:-10,camYaw:0,ground:"desert",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
     items:[
       {type:"fence",x:-8,y:0,z:32,yaw:0,scale:1.0},
       {type:"fence",x:0,y:0,z:32,yaw:0,scale:1.0},
@@ -59,7 +83,7 @@ const STAGE3D_PRESETS=[
   },
   {
     id:"forest_tactical",name:"山地林区隐蔽与搜寻",
-    camHeight:1.8,camPitch:-1,camYaw:0,ground:"forest",weather:"haze",illumination:"daylight",
+    camHeight:1.8,camPitch:-1,camYaw:0,ground:"forest",fog:"mist",rain:"light",snow:"none",illumination:"overcast",
     items:[
       {type:"tree",x:-4.5,y:0,z:16,yaw:10,scale:1.1},
       {type:"tree",x:4.2,y:0,z:18,yaw:45,scale:1.15},
@@ -74,7 +98,7 @@ const STAGE3D_PRESETS=[
   },
   {
     id:"uav_pod_a2g",name:"无人机吊舱 · 空对地侦察",
-    camHeight:85.0,camPitch:-34,camYaw:0,ground:"desert",weather:"clear",illumination:"daylight",
+    camHeight:85.0,camPitch:-34,camYaw:0,ground:"desert",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
     items:[
       {type:"truck",x:-7,y:0,z:110,yaw:18,scale:1.0},
       {type:"armored",x:3,y:0,z:124,yaw:15,scale:1.0},
@@ -89,7 +113,7 @@ const STAGE3D_PRESETS=[
   },
   {
     id:"uav_pod_a2a",name:"无人机吊舱 · 空对空搜跟",
-    camHeight:80.0,camPitch:2,camYaw:0,ground:"air",weather:"clear",illumination:"daylight",
+    camHeight:80.0,camPitch:2,camYaw:0,ground:"air",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
     items:[
       {type:"fixed_wing_uav",x:-6,y:82,z:55,yaw:28,scale:1.0},
       {type:"fixed_wing_uav",x:14,y:88,z:110,yaw:-35,scale:1.0},
@@ -100,7 +124,7 @@ const STAGE3D_PRESETS=[
   },
   {
     id:"desert_convoy",name:"戈壁荒漠车队机动",
-    camHeight:2.4,camPitch:-2,camYaw:0,ground:"desert",weather:"sandstorm",illumination:"daylight",
+    camHeight:2.4,camPitch:-2,camYaw:0,ground:"desert",fog:"sandstorm",rain:"none",snow:"none",illumination:"daylight",
     items:[
       {type:"suv_patrol",x:-4,y:0,z:26,yaw:12,scale:1.0},
       {type:"armored",x:2.5,y:0,z:42,yaw:8,scale:1.0},
@@ -112,8 +136,8 @@ const STAGE3D_PRESETS=[
     ]
   },
   {
-    id:"snow_plateau",name:"雪地高原边境监控",
-    camHeight:8.0,camPitch:-8,camYaw:0,ground:"snow",weather:"haze",illumination:"overcast",
+    id:"snow_plateau",name:"雪地高原暴雪监控",
+    camHeight:8.0,camPitch:-8,camYaw:0,ground:"snow",fog:"fog_moderate",rain:"none",snow:"heavy",illumination:"overcast",
     items:[
       {type:"watchtower",x:-11,y:0,z:48,yaw:20,scale:1.0},
       {type:"radar_station",x:13,y:0,z:62,yaw:0,scale:1.0},
@@ -125,8 +149,8 @@ const STAGE3D_PRESETS=[
     ]
   },
   {
-    id:"urban_alley",name:"城镇街区复杂环境",
-    camHeight:2.2,camPitch:-2,camYaw:0,ground:"road",weather:"clear",illumination:"daylight",
+    id:"urban_alley",name:"城镇街区雨夜环境",
+    camHeight:2.2,camPitch:-2,camYaw:0,ground:"road",fog:"mist",rain:"moderate",snow:"none",illumination:"urban_night",
     items:[
       {type:"building",x:-9.5,y:0,z:26,yaw:0,scale:1.0},
       {type:"building",x:9.5,y:0,z:30,yaw:0,scale:1.05},
@@ -140,8 +164,8 @@ const STAGE3D_PRESETS=[
     ]
   },
   {
-    id:"sea_coast",name:"海防监控 · 船只与快艇",
-    camHeight:10.0,camPitch:-7,camYaw:0,ground:"sea",weather:"haze",illumination:"daylight",
+    id:"sea_coast",name:"海防大雾 · 船只与快艇",
+    camHeight:10.0,camPitch:-7,camYaw:0,ground:"sea",fog:"fog_moderate",rain:"none",snow:"none",illumination:"overcast",
     items:[
       {type:"speedboat",x:-4,y:0,z:42,yaw:32,scale:1.0},
       {type:"ship",x:10,y:0,z:110,yaw:-22,scale:1.05},
@@ -153,15 +177,33 @@ const STAGE3D_PRESETS=[
   }
 ];
 
+function computeAtmosphere(fogId,rainId,snowId){
+  const fog=STAGE3D_FOG_LEVELS.find(x=>x.id===fogId)||STAGE3D_FOG_LEVELS[0];
+  const rain=STAGE3D_RAIN_LEVELS.find(x=>x.id===rainId)||STAGE3D_RAIN_LEVELS[0];
+  const snow=STAGE3D_SNOW_LEVELS.find(x=>x.id===snowId)||STAGE3D_SNOW_LEVELS[0];
+  const betaFog=3.912/Math.max(10,fog.visM);
+  const betaRain=Number.isFinite(rain.visM)?(3.912/rain.visM):0;
+  const betaSnow=Number.isFinite(snow.visM)?(3.912/snow.visM):0;
+  const betaTotal=betaFog+betaRain+betaSnow;
+  const effVisM=3.912/Math.max(1e-6,betaTotal);
+  // Three.js FogExp2 attenuation is exp(-(d*density)^2); calibrate so ~95% contrast loss occurs near effVisM
+  const fogDensity=Math.min(0.065,1.73/Math.max(18,effVisM));
+  return {fog,rain,snow,betaTotal,effVisM,fogDensity};
+}
+
 function createStage3DState(init={}){
   const preset=STAGE3D_PRESETS[0];
   let nextId=1;
   return {
     open:Boolean(init.open),
-    mode:"director", // "director" | "camera"
-    whitebox:false,
+    mode:"director",
     illumination:init.illumination||preset.illumination||"daylight",
-    weather:preset.weather||"clear",
+    fog:preset.fog||"clear",
+    rain:preset.rain||"none",
+    snow:preset.snow||"none",
+    autoSim:true,
+    refocus:false,
+    simSize:256,
     fovDeg:init.fovDeg||14,
     camHeight:preset.camHeight,
     camPitch:preset.camPitch,
@@ -185,10 +227,7 @@ function _loadBundledGlb(THREE,GLTFLoader,type){
     loader.load(cat.glb,gltf=>{
       const root=gltf.scene;
       root.traverse(obj=>{
-        if(obj.isMesh){
-          obj.castShadow=true;
-          obj.receiveShadow=true;
-        }
+        if(obj.isMesh){obj.castShadow=true;obj.receiveShadow=true;}
       });
       resolve(root);
     },undefined,()=>resolve(null));
@@ -210,23 +249,20 @@ function _normalizeImportedObject(THREE,root,targetHeight=2.0){
   root.scale.multiplyScalar(scale);
   root.traverse(obj=>{
     if(obj.isMesh){
-      obj.castShadow=true;
-      obj.receiveShadow=true;
-      if(!obj.material){
-        obj.material=new THREE.MeshStandardMaterial({color:0xd8e2ec,roughness:0.7,metalness:0.05});
-      }
+      obj.castShadow=true;obj.receiveShadow=true;
+      if(!obj.material)obj.material=new THREE.MeshStandardMaterial({color:0xd8e2ec,roughness:0.7,metalness:0.05});
     }
   });
   holder.add(root);
   return holder;
 }
 
-function _stageEnvPalette(illum,ground,weather){
+function _stageEnvPalette(illum,ground,atm){
   const night=["urban_night","full_moon","quarter_moon","starlight","overcast_starlight"].includes(illum);
   const twilight=illum==="twilight";
-  const overcast=illum==="overcast";
+  const overcast=illum==="overcast"||atm.rain.count>0||atm.snow.count>0||atm.fog.visM<=500;
   let sky=0x9ec5e8,fog=0xc8ddf0,sunColor=0xfff8eb,sunInt=1.45,ambInt=0.58,gnd=0x6f8068;
-  if(overcast){sky=0xbcc6cf;fog=0xc9d2da;sunColor=0xf1f5f9;sunInt=0.9;ambInt=0.78;gnd=0x6c776b;}
+  if(overcast&&!night&&!twilight){sky=0xb8c3cd;fog=0xc9d2da;sunColor=0xf1f5f9;sunInt=0.82;ambInt=0.78;gnd=0x6c776b;}
   else if(twilight){sky=0x443b57;fog=0x6e595a;sunColor=0xffb380;sunInt=0.85;ambInt=0.38;gnd=0x423e3a;}
   else if(night){sky=0x0b1324;fog=0x131d31;sunColor=0x8cb8ff;sunInt=0.45;ambInt=0.22;gnd=0x151e28;}
 
@@ -237,11 +273,9 @@ function _stageEnvPalette(illum,ground,weather){
   else if(ground==="snow")gnd=night?0x2e3947:twilight?0x8a8792:0xdce4ec;
   else if(ground==="air")gnd=night?0x0d1729:twilight?0x3b3d52:0x7aa4c9;
 
-  let fogDensity=night?0.0038:0.0018;
-  if(weather==="haze"){fogDensity=0.0055;}
-  else if(weather==="sandstorm"){fogDensity=0.011;if(!night){fog=0xc8ad82;sky=0xc2aa86;}}
-  else if(weather==="fog"){fogDensity=0.018;if(!night){fog=0xd6dee5;sky=0xcfd8e0;}}
-  return {night,sky,fog,fogDensity,sunColor,sunInt,ambInt,gnd};
+  if(atm.fog.tint&&!night){fog=atm.fog.tint;sky=atm.fog.tint;}
+  if(atm.snow.count>0&&!night){fog=0xdce4ec;sky=0xd2dce6;}
+  return {night,sky,fog,fogDensity:atm.fogDensity,sunColor,sunInt,ambInt,gnd};
 }
 
 function mountDirectorStage3D(container,state,options={}){
@@ -265,26 +299,20 @@ function mountDirectorStage3D(container,state,options={}){
   for(const pr of STAGE3D_PRESETS)presetSel.add(new Option(pr.name,pr.id));
 
   const addSel=document.createElement("select");
-  addSel.title="向 3D 空间添加内置 GLB 模型";
+  addSel.title="向 3D 空间添加模型";
   addSel.add(new Option("＋ 添加模型…",""));
-  const groups=[...new Set(STAGE3D_CATALOG.map(c=>c.group))];
-  for(const grp of groups){
+  for(const grp of [...new Set(STAGE3D_CATALOG.map(c=>c.group))]){
     const og=document.createElement("optgroup");
     og.label=grp;
-    for(const c of STAGE3D_CATALOG.filter(x=>x.group===grp)){
-      og.append(new Option(`＋ ${c.name}`,c.type));
-    }
+    for(const c of STAGE3D_CATALOG.filter(x=>x.group===grp))og.append(new Option(`＋ ${c.name}`,c.type));
     addSel.append(og);
   }
 
   const importInput=document.createElement("input");
-  importInput.type="file";
-  importInput.accept=".glb,.gltf,.obj";
-  importInput.hidden=true;
+  importInput.type="file";importInput.accept=".glb,.gltf,.obj";importInput.hidden=true;
   const importBtn=document.createElement("button");
-  importBtn.type="button";
-  importBtn.textContent="导入 GLB / OBJ";
-  importBtn.title="从本地导入任意 .glb / .gltf / .obj 3D 模型放入场景";
+  importBtn.type="button";importBtn.textContent="导入精细 GLB/OBJ";
+  importBtn.title="导入外部三视图生成的精细 .glb / .gltf / .obj 模型";
   importBtn.onclick=()=>importInput.click();
 
   const platSel=document.createElement("select");
@@ -298,11 +326,17 @@ function mountDirectorStage3D(container,state,options={}){
   }
   groundSel.value=state.ground;
 
-  const weatherSel=document.createElement("select");
-  for(const [k,v] of [["clear","晴朗"],["haze","轻雾/霾"],["sandstorm","沙尘"],["fog","浓雾"]]){
-    weatherSel.add(new Option("天气："+v,k));
-  }
-  weatherSel.value=state.weather||"clear";
+  const fogSel=document.createElement("select");
+  for(const f of STAGE3D_FOG_LEVELS)fogSel.add(new Option("雾："+f.name,f.id));
+  fogSel.value=state.fog||"clear";
+
+  const rainSel=document.createElement("select");
+  for(const r of STAGE3D_RAIN_LEVELS)rainSel.add(new Option("雨："+r.name,r.id));
+  rainSel.value=state.rain||"none";
+
+  const snowSel=document.createElement("select");
+  for(const s of STAGE3D_SNOW_LEVELS)snowSel.add(new Option("雪："+s.name,s.id));
+  snowSel.value=state.snow||"none";
 
   const illumSel=document.createElement("select");
   for(const [k,v] of [["daylight","日光"],["overcast","阴天"],["twilight","黄昏"],["urban_night","城市夜景"],["full_moon","满月夜"],["starlight","星光夜"]]){
@@ -312,29 +346,20 @@ function mountDirectorStage3D(container,state,options={}){
 
   const modeBtn=document.createElement("button");
   modeBtn.type="button";
-  const updateModeBtn=()=>{modeBtn.textContent=state.mode==="director"?"切到镜头机位":"切回 3D 导演视角";};
+  const updateModeBtn=()=>{modeBtn.textContent=state.mode==="director"?"切到镜头机位":"切回 3D 场景视角";};
 
-  const clayBtn=document.createElement("button");
-  clayBtn.type="button";
-  const updateClayBtn=()=>{clayBtn.textContent=state.whitebox?"材质：纯白模":"材质：原始材质";};
+  bar.append(presetSel,addSel,importBtn,importInput,platSel,groundSel,fogSel,rainSel,snowSel,illumSel,modeBtn);
 
-  const exportPngBtn=document.createElement("button");
-  exportPngBtn.type="button";
-  exportPngBtn.textContent="导出当前帧 PNG";
-  exportPngBtn.title="导出当前镜头机位 512×512 PNG";
+  // --- Split Main Area: Left 3D Scene + Right Live Optical Simulation Result ---
+  const split=document.createElement("div");
+  split.className="stage3dSplit";
 
-  const renderBtn=document.createElement("button");
-  renderBtn.type="button";
-  renderBtn.className="primary";
-  renderBtn.textContent="送入像面模拟";
-  renderBtn.title="从当前镜头机位捕获 512×512 真实透视画面并送入 Optiland 光学像面模拟";
+  const leftPane=document.createElement("div");
+  leftPane.className="stage3dLeft";
 
-  bar.append(presetSel,addSel,importBtn,importInput,platSel,groundSel,weatherSel,illumSel,modeBtn,clayBtn,exportPngBtn,renderBtn);
-
-  // --- Viewport ---
   const viewport=document.createElement("div");
   viewport.className="stage3dViewport";
-  const W=800,H=420;
+  const W=660,H=420;
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
   renderer.setSize(W,H,false);
@@ -356,8 +381,53 @@ function mountDirectorStage3D(container,state,options={}){
 
   const props=document.createElement("div");
   props.className="stage3dProps";
+  leftPane.append(viewport,props);
 
-  wrap.append(bar,viewport,props);
+  // --- Right Pane: Live Optical Simulation Output ---
+  const rightPane=document.createElement("div");
+  rightPane.className="stage3dSimPane";
+
+  const simHead=document.createElement("div");
+  simHead.className="stage3dSimHead";
+  const simTitle=document.createElement("strong");
+  simTitle.textContent="实时光学成像仿真";
+
+  const autoLbl=document.createElement("label");
+  const autoChk=document.createElement("input");
+  autoChk.type="checkbox";autoChk.checked=state.autoSim!==false;
+  autoChk.onchange=()=>{state.autoSim=autoChk.checked;if(state.autoSim)scheduleSim(50);};
+  autoLbl.append(autoChk," 自动");
+
+  const refocusLbl=document.createElement("label");
+  const refocusChk=document.createElement("input");
+  refocusChk.type="checkbox";refocusChk.checked=Boolean(state.refocus);
+  refocusChk.onchange=()=>{state.refocus=refocusChk.checked;scheduleSim(50);};
+  refocusLbl.append(refocusChk," 自动对焦");
+
+  const refreshBtn=document.createElement("button");
+  refreshBtn.type="button";refreshBtn.className="primary";refreshBtn.textContent="立即仿真";
+
+  const dlBtn=document.createElement("button");
+  dlBtn.type="button";dlBtn.textContent="存 PNG";dlBtn.disabled=true;
+
+  simHead.append(simTitle,autoLbl,refocusLbl,refreshBtn,dlBtn);
+
+  const simStatus=document.createElement("div");
+  simStatus.className="stage3dSimStatus";
+  simStatus.textContent="正在准备实时光学仿真…";
+
+  const simImgWrap=document.createElement("div");
+  simImgWrap.className="stage3dSimImgWrap";
+  const simImg=document.createElement("img");
+  simImg.alt="实时光学仿真结果";
+  simImgWrap.append(simImg);
+
+  const simMetrics=document.createElement("div");
+  simMetrics.className="stage3dSimMetrics";
+
+  rightPane.append(simHead,simStatus,simImgWrap,simMetrics);
+  split.append(leftPane,rightPane);
+  wrap.append(bar,split);
   container.append(wrap);
 
   // --- Three.js Scene ---
@@ -376,12 +446,10 @@ function mountDirectorStage3D(container,state,options={}){
   scene.add(camRigMesh);
 
   const controls=new OrbitControls(directorCam,renderer.domElement);
-  controls.enableDamping=true;
-  controls.dampingFactor=0.08;
+  controls.enableDamping=true;controls.dampingFactor=0.08;
   controls.target.set(0,2,36);
   controls.maxPolarAngle=Math.PI/2-0.02;
-  controls.minDistance=3;
-  controls.maxDistance=360;
+  controls.minDistance=3;controls.maxDistance=360;
 
   const hemiLight=new THREE.HemisphereLight(0xdbeafe,0x475569,0.65);
   scene.add(hemiLight);
@@ -389,70 +457,92 @@ function mountDirectorStage3D(container,state,options={}){
   sunLight.position.set(-40,70,-30);
   sunLight.castShadow=true;
   sunLight.shadow.mapSize.set(1024,1024);
-  sunLight.shadow.camera.near=5;
-  sunLight.shadow.camera.far=320;
-  sunLight.shadow.camera.left=-110;
-  sunLight.shadow.camera.right=110;
-  sunLight.shadow.camera.top=110;
-  sunLight.shadow.camera.bottom=-110;
+  sunLight.shadow.camera.near=5;sunLight.shadow.camera.far=320;
+  sunLight.shadow.camera.left=-110;sunLight.shadow.camera.right=110;
+  sunLight.shadow.camera.top=110;sunLight.shadow.camera.bottom=-110;
   sunLight.shadow.bias=-0.0005;
   scene.add(sunLight);
 
   const groundMat=new THREE.MeshStandardMaterial({color:0x52694a,roughness:0.92,metalness:0.0});
   const groundMesh=new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),groundMat);
-  groundMesh.rotation.x=-Math.PI/2;
-  groundMesh.position.set(0,0,220);
-  groundMesh.receiveShadow=true;
+  groundMesh.rotation.x=-Math.PI/2;groundMesh.position.set(0,0,220);groundMesh.receiveShadow=true;
   scene.add(groundMesh);
 
-  const roadMesh=new THREE.Mesh(
-    new THREE.PlaneGeometry(9.0,500),
-    new THREE.MeshStandardMaterial({color:0x475569,roughness:0.88})
-  );
-  roadMesh.rotation.x=-Math.PI/2;
-  roadMesh.position.set(0,0.02,200);
-  roadMesh.receiveShadow=true;
+  const roadMesh=new THREE.Mesh(new THREE.PlaneGeometry(9.0,500),new THREE.MeshStandardMaterial({color:0x475569,roughness:0.88}));
+  roadMesh.rotation.x=-Math.PI/2;roadMesh.position.set(0,0.02,200);roadMesh.receiveShadow=true;
   scene.add(roadMesh);
 
   const gridHelper=new THREE.GridHelper(240,48,0x3b82f6,0x94a3b8);
-  gridHelper.position.set(0,0.03,100);
-  gridHelper.material.opacity=0.25;
-  gridHelper.material.transparent=true;
+  gridHelper.position.set(0,0.03,100);gridHelper.material.opacity=0.25;gridHelper.material.transparent=true;
   scene.add(gridHelper);
 
   const starGeo=new THREE.BufferGeometry();
   const starPos=[];
   for(let i=0;i<220;i++){
-    const a=(i*137.5)*Math.PI/180;
-    const elev=0.10+((i*31)%100)/100*0.78;
-    const r=450;
+    const a=(i*137.5)*Math.PI/180,elev=0.10+((i*31)%100)/100*0.78,r=450;
     starPos.push(Math.cos(a)*Math.cos(elev)*r,Math.sin(elev)*r,Math.sin(a)*Math.cos(elev)*r);
   }
   starGeo.setAttribute("position",new THREE.Float32BufferAttribute(starPos,3));
   const starPoints=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xe0f2fe,size:1.6,sizeAttenuation:false}));
   scene.add(starPoints);
 
+  // Weather particle layers (Rain LineSegments & Snow Points)
+  let rainMesh=null,snowMesh=null,lastRainId="",lastSnowId="";
+  function syncPrecipMeshes(atm){
+    if(atm.rain.id!==lastRainId){
+      if(rainMesh){scene.remove(rainMesh);rainMesh.geometry.dispose();rainMesh.material.dispose();rainMesh=null;}
+      lastRainId=atm.rain.id;
+      if(atm.rain.count>0){
+        const pos=new Float32Array(atm.rain.count*6);
+        let seed=4219;
+        const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+        for(let i=0;i<atm.rain.count;i++){
+          const x=(rnd()-0.5)*90;
+          const y=rnd()*Math.max(36,state.camHeight+24);
+          const z=1.5+rnd()*135;
+          const slant=atm.rain.len*0.22;
+          const idx=i*6;
+          pos[idx]=x;pos[idx+1]=y;pos[idx+2]=z;
+          pos[idx+3]=x+slant;pos[idx+4]=y-atm.rain.len;pos[idx+5]=z;
+        }
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute("position",new THREE.BufferAttribute(pos,3));
+        const mat=new THREE.LineBasicMaterial({color:0xdbeafe,transparent:true,opacity:atm.rain.opacity});
+        rainMesh=new THREE.LineSegments(geo,mat);
+        scene.add(rainMesh);
+      }
+    }
+    if(atm.snow.id!==lastSnowId){
+      if(snowMesh){scene.remove(snowMesh);snowMesh.geometry.dispose();snowMesh.material.dispose();snowMesh=null;}
+      lastSnowId=atm.snow.id;
+      if(atm.snow.count>0){
+        const pos=new Float32Array(atm.snow.count*3);
+        let seed=9187;
+        const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+        for(let i=0;i<atm.snow.count;i++){
+          pos[i*3]=(rnd()-0.5)*95;
+          pos[i*3+1]=rnd()*Math.max(36,state.camHeight+24);
+          pos[i*3+2]=1.2+rnd()*130;
+        }
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute("position",new THREE.BufferAttribute(pos,3));
+        const mat=new THREE.PointsMaterial({color:0xf8fafc,size:atm.snow.size,sizeAttenuation:false,transparent:true,opacity:atm.snow.opacity});
+        snowMesh=new THREE.Points(geo,mat);
+        scene.add(snowMesh);
+      }
+    }
+  }
+
   const selRing=new THREE.Mesh(
     new THREE.RingGeometry(0.9,1.15,28),
     new THREE.MeshBasicMaterial({color:0xf59e0b,side:THREE.DoubleSide})
   );
-  selRing.rotation.x=-Math.PI/2;
-  selRing.position.y=0.05;
-  selRing.visible=false;
+  selRing.rotation.x=-Math.PI/2;selRing.position.y=0.05;selRing.visible=false;
   scene.add(selRing);
 
-  const clayMat=new THREE.MeshStandardMaterial({color:0xe2e8f0,roughness:0.78,metalness:0.04});
   const objectsGroup=new THREE.Group();
   scene.add(objectsGroup);
   const meshMap=new Map();
-
-  function applyWhiteboxToObj(root,whitebox){
-    root.traverse(o=>{
-      if(!o.isMesh)return;
-      if(!o.userData._origMat)o.userData._origMat=o.material;
-      o.material=whitebox?clayMat:o.userData._origMat;
-    });
-  }
 
   function computeSlantRange(item){
     if(!item)return 20;
@@ -462,8 +552,7 @@ function mountDirectorStage3D(container,state,options={}){
   function syncOptCamera(){
     optCam.fov=Math.max(6,Math.min(130,(state.fovDeg||14)*2));
     optCam.position.set(0,state.camHeight,0);
-    const yaw=state.camYaw*Math.PI/180;
-    const pitch=state.camPitch*Math.PI/180;
+    const yaw=state.camYaw*Math.PI/180,pitch=state.camPitch*Math.PI/180;
     const look=new THREE.Vector3(
       Math.sin(yaw)*Math.cos(pitch)*40,
       state.camHeight+Math.sin(pitch)*40,
@@ -478,16 +567,18 @@ function mountDirectorStage3D(container,state,options={}){
   }
 
   function syncEnvironment(){
-    const pal=_stageEnvPalette(state.illumination,state.ground,state.weather);
+    const atm=computeAtmosphere(state.fog,state.rain,state.snow);
+    const pal=_stageEnvPalette(state.illumination,state.ground,atm);
     scene.background=new THREE.Color(pal.sky);
     scene.fog=new THREE.FogExp2(pal.fog,pal.fogDensity);
     groundMat.color.setHex(pal.gnd);
     groundMesh.visible=state.ground!=="air";
     roadMesh.visible=state.ground==="road";
-    sunLight.color.setHex(pal.sunColor);
-    sunLight.intensity=pal.sunInt;
+    sunLight.color.setHex(pal.sunColor);sunLight.intensity=pal.sunInt;
     hemiLight.intensity=pal.ambInt;
-    starPoints.visible=pal.night;
+    starPoints.visible=pal.night&&atm.fog.visM>1000&&atm.rain.count===0&&atm.snow.count===0;
+    syncPrecipMeshes(atm);
+    return atm;
   }
 
   function syncItemTransform(item,obj){
@@ -503,6 +594,7 @@ function mountDirectorStage3D(container,state,options={}){
     }
   }
 
+  let loadedCount=0;
   async function spawnItemMesh(item){
     let proto=null;
     if(item.customKey&&state.customTemplates[item.customKey]){
@@ -514,16 +606,18 @@ function mountDirectorStage3D(container,state,options={}){
     const clone=proto.clone(true);
     clone.userData.itemId=item.id;
     clone.traverse(o=>{o.userData.itemId=item.id;});
-    applyWhiteboxToObj(clone,state.whitebox);
     syncItemTransform(item,clone);
     objectsGroup.add(clone);
     meshMap.set(item.id,clone);
+    loadedCount++;
     renderOnce();
+    if(loadedCount>=state.items.length)scheduleSim(250);
   }
 
   function rebuildAllMeshes(){
     for(const obj of meshMap.values())objectsGroup.remove(obj);
     meshMap.clear();
+    loadedCount=0;
     selRing.visible=false;
     for(const item of state.items)spawnItemMesh(item);
   }
@@ -539,7 +633,7 @@ function mountDirectorStage3D(container,state,options={}){
   function renderOnce(opts={}){
     const isCam=opts.forceCamera||state.mode==="camera";
     const clean=Boolean(opts.clean);
-    syncEnvironment();
+    const atm=syncEnvironment();
     syncOptCamera();
     gridHelper.visible=!clean&&!isCam&&state.ground!=="air";
     camHelper.visible=!clean&&!isCam;
@@ -552,20 +646,81 @@ function mountDirectorStage3D(container,state,options={}){
     }
     const activeCam=isCam?optCam:directorCam;
     if(isCam&&!opts.square){
-      optCam.aspect=W/H;
-      optCam.updateProjectionMatrix();
+      optCam.aspect=W/H;optCam.updateProjectionMatrix();
     }
     renderer.render(scene,activeCam);
     if(!clean){
       const sel=state.items.find(x=>x.id===state.selectedId);
-      const rngTxt=sel?` · 目标斜距 ${computeSlantRange(sel).toFixed(1)} m`:"";
+      const rngTxt=sel?` · 斜距 ${computeSlantRange(sel).toFixed(1)}m`:"";
+      const visTxt=atm.effVisM>=1000?`${(atm.effVisM/1000).toFixed(1)}km`:`${Math.round(atm.effVisM)}m`;
       hud.textContent=isCam
-        ?`镜头/吊舱机位 · 高 ${state.camHeight.toFixed(1)} m · 俯仰 ${state.camPitch.toFixed(1)}° · 半视场 ${(state.fovDeg||14).toFixed(1)}°${rngTxt}`
-        :`3D 导演视角（左键拖空白旋转 / 拖白模移动 / 滚轮缩放）${rngTxt}`;
+        ?`镜头/吊舱机位 · 高 ${state.camHeight.toFixed(1)}m · 俯仰 ${state.camPitch.toFixed(1)}° · 能见度 ${visTxt}${rngTxt}`
+        :`3D 场景视角 · 能见度 ${visTxt}${rngTxt}`;
     }
   }
 
-  // --- Raycast select & horizontal-plane drag ---
+  // --- Real-time inline optical simulation inside 3D 仿真 ---
+  let simTimer=null,simSeq=0,lastSimUrl="";
+  function scheduleSim(delayMs=450){
+    if(!state.autoSim&&delayMs>100)return;
+    clearTimeout(simTimer);
+    simTimer=setTimeout(()=>runLiveOpticalSim(),delayMs);
+  }
+
+  async function runLiveOpticalSim(){
+    if(typeof options.onSimulateFrame!=="function")return;
+    const seq=++simSeq;
+    // Capture clean 384x384 optical camera view
+    renderer.setSize(384,384,false);
+    optCam.aspect=1.0;optCam.updateProjectionMatrix();
+    renderOnce({forceCamera:true,clean:true,square:true});
+    const pngB64=renderer.domElement.toDataURL("image/png");
+    renderer.setSize(W,H,false);
+    renderOnce();
+
+    const sel=state.items.find(it=>it.id===state.selectedId);
+    const slantM=sel?computeSlantRange(sel):(state.items.length?Math.min(...state.items.map(computeSlantRange)):25);
+    const atm=computeAtmosphere(state.fog,state.rain,state.snow);
+    simStatus.textContent="正在实时光学追迹（畸变 + 照度 + 空变 PSF + 暗光噪声）…";
+    try{
+      const data=await options.onSimulateFrame({
+        pngB64,
+        objectDistanceM:Number(slantM.toFixed(2)),
+        illumination:state.illumination,
+        refocus:Boolean(state.refocus),
+        imageSizePx:state.simSize||256,
+      });
+      if(seq!==simSeq||!data)return;
+      lastSimUrl=data.simulated_png_b64||"";
+      if(lastSimUrl){simImg.src=lastSimUrl;dlBtn.disabled=false;}
+      const visTxt=atm.effVisM>=1000?`${(atm.effVisM/1000).toFixed(1)} km`:`${Math.round(atm.effVisM)} m`;
+      const s=data.summary||{};
+      const il=data.illumination_simulation;
+      const d=data.distance_simulation;
+      simStatus.textContent=`实时已更新 · 斜距 ${slantM.toFixed(1)} m · 综合能见度 ${visTxt}${d?.refocus_for_distance?" · 已自动对焦":""}`;
+      const rows=[
+        `像面 ${Number(data.sensor_width_mm||0).toFixed(2)}×${Number(data.sensor_height_mm||0).toFixed(2)} mm · 像元 ${Number(data.pixel_pitch_um||0).toFixed(1)} μm`,
+        `畸变 ${Number(s.max_distortion_pct||0).toFixed(2)}% · 边缘照度 ${s.corner_illumination_pct==null?"—":Number(s.corner_illumination_pct).toFixed(1)+"%"}`,
+        `中心/边缘 Strehl ${s.center_strehl==null?"—":Number(s.center_strehl).toFixed(3)} / ${s.edge_strehl==null?"—":Number(s.edge_strehl).toFixed(3)}`,
+      ];
+      if(il){
+        const luxTxt=il.scene_lux<0.01?il.scene_lux.toExponential(1):Number(il.scene_lux).toFixed(2);
+        rows.push(`照度 ${luxTxt} lux · SNR ${Number(il.mean_snr_db).toFixed(1)} dB · AGC ${Number(il.gain_applied).toFixed(1)}×`);
+      }
+      simMetrics.replaceChildren(...rows.map(t=>{const p=document.createElement("div");p.textContent=t;return p;}));
+    }catch(err){
+      if(seq!==simSeq)return;
+      simStatus.textContent="实时仿真失败："+(err?.message||err);
+    }
+  }
+
+  refreshBtn.onclick=()=>runLiveOpticalSim();
+  dlBtn.onclick=()=>{
+    if(!lastSimUrl)return;
+    const a=document.createElement("a");a.href=lastSimUrl;a.download="3d_optical_sim.png";a.click();
+  };
+
+  // --- Raycast select & drag ---
   const raycaster=new THREE.Raycaster();
   const pointer=new THREE.Vector2();
   let dragItem=null;
@@ -587,16 +742,11 @@ function mountDirectorStage3D(container,state,options={}){
       const id=hits[0].object.userData.itemId;
       const item=state.items.find(x=>x.id===id);
       if(item){
-        state.selectedId=id;
-        dragItem=item;
-        controls.enabled=false;
+        state.selectedId=id;dragItem=item;controls.enabled=false;
         dragPlane.set(new THREE.Vector3(0,1,0),-item.y);
         const hitPt=new THREE.Vector3();
-        if(raycaster.ray.intersectPlane(dragPlane,hitPt)){
-          dragOffset.set(item.x-hitPt.x,0,item.z-hitPt.z);
-        }
-        syncInspector();
-        renderOnce();
+        if(raycaster.ray.intersectPlane(dragPlane,hitPt))dragOffset.set(item.x-hitPt.x,0,item.z-hitPt.z);
+        syncInspector();renderOnce();
       }
     }
   });
@@ -611,13 +761,12 @@ function mountDirectorStage3D(container,state,options={}){
       dragItem.z=Number(Math.max(1.0,hitPt.z+dragOffset.z).toFixed(1));
       const obj=meshMap.get(dragItem.id);
       if(obj)syncItemTransform(dragItem,obj);
-      syncInspector();
-      renderOnce();
+      syncInspector();renderOnce();
     }
   });
 
   window.addEventListener("pointerup",()=>{
-    if(dragItem){dragItem=null;controls.enabled=true;}
+    if(dragItem){dragItem=null;controls.enabled=true;scheduleSim(350);}
   });
 
   controls.addEventListener("change",()=>{if(state.mode==="director")renderOnce();});
@@ -628,7 +777,7 @@ function mountDirectorStage3D(container,state,options={}){
     l.textContent=label;
     const inp=document.createElement("input");
     inp.type="number";inp.step=String(step);inp.value=String(val);
-    inp.oninput=()=>{const v=inp.valueAsNumber;if(Number.isFinite(v)){onChange(v);renderOnce();}};
+    inp.oninput=()=>{const v=inp.valueAsNumber;if(Number.isFinite(v)){onChange(v);renderOnce();scheduleSim(450);}};
     l.append(inp);
     return l;
   }
@@ -654,12 +803,12 @@ function mountDirectorStage3D(container,state,options={}){
         const o=meshMap.get(sel.id);if(o)objectsGroup.remove(o);meshMap.delete(sel.id);
         state.items=state.items.filter(x=>x.id!==sel.id);
         state.selectedId=state.items[0]?.id??null;
-        syncInspector();renderOnce();
+        syncInspector();renderOnce();scheduleSim(250);
       };
       props.append(del);
     }else{
       const hint=document.createElement("span");
-      hint.textContent="点击任意 3D 模型选中并拖拽；";
+      hint.textContent="点击模型选中拖拽；";
       props.append(hint);
     }
     props.append(
@@ -669,14 +818,15 @@ function mountDirectorStage3D(container,state,options={}){
     );
   }
 
-  // --- Toolbar events ---
+  // --- Toolbar Events ---
   presetSel.onchange=()=>{
     const pr=STAGE3D_PRESETS.find(x=>x.id===presetSel.value);
     if(!pr)return;
     let nid=1;
     state.camHeight=pr.camHeight;state.camPitch=pr.camPitch;state.camYaw=pr.camYaw;
-    state.ground=pr.ground;state.weather=pr.weather||"clear";state.illumination=pr.illumination||"daylight";
-    groundSel.value=state.ground;weatherSel.value=state.weather;illumSel.value=state.illumination;
+    state.ground=pr.ground;state.fog=pr.fog||"clear";state.rain=pr.rain||"none";state.snow=pr.snow||"none";
+    state.illumination=pr.illumination||"daylight";
+    groundSel.value=state.ground;fogSel.value=state.fog;rainSel.value=state.rain;snowSel.value=state.snow;illumSel.value=state.illumination;
     state.items=pr.items.map(it=>({id:nid++,...it}));
     state.nextId=nid;state.selectedId=state.items[0]?.id??null;
     presetSel.value="";
@@ -697,12 +847,14 @@ function mountDirectorStage3D(container,state,options={}){
     if(!pl)return;
     state.camHeight=pl.camHeight;state.camPitch=pl.camPitch;state.camYaw=pl.camYaw;
     platSel.value="";
-    syncInspector();renderOnce();
+    syncInspector();renderOnce();scheduleSim(200);
   };
 
-  groundSel.onchange=()=>{state.ground=groundSel.value;renderOnce();};
-  weatherSel.onchange=()=>{state.weather=weatherSel.value;renderOnce();};
-  illumSel.onchange=()=>{state.illumination=illumSel.value;renderOnce();};
+  groundSel.onchange=()=>{state.ground=groundSel.value;renderOnce();scheduleSim(200);};
+  fogSel.onchange=()=>{state.fog=fogSel.value;renderOnce();scheduleSim(200);};
+  rainSel.onchange=()=>{state.rain=rainSel.value;renderOnce();scheduleSim(200);};
+  snowSel.onchange=()=>{state.snow=snowSel.value;renderOnce();scheduleSim(200);};
+  illumSel.onchange=()=>{state.illumination=illumSel.value;renderOnce();scheduleSim(200);};
 
   importInput.onchange=()=>{
     const file=importInput.files?.[0];
@@ -740,46 +892,17 @@ function mountDirectorStage3D(container,state,options={}){
   };
   updateModeBtn();
 
-  clayBtn.onclick=()=>{
-    state.whitebox=!state.whitebox;
-    for(const obj of meshMap.values())applyWhiteboxToObj(obj,state.whitebox);
-    updateClayBtn();renderOnce();
-  };
-  updateClayBtn();
-
-  exportPngBtn.onclick=()=>{
-    renderer.setSize(512,512,false);
-    optCam.aspect=1.0;optCam.updateProjectionMatrix();
-    renderOnce({forceCamera:true,clean:true,square:true});
-    const url=renderer.domElement.toDataURL("image/png");
-    renderer.setSize(W,H,false);
-    renderOnce();
-    const a=document.createElement("a");a.href=url;a.download="stage_3d_frame.png";a.click();
-  };
-
-  renderBtn.onclick=()=>{
-    renderer.setSize(512,512,false);
-    optCam.aspect=1.0;
-    optCam.updateProjectionMatrix();
-    renderOnce({forceCamera:true,clean:true,square:true});
-    const pngB64=renderer.domElement.toDataURL("image/png");
-    renderer.setSize(W,H,false);
-    renderOnce();
-
-    const sel=state.items.find(it=>it.id===state.selectedId);
-    const slantM=sel?computeSlantRange(sel):(state.items.length?Math.min(...state.items.map(computeSlantRange)):25);
-    if(typeof options.onRenderToOptics==="function"){
-      options.onRenderToOptics({pngB64,objectDistanceM:Number(slantM.toFixed(2)),illumination:state.illumination});
-    }
-  };
-
   rebuildAllMeshes();
   frameDirectorForPreset();
   syncInspector();
   renderOnce();
-  return {redraw:renderOnce};
+  return {redraw:renderOnce,simulate:runLiveOpticalSim};
 }
 
 if(typeof module!=="undefined"&&module.exports){
-  module.exports={STAGE3D_CATALOG,STAGE3D_PLATFORMS,STAGE3D_PRESETS,createStage3DState};
+  module.exports={
+    STAGE3D_CATALOG,STAGE3D_PLATFORMS,STAGE3D_PRESETS,
+    STAGE3D_FOG_LEVELS,STAGE3D_RAIN_LEVELS,STAGE3D_SNOW_LEVELS,
+    computeAtmosphere,createStage3DState,
+  };
 }

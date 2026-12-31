@@ -1200,3 +1200,17 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dReticle::before,.stage3dReticle::after{content:"";position:absolute;left:50%;top:50%;background:rgba(125,211,252,.78)}
 .stage3dReticle::before{width:28px;height:1.5px;transform:translate(-50%,-50%)}
 .stage3dReticle::after{width:1.5px;height:28px;transform:translate(-50%,-50%)}
+
+.stage3dSplit{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(290px,1fr);gap:10px;padding:8px}
+@media (max-width:860px){.stage3dSplit{grid-template-columns:1fr}}
+.stage3dLeft{display:flex;flex-direction:column;min-width:0;border:1px solid #d5e4f2;border-radius:8px;overflow:hidden;background:#f8fbfe}
+.stage3dSimPane{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid #d5e4f2;border-radius:8px;background:#fff;min-width:0}
+.stage3dSimHead{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:#143658}
+.stage3dSimHead strong{margin-right:auto;font-size:13px}
+.stage3dSimHead label{display:inline-flex;align-items:center;gap:3px;cursor:pointer}
+.stage3dSimHead button{font-size:12px;padding:3px 8px;border:1px solid #b8d0e8;border-radius:6px;background:#fff;color:#143658;cursor:pointer}
+.stage3dSimHead button.primary{background:#1a63b8;color:#fff;border-color:#15529a;font-weight:600}
+.stage3dSimStatus{font-size:12px;color:#476482}
+.stage3dSimImgWrap{flex:1;display:grid;place-items:center;min-height:240px;background:#0b1220;border-radius:6px;overflow:hidden;border:1px solid #cbd5e1}
+.stage3dSimImgWrap img{display:block;width:100%;max-width:360px;height:auto;object-fit:contain}
+.stage3dSimMetrics{display:grid;gap:3px;font-size:12px;color:#1c3d5e;padding-top:4px;border-top:1px solid #e2ecf5}

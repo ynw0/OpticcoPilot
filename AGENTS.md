@@ -192,6 +192,10 @@ ruff format --check opticcopilot tests
 - [x] 3D 仿真固定传感器与相机视场，按可见深度分层追迹，在同一像面叠加各层 PSF，分开目标运动和平台抖动。（image_fiber.py · image_simulation、imaging.py · fft_psf、stage-3d.js · captureFrame，未运行测试）
 - [x] 3D 仿真按可见目标报告几何采样，区分热像与微光预览、实算条件和对焦状态，取消缺失参数的虚构判读。（stage-3d.js · showLive、image_fiber.py · _apply_spectral_mode，未运行测试）
 - [x] 3D 仿真统一实时与扫描输入，按实际斜距扫描，镜头或场景变化时清除旧结果，关闭时释放资源。（stage-3d.js · simulate、desktop.js / project.js，未运行测试）
+- [x] 3D 按矩形探测器列数、行数和像元间距逐像元计算，光敏面积参与光电子估算。固定焦面静态分层不依赖选中项，按像面内掩码对焦，分开全场和目标 SNR。（image_fiber.py · stage_projection / image_simulation，未运行测试）
+- [x] 3D 复用计算任务取消与进度，距离和气象扫描保留有效格并逐格标出失败条件。同步原图和结果的局部放大、区域统计、灰度剖面与导出。（stage-3d.js · traceFrame / simulate / stageComparison，未运行测试）
+- [x] 工程保存和恢复场景、模型源文件、机位、选择和仿真设置，分标签管理。关闭仿真窗口后保留场景。（api.py · Project、project.js / desktop.js / stage-3d.js，未运行测试）
+- [ ] 对照 1920×1080、4 μm、填充率、部分出框和空场，核对切换选中目标时固定像面不变、信噪比、扫描失败格、取消旧任务、局部剖面和工程往返。（未运行）
 - [ ] 核对窄视场、零视场、前后景分别对焦、空场和遮挡、实时与 1× 扫描一致性、扫描中改处方、失败后导出及关窗重开。用 Cooke 12 / 30 m 双物面比较 128 与 256 网格的像元标定，以均匀线段方差核对长曝光。（tests/test_image_fiber_batch3.py 和 WebGL 联调，未运行）
 
 - [x] 实光线点列、光线扇形图、场曲畸变、纵向像差、光线足迹、OPD 和六阶 OSA/ANSI Zernike 拟合。（imaging.py、aberrations.py）

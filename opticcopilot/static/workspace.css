@@ -1219,7 +1219,7 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dWindow{display:flex;flex-direction:column;max-height:calc(100% - 12px)}
 .stage3dWindow .windowBody{flex:1;min-height:0;overflow-y:auto}
 .stage3dSimImgWrap{flex:0 0 auto;display:grid;place-items:center;min-height:200px;max-height:324px;background:#0b1220;border-radius:6px;overflow:hidden;border:1px solid #cbd5e1}
-.stage3dSimImgWrap img{display:block;width:100%;max-width:320px;max-height:320px;height:auto;object-fit:contain}
+.stage3dSimImgWrap img{display:block;width:100%;max-height:320px;height:auto;object-fit:contain}
 .stage3dSimMetrics{display:grid;gap:2px;font-size:13px;line-height:1.35;color:#1c3d5e;padding-top:3px;border-top:1px solid #e2ecf5}
 
 .stage3dSimControls{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:13px;color:#274766;padding:4px 6px;background:#f4f8fc;border:1px solid #d9e6f3;border-radius:6px}
@@ -1233,5 +1233,17 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dSweepHead button{font-size:13px;padding:2px 7px;border:1px solid #b8d0e8;border-radius:5px;background:#fff;color:#143658;cursor:pointer}
 .stage3dSweepGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .stage3dSweepCard{background:#0b1220;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
-.stage3dSweepCard img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:contain}
+.stage3dSweepCard img{display:block;width:100%;height:auto;max-height:280px;object-fit:contain}
+.stage3dSweepCard.failed{display:grid;align-items:center;min-height:80px;background:#fff1ea;border:1px solid #d99e80}
+.stage3dSweepCard.failed .stage3dSweepCap{color:#742810;background:transparent;overflow-wrap:anywhere}
+.stageComparison{width:min(1350px,94vw);max-height:92vh;overflow:auto;color:#193653;background:white;border:1px solid #95adc2;border-radius:8px;padding:14px;font-size:14px}
+.stageComparison::backdrop{background:#0c233a88}
+.stageComparison>div:first-child{display:flex;position:sticky;top:-14px;gap:10px;flex-wrap:wrap;align-items:center;padding:10px 0;background:white;z-index:1}
+.stageComparison>div:first-child button:last-child{margin-left:auto}
+.stageComparison>div:nth-child(3){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+.stageComparison>div:nth-child(3)>div{display:grid;gap:6px;justify-items:center;background:#eaf2f9;padding:8px;border-radius:5px}
+.stageComparison>div:nth-child(3) canvas{display:block;width:auto;max-width:100%;max-height:44vh;background:#0b1220;cursor:crosshair;touch-action:none}
+.stageComparison figure{margin:auto;max-width:880px}
+.stageComparison figure canvas{width:100%;height:auto}
+.stageComparison .legend{display:flex;gap:12px;justify-content:center}
 .stage3dSweepCap{padding:3px 6px;font-size:13px;color:#e2e8f0;background:#162235;line-height:1.35}

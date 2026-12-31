@@ -191,6 +191,60 @@ def test_stage_depth_focus_and_detector_sampling():
     result = image_simulation(lens, unselected.model_copy(update={"refocus_for_distance": False}))
     assert result["target_sampling"] is None
     assert result["distance_simulation"] is None
+    fixed = image_simulation(lens, args.model_copy(update={"refocus_for_distance": False}))
+    assert fixed["target_sampling"]["visible_samples"] > 0
+    assert fixed["layer_depths_mm"] == result["layer_depths_mm"]
+    assert fixed["simulated_png_b64"] == result["simulated_png_b64"]
+
+
+def test_stage_rectangular_detector_focus_and_signal():
+    """可见目标在 12 m，上方 3 m 的选中区域更大，但在矩形有效面之外。"""
+    lens = _cooke_lens()
+    detector = dict(columns=160, rows=48, pitch_um=4, fill_factor=1)
+    with TestClient(app) as client:
+        response = client.post("/api/stage-projection", json={"lens": lens.model_dump(), "detector": detector})
+    assert response.status_code == 200, response.text
+    projection = response.json()
+    n = projection["source_size_px"]
+    assert n >= 160
+    assert 0 < projection["vertical_half_angle_deg"] < projection["half_angle_deg"] < lens.fields[-1]
+    rgb = np.zeros((n, n, 3), dtype=np.uint8)
+    depth = np.empty_like(rgb)
+    depth[:] = [0, 0x75, 0x30]  # 30 m
+    depth[:n//4, :] = [0x80, 0x0b, 0xb8]  # 3 m
+    center = np.s_[n//2-10:n//2+10, n//2-10:n//2+10]
+    depth[center] = [0x80, 0x2e, 0xe0]  # 12 m
+    rgb[center] = 255
+
+    def encode(frame):
+        stream = io.BytesIO()
+        Image.fromarray(frame).save(stream, format="PNG")
+        return base64.b64encode(stream.getvalue()).decode()
+
+    spec = ImageSimulation(target="custom", image_size_px=n, detector=detector,
+                           source_half_angle_deg=projection["half_angle_deg"], preprojected_fov=True,
+                           source_image_b64=encode(rgb), scene_depth_b64=encode(depth), line=1,
+                           refocus_for_distance=True, include_illumination=False, include_psf=False,
+                           illumination_preset="urban_night")
+    result = image_simulation(lens, spec)
+    assert result["distance_simulation"]["object_distance_m"] == 12
+    assert result["grid_pitch_um"] == 4
+    assert result["sensor_width_mm"] == pytest.approx(.640)
+    assert result["sensor_height_mm"] == pytest.approx(.192)
+    for key in ("source_png_b64", "simulated_png_b64"):
+        with Image.open(io.BytesIO(base64.b64decode(result[key].split(",")[1]))) as image:
+            assert image.size == (160, 48)
+
+    signal = result["illumination_simulation"]
+    assert signal["target_snr_db"] > signal["mean_snr_db"]
+    half = spec.detector.model_copy(update={"fill_factor": .5})
+    reduced = image_simulation(lens, spec.model_copy(update={"detector": half}))["illumination_simulation"]
+    assert reduced["full_white_e"] == pytest.approx(.5 * signal["full_white_e"])
+    assert reduced["target_mean_signal_e"] == pytest.approx(.5 * signal["target_mean_signal_e"])
+
+    depth[center] = [0, 0x2e, 0xe0]
+    with pytest.raises(ValueError, match="探测器内不可见"):
+        image_simulation(lens, spec.model_copy(update={"scene_depth_b64": encode(depth)}))
 
 
 def test_stage_motion_exposure_support():

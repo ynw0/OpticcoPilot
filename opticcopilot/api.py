@@ -40,6 +40,7 @@ from .design import Optimization, Tolerance, manufacturing_lens, tolerance_input
 from .engines import cases, load_source
 from .exchange import NativeSettings, _zemax_lock, evaluate_upload
 from .model import Lens, Model
+from .image_fiber import Detector, stage_projection
 from .requirements import RequirementsRecord
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 from .toolsets import TOOL_TO_TOOLSET, default_active_toolsets, tools_catalog_metadata
@@ -135,6 +136,14 @@ class SavedChat(Model):
     history: list[Exchange]
 
 
+@app.post("/api/stage-projection")
+def camera_projection(lens: Lens, detector: Detector):
+    try:
+        return stage_projection(lens, detector)
+    except (ValueError, ArithmeticError, RuntimeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 class Project(Model):
     format: Literal["opticcopilot.project/1"]
     lens: Lens
@@ -149,6 +158,7 @@ class Project(Model):
     lock_plan: bool = False
     line: int = Field(default=0, ge=0)
     project_memory: ProjectMemory = Field(default_factory=ProjectMemory)
+    stage3d: dict | None = None
     candidate_archive: list[CandidateArchiveEntry] = Field(default_factory=list, max_length=30)
     saved_chats: list[SavedChat] = Field(default_factory=list)
     chat_title: str = Field(default="", max_length=120)

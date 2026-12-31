@@ -75,6 +75,8 @@ function clearChat(clearProject=false) {
   if (clearProject === true) {
     discardLiveAnalysisState();
     closeIndependentAnalyses();
+    const tab=projectTabs.get(currentProjectTabId);
+    if(tab)tab.stage3d=null;
     windowSampling.clear();
     savedChats=[];
     projectMemory = emptyProjectMemory();

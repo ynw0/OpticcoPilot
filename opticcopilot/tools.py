@@ -298,7 +298,7 @@ TOOLS = {
     ),
     "image_simulation": (
         ImageSimulation,
-        "像面模拟（对标 Zemax Image Simulation）：复用 Optiland 主光线畸变、相对照度与多区空变 FFT PSF，对内置靶标或自定义图片执行畸变映射、渐晕衰减与方位旋转空变卷积，输出模拟像面图与各视场区 Strehl/FWHM/畸变汇总。3D 直投影支持同尺寸深度图和固定像面分层追迹，目标范围仅为几何采样。微光与热像属于显示预览。",
+        "像面模拟（对标 Zemax Image Simulation）：复用 Optiland 主光线畸变、相对照度与多区空变 FFT PSF，对内置靶标或自定义图片执行畸变映射、渐晕衰减与方位旋转空变卷积，输出模拟像面图与各视场区 Strehl/FWHM/畸变汇总。3D 直投影使用同尺寸深度图分层追迹，detector 指定矩形探测器的列、行、像元间距和填充率。低照度时分别估计全场和可见目标的 SNR。目标范围仅为几何采样。微光与热像属于显示预览。",
     ),
     "fiber_coupling": (
         FiberCoupling,

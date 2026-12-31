@@ -14,6 +14,7 @@ from pydantic import Field
 from scipy.ndimage import map_coordinates, rotate
 from scipy.signal import fftconvolve
 
+from . import jobs
 from .aberrations import _system
 from .imaging import chief_intercept, chief_ray, fft_psf, field_axis, normalized_field, optic, selected_field as _field, shared_aperture
 from .model import Lens, Model, propagation_signs, require_coaxial, require_transmissive
@@ -55,7 +56,17 @@ _DEFAULT_TARGET_SIZE_M: dict[str, float] = {
 }
 
 
+class Detector(Model):
+    columns: int = Field(ge=1, le=4096)
+    rows: int = Field(ge=1, le=4096)
+    pitch_um: float = Field(gt=0)
+    fill_factor: float = Field(default=1., gt=0, le=1, description="单像元光敏面积占比，用于光电子数计算")
+
+
 class ImageSimulation(Model):
+    detector: Detector | None = Field(default=None, description="3D 实际探测器，指定后按列数和行数逐像元追迹合成")
+    source_half_angle_deg: float | None = Field(default=None, gt=0, lt=90, description="正方形直投影源图半视场角，默认使用处方最大半视场")
+
     target: Literal[
         "usaf_bars", "grid", "slanted_edge", "siemens_star", "color_checker",
         "dot_array", "resolution_chart",
@@ -84,7 +95,7 @@ class ImageSimulation(Model):
         ge=0,
         description="指定单波长索引（从 0 开始）；留空时多波长系统自动合成 RGB 彩色像面",
     )
-    image_size_px: int = Field(default=256, ge=64, le=512, description="输出像面边长像素数")
+    image_size_px: int = Field(default=256, ge=64, le=4096, description="正方形源图边长，3D 指定探测器时输出尺寸由探测器决定")
     sensor_half_height_mm: float | None = Field(
         default=None,
         gt=0,
@@ -172,25 +183,32 @@ class FiberCoupling(Model):
 
 
 def _blur(image, kernel):
-    if image.ndim == 3:
-        kernel = kernel[:, :, None]
-    return fftconvolve(image, kernel, mode="same", axes=(0, 1))
+    kernel = kernel.astype(image.dtype, copy=False)
+    if image.ndim == 2:
+        return fftconvolve(image, kernel, mode="same")
+    out = np.empty_like(image)
+    for c in range(image.shape[2]):
+        jobs.check_cancelled()
+        out[:, :, c] = fftconvolve(image[:, :, c], kernel, mode="same")
+    return out
 
 
 def _motion_kernel(length_px, angle_deg, size):
     """匀速直线曝光，超出画幅的部分保留能量损失。"""
     radius = min(size - 1, math.ceil(length_px / 2))
-    kernel = np.zeros((2 * radius + 1, 2 * radius + 1))
     angle = math.radians(angle_deg)
     dx, dy = math.cos(angle), -math.sin(angle)
     span = min(length_px, 2 * (radius + 1) / max(abs(dx), abs(dy)))
+    rx = min(radius, math.ceil(abs(dx) * span / 2))
+    ry = min(radius, math.ceil(abs(dy) * span / 2))
+    kernel = np.zeros((2 * ry + 1, 2 * rx + 1))
     count = max(2, math.ceil(span * 4))
     t = ((np.arange(count) + .5) / count - .5) * span
-    x, y = radius + t * dx, radius + t * dy
+    x, y = rx + t * dx, ry + t * dy
     ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
     for col, wx in ((ix, 1 - (x - ix)), (ix + 1, x - ix)):
         for row, wy in ((iy, 1 - (y - iy)), (iy + 1, y - iy)):
-            valid = (row >= 0) & (row <= 2 * radius) & (col >= 0) & (col <= 2 * radius)
+            valid = (row >= 0) & (row <= 2 * ry) & (col >= 0) & (col <= 2 * rx)
             np.add.at(kernel, (row[valid], col[valid]), (wx * wy)[valid] * (span / length_px) / count)
     return kernel
 
@@ -199,9 +217,13 @@ def _jitter_blur(image, sigma):
     # 像元边界间的高斯概率。画幅以外没有入射能量。
     from scipy.special import ndtr
 
-    n = image.shape[0]
-    weights = np.diff(ndtr((np.arange(1 - n, n + 1) - .5) / sigma))
-    return _blur(image, np.outer(weights, weights))
+    # 两次一维卷积，与二维高斯外积等效，避免构造两倍画幅的方阵。
+    for axis, n in enumerate(image.shape[:2]):
+        jobs.check_cancelled()
+        weights = np.diff(ndtr((np.arange(1 - n, n + 1) - .5) / sigma))
+        kernel = np.expand_dims(weights.astype(image.dtype), tuple(i for i in range(image.ndim) if i != axis))
+        image = fftconvolve(image, kernel, mode="same", axes=(axis,))
+    return image
 
 
 def _ironbow_lut(v: np.ndarray) -> np.ndarray:
@@ -259,9 +281,9 @@ def _apply_spectral_mode(
 def _depth_map(encoded, size):
     with Image.open(io.BytesIO(base64.b64decode(encoded.split(",", 1)[-1]))) as img:
         if img.size != (size, size) or img.mode not in ("RGB", "RGBA") or img.format != "PNG":
-            raise ValueError("3D 深度图需要与输出采样一致的 RGB PNG。")
-        rgb = np.asarray(img, dtype=np.uint32)
-    packed = (rgb[:, :, 0] << 16) | (rgb[:, :, 1] << 8) | rgb[:, :, 2]
+            raise ValueError("3D 深度图需要与源图同尺寸的 RGB PNG。")
+        rgb = np.asarray(img)
+    packed = (rgb[:, :, 0].astype(np.uint32) << 16) | (rgb[:, :, 1].astype(np.uint32) << 8) | rgb[:, :, 2]
     return packed & 0x7fffff, (packed & 0x800000) != 0
 
 
@@ -283,11 +305,13 @@ def _depth_layers(depth, active):
 
 
 def _encode_png_b64(img_float: np.ndarray) -> str:
+    jobs.check_cancelled()
     arr = np.clip(np.round(img_float * 255.0), 0, 255).astype(np.uint8)
     mode = "RGB" if arr.ndim == 3 else "L"
     pil = Image.fromarray(arr, mode=mode)
     buf = io.BytesIO()
     pil.save(buf, format="PNG")
+    jobs.check_cancelled()
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -436,13 +460,15 @@ def _apply_low_light_radiometry(
     read_noise_e: float,
     auto_gain: bool,
     preset: str,
+    target_mask=None,
+    fill_factor=1.,
 ) -> tuple[np.ndarray, dict]:
     """按 E_sensor = E_scene * rho * T / (4 * F#^2) 计算像元光电子数，叠加泊松散粒噪声与高斯读出噪声。"""
     # 555 nm 视见函数：1 lux = 1 lm/m^2 ≈ 4.09e15 photons / (s * m^2)
     photons_per_lux_s_m2 = 4.09e15
     transmittance = 0.85
     max_reflectance = 0.90
-    pixel_area_m2 = (pixel_pitch_um * 1e-6) ** 2
+    pixel_area_m2 = (pixel_pitch_um * 1e-6) ** 2 * fill_factor
     t_s = exposure_ms * 1e-3
     fno = float(working_fno)
 
@@ -456,16 +482,24 @@ def _apply_low_light_radiometry(
 
     rng = np.random.default_rng(20261230)
     lam = np.clip(signal_e + dark_e, 0.0, 1e12)
-    noisy_e = rng.poisson(lam).astype(float) - dark_e
+    jobs.check_cancelled()
+    noisy_e = rng.poisson(lam).astype(signal_e.dtype) - dark_e
+    del lam
     if read_noise_e > 0:
-        noisy_e = noisy_e + rng.normal(0.0, read_noise_e, size=noisy_e.shape)
+        noisy_e += rng.normal(0.0, read_noise_e, size=noisy_e.shape)
 
     # 仅在有效圆形视场内统计平均信号与信噪比
     valid_sig = signal_e[inside_mask] if inside_mask.any() else signal_e.ravel()
     mean_sig_e = float(np.mean(valid_sig)) if valid_sig.size else 0.0
     peak_sig_e = float(np.percentile(valid_sig, 99.0)) if valid_sig.size else 0.0
-    noise_rms = math.sqrt(max(mean_sig_e, 0.0) + dark_e + read_noise_e * read_noise_e)
-    mean_snr_db = float(20.0 * math.log10(mean_sig_e / noise_rms)) if mean_sig_e > 0 and noise_rms > 0 else None
+    def snr_db(signal):
+        if signal is None or signal <= 0:
+            return None
+        return 20 * math.log10(signal / math.sqrt(signal + dark_e + read_noise_e ** 2))
+
+    target_e = None
+    if target_mask is not None and target_mask.any():
+        target_e = float(np.mean(signal_e[target_mask]))
 
     # 标称白电平满阱参考（约 2500 e- 对应 1.0）
     nominal_full_e = 2500.0
@@ -502,7 +536,10 @@ def _apply_low_light_radiometry(
         "full_white_e": float(full_white_e),
         "mean_signal_e": mean_sig_e,
         "peak_signal_e": peak_sig_e,
-        "mean_snr_db": mean_snr_db,
+        "mean_snr_db": snr_db(mean_sig_e),
+        "target_mean_signal_e": target_e,
+        "target_snr_db": snr_db(target_e),
+        "fill_factor": fill_factor,
         "gain_applied": float(gain),
     }
 
@@ -515,8 +552,11 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
         raw = spec.source_image_b64.split(",", 1)[-1]
         pil = Image.open(io.BytesIO(base64.b64decode(raw)))
         if spec.scene_depth_b64 and pil.size != (n, n):
-            raise ValueError("三维源图、深度图和输出采样必须同尺寸。")
-        pil = pil.convert("RGB" if color else "L").resize((n, n), Image.Resampling.LANCZOS)
+            raise ValueError("三维源图与深度图必须匹配指定的源图采样。")
+        pil = pil.convert("RGB" if color else "L")
+        if spec.scene_depth_b64:
+            return np.asarray(pil, dtype=np.float32) / 255.
+        pil = pil.resize((n, n), Image.Resampling.LANCZOS)
         return np.asarray(pil, dtype=float) / 255.0
     if spec.target in _SCENE_TARGETS:
         path = _SIM_TARGETS_DIR / f"{spec.target}.jpg"
@@ -665,16 +705,23 @@ def _psf_fwhm_um(image, pitch_um):
 def _convolve_spatially_varying(channel, kernels, radii, radius_mm, phi):
     """每个源像素按像高和方位分配到相邻 PSF，再累加各自的像面贡献。"""
     result = np.zeros_like(channel)
-    azimuth = np.mod(phi, 2*math.pi) * (4/math.pi)
+    azimuth = (np.mod(phi, 2*math.pi) * (4/math.pi)).astype(channel.dtype, copy=False)
     for j, kernel in enumerate(kernels):
+        jobs.check_cancelled()
         weight = np.interp(radius_mm, radii, np.arange(len(radii)) == j)
-        source = channel * weight
-        if j == 0 or kernel.shape == (1, 1):
+        source = channel * weight.astype(channel.dtype, copy=False)
+        if not source.any():
+            continue
+        if kernel.shape == (1, 1):
+            result += source * kernel.item()
+            continue
+        if j == 0:
             result += fftconvolve(source, kernel, mode="same")
             continue
         # 旋转前扩展到能容纳对角线的奇数方阵，中心保持在整像素。
         padded = np.pad(kernel, math.ceil((math.sqrt(2)-1)*(kernel.shape[0]//2)))
         for i in range(8):
+            jobs.check_cancelled()
             delta = np.abs(azimuth - i)
             part = source * np.maximum(0., 1. - np.minimum(delta, 8. - delta))
             if not np.any(part):
@@ -682,11 +729,105 @@ def _convolve_spatially_varying(channel, kernels, radii, radius_mm, phi):
             rotated = rotate(padded, i*45 - 90, reshape=False, order=1, mode="constant")
             if rotated.sum() <= 0:
                 raise ValueError("旋转后的 PSF 没有有效能量。")
-            result += fftconvolve(part, rotated * (kernel.sum()/rotated.sum()), mode="same")
+            # 只计算非空扇区并保留卷积核的完整边缘。
+            y = np.flatnonzero(part.any(axis=1))
+            x = np.flatnonzero(part.any(axis=0))
+            pad = rotated.shape[0] // 2
+            region = np.s_[max(0, y[0]-pad):y[-1]+pad+1, max(0, x[0]-pad):x[-1]+pad+1]
+            rotated *= kernel.sum()/rotated.sum()
+            result[region] += fftconvolve(part[region], rotated, mode="same")
     return result
 
 
-def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selection=None):
+def _stage_lens(lens):
+    """在原物距锁定入瞳，焦比、物方 NA 或光阑定义不随分层物距变化。"""
+    from .imaging import reference_epd
+
+    if lens.aperture_type == "EPD":
+        return lens
+    return lens.model_copy(update=dict(aperture_type="EPD", epd=reference_epd(lens),
+                                       aperture_value=None, fno_axis="y", working_fno_line=0))
+
+
+def _image_lines(lens, line=None):
+    if line is not None or len(lens.wavelengths) == 1:
+        return [line or 0]
+    order = sorted(range(len(lens.wavelengths)), key=lens.wavelengths.__getitem__, reverse=True)
+    return [order[0], order[0 if len(order) == 2 else len(order)//2], order[-1]]
+
+
+def _signed_image_heights(lens, system, line, angles):
+    sign = propagation_signs(lens)[-1]
+    heights = np.empty_like(angles)
+    for i, angle in enumerate(angles):
+        ray = chief_ray(system, float(angle), propagation_sign=sign)
+        if ray is None or not math.isfinite(ray["height_mm"]):
+            raise ValueError(f"{lens.wavelengths[line]:g} nm、{angle:g}° 主光线未通过，无法建立像高映射。")
+        heights[i] = ray["height_mm"]
+    if np.any(np.diff(abs(heights)) <= 0) or np.any(heights[1:]*heights[-1] <= 0):
+        raise ValueError(f"{lens.wavelengths[line]:g} nm 像高映射折返，无法唯一反求视场。")
+    return heights
+
+
+def stage_projection(lens: Lens, detector: Detector) -> dict:
+    """以原处方参考色实际像高反求覆盖矩形四角的正方形透视源图。"""
+    require_coaxial(lens, "三维投影")
+    require_transmissive(lens, "三维投影")
+    if lens.field_type != "angle" or lens.has_2d_fields or lens.fields[-1] <= 0:
+        raise ValueError("三维投影需要含非零半视场的一维角度视场。")
+    lens = _stage_lens(lens)
+    lines = _image_lines(lens)
+    line = lines[len(lines)//2]
+    angles = field_axis(lens, 17)
+    heights = abs(_signed_image_heights(lens, optic(lens, line), line, angles))
+    diagonal = math.hypot(detector.columns, detector.rows)
+    span = detector.pitch_um * diagonal / 2000
+    tangent = np.tan(np.radians(angles))
+    return {"half_angle_deg": math.degrees(math.atan(np.interp(span, heights, tangent))),
+            "vertical_half_angle_deg": math.degrees(math.atan(np.interp(
+                detector.pitch_um * detector.rows / 2000, heights, tangent))),
+            "source_size_px": max(64, min(4096, math.ceil(diagonal)))}
+
+
+def _image_grid(spec, half_h_mm):
+    n = spec.image_size_px
+    detector = spec.detector
+    w, h = (detector.columns, detector.rows) if detector else (n, n)
+    pitch = detector.pitch_um if detector else 2000 * half_h_mm / n
+    x = (np.arange(w) - (w - 1) / 2) * (pitch / 1000)
+    y = ((h - 1) / 2 - np.arange(h)) * (pitch / 1000)
+    return x[None, :], y[:, None], pitch
+
+
+def _source_coordinates(x, y, radius, image_h, ideal_h, spec, pitch, source_ratio):
+    n = spec.image_size_px
+    source_r = np.interp(radius, image_h, ideal_h)
+    if spec.preprojected_fov:
+        source_r *= n / (2 * ideal_h[-1]) / source_ratio
+    else:
+        source_r *= 1000 / pitch
+    scale = np.divide(source_r, radius, out=np.zeros_like(radius), where=radius > 0)
+    mid = (n - 1) / 2
+    return [mid - y * scale, mid + x * scale]
+
+
+def _sensor_selection(lens, line, spec, half_h_mm, depth, selected, source_ratio):
+    """用对焦前的真实主光线映射，排除探测器矩形之外的目标表面。"""
+    angles = field_axis(lens, 17)
+    heights = abs(_signed_image_heights(lens, optic(lens, line), line, angles))
+    tangent = np.tan(np.radians(angles))
+    if not spec.include_distortion:
+        from .fields import _paraxial_chief_scale
+        heights = abs(_paraxial_chief_scale(lens, line)[1]) * (lens.object_distance_mm or 1.) * tangent
+    x, y, pitch = _image_grid(spec, half_h_mm)
+    radius = np.hypot(x, y)
+    coords = _source_coordinates(x, y, radius, heights, tangent, spec, pitch, source_ratio)
+    measured = map_coordinates(np.where(selected, depth, 0), coords, order=0, mode="constant")
+    valid = (measured > 0) & (radius <= heights[-1])
+    return float(np.median(measured[valid])) / 1000 if valid.any() else None
+
+
+def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selection=None, source_ratio=1.):
     """以同一传感器和同一像面追迹一个物面。源图已按可见区域分配能量。"""
     from optiland.analysis.relative_illumination import RelativeIllumination
     from .fields import _paraxial_chief_scale
@@ -694,30 +835,22 @@ def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selectio
     is_color = source_img.ndim == 3
     ref_line = ch_lines[1] if is_color else ch_lines[0]
     ref_sys = optic(lens_eff, ref_line)
-    final_sign = propagation_signs(lens_eff)[-1]
     angles = field_axis(lens_eff, 17)
     max_field = float(angles[-1]) if len(angles) else 0.0
     if max_field <= 0.0:
         raise ValueError("像面模拟需要至少一个非零视场。")
 
-    # 参考主光线像高曲线，确定像面半高
-    ref_rays = [chief_ray(ref_sys, float(a), propagation_sign=final_sign) for a in angles]
-    valid_heights = [abs(r["height_mm"]) for r in ref_rays if r is not None]
-    if not valid_heights or max(valid_heights) <= 0:
-        raise ValueError("无法追迹主光线确定像面尺寸。")
-    full_height_mm = max(valid_heights)
+    ref_h = _signed_image_heights(lens_eff, ref_sys, ref_line, angles)
+    full_height_mm = float(abs(ref_h[-1]))
     if half_h_mm is None:
         half_h_mm = full_height_mm
     n = spec.image_size_px
-    grid_pitch_um = 2 * half_h_mm * 1000 / n
+    x_mm, y_mm, grid_pitch_um = _image_grid(spec, half_h_mm)
     visible = None
-    # 归一化像面网格坐标（单位 mm 与相对像高）
-    yy, xx = np.mgrid[0:n, 0:n]
-    x_mm = (xx - (n - 1) / 2.0) * (2.0 * half_h_mm / n)
-    y_mm = ((n - 1) / 2.0 - yy) * (2.0 * half_h_mm / n)
     rr_mm = np.hypot(x_mm, y_mm)
     phi = np.arctan2(y_mm, x_mm)
-    zone_angles = np.linspace(0., max_field, spec.psf_zones)
+    edge_mm = (math.hypot(spec.detector.columns, spec.detector.rows) * grid_pitch_um / 2000
+               if spec.detector else None)
     # 三个颜色通道共用参考色的理想像高，保留倍率色差。
     object_coord = np.tan(np.radians(angles)) * (lens_eff.object_distance_mm or 1.)
     ref_scale = abs(_paraxial_chief_scale(lens_eff, ref_line)[1])
@@ -725,16 +858,11 @@ def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selectio
     channel_cache = {}
     planes = [None] * len(ch_lines)
     for li in dict.fromkeys(ch_lines):
+        jobs.check_cancelled()
         wave = lens_eff.wavelengths[li]
         sys_i = ref_sys if li == ref_line else optic(lens_eff, li)
-        rays_i = ref_rays if li == ref_line else [chief_ray(sys_i, float(a), propagation_sign=final_sign) for a in angles]
-        for a, ray in zip(angles, rays_i, strict=True):
-            if ray is None:
-                raise ValueError(f"{wave:g} nm、{a:g}° 主光线未通过，无法建立像高映射。")
-        signed_h = np.array([r["height_mm"] for r in rays_i])
+        signed_h = ref_h if li == ref_line else _signed_image_heights(lens_eff, sys_i, li, angles)
         real_h = abs(signed_h)
-        if np.any(np.diff(real_h) <= 0) or np.any(signed_h[1:]*signed_h[-1] <= 0):
-            raise ValueError(f"{wave:g} nm 像高映射折返，无法唯一反求视场。")
         local_scale = ref_scale if li == ref_line else abs(_paraxial_chief_scale(lens_eff, li)[1])
         dist_pct = np.zeros_like(angles)
         dist_pct[1:] = 100 * (real_h[1:] / (local_scale*object_coord[1:]) - 1.)
@@ -747,14 +875,16 @@ def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selectio
                 bad = angles[np.flatnonzero(~good)[0]]
                 raise ValueError(f"{wave:g} nm、{bad:g}° 相对照度不可靠，无法合成像面。")
         image_h = real_h if spec.include_distortion else ideal_h
+        edge_angle = float(np.interp(edge_mm, image_h, angles)) if edge_mm is not None else max_field
         kernels, radii, zones = [], [], []
         if spec.include_psf:
-            for angle in zone_angles:
+            for angle in np.linspace(0., edge_angle, spec.psf_zones):
+                jobs.check_cancelled()
                 field = (0., float(normalized_field(sys_i, angle)))
                 try:
                     result = fft_psf(sys_i, field, spec.psf_grid, lens_eff, check_sampling=spec.scene_depth_b64 is not None)
                     image, pitch = result["image"], result["pixel_um"]
-                    kernel = _resample_psf_to_sensor(image, pitch, grid_pitch_um, n)
+                    kernel = _resample_psf_to_sensor(image, pitch, grid_pitch_um, n).astype(source_img.dtype)
                 except (ValueError, ArithmeticError) as exc:
                     raise ValueError(f"{wave:g} nm、{angle:g}° PSF 失效，{exc}") from exc
                 kernels.append(kernel if signed_h[-1] > 0 else kernel[::-1, ::-1])
@@ -765,14 +895,9 @@ def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selectio
                                   relative_illumination_pct=None if ri_curve is None else float(100*np.interp(angle, angles, ri_curve))))
         coords = None
         if spec.include_distortion or spec.preprojected_fov:
-            source_r = np.interp(rr_mm, image_h, ideal_h)
-            if spec.preprojected_fov:
-                # 透视源图的边缘是 tan(最大半视场)，并非真实畸变后的像高。
-                source_r *= half_h_mm / ideal_h[-1]
-            scale = np.divide(source_r, rr_mm, out=np.ones_like(rr_mm), where=rr_mm>0)
-            coords = [(n-1)/2 - y_mm*scale*1000/grid_pitch_um, (n-1)/2 + x_mm*scale*1000/grid_pitch_um]
+            coords = _source_coordinates(x_mm, y_mm, rr_mm, image_h, ideal_h, spec, grid_pitch_um, source_ratio)
         if li == ref_line and selection is not None:
-            visible = map_coordinates(selection.astype(float), coords, order=1, mode="constant") > .5
+            visible = map_coordinates(selection.view(np.uint8), coords, order=0, mode="constant").astype(bool)
             visible &= rr_mm <= image_h[-1]
         illumination = np.interp(rr_mm, image_h, ri_curve) if ri_curve is not None else None
         for channel, line in enumerate(ch_lines):
@@ -782,13 +907,15 @@ def _trace_image_layer(lens_eff, spec, ch_lines, source_img, half_h_mm, selectio
             if coords is not None:
                 plane = map_coordinates(plane, coords, order=1, mode="constant", cval=0.)
             if illumination is not None:
-                plane = plane * illumination
-            if spec.include_distortion or spec.include_illumination or spec.include_psf:
+                plane = plane * illumination.astype(plane.dtype, copy=False)
+            if spec.preprojected_fov or spec.include_distortion or spec.include_illumination or spec.include_psf:
                 plane = np.where(rr_mm <= image_h[-1], plane, 0.)
             if kernels:
                 plane = _convolve_spatially_varying(plane, kernels, radii, rr_mm, phi)
             planes[channel] = plane
-        channel_cache[li] = (zones, float(max(abs(dist_pct))), None if ri_curve is None else float(100*ri_curve[-1]))
+        peak_dist = max(np.max(abs(dist_pct[angles <= edge_angle])), abs(np.interp(edge_angle, angles, dist_pct)))
+        edge_ri = None if ri_curve is None else float(100 * np.interp(edge_angle, angles, ri_curve))
+        channel_cache[li] = (zones, float(peak_dist), edge_ri)
 
     sim_img = np.stack(planes, axis=-1) if is_color else planes[0]
     ref_zones, max_dist_pct, corner_ri_pct = channel_cache[ref_line]
@@ -805,7 +932,7 @@ def _display_rgb(linear):
 
 def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     """固定传感器和像面，按物距分别计算各谱线的真实像高、照度与空变 PSF。"""
-    from .imaging import aperture_axes, reference_epd
+    from .imaging import aperture_axes
 
     require_coaxial(lens, "同轴像面模拟")
     require_transmissive(lens, "同轴像面模拟")
@@ -816,6 +943,17 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
 
     n = spec.image_size_px
     stage = spec.scene_depth_b64 is not None
+    detector = spec.detector
+    if detector:
+        if not stage or spec.sensor_half_height_mm is not None or spec.sensor_pixel_pitch_um is not None:
+            raise ValueError("矩形探测器仅用于 3D 深度图，直接按探测器行列与像元间距标定。")
+        if n < max(detector.columns, detector.rows):
+            raise ValueError("源图边长不能低于探测器长边像素数。")
+    elif n > 512:
+        raise ValueError("未指定矩形探测器时，像面网格上限为 512。")
+    if spec.source_half_angle_deg is not None and not stage:
+        raise ValueError("源图半视场角仅用于三维直投影。")
+    jobs.check_cancelled()
     if spec.illumination_preset == "custom_lux" and spec.scene_lux is None:
         raise ValueError("自定义照度需要填写 scene_lux。")
     if stage and (not spec.preprojected_fov or spec.target != "custom"):
@@ -825,43 +963,37 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     if lens.fields[-1] <= 0:
         raise ValueError("像面模拟需要至少一个非零视场。")
 
-    lens_eff = shared_aperture(lens)
-    if stage and lens_eff.aperture_type != "EPD":
-        # 物面变化不能导致 F/#、物方 NA 或光阑求出的入瞳跟随变化。
-        lens_eff = lens.model_copy(update=dict(aperture_type="EPD", epd=reference_epd(lens),
-                                               aperture_value=None, fno_axis="y", working_fno_line=0))
-    # 选择模拟通道：单色（指定 line 或仅 1 个波长）或 RGB 三通道
-    if spec.line is not None or len(lens_eff.wavelengths) == 1:
-        ch_lines = [spec.line if spec.line is not None else 0]
-        is_color = False
-    else:
-        # 按波长从长到短映射 R / G / B
-        order = sorted(range(len(lens_eff.wavelengths)), key=lambda i: lens_eff.wavelengths[i], reverse=True)
-        if len(order) == 2:
-            ch_lines = [order[0], order[0], order[1]]
-        else:
-            ch_lines = [order[0], order[len(order) // 2], order[-1]]
-        is_color = True
-
-    ref_line = ch_lines[1] if is_color else ch_lines[0]
+    lens_eff = _stage_lens(lens) if stage else shared_aperture(lens)
+    ch_lines = _image_lines(lens_eff, spec.line)
+    is_color = len(ch_lines) == 3
+    ref_line = ch_lines[len(ch_lines)//2]
     source_img = _build_target_image(spec, color=is_color)
     half_h_mm = spec.sensor_half_height_mm
     distance_m = spec.object_distance_m
     selected = None
+    source_ratio = 1.
     if stage:
         depth, selected = _depth_map(spec.scene_depth_b64, n)
-        axis = (np.arange(n) - (n - 1) / 2) * (2 / n)
+        if spec.source_half_angle_deg:
+            source_ratio = math.tan(math.radians(spec.source_half_angle_deg)) / math.tan(math.radians(lens.fields[-1]))
+        axis = (np.arange(n) - (n - 1) / 2) * (2 * source_ratio / n)
         field = np.hypot(axis[:, None], axis[None, :]) <= 1
+        if not field.any():
+            raise ValueError("源图没有覆盖处方视场的采样点。")
         selected &= field & (depth > 0)
-        distance_m = float(np.median(depth[selected])) / 1000 if selected.any() else None
-        if half_h_mm is None:
-            # 使用原处方边缘主光线定标，扫描和对焦均不改变探测器宽度。
+        if detector:
+            half_h_mm = detector.rows * detector.pitch_um / 2000
+        elif half_h_mm is None:
             edge = chief_ray(optic(lens_eff, ref_line), lens.fields[-1], propagation_sign=propagation_signs(lens_eff)[-1])
             if edge is None or not math.isfinite(edge["height_mm"]) or edge["height_mm"] == 0:
                 raise ValueError("原处方最大视场主光线无法确定像面宽度，请检查视场和孔径。")
             half_h_mm = abs(edge["height_mm"])
+        distance_m = (_sensor_selection(lens_eff, ref_line, spec, half_h_mm, depth, selected, source_ratio)
+                      if selected.any() else None)
+        if (spec.refocus_for_distance or spec.motion_speed_mps) and distance_m is None:
+            raise ValueError("选中目标在当前探测器内不可见，请检查机位、遮挡和有效像面。")
 
-    if distance_m is not None:
+    if distance_m is not None and (not stage or spec.refocus_for_distance or spec.motion_speed_mps):
         lens_eff = lens_eff.model_copy(update={"object_distance_mm": distance_m * 1000})
     refocus_shift_mm = 0.
     if spec.refocus_for_distance:
@@ -903,71 +1035,96 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             dist_info.update(target_size_m=size_m, target_size_is_default=spec.target_size_m is None,
                              fill_ratio=fill_ratio)
 
-    # 目标按可见表面中值追迹，剩余前景、背景按物方屈光度分区。天空按无穷远处理。
+    # 静态场景的深度分区只取决于场景本身。选中掩码只用于量测。
     layers = []
     primary = source_img
+    primary_selection = None
     if stage:
-        mask = selected[:, :, None] if is_color else selected
-        primary = source_img * mask
-        background = source_img * ~mask
-        active = field & ~selected
+        separate = spec.refocus_for_distance or spec.motion_speed_mps > 0
+        active = field & ~selected if separate else field
+        background = source_img
+        if separate:
+            primary_selection = selected
+            primary = source_img * (selected[:, :, None] if is_color else selected)
         if spec.motion_speed_mps:
-            if distance_m is None or not spec.background_image_b64 or not spec.background_depth_b64:
-                raise ValueError("目标运动需要可见目标和移除该目标后的背景图与深度。")
+            if not spec.background_image_b64 or not spec.background_depth_b64:
+                raise ValueError("目标运动需要移除目标后的背景图与深度。")
             background = _build_target_image(spec.model_copy(update={"source_image_b64": spec.background_image_b64}), is_color)
             depth, _ = _depth_map(spec.background_depth_b64, n)
-            # 在透视源图按横向位移曝光，静止遮挡物仍在运动目标之前。
-            length = spec.motion_speed_mps * spec.exposure_ms * .001 * n / fov_width_m
+            length = spec.motion_speed_mps * spec.exposure_ms * .001 * n / (fov_width_m * source_ratio)
             kernel = _motion_kernel(length, spec.motion_angle_deg, n)
             front = (depth > 0) & (depth < distance_m * 1000) & ~selected
-            cover = np.clip(_blur(selected.astype(float), kernel), 0., 1.)
+            cover = np.clip(_blur(selected.astype(source_img.dtype), kernel), 0., 1.)
             cover[front] = 0
             primary = _blur(primary, kernel)
             primary[front] = 0
             background *= 1 - (cover[:, :, None] if is_color else cover)
+            del cover, kernel, front
             active = field
-        for z, part in _depth_layers(depth, active):
-            if selected.any() and z == lens_eff.object_distance_mm:
-                primary[part] += background[part]
-            else:
-                layers.append((z, part))
-        if not selected.any() and layers:
-            # 无选中目标时以覆盖面积最大的实际物面报告参考像质。
-            z, part = max(layers, key=lambda entry: np.count_nonzero(entry[1]))
-            layers = [(d, m) for d, m in layers if m is not part]
+        layers = list(_depth_layers(depth, active))
+        if not separate:
+            layers.sort(key=lambda item: np.count_nonzero(item[1]), reverse=True)
+            z, part = layers.pop(0)
             lens_eff = lens_eff.model_copy(update={"object_distance_mm": z})
             ref_sys = optic(lens_eff, ref_line)
-            primary[part] = background[part]
+            primary = background * (part[:, :, None] if is_color else part)
+            primary_selection = selected & part
+        jobs.progress("追迹参考物面", 0, len(layers) + 1)
 
     sim_img, inside, half_h_mm, visible, ref_zones, max_dist_pct, corner_ri_pct = _trace_image_layer(
-        lens_eff, spec, ch_lines, primary, half_h_mm, selected)
+        lens_eff, spec, ch_lines, primary, half_h_mm, primary_selection, source_ratio)
+    del primary
     layer_depths = [lens_eff.object_distance_mm]
     for z, part in layers:
+        name = "无穷远" if z is None else f"{z / 1000:g} m"
+        jobs.progress(f"景深追迹 · {name}", len(layer_depths), len(layers)+1)
         plane = lens_eff.model_copy(update={"object_distance_mm": z})
         contribution = background * (part[:, :, None] if is_color else part)
+        measure = None if separate else selected & part
         try:
-            extra, valid, *_ = _trace_image_layer(plane, spec, ch_lines, contribution, half_h_mm)
+            extra, valid, _, projected, *_ = _trace_image_layer(
+                plane, spec, ch_lines, contribution, half_h_mm, measure, source_ratio)
         except (ValueError, ArithmeticError) as exc:
-            name = "无穷远" if z is None else f"{z / 1000:g} m"
             raise ValueError(f"景深分层 {name} 追迹失败，{exc}") from exc
         sim_img += extra
         inside |= valid
+        if projected is not None:
+            visible |= projected
         layer_depths.append(z)
-    grid_pitch_um = 2 * half_h_mm * 1000 / n
-    pitch_um = spec.sensor_pixel_pitch_um
+        del extra, contribution
+    if stage:
+        jobs.progress("合成探测器图像", len(layer_depths), len(layer_depths))
+        del depth, background, layers
+        if not visible.any():
+            if separate:
+                raise ValueError("选中目标未落入传感器有效区域，请调整构图后重试。")
+            dist_info = None
+        # 在相同的物理网格上给出无畸变、无模糊的近轴参考投影，供像素对照。
+        from .fields import _paraxial_chief_scale
+        x, y, grid_pitch_um = _image_grid(spec, half_h_mm)
+        scale = abs(_paraxial_chief_scale(lens_eff, ref_line)[1]) * (lens_eff.object_distance_mm or 1.)
+        extent = scale * math.tan(math.radians(max_field))
+        step = 2 * extent * source_ratio / n
+        coords = np.broadcast_arrays((n-1)/2 - y / step, (n-1)/2 + x / step)
+        def project(channel):
+            return map_coordinates(channel, coords, order=1, mode="constant")
+        source_img = (np.stack([project(c) for c in source_img.transpose(2, 0, 1)], axis=-1)
+                      if is_color else project(source_img))
+        source_img[np.hypot(x, y) > extent] = 0.
+    else:
+        grid_pitch_um = 2 * half_h_mm * 1000 / n
+    pitch_um = detector.pitch_um if detector else spec.sensor_pixel_pitch_um
     if pitch_um is None and not stage:
         pitch_um = grid_pitch_um
     if pitch_um and pitch_um > 2 * half_h_mm * 1000:
         raise ValueError("像元间距超过像面宽度。")
     sampling = None
     if stage and visible.any():
-        rows, cols = np.nonzero(visible)
-        width, height = int(np.ptp(cols)) + 1, int(np.ptp(rows)) + 1
-        sampling = dict(visible_samples=int(rows.size), width_samples=width, height_samples=height,
+        width = int(np.ptp(np.flatnonzero(visible.any(axis=0)))) + 1
+        height = int(np.ptp(np.flatnonzero(visible.any(axis=1)))) + 1
+        sampling = dict(visible_samples=int(np.count_nonzero(visible)), width_samples=width, height_samples=height,
                         width_px=width * grid_pitch_um / pitch_um if pitch_um else None,
                         height_px=height * grid_pitch_um / pitch_um if pitch_um else None)
-    elif stage and distance_m is not None and (spec.refocus_for_distance or spec.motion_speed_mps):
-        raise ValueError("选中目标未落入传感器有效区域，请调整构图后重试。")
     if dist_info is not None:
         if pitch_um:
             dist_info["gsd_mm"] = distance_m * pitch_um / efl_mm
@@ -1007,6 +1164,8 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
         else:
             sim_img = weights @ sim_img @ weights.T
         inside = (weights @ inside.astype(float) @ weights.T) > 0
+        if visible is not None:
+            visible = (weights @ visible.astype(float) @ weights.T) >= .5
 
     illum_info = None
     active_lux = None if spec.spectral_mode.startswith("lwir_") else (
@@ -1028,6 +1187,8 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             read_noise_e=float(spec.read_noise_e),
             auto_gain=bool(spec.auto_gain),
             preset=spec.illumination_preset,
+            target_mask=visible,
+            fill_factor=detector.fill_factor if detector else 1.,
         )
 
     spectral_info = None
@@ -1050,7 +1211,10 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
         "wavelengths_nm": [lens_eff.wavelengths[li] for li in ch_lines],
         "reference_wavelength_nm": lens_eff.wavelengths[ref_line],
         "image_size_px": n,
-        "sensor_width_mm": float(2.0 * half_h_mm),
+        "sensor_width_mm": float(grid_pitch_um * sim_img.shape[1] / 1000),
+        "output_width_px": int(sim_img.shape[1]),
+        "output_height_px": int(sim_img.shape[0]),
+        "detector": detector.model_dump() if detector else None,
         "sensor_height_mm": float(2.0 * half_h_mm),
         "pixel_pitch_um": pitch_um,
         "grid_pitch_um": grid_pitch_um,

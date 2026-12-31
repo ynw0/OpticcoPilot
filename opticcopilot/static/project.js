@@ -38,6 +38,7 @@ function projectInput() {
     format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
     history:conversation, chat_title:chatTitle,saved_chats:savedChats,requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
+    stage3d:projectTabs.get(currentProjectTabId)?.stage3d??null,
     optimize:JSON.parse(savedPlans.get("optimize") ?? "null"),
     zoom:JSON.parse(savedPlans.get("zoom") ?? "null"),
     tolerance:JSON.parse(savedPlans.get("tolerance") ?? "null"),
@@ -648,6 +649,7 @@ function restoreProject(data,recovered=false) {
   if(tab)tab.version={active:null,checkout:null};
   clearProjectTabSession();
   clearChat(true); clearPlans();
+  if(tab)tab.stage3d=data.stage3d??null;
   projectMemory=structuredClone(data.project_memory ?? emptyProjectMemory());
   candidateArchive=structuredClone(data.candidate_archive ?? []);
   requirementsRecord=data.requirements ?? null;

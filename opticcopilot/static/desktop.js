@@ -875,10 +875,14 @@ function openStage3DWindow() {
   initWindow(win);
   openWindow(win.id,"3D 仿真");
 
-  const st=createStage3DState({open:true});
+  const tab=projectTabs.get(currentProjectTabId);
+  const st=createStage3DState(tab?.stage3d??{});
   win._stage3dApi=mountDirectorStage3D(body,st,{
     readLens:read,
-    onSimulateFrame:(lens,args)=>request("tool/image_simulation",{lens,args}),
+    saveScene:scene=>{
+      if(tab)tab.stage3d=scene;
+      if(tab?.id===currentProjectTabId)refreshProjectState();
+    },
   });
   win._stage3dApi.syncLens?.(current);
   return win;

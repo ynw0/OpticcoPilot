@@ -59,12 +59,16 @@ function reviewZmx(report, name) {
   const table = document.createElement("table");
   table.innerHTML = "<thead><tr><th>面</th><th>面型</th><th>基圆半径 mm</th><th>X 旋转半径 mm</th><th>间隔 mm</th><th>原始玻璃</th><th>解析后的介质</th><th>材料来源</th><th>膜系</th><th>半口径 mm</th></tr></thead>";
   const body = table.createTBody();
+  const hasQ=next.surfaces.some(s=>["qcon","qbfs"].includes(s.surface_type));
+  if(hasQ)table.tHead.rows[0].append(reportElement("th","Q 型参数 mm"));
   next.surfaces.forEach((s,i) => {
     const row = body.insertRow();
     for (const value of [String(i+1)+(s.stop?" 光阑":""),surfaceKindLabel(s),s.radius == null?"∞":fmt(s.radius,5),
       s.surface_type==="toroidal"?s.radius_x??"∞":"—",
       fmt(s.gap,5),report.glass_sources?.[i]?.requested??"—",s.n,report.glass_sources?.[i]?.origin==="builtin"?"内置 AGF":report.glass_sources?.[i]?.source??"—",report.source_coatings[i] || s.coating,fmt(s.clear,5)])
       row.insertCell().textContent = value;
+    if(hasQ)row.insertCell().textContent=["qcon","qbfs"].includes(s.surface_type)?
+      ["归一化半径 "+s.norm_radius,...qKeys.filter(k=>s[k]).map(k=>k.toUpperCase()+" "+s[k])].join(" · "):"—";
   });
   const indices=document.createElement("details"), indexTitle=document.createElement("summary");
   indexTitle.textContent="逐面折射率 · "+next.wavelengths.length+" 条谱线";
@@ -173,14 +177,16 @@ function reviewZmx(report, name) {
   const surfaceCsv=control("导出导入逐面 CSV",()=>saveTableCsv(next.name+"-转换逐面",
     ["面号","光阑","原始玻璃","解析后的介质","目录","材料来源",
      "转换后曲率半径 mm","转换后间隔 mm","转换后半口径 mm","原始膜系记录","实际界面模型","实际膜层 JSON",
-     "面型","X 旋转半径 mm","圆锥系数","A2","A3","A4","A5","A6","A7","A8","A9","A10","A12","A14"],
+     "面型","X 旋转半径 mm","圆锥系数","A2","A3","A4","A5","A6","A7","A8","A9","A10","A12","A14",
+     ...(hasQ?["归一化半径 mm",...qKeys.map(k=>k.toUpperCase()+" mm")]:[])],
     next.surfaces.map((s,i)=>{
       const origin=report.glass_sources?.[i],code=origin?.resolved??s.n;
       const catalog=typeof code==="string"&&code.includes(":")?code.split(":").slice(0,-1).join(":"):"";
       return [i+1,s.stop,origin?.requested,s.n,catalog,origin?.origin==="builtin"?"内置 AGF":origin?.source,
         s.radius==null?"∞":s.radius,s.gap,s.clear,report.source_coatings?.[i],s.coating,
         s.layers==null?null:JSON.stringify(s.layers),surfaceKindLabel(s),
-        s.surface_type==="toroidal"?s.radius_x??"∞":null,s.conic,s.a2,...asphericKeys.map(k=>s[k]),s.a12,s.a14];
+        s.surface_type==="toroidal"?s.radius_x??"∞":null,s.conic,s.a2,...asphericKeys.map(k=>s[k]),s.a12,s.a14,
+        ...(hasQ?[s.norm_radius,...qKeys.map(k=>s[k])]:[])];
     })));
   const project=async()=>report.project??await request("project",{
     format:"opticcopilot.project/1",lens:next,candidate:null,history:[],optimize:report.candidate_plan??null,tolerance:null,
@@ -644,7 +650,7 @@ async function openZosCompare() {
     message.textContent="";
     result.replaceChildren();
     hint.textContent=optimize()?
-      "需已保存单结构优化表与正权重 MFE 评价行；限无穷远 EPD 标准面（增量填 0 禁止 RMS 增大）。":({
+      "需已保存单结构优化表与正权重 MFE 评价行。限无穷远 EPD 标准面和 Q 型面（增量填 0 禁止 RMS 增大）。":({
       prepare:"生成离线 ZMX 与 Windows 复算脚本，不启动 OpticStudio。",
       standalone:"调用本机授权 OpticStudio 独立实例并回读 .zos 复核。",
       extension:"只读连接已启用 Interactive Extension 的实例（0 = 默认），不修改原处方。"

@@ -589,6 +589,7 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     comment: "备注", radius: "半径", gap: "轴向间距", n: "折射率",
     clear: "通光半径", conic: "圆锥系数", stop: "光阑",
     surface_type:"面型",radius_x:"X 旋转半径",a2:"A2",a12:"A12",a14:"A14",
+    norm_radius:"归一化半径 mm", ...Object.fromEntries(qKeys.map(k=>[k,k.toUpperCase()+" mm"])),
     coating:"界面", layers:"膜层", apertures:"孔径与遮光", ...Object.fromEntries(asphericKeys.map(k => [k,k.toUpperCase()])),
   };
   for(let i=0;i<Math.max(lens.surfaces.length,next.surfaces.length);i++){

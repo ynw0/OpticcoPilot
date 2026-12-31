@@ -130,8 +130,6 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
 
     require_coaxial(lens, "当前 ZMX 导出", allow_toroidal=True, allow_freeform=True)
     require_transmissive(lens, "当前 ZMX 导出")
-    if any(s.surface_type == "qbfs" for s in lens.surfaces):
-        raise ValueError("ZMX 导出尚未映射 Qbfs 系数，请保存为本机工程。")
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
     requested_line = line
@@ -172,9 +170,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
     notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
-    if any(s.surface_type == "qcon" for s in lens.surfaces):
-        notes.append("Qcon 按等价 EVENASPH 导出。Q 系数和变量标记保留在本机工程。")
-        variables = [v for v in variables if not v.parameter.startswith("q")]
+    if any(s.is_q for s in lens.surfaces):
+        notes.append("Qbfs 和 Qcon 均按原生 QED_TYPE 写入 Q0–Q7，零值变量也保留。")
     if line != requested_line:
         reason = "视场像高" if lens.field_type.endswith("image_height") else "F/#"
         notes.append(f"为保留{reason}，主波长采用参考谱线 {lens.wavelengths[line]:g} nm。")
@@ -194,7 +191,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     previous = 1
     native_glasses = set()
     for i, s in enumerate(lens.surfaces, 1):
-        geom = s.geometry()
+        # Optiland 编码器没有 QED_TYPE，用标准基底写公共字段，随后补入原生 XDAT。
+        geom = {"surface_type": "standard"} if s.is_q else s.geometry()
         if i in steps:
             if s.is_q:
                 raise ValueError(f"S{i} 的 A 系数拾取与 Q 型基函数不兼容。")
@@ -283,6 +281,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             record = f'  CURV {args[0]} {face["radius"]} ""'
         elif key == "GLAS" and "n" in face:
             record = "  GLAS "+" ".join([args[0], face["n"], *args[3:]])
+        elif key == "TYPE" and 1 <= index <= len(lens.surfaces) and lens.surfaces[index-1].is_q:
+            record = "  TYPE QED_TYPE"
         elif key == "TYPE" and 1 <= index <= len(lens.surfaces) and lens.surfaces[index-1].is_freeform:
             s = lens.surfaces[index-1]
             zmx_type = "XPOLYNOM" if s.is_polynomial else ("SZERNIKE" if s.zernike_type == "noll" else "FZERNSAG")
@@ -321,7 +321,13 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                 lines.append(f"  CONI {s.conic:.16E}")
                 if "conic" in face:
                     lines.append("  "+face["conic"])
-            if s.is_polynomial:
+            if s.is_q:
+                terms = s.native_q(face)
+                values = [int(s.surface_type == "qcon"), len(terms), s.norm_radius/scale, *(c/scale for c in terms)]
+                for slot, value in enumerate(values, 1):
+                    variable = int(f"q{slot-4}" in face)
+                    lines.append(f'  XDAT {slot} {value:.16E} {variable} 0 1 0 0 ""')
+            elif s.is_polynomial:
                 norm_r_mm = s.norm_radius if s.norm_radius is not None else s.clear
                 terms = {}
                 for term_idx, (pi, pj) in enumerate(XY_POLY_ORDER, 1):

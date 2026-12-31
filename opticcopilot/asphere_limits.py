@@ -26,16 +26,21 @@ def slope_limits(s):
     p = Polynomial([0., *(k*(k-1)*v*a**(k-2) for k, v in s.meridian_terms())])
     if s.is_q:
         p = s.q_terms[2](Polynomial([0., a]))
-        if s.surface_type == "qbfs":
-            # 球面与偏离通分，z'' 的符号只由分子决定。
-            p += c*Polynomial([1., 0., -b])
-            b = c = 0.
-    derivative = p.deriv()*Polynomial([1., 0., -b]) - p*Polynomial([0., 3*b])
+    base = Polynomial([1., 0., -b])
+    if s.surface_type == "qbfs":
+        # 将总二阶导数乘上正的 B^(3/2)，得 g = c + P/(A^(3/2) B)。
+        normal = Polynomial([1., 0., -s.q_terms[3]*a*a])
+        derivative = p.deriv()*normal*base - p*(1.5*normal.deriv()*base + normal*base.deriv())
+
+        def g(t):
+            return c + p(t)/(normal(t)**1.5*base(t))
+    else:
+        derivative = p.deriv()*base + 1.5*p*base.deriv()
+
+        def g(t):
+            return c + p(t)*base(t)**1.5
+
     cuts = [0., *(float(x.real) for x in derivative.roots() if abs(x.imag) < 1e-10 and 0 < x.real < 1), 1.]
-
-    def g(t):
-        return c + p(t)*(1-b*t*t)**1.5
-
     roots = []
     left = 0.
     for right in cuts[1:]:

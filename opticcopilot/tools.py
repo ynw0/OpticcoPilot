@@ -186,8 +186,8 @@ TOOLS = {
     "zos_connection": (ZosConnection, "检查服务端 ZOS-API 环境。environment 不连接，standalone 实际启动独立实例，extension 只读连接交互扩展。读取授权和版本后断开。"),
     "zos_lde": (ZosLde, "report 传 ZOS-API 回读报告。交互扩展或指定文件先留空 selected 列出差异，再指定单元格复算。原生 DLS 须传原 plan 和包含 native_trace 的报告，留空 selected，整组复算同瞳点光斑。仅返回待审候选，不写回原生工程。"),
     "zos_optimize": (ZosOptimize, "将当前单结构优化方案的评价表和有界变量交给 ZOS-API。prepare 仅生成优化包，standalone 在授权 Windows 独立副本运行原生 DLS 并逐场逐色追迹。max_rms_increase_um 指定每个工况允许的 RMS 增量。结果须用 zos_lde 复核，不自动采用。"),
-    "zos_compare": (ZosCompare, "当前无穷远 EPD 标准面基准处方的 ZOS-API 对照。prepare 仅生成复核包和本地参考，standalone 用已授权 Windows 独立实例回读 ZMX、保存重载 ZOS，extension 只读核对已打开的交互扩展。报告逐项差异及共同光线像面偏差，返回 ZIP。"),
-    "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，像方和近轴工作 F/# 按 working_fno_line 定义，柱面与环曲面的方向 F/# 逐结构导出固定入瞳直径，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
+    "zos_compare": (ZosCompare, "无穷远 EPD 标准面和 Q 型面的 ZOS-API 对照。prepare 仅生成复核包和本地参考，standalone 用已授权 Windows 独立实例回读 ZMX、保存重载 ZOS，extension 只读核对已打开的交互扩展。报告逐项差异及共同光线像面偏差，返回 ZIP。"),
+    "zmx_export": (ZmxExport, "将当前镜头导出为顺序 ZMX，Qbfs 和 Qcon 采用原生 QED_TYPE，返回 UTF-16LE 文件的 Base64、依赖清单和可选附件 ZIP。line 指定主波长，像方和近轴工作 F/# 按 working_fno_line 定义，柱面与环曲面的方向 F/# 逐结构导出固定入瞳直径，configurations 传入除基准外的完整结构表，variables 指定共享变量标记，operands 指定评价表。请核对 merit_count 与 notes。"),
     "zemax_sample": (Sample, "从已登记的 key 读取 ZMX 顺序镜头数据快照，追迹并生成候选，需核对 notes 中的转换范围。"),
     "glasses": (GlassQuery, "检索 Optiland 与本机 AGF 目录玻璃。wavelengths 使用 nm，返回可填入 n 的完整代号及各谱线折射率。"),
     "optimization_targets": (
@@ -343,7 +343,7 @@ TOOLS = {
     "optimize": (
         Optimization,
         "stages={} 分阶段开放曲率、像距、厚度与高阶项并按原表终审。glass_surfaces 指定模型玻璃入口面，catalog 选吸附目录。"
-        "asphere_surfaces 指定同步升阶面，basis=keep 保留面型，qcon 转换偶次面，qbfs 从球面起步。max_order=4/6/8/10 对应 A4/6/8/10 或 Q0/1/2/3，由 edge_um 的单项矢高峰值自动定界。按面限制 MAXSLOPE、INFLECT、SLOPEREV、BFSDEV/BFSRMS（μm）。"
+        "asphere_surfaces 指定同步升阶面，basis=keep 保留面型，qcon 转换偶次面，qbfs 从标准圆锥面起步。max_order=4+2n 对应 Qn（n=0–7），普通偶次面至 A10。分阶段时 Q 系数上下限可同时留空，由 edge_um 按单项矢高峰值定界。按面限制 MAXSLOPE、INFLECT、SLOPEREV、BFSDEV/BFSRMS（μm）。"
         "同轴透射系统可对末面 gap 设正数范围快速聚焦。无评价行时 limits.rms_axis 选 radial、x 或 y，按视场与波长权重计算方向质心 RMS 的均方值。"
         "在给定边界内优化并加密复算。variables 设置共享变量，结构 offsets 指定 lower 与 upper 后作为独立变量。采用时同时保存 candidate 和 candidate_plan。面号从 1 开始，gap 为到下一面的轴向距离。starts 包含原设计，max_evaluations 按每个起点计算。method=dls 使用有界阻尼最小二乘，initial_damping 控制初始阻尼，difference_step 为变量区间的差分比例。预算含差分和拒步，至少为变量总数加 2。method=orthogonal 为无导数正交下降，direction_step 和 direction_tolerance 按变量区间归一化。method=hammer 使用本地多起点扰动、拉丁超立方与 DLS 重优化，starts 最少 2，默认 6，hammer_radius 按变量区间归一。runs 记录各起点的停止原因和试步，Hammer 的 alternative 是该起点复核合格的设计，仅 improved 表示改善。可在 limits.field_rms 指定各视场的 RMS 半径上限。limits.operands 非空时替代默认 RMS 目标。"
         "trajectory 按起点和阶段记录实际变量、最差 RMS 工况、失败原因和入选复核点。",

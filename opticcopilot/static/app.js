@@ -175,7 +175,7 @@ function refreshSystem() {
 }
 const keys = ["radius", "gap", "n", "clear", "mech", "conic"];
 const asphericKeys = ["a3","a4","a5","a6","a7","a8","a9","a10"];
-const qKeys = ["q0","q1","q2","q3"];
+const qKeys = Array.from({length:8}, (_,i)=>"q"+i);
 function editorLensElements(surfs) {
   const elements=[];
   const isGlass = s => {
@@ -218,6 +218,7 @@ function surfaceCoordFields(s = {}) {
     radius_x: s.radius_x ?? null,
     a2:s.a2??0, a12:s.a12??0, a14:s.a14??0,
     ...Object.fromEntries(qKeys.map(k=>[k,s[k]??0])),
+    q_count:s.q_count??null,
     norm_radius: s.norm_radius ?? null,
     poly_coeffs: s.poly_coeffs ?? {},
     zernike_type: s.zernike_type ?? "noll",
@@ -374,7 +375,6 @@ function editor() {
         if (isCB && key !== "gap" && key !== "n") el.disabled = true;
         if (s.surface_type==="toroidal" && /^a[3579]$/.test(key)) el.disabled=true;
         if ((isFreeformSurface(s) || ["qbfs","qcon"].includes(s.surface_type)) && asphericKeys.includes(key)) el.disabled=true;
-        if (s.surface_type==="qbfs" && key==="conic") el.disabled=true;
       }
       const cell = tr.insertCell();
       cell.append(el);

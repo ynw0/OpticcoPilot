@@ -42,7 +42,7 @@ from .pupil import PupilSampling, working_field
 from .zernike import ZernikeSettings
 
 
-QParameter = Literal["q0", "q1", "q2", "q3"]
+QParameter = Literal["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"]
 
 
 class Parameter(Model):
@@ -56,8 +56,7 @@ class Parameter(Model):
             raise ValueError(f"S{self.surface}.{self.parameter} 由求解控制，请改动源参数或解除求解。")
         s = lens.surfaces[self.surface - 1]
         if (self.parameter.startswith("q") and not s.is_q
-                or s.is_q and self.parameter.startswith("a") and self.parameter[1:].isdigit()
-                or s.surface_type == "qbfs" and self.parameter == "conic"):
+                or s.is_q and self.parameter.startswith("a") and self.parameter[1:].isdigit()):
             raise ValueError(f"S{self.surface}.{self.parameter} 与当前面型不匹配。")
         if self.parameter in ("radius_x", "a2", "a12", "a14") and not s.is_toroidal:
             raise ValueError(f"S{self.surface}.{self.parameter} 仅适用于柱面或环曲面。")
@@ -197,8 +196,9 @@ class Configuration(Model):
                         rule["height_mm"] *= scale
             for surface in data["surfaces"]:
                 if surface["surface_type"] in ("qcon", "qbfs"):
-                    for key in ("norm_radius", "q0", "q1", "q2", "q3"):
-                        surface[key] *= scale
+                    surface["norm_radius"] *= scale
+                    for n in range(8):
+                        surface[f"q{n}"] *= scale
                 for key in ("gap", "clear", "mech", "radius", "radius_x"):
                     if surface[key] is not None:
                         surface[key] *= scale
@@ -999,9 +999,9 @@ class Stages(Model):
     nd_range: tuple[Positive, Positive] = (1.4, 2.1)
     vd_range: tuple[Positive, Positive] = (15, 100)
     neighbors: int = Field(default=3, ge=1, le=50, description="每片按实际色散挑选的候选数")
-    asphere_surfaces: list[int] = Field(default_factory=list, description="多面同步逐阶放开，A4/6/8/10 对应 Q0/1/2/3")
+    asphere_surfaces: list[int] = Field(default_factory=list, description="多面同步逐阶放开，普通面至 A10，Q 型面至 Q7")
     basis: Literal["keep", "qcon", "qbfs"] = Field(default="keep", description="保留面型，或在升阶时将指定面转为 Qcon / Qbfs")
-    max_order: Literal[4, 6, 8, 10] = 8
+    max_order: Literal[4, 6, 8, 10, 12, 14, 16, 18] = Field(default=8, description="Qn 的升阶序号为 4+2n")
     edge_um: Positive = Field(default=10, description="每项在起始净口径内的轴向矢高峰值变化 μm")
 
 

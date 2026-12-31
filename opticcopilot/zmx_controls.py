@@ -21,6 +21,12 @@ def _asphere(row, number):
 
 def _decode(key, args, i, rows, scale, primary):
     """返回本地参数、求解类型和参数。无法联动的求解明确标记为固定值。"""
+    if key == "XDAT":
+        n = int(args[0])-4
+        count = next((float(v) for k, v, *_ in rows[i]["xdat"] if int(k) == 2), 0)
+        if float(args[2]) != 1 or not 0 <= n < min(count, 8):
+            raise ValueError(f"QED_TYPE 的 XDAT {args[0]} 只支持有效 Q0–Q7 的变量标记。")
+        return f"q{n}", "variable", {}
     if key == "CURV":
         if int(args[1]) == 1:
             if float(args[0]) == 0:
@@ -176,6 +182,8 @@ def export_controls(lens, variables, line, scale, notes, configurations):
             i, key = variable.surface, variable.parameter
             if lens.surfaces[i-1].is_toroidal and key in TOROIDAL_PARAMS:
                 controls[i][key] = f"VPAR {TOROIDAL_PARAMS.index(key)+1}"
+            elif key.startswith("q"):
+                controls[i][key] = f"XDAT {int(key[1:])+4}"
             elif key.startswith("a"):
                 controls[i][key] = f"VPAR {int(key[1:])//step}"
             elif key == "clear":

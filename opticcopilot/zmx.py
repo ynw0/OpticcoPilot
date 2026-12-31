@@ -135,6 +135,8 @@ def _parse(text):
         elif key == "PARM":
             current.setdefault("parameters", []).append(args)
         elif key == "XDAT":
+            if current.get("TYPE", [""])[0].upper() == "QED_TYPE" and len(args) > 2 and _number(args, 2):
+                current.setdefault("controls", []).append((line, key, args, raw.strip()))
             if current.get("TYPE", [""])[0].upper() == "TOROIDAL":
                 if int(args[0]) != 2 and _number(args, 1):
                     raise ValueError(f"第 {line} 行 TOROIDAL 带有 Zernike 扩展，无法只用基底替代。")
@@ -345,9 +347,37 @@ def _freeform(kind, row, scale):
     return dict(surface_type="zernike", norm_radius=norm_r, zernike_type=zernike_type, zernike_coeffs=coeffs)
 
 
+def _q_asphere(row, scale):
+    """OpticStudio Q-Type Asphere 参数 13–115 对应文件 XDAT 1–103。"""
+    if any(_number(p, 1) for p in row.get("parameters", [])):
+        raise ValueError("QED_TYPE 带有无法映射的非零 PARM。")
+    data = {}
+    for record in row.get("xdat", []):
+        slot = int(record[0])
+        if not 1 <= slot <= 103 or slot in data:
+            raise ValueError(f"QED_TYPE 的 XDAT {slot} 越界或重复。")
+        data[slot] = _number(record, 1)
+    if data.get(1) not in (0, 1):
+        raise ValueError("QED_TYPE 的 XDAT 1 须为 0（Qbfs）或 1（Qcon）。")
+    count = data.get(2, -1)
+    if not 0 <= count <= 100 or count != int(count):
+        raise ValueError("QED_TYPE 的 XDAT 2 须为 0 至 100 的整数项数。")
+    if data.get(3, 0) <= 0:
+        raise ValueError("QED_TYPE 缺少正的归一化半径 XDAT 3。")
+    surface = dict(surface_type="qcon" if data[1] else "qbfs", norm_radius=data[3]*scale, q_count=int(count))
+    for slot, value in data.items():
+        if slot < 4 or not value:
+            continue
+        n = slot-4
+        if n >= count or n >= 8:
+            raise ValueError(f"QED_TYPE 非零 Q{n} 超出声明项数 {int(count)} 或本地 Q7 上限。")
+        surface[f"q{n}"] = value*scale
+    return surface
+
+
 def _surface(row, sources, primary, previous, archive_id, scale, glass):
     kind = row["TYPE"][0].upper()
-    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL", "XPOLYNOM", "SZERNIKE", "FZERNSAG"):
+    if kind not in ("STANDARD", "EVENASPH", "ODDASPHE", "QED_TYPE", "TOROIDAL", "XPOLYNOM", "SZERNIKE", "FZERNSAG"):
         raise ValueError(f"不支持面型 {kind}。")
     if len(row.get("HIDE", [])) >= 6 and _number(row["HIDE"], 5):
         raise ValueError("文件包含被忽略的面。")
@@ -369,6 +399,8 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
             surface["mech"] = max(mcsd, clear_mm)
     if kind == "TOROIDAL":
         surface.update(_toroidal(row, scale))
+    elif kind == "QED_TYPE":
+        surface.update(_q_asphere(row, scale))
     elif kind in ("XPOLYNOM", "SZERNIKE", "FZERNSAG"):
         surface.update(_freeform(kind, row, scale))
     else:
@@ -526,6 +558,8 @@ def convert(raw, fallback="ZMX", *, catalog_aliases=None, archive_id=None):
         if "FLAP" in row and s.apertures:
             notes.append(f"S{i} 的偏心或异径 FLAP 按文件当前半径导入，调整净半口径时不联动。")
     plan, merit = import_merit(header, lens, plan, MM_PER_UNIT[unit], primary, omitted, notes)
+    if any(s.is_q for s in lens.surfaces):
+        notes.append("QED_TYPE 的基底、归一化半径、Q0–Q7 和系数变量已按 XDAT 转换。Q 系数以 mm 表示。")
     if lens.has_toroid:
         notes.append("TOROIDAL 保留 X 旋转半径与 Y 基底及偶次项。请用 EFLX、EFLY 指定方向焦距，用 RMSX、RMSY 控制线焦宽度。")
         if lens.uses_fno:

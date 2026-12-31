@@ -105,7 +105,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "4) 求解器 solves：pickup 从同量纲 source_parameter 拾取（乘 factor 加 offset），material 联动材料，edge 控边厚，length 控面间总长，paraxial_focus/ray_height 控末像距，power/marginal_slope（mode=f_number 控近轴 F/#）/ray_angle 控半径，均指定 wavelength_nm。用 solve_report 复核残差，保留已有求解，受控单元格不得独立优化或偏移；"
             "5) optimize 支持 dls/orthogonal/hammer；快速聚焦只调末面 gap，无评价行时 limits.rms_axis 可选 radial/x/y；优化停滞不能证明结构不可能或片数不足；"
             "6) candidate_study 同条件并行比较 1–8 个额外起点，从空白开始先用 propose 建基准，best_number 只在通过硬约束方案中排名，complete=false 说明未完成项；"
-            "Q 型面选 surface_type=qbfs（球基底）或 qcon，norm_radius≥clear，q0–q3 单位 mm。stages.basis=qcon 可对多面偶次项等价换基，qbfs 从球面起步，自动按峰值定界，max_order=4/6/8/10 对应 Q0/1/2/3。"
+            "Q 型面选 surface_type=qbfs 或 qcon，norm_radius≥clear，q0–q7 单位 mm。stages.basis=qcon 可对多面偶次项等价换基，qbfs 从标准圆锥面起步。max_order=4+2n 对应 Qn。分阶段时 Q 系数可留空上下限，按单项峰值自动定界。"
             "7) optimize.stages 可设 glass_surfaces、catalog 与 asphere_surfaces、max_order、edge_um。由净半径换算边界，禁止模型估填高阶系数范围。模型玻璃只供搜索，吸附实材后复核二级光谱。MAXSLOPE 控斜率，SLOPEREV 连续抑制反弯，INFLECT 控拐点数，BFSDEV/BFSRMS 单位 μm。asphere_study 逐面评估偶次非球面化实算收益，区分拟合误差与矢高变化；reverse_elements 只读试翻完整镜组，不改变原处方。"
         ),
     ),

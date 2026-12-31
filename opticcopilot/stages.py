@@ -140,10 +140,21 @@ def staged_optimize(lens, plan, *, record_trace):
         return int(v.parameter[1:]) if v.parameter.startswith("a") else 0
 
     # 按升阶后的维数检查预算，避免到最后一阶段才发现无法完成一次差分。
+    # ZMX 只带变量标记。仅为无边界的 Q 系数按单项峰值补齐范围，手工边界原样保留。
+    if any(not isinstance(v, Variable) and v.parameter.startswith("q") for v in plan.variables):
+        plan.check_variables(lens)
+        plan = plan.model_copy(update=dict(variables=[
+            Variable(**edge_variable(lens.surfaces[v.surface-1], v.surface, degree(v), settings.edge_um))
+            if not isinstance(v, Variable) and v.parameter.startswith("q") else v for v in plan.variables
+        ]))
     plan.check_variables(lens, require_bounds=True)
     geometric = [v for v in plan.variables if not degree(v)]
     terms = {(v.surface, degree(v)) for v in plan.variables if degree(v)}
-    terms.update((i, k) for i in settings.asphere_surfaces for k in range(4, settings.max_order+1, 2))
+    requested = {(i, k) for i in settings.asphere_surfaces for k in range(4, settings.max_order+1, 2)
+                 if k <= 10 or settings.basis != "keep" or lens.surfaces[i-1].is_q}
+    if settings.max_order > 10 and requested and not any(k > 10 for _, k in requested):
+        raise ValueError("Q4–Q7 需要选择 Q 型面或指定 Q 型升阶基函数。")
+    terms.update(requested)
     dimension = len(geometric) + len(terms)
     required = len(geometric) + max(len(terms), 2*len(seeds)) + 2
     if plan.method == "differential_evolution":
@@ -215,14 +226,15 @@ def staged_optimize(lens, plan, *, record_trace):
     # 同一面后续升阶沿用首次开放前的口径与基底。
     reference = work
     variables = list(plan.variables)
-    for order in range(4, 11, 2):
-        if order <= settings.max_order:
-            for i in settings.asphere_surfaces:
-                surface = reference.surfaces[i-1]
-                if surface.is_toroidal or surface.is_freeform or surface.is_coordinate_break:
-                    raise ValueError(f"S{i} 自动升阶需要旋转对称面。")
-                if not any(v.surface == i and degree(v) == order for v in variables):
-                    variables.append(Variable(**edge_variable(surface, i, order, settings.edge_um)))
+    for order in sorted({k for _, k in terms}):
+        for i in settings.asphere_surfaces:
+            if (i, order) not in requested:
+                continue
+            surface = reference.surfaces[i-1]
+            if surface.is_toroidal or surface.is_freeform or surface.is_coordinate_break:
+                raise ValueError(f"S{i} 自动升阶需要旋转对称面。")
+            if not any(v.surface == i and degree(v) == order for v in variables):
+                variables.append(Variable(**edge_variable(surface, i, order, settings.edge_um)))
         active = [v for v in variables if degree(v) <= order]
         opened = sorted({v.parameter.upper() for v in active if degree(v) == order})
         if opened:

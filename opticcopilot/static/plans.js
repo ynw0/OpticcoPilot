@@ -133,7 +133,7 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     : "蒙特卡洛公差分析";
   $("variableTitle").textContent = optimizing ? "共享变量" : "制造误差";
   if(optimizing && plan.variables.some(v=>v.lower==null||v.upper==null))
-    $("variableTitle").append(" · 优化前请补齐上下限");
+    $("variableTitle").append(" · 优化前补齐上下限，分阶段时 Q 系数可留空");
   if (!optimizing && current.solves.some(r=>opticalMethods.includes(r.kind)))
     $("variableTitle").append(" · 光学求解按名义值固定，仅显式补偿器可调节");
   const number = (
@@ -245,8 +245,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const nd=(stage.nd_range??[1.4,2.1]).map((n,i)=>number(group,i?"nd 上限":"nd 下限",n,true));
     const vd=(stage.vd_range??[15,100]).map((n,i)=>number(group,i?"Vd 上限":"Vd 下限",n,true));
     const aspheres=textField("升阶面号",(stage.asphere_surfaces??[]).join(", "),"如 2, 4, 6");
-    const basis=select(group,[["keep","保留面型"],["qcon","Qcon · 圆锥或偶次面"],["qbfs","Qbfs · 球面"]],stage.basis??"keep","升阶基函数");
-    const order=select(group,[4,6,8,10].map((n,i)=>[n,"A"+n+" / Q"+i]),stage.max_order??8,"非球面最高阶");
+    const basis=select(group,[["keep","保留面型"],["qcon","Qcon · 圆锥或偶次面"],["qbfs","Qbfs · 圆锥面"]],stage.basis??"keep","升阶基函数");
+    const order=select(group,qKeys.map((key,i)=>[4+2*i,(i<4?"A"+(4+2*i)+" / ":"")+key.toUpperCase()]),stage.max_order??8,"非球面最高阶");
     const edge=number(group,"单项峰值变化 ±μm",stage.edge_um??10,true);
     controls.append(caption,group);
     toggle.onchange=()=>group.disabled=group.hidden=!toggle.checked;
@@ -618,11 +618,12 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const submit = event.submitter?.value;
     if(optimizing) {
       const missing=parameters.findIndex((v,i)=>{
-        const needed=submit==="run" || (submit==="study" && variable()===i+1);
+        const autoQ=next.stages && qKeys.includes(v.parameter);
+        const needed=(submit==="run" && !autoQ) || (submit==="study" && variable()===i+1);
         return (v.lower==null)!==(v.upper==null) || (needed && v.lower==null);
       });
       if(missing>=0){
-        $("planError").textContent="共享变量第 "+(missing+1)+" 行请补齐上下限。仅复算评价时可将两项同时留空。";
+        $("planError").textContent="共享变量第 "+(missing+1)+" 行请补齐上下限。";
         $("variables").rows[missing].querySelector("input").focus();
         return;
       }

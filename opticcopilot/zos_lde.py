@@ -13,7 +13,7 @@ from .zos_compare import ZosCompare, ZosOptimize, _json, local_cases, prepare_re
 from .zos_runner import expected_readback, matches, spot_check
 
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(radius|gap|conic|clear)$")]
+Cell = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}\.(radius|gap|conic|clear|q[0-7])$")]
 
 
 # 只取复算所需的报告字段，不接受客户端对匹配、合格或候选的判定。
@@ -86,7 +86,7 @@ class LdeSelection(Model):
     selected: list[Cell] = Field(
         default_factory=list,
         max_length=400,
-        description="留空先查看变化。显式指定要复算的单元格，如 S2.gap、S1.radius、S3.conic、S4.clear。",
+        description="留空先查看变化。指定要复算的单元格，如 S2.gap、S1.radius、S3.conic、S4.clear、S5.q0。",
     )
 
 
@@ -109,6 +109,7 @@ def _changes(ref, stage):
         "Thickness mm": "gap",
         "Conic": "conic",
         "SemiDiameter mm": "clear",
+        **{f"Q{n} mm": f"q{n}" for n in range(8)},
     }
     changes = []
     blockers = []

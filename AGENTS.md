@@ -236,8 +236,10 @@ ruff format --check opticcopilot tests
 - [x] 连续模型玻璃。共同优化多片 nd、Vd 和几何参数，吸附到可用实玻璃后按实际色散重算。二级光谱须按实材复核。（stages.py · GlassPlan / _snap、materials_catalog.py，待核对 F/d/C 及实材组合，未运行测试）
 - [x] 分阶段优化。分批放开曲率、厚度、材料和多面偶次项，按净半径和允许边缘矢高给定边界，最后复核 MTF 与原始约束。（stages.py · staged_optimize、static/plans.js，待核对分阶段回退和边界，未运行测试）
 - [x] 加速多变量差分并扩展 Hammer 跨盆地搜索，保持预算、起点和可重复性。（dls.py、design.py、compute_pool.py，待核对串并行一致性和多起点重放，未运行测试）
-- [x] 接入球基底 Qbfs 与圆锥基底 Qcon 的 Q0–Q3，支持面属性、顶点曲率、加工约束、分阶段多面升阶、按单项峰值定界和偶次面等价转 Qcon。Qcon 可按 EVENASPH 导出。（forbes.py、model.py · Surface、stages.py、static/workspace.js、static/plans.js，未运行测试。待对照 Optiland、prysm 和 OpticStudio 的归一化、矢高、斜率、实光线与换基前后结果）
-- [ ] 核对原生 Q 型 ZMX 样本与高阶递推精度，扩展 Q3 以上项及原生读写。
+- [x] 首版接入球基底 Qbfs 与圆锥基底 Qcon 的 Q0–Q3，支持面属性、顶点曲率、加工约束、分阶段多面升阶、按单项峰值定界和偶次面等价转 Qcon。首版 Qcon 按 EVENASPH 导出，后续改为原生 QED_TYPE。（forbes.py、model.py · Surface、stages.py、static/workspace.js、static/plans.js，未运行测试。待对照 Optiland、prysm 和 OpticStudio 的归一化、矢高、斜率、实光线与换基前后结果）
+- [x] Qbfs 支持圆锥基底，Qbfs 与 Qcon 升至 Q7，分阶段优化按单项峰值补齐无界 Q 变量。（forbes.py · departure / peak_departure、model.py · Surface、asphere_limits.py · slope_limits、stages.py · staged_optimize、static/plans.js，未运行测试。待对照非零圆锥下的矢高、导数、拐点和高阶变量边界）
+- [x] 按 QED_TYPE / XDAT 导入导出 Q 型面、归一化半径和系数变量，接入 ZOS-API 逐项回读及原生 DLS。（zmx.py · _q_asphere、zmx_controls.py、zmx_export.py、zos_runner.py · _readback / _mfe、zos_lde.py、static/zemax.js，未运行测试。待在授权 Windows 核对长度单位、尾零项、零值变量及 DLS 保存重载）
+- [ ] 对照原生 OpticStudio 样本验证 Q 型面逐光线结果与高阶递推精度，扩展 Q7 以上项。
 - [x] 无限远同轴透射镜头按靶面和视角反求焦距，锁定近轴 BFL 或总长，复核全径片厚、净孔内全反射和各场到达率。（modeling.py · scale_lens、imaging.py · _check_tir、static/candidate-study.js，未运行测试，待核对前后平窗、两种锁定和临界角）
 
 - [x] 按谱线和视场用 WFNO、SFNO、TFNO 评价实光线四边缘、弧矢和子午工作 F/#，同一工况共用追迹结果。支持需求表生成评价行。（design.py · _operand_values、pupil.py · working_field、merit_wizard.py、static/studies.js，未运行测试）

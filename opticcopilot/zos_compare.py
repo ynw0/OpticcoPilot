@@ -77,7 +77,11 @@ def prescription_reference(lens, line, zmx, *, analysis=False):
     surfaces = []
     for s, row in zip(lens.surfaces, rows[1:-1], strict=True):
         shape = {}
-        if analysis:
+        if s.is_q:
+            shape.update(type="QTypeAsphere", q_type="Qbfs" if s.surface_type == "qbfs" else "Qcon",
+                         norm_radius=s.norm_radius, q=list(s.native_q()),
+                         coating=row.get("COAT", [""])[0].upper())
+        elif analysis:
             kind = row["TYPE"][0].upper()
             shape["type"] = {"STANDARD": "Standard", "EVENASPH": "EvenAsphere", "ODDASPHE": "OddAsphere"}[kind]
             shape["coating"] = row.get("COAT", [""])[0].upper()
@@ -252,7 +256,7 @@ def reference_limit(lens: Lens, *, analysis=False) -> str | None:
         if s.apertures:
             return f"S{i} 带面孔径或遮光，当前回读只核对净半口径。"
         if not analysis and (any(s.asphere) or s.coating == "film"):
-            return f"S{i} 对照仅支持无膜系的标准球面、平面及圆锥面。"
+            return f"S{i} 对照仅支持无膜系的标准面及 Q 型面。"
     return None
 
 
@@ -273,6 +277,14 @@ def prepare_reference(lens: Lens, spec: ZosCompare | ZosOptimize):
         > 150000
     ):
         raise ValueError("全部工况合计超过 150000 条光线，请减少瞳面环数。")
+    if isinstance(spec, ZosOptimize) and any(v.parameter.startswith("q") for v in spec.plan.variables):
+        # 在临时副本中为新增 Q 变量预留列，原镜头的声明项数保持不变。
+        spec.plan.check_variables(lens, require_bounds=True)
+        lens = lens.model_copy(deep=True)
+        for v in spec.plan.variables:
+            if v.parameter.startswith("q"):
+                s = lens.surfaces[v.surface-1]
+                s.q_count = len(s.native_q((v.parameter,)))
     export = export_zmx(lens, spec.line)
     zmx = b64decode(export["zmx"])
     ref, local = _reference(lens, spec, zmx)

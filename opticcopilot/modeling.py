@@ -695,7 +695,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
             else:
                 upd = {"conic": 0.0, **{fname: 0.0 for fname, _ in _ASPHERE_FIELDS}}
                 if surfs[idx].is_q:
-                    upd.update(q0=0., q1=0., q2=0., q3=0.)
+                    upd.update({f"q{n}": 0. for n in range(len(surfs[idx].q_coefficients))})
                 surfs[idx] = surfs[idx].model_copy(update=upd)
         note = f"已{'启用' if spec.enable_asphere else '清零'}面 {spec.surfaces} 的非球面项。"
 

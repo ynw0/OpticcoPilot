@@ -1821,8 +1821,8 @@ function surfaceProperties() {
     f.poly_coeffs.disabled = !isPoly;
     $("zernikePanel").hidden = !isZernike;
     f.zernike_coeffs.disabled = !isZernike;
-    $("baseCurvature").textContent=toroidal?"Y 基圆曲率":f.kind.value==="qbfs"?"基球曲率":"顶点曲率";
-    f.conic.disabled = f.conic.parentNode.hidden = isCB || f.kind.value === "qbfs";
+    $("baseCurvature").textContent=toroidal?"Y 基圆曲率":f.kind.value==="qbfs"?"基底曲率":"顶点曲率";
+    f.conic.disabled = f.conic.parentNode.hidden = isCB;
     $("aperturePanel").hidden = isCB;
     $("surfaceRegions").disabled = $("surfaceRegions").hidden = isCB;
     f.clear_mode.disabled = isCB;
@@ -1899,6 +1899,7 @@ function surfaceProperties() {
     s.surface_type = isCB ? "coordinate_break" : ["toroidal", "polynomial", "zernike", "qbfs", "qcon"].includes(f.kind.value) ? f.kind.value : "standard";
     s.radius_x = f.radius_x.disabled ? null : f.radius_x.valueAsNumber || null;
     s.norm_radius = !f.norm_radius.disabled && f.norm_radius.value.trim() !== "" ? f.norm_radius.valueAsNumber : null;
+    if (!["qbfs","qcon"].includes(s.surface_type)) s.q_count=null;
     s.poly_coeffs = isPoly ? parsedPoly : {};
     s.zernike_type = isZernike ? f.zernike_type.value : "noll";
     s.zernike_coeffs = isZernike ? parsedZernike : [];

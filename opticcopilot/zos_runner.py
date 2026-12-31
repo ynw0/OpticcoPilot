@@ -305,6 +305,12 @@ def expected_readback(ref):
             expected[prefix + "Coating"] = s["coating"]
             for j, coefficient in enumerate(s.get("parameters", []), 1):
                 expected[f"{prefix}Par{j}"] = coefficient
+        if s and "q" in s:
+            expected[prefix + "QType"] = s["q_type"]
+            expected[prefix + "NumberOfTerms"] = len(s["q"])
+            expected[prefix + "NormRadius mm"] = s["norm_radius"]
+            for j, coefficient in enumerate(s["q"]):
+                expected[f"{prefix}Q{j} mm"] = float(coefficient)
         expected[prefix + "Radius mm"] = (s or {}).get("radius") or 0.0
         expected[prefix + "Conic"] = float(s["conic"]) if s else 0.0
         expected.update({prefix + k: 0.0 for k in _ALIGNMENT})
@@ -328,7 +334,7 @@ def expected_readback(ref):
 
 def matches(key, expected, actual):
     if isinstance(expected, float):
-        if ".Par" in key:
+        if ".Par" in key or ".Q" in key:
             return type(actual) in (float, int) and math.isclose(actual, expected, rel_tol=1e-9)
         tol = 1e-7 if ".n(W" in key else 1e-8
         return type(actual) in (float, int) and math.isclose(
@@ -407,6 +413,14 @@ def _readback(system, ref):
         same_type = check(name + "Type", str(s.Type))
         if name + "Coating" in expected:
             check(name + "Coating", (s.Coating or "").upper())
+        if same_type and name + "QType" in expected:
+            q = s.SurfaceData
+            check(name + "QType", {0: "Qbfs", 1: "Qcon"}.get(int(q.QType), str(q.QType)))
+            check(name + "NormRadius mm", float(q.NormRadius))
+            term_count = int(q.NumberOfTerms)
+            if check(name + "NumberOfTerms", term_count):
+                for n in range(term_count):
+                    check(f"{name}Q{n} mm", float(q.GetAn(n)))
         if same_type and name + "Par1" in expected:
             from zospy import constants
 
@@ -699,6 +713,7 @@ VARIABLES = {
     "gap": ("ThicknessCell", "Thickness mm"),
     "radius": ("RadiusCell", "Radius mm"),
     "conic": ("ConicCell", "Conic"),
+    **{f"q{n}": (n, f"Q{n} mm") for n in range(8)},
 }
 
 
@@ -757,7 +772,9 @@ def _mfe(system, job, *, write=False):
         raise ValueError("MFE 回读的操作数数量与任务不符。")
     for var in job["variables"]:
         face, param = var["surface"], var["parameter"]
-        cell = getattr(system.LDE.GetSurfaceAt(face), VARIABLES[param][0])
+        surface = system.LDE.GetSurfaceAt(face)
+        column = VARIABLES[param][0]
+        cell = surface.SurfaceData.AnCell(column) if isinstance(column, int) else getattr(surface, column)
         if write and not cell.MakeSolveVariable():
             raise RuntimeError(f"无法将 S{face}.{param} 设为变量。")
         if str(cell.Solve) != "Variable":

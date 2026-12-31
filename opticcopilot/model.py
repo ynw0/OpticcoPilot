@@ -181,6 +181,11 @@ class Surface(Model):
     q1: float = 0
     q2: float = 0
     q3: float = 0
+    q4: float = 0
+    q5: float = 0
+    q6: float = 0
+    q7: float = 0
+    q_count: int | None = Field(default=None, ge=0, le=100, description="ZMX 原始 Q 项数，超过 Q7 的项须为零")
     norm_radius: Positive | None = Field(
         default=None,
         description="归一化半径 mm（Q 型必填，XY 多项式可选，Zernike 留空默认取净半口径）",
@@ -264,13 +269,22 @@ class Surface(Model):
 
     @property
     def q_coefficients(self):
-        return self.q0, self.q1, self.q2, self.q3
+        return self.q0, self.q1, self.q2, self.q3, self.q4, self.q5, self.q6, self.q7
+
+    def native_q(self, variables=()):
+        """保留文件项数。新增非零系数或零值变量时，展开到所需列。"""
+        q = self.q_coefficients
+        count = len(q) if self.q_count is None else self.q_count
+        for n, value in enumerate(q):
+            if value or f"q{n}" in variables:
+                count = max(count, n+1)
+        return q[:count] + (0.,)*max(0, count-len(q))
 
     @property
     def q_terms(self):
         if not self.norm_radius:
             raise ValueError("Q 型面需指定归一化半径。")
-        return departure(self.surface_type, self.q_coefficients, self.norm_radius, self.radius)
+        return departure(self)
 
     @property
     def curvature_offset(self):
@@ -374,8 +388,8 @@ class Surface(Model):
         u = height / self.radius if self.radius else 0.0 * height
         slope = u / (1 - (1 + self.conic) * u**2)**0.5
         if self.is_q:
-            _, first, _, b = self.q_terms
-            return slope + first(height)/(1-b*height**2)**1.5
+            _, first, _, a, b = self.q_terms
+            return slope + first(height)/((1-a*height**2)**.5*(1-b*height**2)**1.5)
         for k, coefficient in self.meridian_terms():
             slope += k * coefficient * height * abs(height)**(k-2)
         return slope
@@ -393,8 +407,8 @@ class Surface(Model):
         if self.is_toroidal:
             delta += r2*self.a2 + r2**6 * (self.a12 + r2*self.a14)
         if self.is_q:
-            p, _, _, b = self.q_terms
-            delta = p(height)/(1-b*r2)**.5
+            p, _, _, a, b = self.q_terms
+            delta = p(height)*((1-a*r2)/(1-b*r2))**.5
         if self.radius is None:
             return delta
         sqrt = np.sqrt if isinstance(height, np.ndarray) else math.sqrt
@@ -580,8 +594,6 @@ def resolve_surfaces(lens):
             source = (rule.source_parameter or param) if isinstance(rule, Pickup) else param
             if param.startswith("a") and (surfaces[i-1].is_q or surfaces[rule.source-1].is_q):
                 raise ValueError(f"S{i} 不能对 Q 型面拾取 A 系数。")
-            if param == "conic" and surfaces[i-1].surface_type == "qbfs":
-                raise ValueError(f"S{i} 的 Qbfs 基球不能拾取圆锥系数。")
             if source != param and not {source, param} <= {"radius", "gap", "clear"}:
                 raise ValueError(f"S{i}.{param} 与源参数 {source} 的量纲不同。")
             deps = [(rule.source, source)]
@@ -835,10 +847,8 @@ class Lens(Model):
             if s.is_q:
                 if s.norm_radius is None or any(s.asphere):
                     raise ValueError(f"S{i+1} Q 型面需指定归一化半径，不能混用 A3–A10。")
-                if s.surface_type == "qbfs" and s.conic:
-                    raise ValueError(f"S{i+1} Qbfs 使用球面基底，圆锥系数应为零。")
             elif any(s.q_coefficients):
-                raise ValueError(f"S{i+1} 的 Q0–Q3 仅用于 Q 型面。")
+                raise ValueError(f"S{i+1} 的 Q0–Q7 仅用于 Q 型面。")
             if s.is_polynomial and (any(s.asphere) or s.zernike_coeffs):
                 raise ValueError(f"第 {i+1} 面为 XY 多项式自由曲面，不能同时设置径向非球面 A3–A10 或 Zernike 系数。")
             if s.is_zernike and (any(s.asphere) or s.poly_coeffs):
@@ -1213,14 +1223,14 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
         powers = [(k-2, k*(k-1)*sum(sign*getattr(s, f"a{k}") for sign, s in active))
                   for k in range(3, 11)]
         powers = [(p, c) for p, c in powers if c]
-        # Q 型偏离的二阶导数各项 r^p/(1−βr²)^(5/2) 在区间内也单调。
+        # 相同基底的偏离先相减。区间内分别界定分子幂次和两个正分母。
         q = {}
         for sign, s in active:
             if s.is_q:
-                _, _, second, beta = s.q_terms
-                for p, c in enumerate(second.coef):
-                    q[p, beta] = q.get((p, beta), 0.) + sign*c
-        q_terms = [(p, beta, c) for (p, beta), c in q.items() if c]
+                _, _, second, alpha, beta = s.q_terms
+                q[alpha, beta] = q.get((alpha, beta), 0.) + sign*second
+        q_terms = [(alpha, beta, [(p, c) for p, c in enumerate(poly.coef) if c])
+                   for (alpha, beta), poly in q.items()]
         cones = [(sign/s.radius, s) for sign, s in active if s.radius]
         if len(cones) == 2 and first.radius == last.radius and first.conic == last.conic:
             cones = []
@@ -1241,10 +1251,17 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
                 ca, cb = c*a**p, c*b**p
                 lower += min(ca, cb)
                 upper += max(ca, cb)
-            for p, beta, c in q_terms:
-                ca, cb = c*a**p/(1-beta*a*a)**2.5, c*b**p/(1-beta*b*b)**2.5
-                lower += min(ca, cb)
-                upper += max(ca, cb)
+            for alpha, beta, terms in q_terms:
+                low = high = 0.
+                for p, c in terms:
+                    ca, cb = c*a**p, c*b**p
+                    low += min(ca, cb)
+                    high += max(ca, cb)
+                for k, exponent in ((alpha, 1.5), (beta, 2.5)):
+                    da, db = (1-k*a*a)**exponent, (1-k*b*b)**exponent
+                    low, high = min(low/da, low/db), max(high/da, high/db)
+                lower += low
+                upper += high
             if upper <= 0:
                 continue  # 凹段的最小值必在端点
             if lower >= 0:

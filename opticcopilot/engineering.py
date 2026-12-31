@@ -117,8 +117,8 @@ def surface_data(s):
     slope = s.sag_slope(h)
     second = c/q**3
     if s.is_q:
-        _, _, numerator, beta = s.q_terms
-        second += numerator(h)/(1-beta*h*h)**2.5
+        _, _, numerator, alpha, beta = s.q_terms
+        second += numerator(h)/((1-alpha*h*h)**1.5*(1-beta*h*h)**2.5)
     for k, a in s.meridian_terms():
         second += k*(k-1)*a*abs(h)**(k-2)
     if s.is_toroidal:

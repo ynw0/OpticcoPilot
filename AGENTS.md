@@ -161,6 +161,8 @@ ruff format --check opticcopilot tests
 
 ### 像质、像差与波前
 
+- [x] 复色 FFT MTF 诊断按同频 T/S 定位最弱结构与场号，逐谱线展示通量、像移、复 OTF 贡献及逐面证据。有界试步按相同指标复核，工作台与澄光共用。（imaging.py · polychromatic_field，diagnosis.py · diagnose，agent.py · tool_content，static/diagnosis.js。未运行测试。待核对 Cooke 三片镜的逐色复 OTF 合成、多结构异频约束、边界单侧步、缺测和 FFT 窗口联动。）
+
 - [x] 统一标准点列图、点列矩阵、足迹与诊断的逐色瞄准，分列逐色和公共参考 RMS，按场点核对通光计数。（spot_analysis.py · standard_spot，aberrations.py · spot_matrix / footprint，未运行测试。待核对同环数逐色计数、质心 RMS 及原生共用入瞳复现。）
 - [x] 把复色与单色 FFT MTF、带符号 OTF、诊断和离焦读数的真实条件传给澄光与工作台，标清报告中几何数据所属谱线，离焦扫描只计算目标场色。（imaging.py · analyze_lens，agent.py · tool_content，diagnosis.py · diagnose，aberrations.py · through_focus，未运行测试。待复核长记录回查、邻频复 OTF 和非首场离焦极值。）
 - [x] 双引擎在共同频率逐场对照复色 T/S 和最弱场，列明采样与偏振条件差别。（zos_engine.py · _fft_mtf_comparison，desktop.js · independentRequest，未运行测试。待在 Windows 上用 ZOS-API 核对独立读数频率、逐场列匹配和缺测显示。）

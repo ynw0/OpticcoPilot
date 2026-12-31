@@ -1237,6 +1237,14 @@ function renderIndependentResult(state,entry,display) {
     standard.querySelector(".mtfSpectrumLabel")?.remove();
     mtf.dataset.maxFrequency=String(display.maximum_frequency||0);
     drawQualityAnalysis(data,table,title,spot,mtf,polyData,display.mtfMode??"mono");
+    if(polyData&&display.mtfMode==="poly"&&supportsAxialAnalysis(entry.lens)&&!entry.lens.surfaces.some(isMirrorSurface)){
+      const diagnose=control("诊断全场复色 MTF",()=>guard(()=>{
+        if(state.pending||state.win.classList.contains("analysisOutdated")||JSON.stringify(read())!==state.sourceSignature)
+          throw Error("请先更新本窗口的 FFT MTF，再按当前条件诊断。");
+        diagnosisDialog({frequency:polyData.at_lp_mm,grid:polyData.pupil_grid,rings:entry.result.rings});
+      }));
+      standard.querySelector(".mtfCondition").append(" ",diagnose);
+    }
     content.append(standard);
   }else{
     const data=state.view==="energy"?entry.result.lines[display.line]:entry.result;

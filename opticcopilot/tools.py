@@ -241,8 +241,9 @@ TOOLS = {
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。可选 preserve_power_nm 指定工作谱线，替换时保持该片基准近轴光焦度，单片联调两面，胶合件只调空气侧。"
         "field_comparison 列出逐工况 RMS 变化，alternative 保留通过约束的处方供审阅。可指定 optimization 对原材料和各替换候选按同一方案真实重优化，优化后光焦度可改变。"
         "material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅当满足全部条件且相对同条件原材料改善或解除材料限制时返回顶层 candidate。"),
-    "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最差 RMS，指定 frequency_lp_mm 改查最低 FFT MTF。"
-                 "列出该工况的实光线、三级贡献和近轴 YNI。仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
+    "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最大 RMS，指定 frequency_lp_mm 改查逐色最低 FFT MTF。"
+                 "多谱线可设 polychromatic=true 查复色最弱场和逐色复 OTF 贡献。逐色列出实光线、三级贡献和近轴 YNI。"
+                 "仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
     "engineering": (Engineering, "系统工程分析。surface 按面号输出矢高、斜率、曲率，柱面和环曲面分别输出 XZ、YZ 截面。"
                     "同轴透射柱面和环曲面的惠更斯 PSF 与 MTF 按两轴估计带宽，检查 undersampled 和外圈能量。"
                     "working_fno 按 line（从 0 开始）算同轴透射系统两向入瞳、像方和近轴工作 F/#，并在每个视场忽略面孔径追迹主光线和四边缘，给出实光线工作 F/#。"

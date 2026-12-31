@@ -7,7 +7,7 @@ from pydantic import Field
 
 from .aberrations import SingleRay, seidel_contributions, single_ray, yni_contributions
 from .design import Optimization, Variable, field_label, summary
-from .imaging import optic
+from .imaging import optic, polychromatic_field
 from .jobs import progress
 from .model import Lens, Model, Positive, field_identity, require_coaxial, require_transmissive
 from .reporting import _mtf_at
@@ -17,6 +17,7 @@ class DiagnosticSettings(Model):
     frequency_lp_mm: Positive | None = Field(
         default=None, description="省略时查最大 RMS 半径。指定频率时查子午和弧矢方向的最低 FFT MTF。"
     )
+    polychromatic: bool = Field(default=False, description="指定频率后设为 true，按多谱线复色 FFT MTF 诊断和试调。默认逐谱线。")
     rings: int | None = Field(default=None, ge=2, le=64, description="默认沿用方案复核环数")
     grid: Literal[64, 128, 256, 512] = 128
     probe_fraction: float = Field(default=0.01, ge=0, le=1, description="单侧试步占变量全区间的比例，0 仅诊断")
@@ -32,6 +33,21 @@ def _measure(lens, limits, spec):
     states = result.get("configurations") or [result]
     readings = []
     for state in states:
+        if spec.polychromatic:
+            name = state.get("name", "基准")
+            for i in range(len(lens.fields)):
+                field = polychromatic_field(lens, state["lines"], i, frequency)
+                pair = {axis: item["value"] for axis, item in field["mtf"].items()}
+                for axis, value in pair.items():
+                    if value is None:
+                        reason = field.get("error")
+                        if not reason:
+                            reading = field["mtf"][axis]
+                            waves = " / ".join(f"{nm:g}" for nm in reading["limiting_wavelengths_nm"])
+                            reason = f"{waves} nm 限制共同采样范围为 0–{reading['range_lp_mm'][1]:g} lp/mm"
+                        raise ValueError(f"{name} · {field_label(field)} {axis}，复色 MTF 在 {frequency:g} lp/mm 缺测，{reason}")
+                    readings.append(dict(configuration=name, **field_identity(field), axis=axis, value=value, **pair))
+            continue
         for line in state["lines"]:
             for field in line["fields"]:
                 condition = dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
@@ -88,23 +104,44 @@ def _surface_evidence(lens, worst):
     return data
 
 
+def _spectral_evidence(lens, lines, worst, frequency):
+    i = worst["field_number"] - 1
+    field = polychromatic_field(lens, lines, i, frequency, contributions=True)
+    by_wave = []
+    for line, source in zip(lines, field["sources"], strict=True):
+        hit = line["fields"][i]
+        source.update(arrived=hit["arrived"], launched=hit["launched"], rms_um=hit["rms_um"])
+        by_wave.append(_surface_evidence(lens, dict(worst, wavelength_nm=line["wavelength_nm"])))
+    field["condition"] = dict(configuration=worst["configuration"], **field_identity(worst),
+                              aiming=lens.aiming, polarization=lens.polarization, pupil_reference="per_wavelength",
+                              frequency_lp_mm=frequency, axis=worst["axis"])
+    field["by_wavelength"] = by_wave
+    return field
+
+
 def diagnose(lens: Lens, spec: Diagnosis):
     require_coaxial(lens, "同轴像差诊断与试步")
     require_transmissive(lens, "像差诊断与试步")
+    if spec.polychromatic and (spec.frequency_lp_mm is None or len(lens.wavelengths) < 2):
+        raise ValueError("复色 MTF 诊断需要至少两条谱线和正的空间频率 frequency_lp_mm。")
     plan = spec.plan
     progress("像质诊断 · 逐结构复核", 0)
     base, readings, index = _measure(lens, plan.limits, spec)
     worst = readings[index]
-    problem = lens
-    if worst["configuration"] != "基准":
-        state = next(s for s in base["configurations"] if s["name"] == worst["configuration"])
-        problem = Lens.model_validate(state["lens"])
+    state = next(s for s in base.get("configurations", [base]) if s.get("name", "基准") == worst["configuration"])
+    problem = lens if worst["configuration"] == "基准" else Lens.model_validate(state["lens"])
+    if spec.polychromatic:
+        metric = "polychromatic_mtf"
+        evidence = _spectral_evidence(problem, state["lines"], worst, spec.frequency_lp_mm)
+    else:
+        metric = "rms_um" if spec.frequency_lp_mm is None else "mtf"
+        evidence = _surface_evidence(problem, worst)
     report = dict(kind="diagnose", lens_name=lens.name,
                   sampling={**spec.model_dump(exclude={"plan"}), "rings": base["rings"]},
-                  min_ray_fraction=plan.limits.min_ray_fraction,
-                  metric="rms_um" if spec.frequency_lp_mm is None else "mtf", worst=worst,
+                  min_ray_fraction=state["requirements"]["min_ray_fraction"],
+                  metric=metric, worst=worst,
                   readings=readings, merit=base["merit"], violations=base["violations"],
-                  evidence=_surface_evidence(problem, worst), trials=[], skipped=[], recommended=None)
+                  evidence=evidence, trials=[], skipped=[], recommended=None)
     if not spec.probe_fraction or not (plan.variables or plan.local_variables):
         progress("像质诊断 · 完成", 1, 1)
         return report
@@ -143,6 +180,8 @@ def diagnose(lens: Lens, spec: Diagnosis):
             trial.update(worst=measured[new_index], original_case_value=original_case,
                          slope=(original_case - worst["value"]) / trial["delta"],
                          gain=gain, merit=after["merit"], violations=after["violations"])
+            if spec.polychromatic:
+                trial["original_field"] = {axis: measured[index][axis] for axis in ("T", "S")}
             if gain > 0 and not after["violations"] and after["merit"] <= base["merit"]:
                 best = report["recommended"]
                 if best is None or gain > report["trials"][best]["gain"]:

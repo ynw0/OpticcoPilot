@@ -657,7 +657,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     tools["reverse_elements"] = (ReverseRange, TOOLS["reverse_elements"][1])
     tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。仅按用户指定的逐工况 RMS 允许增量设置 max_rms_increase_um，不能另传方案。")
     tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
-    tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。沿用本轮工作方案及结构，逐面分析最差工况。"
+    tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。指定 frequency_lp_mm 和 polychromatic=true 查复色最弱场与各谱线贡献。"
+                         "沿用本轮工作方案及结构，逐面分析最差工况。"
                          "只试调已设上下限的变量并复核全部工况。")
     if requirements and requirements.confirmed and "merit" not in options.disabled_tools:
         tools["merit_wizard"] = (WizardSettings, "将已确认需求映射到当前工作方案。evaluate=true 按当前镜头复算草案，保留手写行。")
@@ -832,8 +833,9 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         system += ("\n需求转评价表用 merit_wizard，只能使用已确认的工程需求。区分已映射、未映射、冲突、未复算与实测超限。"
                    "草案不会更新工作方案。指引用户在优化向导审阅和保留，不得声称已应用或把部分覆盖说成全部达标。")
     if "diagnose" in functions:
-        system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 看逐色最低 FFT MTF。复色最弱场用 analyze。"
-                   "引用最差结构、谱线、视场、方向和截光证据。区分三级项的正负抵消与试调后的实测收益。"
+        system += ("\n定位像质问题时调用 diagnose。未指定频率看最大 RMS，指定 frequency_lp_mm 默认查逐色最低 FFT MTF。"
+                   "多谱线镜头诊断复色瓶颈时设 polychromatic=true，复核试调前后同一场的 T/S 和新的最弱场。"
+                   "引用最差结构、视场、方向和截光证据。三级贡献按实际谱线引用，不能归给整个复色场。"
                    "YNI 仅用于近轴冷反射分析。建议只针对已复算的试步，说明硬约束和新最差工况。"
                    "试调不修改工作版本，未找到改善不能推出目标不可行。")
     if "candidate_study" in functions:
@@ -1090,17 +1092,33 @@ def tool_content(name, data):
         return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "diagnose" and "evidence" in data:
         evidence = data["evidence"]
-        rays = [dict(px=r["px"], py=r["py"], error=r.get("error"),
-                     first_failed_surface=r.get("first_failed_surface"), last=r["path"][-1] if "path" in r else None)
-                for r in evidence["rays"]]
         visible = {k: data[k] for k in ("metric", "sampling", "worst", "merit", "recommended", "skipped")}
+        if "by_wavelength" in evidence:
+            visible.update(
+                reference_wavelength_nm=evidence["reference_wavelength_nm"], mtf=evidence["mtf"],
+                field_mtf=[dict(**field_identity(r), T=r["T"], S=r["S"]) for r in data["readings"]
+                           if r["configuration"] == data["worst"]["configuration"] and r["axis"] == "T"],
+                spectral_note="field_mtf 属于最弱结构。fraction 是归一化通量权重，aligned_limit 是各色同相时的数学上界。"
+                              "按谱线查阅三级像差和完整光路可用 read_record。",
+                sources=[dict(src, failed_rays=[
+                    dict(px=r["px"], py=r["py"], surface=r.get("first_failed_surface"),
+                         error=r["error"] if "error" in r else r["path"][-1].get("error"))
+                    for r in wave["rays"] if "error" in r or not r["arrived"]
+                ]) for src, wave in zip(evidence["sources"], evidence["by_wavelength"], strict=True)],
+            )
+        else:
+            visible.update(
+                rays=[dict(px=r["px"], py=r["py"], error=r.get("error"),
+                           first_failed_surface=r.get("first_failed_surface"), last=r["path"][-1] if "path" in r else None)
+                      for r in evidence["rays"]],
+                seidel=({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
+                        if "seidel" in evidence else evidence["seidel_error"]),
+                max_abs_yni=max(evidence["yni"], key=lambda row: abs(row["yni_mm"])),
+            )
         visible.update(
-            violations=data["violations"][:6], violation_count=len(data["violations"]), rays=rays,
+            violations=data["violations"][:6], violation_count=len(data["violations"]),
             evidence_condition=evidence.get("condition", data["worst"]),
             min_ray_fraction=data.get("min_ray_fraction"),
-            seidel=({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
-                    if "seidel" in evidence else evidence["seidel_error"]),
-            max_abs_yni=max(evidence["yni"], key=lambda row: abs(row["yni_mm"])),
             trial_count=len(data["trials"]), trial_errors=sum("error" in t for t in data["trials"]),
             note="试步按全局收益节选，recommended 是建议复核的 index。完整光线、试步和失败原因在诊断窗口。",
             trials=[dict(index=i, **{k: v for k, v in t.items() if k != "violations"},

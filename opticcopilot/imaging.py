@@ -580,6 +580,11 @@ def fft_psf(system, field, grid, lens):
     }
 
 
+def _shift_otf(otf, frequency, offset_mm):
+    """同一像面上的平移相位，频率为 lp/mm，位移为 mm。"""
+    return otf * np.exp(-2j * np.pi * frequency * offset_mm) if offset_mm else otf
+
+
 def _otf_from_psf(image, pixel_um, frequencies, offset_mm=(0., 0.)):
     """在离散光瞳频率网格上由 PSF 的 rfft 计算复 OTF 并线性插值，再施加主光线位移相位。输入按 X/Y，输出沿 T(Y)、S(X)。"""
     total = float(image.sum())
@@ -598,9 +603,7 @@ def _otf_from_psf(image, pixel_um, frequencies, offset_mm=(0., 0.)):
         f_grid = np.arange(len(otf_grid), dtype=float) * df
         ot = np.interp(abs(f), f_grid, otf_grid)
         ot = np.where(f < 0, ot.conj(), ot)
-        if offset_mm[k]:
-            ot = ot * np.exp(-2j * np.pi * f * float(offset_mm[k]))
-        out.append(ot)
+        out.append(_shift_otf(ot, f, float(offset_mm[k])))
     return out[0], out[1]
 
 
@@ -851,8 +854,7 @@ def trace(
                 except ValueError as exc:
                     raise ValueError(f"视场 ({row['field_x']:g}, {row['field_deg']:g}){lens.field_unit}、{wave:g} nm，{exc}") from exc
                 if _psf_cache is not None:
-                    xy = np.array([row["chief"].get("x_mm", 0.), row["chief"]["height_mm"]])
-                    _psf_cache[(line, f_idx)] = (psf_data, xy, row["mean_intensity"])
+                    _psf_cache[line, f_idx] = psf_data
                 eval_freqs = [float(frequency), *(float(v) for v in extra_frequencies)]
                 base_otf = _otf_from_psf(
                     psf_data["image"], psf_data["pixel_um"], eval_freqs
@@ -862,11 +864,13 @@ def trace(
                     cutoff = psf_data["cutoff_lp_mm"][axis_idx]
                     item = _otf_reading(base_otf[axis_idx][0], frequency, cutoff)
                     if extra_frequencies:
-                        mod_eval = np.clip(np.abs(base_otf[axis_idx]), 0.0, 1.0)
-                        item["samples"] = [
-                            {"frequency": freq, "value": float(mod_eval[k + 1]) if freq <= cutoff else None}
-                            for k, freq in enumerate(extra_frequencies)
-                        ]
+                        item["samples"] = []
+                        for freq, otf in zip(extra_frequencies, base_otf[axis_idx][1:], strict=True):
+                            item["samples"].append({
+                                "frequency": freq, "value": min(1., float(abs(otf))) if freq <= cutoff else None,
+                                "otf_real": float(otf.real) if freq <= cutoff else None,
+                                "otf_imag": float(otf.imag) if freq <= cutoff else None,
+                            })
                     if want_curves:
                         curve_f = _mtf_frequency_grid(frequency, cutoff, maximum_frequency)
                         curve_otf = _otf_from_psf(
@@ -928,6 +932,75 @@ def trace(
     return result
 
 
+def mtf_sample(item, frequency):
+    if item["at_lp_mm"] == frequency:
+        return item
+    return next((s for s in item.get("samples", []) if s["frequency"] == frequency), None)
+
+
+def polychromatic_field(lens, lines, index, frequency, *, psfs=None, maximum_frequency=0, contributions=False):
+    """在首谱线主光线坐标系合成复 OTF。单点读取直接复用同次追迹的各色复数。"""
+    fields = [line["fields"][index] for line in lines]
+    weights = lens.wavelength_weights or [1.] * len(lines)
+    missing = [f"{line['wavelength_nm']:g} nm" for line, f in zip(lines, fields) if f["chief"] is None]
+    fluxes = [f["mean_intensity"] for f in fields]
+    powers = [w * flux for w, flux in zip(weights, fluxes, strict=True)]
+    bad_flux = [f"{line['wavelength_nm']:g} nm" for line, p in zip(lines, powers) if not math.isfinite(p) or p <= 0]
+    if missing or bad_flux:
+        reason = (f"主光线未通过（{', '.join(missing)}），无法对齐单色 PSF 计算复色 MTF。" if missing
+                  else f"透过通量无效（{', '.join(bad_flux)}），无法计算复色 MTF。")
+        return dict(**lens.field_info(index), error=reason, mtf={
+            axis: dict(at_lp_mm=frequency, value=None, range_lp_mm=None, frequency=[], modulation=[])
+            for axis in ("T", "S")
+        })
+
+    xy = np.array([[f["chief"].get("x_mm", 0.), f["chief"]["height_mm"]] for f in fields])
+    offsets = xy - xy[0]
+    total = sum(powers)
+    sources = []
+    for i, (dx, dy) in enumerate(offsets):
+        source = dict(wavelength_nm=lines[i]["wavelength_nm"], dx_um=float(dx*1000), dy_um=float(dy*1000),
+                      flux=fluxes[i], weight=powers[i])
+        if contributions:
+            source.update(spectral_weight=weights[i], fraction=powers[i]/total)
+        sources.append(source)
+    mtf = {}
+    for axis_index, (axis, coord) in enumerate((("T", 1), ("S", 0))):
+        curves = [f["mtf"][axis] for f in fields]
+        cutoff = min(c["range_lp_mm"][1] for c in curves)
+        if frequency <= cutoff:
+            summed = 0j
+            for i, curve in enumerate(curves):
+                sample = mtf_sample(curve, frequency)
+                if sample is None or sample["value"] is None:
+                    raise ValueError(f"{lines[i]['wavelength_nm']:g} nm · F{index+1} {axis} 缺少 {frequency:g} lp/mm 读数。")
+                mono = complex(sample["otf_real"], sample["otf_imag"])
+                aligned = _shift_otf(mono, frequency, offsets[i, coord])
+                summed += powers[i] * aligned
+                if contributions:
+                    term = powers[i] * aligned / total
+                    sources[i][axis] = dict(mtf=sample["value"], weighted_real=float(term.real),
+                                            weighted_imag=float(term.imag),
+                                            phase_deg=float(np.angle(aligned, deg=True)) if aligned else None)
+            mtf[axis] = _otf_reading(summed / total, frequency, cutoff)
+            if contributions:
+                mtf[axis]["aligned_limit"] = sum(src["fraction"] * src[axis]["mtf"] for src in sources)
+        else:
+            mtf[axis] = _otf_reading(None, frequency, cutoff)
+            mtf[axis]["limiting_wavelengths_nm"] = [
+                line["wavelength_nm"] for line, curve in zip(lines, curves) if curve["range_lp_mm"][1] == cutoff
+            ]
+        if psfs is not None:
+            freqs = _mtf_frequency_grid(frequency, cutoff, maximum_frequency)
+            curve_otf = np.zeros(len(freqs), dtype=complex)
+            for i, power in enumerate(powers):
+                psf = psfs[i, index]
+                otf = _otf_from_psf(psf["image"], psf["pixel_um"], freqs, offsets[i])
+                curve_otf += power * otf[axis_index]
+            _attach_mtf_curve(mtf[axis], freqs, curve_otf / total)
+    return dict(**lens.field_info(index), reference_wavelength_nm=lines[0]["wavelength_nm"], sources=sources, mtf=mtf)
+
+
 def analyze_lens(
     lens: Lens,
     *,
@@ -939,8 +1012,9 @@ def analyze_lens(
     with_distortion=False,
     include_mtf_curves=False,
 ):
-    """执行主追迹并在同轴多波长且指定 frequency 时复用缓存 PSF 计算全视场复色光衍射 MTF。"""
-    cache: dict[tuple[int, int], tuple[dict, np.ndarray, float]] = {}
+    """逐色追迹，只有绘制复色曲线才保留各色 PSF。"""
+    poly = frequency is not None and lens.is_coaxial and len(lens.wavelengths) > 1
+    cache = {} if poly and (detail or include_mtf_curves) else None
     lines = trace(
         lens,
         rings=rings,
@@ -950,99 +1024,16 @@ def analyze_lens(
         detail=detail,
         with_distortion=with_distortion,
         include_mtf_curves=include_mtf_curves,
-        _psf_cache=cache if frequency is not None and lens.is_coaxial and len(lens.wavelengths) > 1 else None,
+        _psf_cache=cache,
     )
     payload: dict = {"lines": lines, "rings": rings, "aiming": lens.aiming,
                      "pupil_reference": "per_wavelength", "polarization": lens.polarization}
-    if frequency is not None and lens.is_coaxial and len(lens.wavelengths) > 1:
-        weights_cfg = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
-        want_curves = bool(detail or include_mtf_curves)
-        poly_fields = []
-        for f_idx in range(len(lens.fields)):
-            field_meta = lens.field_info(f_idx)
-            entries = [cache.get((w_idx, f_idx)) for w_idx in range(len(lens.wavelengths))]
-            missing_waves = [
-                f"{lens.wavelengths[w_idx]:g} nm"
-                for w_idx, item in enumerate(entries)
-                if item is None
-            ]
-            if missing_waves:
-                poly_fields.append({
-                    **field_meta,
-                    "error": f"主光线未通过（{', '.join(missing_waves)}），无法对齐单色 PSF 计算复色 MTF。",
-                    "mtf": {
-                        axis: {"at_lp_mm": frequency, "value": None, "range_lp_mm": None,
-                               "frequency": [], "modulation": []}
-                        for axis in ("T", "S")
-                    },
-                })
-                continue
-            total_weight = 0.0
-            bad_flux = []
-            weighted = []
-            ref_xy = entries[0][1]
-            for w_idx, (psf_data, chief_xy, flux) in enumerate(entries):
-                w = flux * weights_cfg[w_idx]
-                if not math.isfinite(w) or w <= 0:
-                    bad_flux.append(f"{lens.wavelengths[w_idx]:g} nm")
-                else:
-                    total_weight += w
-                    weighted.append((psf_data, chief_xy - ref_xy, w))
-            if bad_flux or total_weight <= 0:
-                poly_fields.append({
-                    **field_meta,
-                    "error": f"透过通量无效（{', '.join(bad_flux) or '总权重为零'}），无法计算复色 MTF。",
-                    "mtf": {
-                        axis: {"at_lp_mm": frequency, "value": None, "range_lp_mm": None,
-                               "frequency": [], "modulation": []}
-                        for axis in ("T", "S")
-                    },
-                })
-                continue
-            min_cut_t = min(item[0]["cutoff_lp_mm"][0] for item in weighted)
-            min_cut_s = min(item[0]["cutoff_lp_mm"][1] for item in weighted)
-            # 按共同像面位置叠加复 OTF（以首波长主光线为原点）
-            otf_at_t = 0j
-            otf_at_s = 0j
-            for psf_data, offset_xy, w in weighted:
-                ot, os_ = _otf_from_psf(
-                    psf_data["image"], psf_data["pixel_um"], [float(frequency)], offset_xy,
-                )
-                otf_at_t += w * ot[0]
-                otf_at_s += w * os_[0]
-            mtf_out = {}
-            for axis_idx, (label, otf_val, cutoff) in enumerate(
-                (("T", otf_at_t, min_cut_t), ("S", otf_at_s, min_cut_s))
-            ):
-                item = _otf_reading(otf_val / total_weight, frequency, cutoff)
-                if want_curves:
-                    curve_f = _mtf_frequency_grid(frequency, cutoff, maximum_frequency)
-                    otf_curve = np.zeros(len(curve_f), dtype=complex)
-                    for psf_data, offset_xy, w in weighted:
-                        ot, os_ = _otf_from_psf(
-                            psf_data["image"], psf_data["pixel_um"], curve_f, offset_xy,
-                        )
-                        otf_curve += w * (ot if axis_idx == 0 else os_)
-                    _attach_mtf_curve(item, curve_f, otf_curve / total_weight)
-                mtf_out[label] = item
-            poly_fields.append({
-                **field_meta,
-                "reference_wavelength_nm": lens.wavelengths[0],
-                "sources": [
-                    {
-                        "wavelength_nm": lens.wavelengths[w_idx],
-                        "dx_um": float((entries[w_idx][1][0] - ref_xy[0]) * 1000.0),
-                        "dy_um": float((entries[w_idx][1][1] - ref_xy[1]) * 1000.0),
-                        "flux": entries[w_idx][2],
-                        "weight": entries[w_idx][2] * weights_cfg[w_idx],
-                    }
-                    for w_idx in range(len(lens.wavelengths))
-                ],
-                "mtf": mtf_out,
-            })
+    if poly:
+        poly_fields = [polychromatic_field(lens, lines, i, frequency, psfs=cache, maximum_frequency=maximum_frequency)
+                       for i in range(len(lens.fields))]
         payload["polychromatic_mtf"] = {
             "wavelengths_nm": list(lens.wavelengths),
-            "wavelength_weights": list(weights_cfg),
+            "wavelength_weights": lens.wavelength_weights or [1.] * len(lines),
             "pupil_grid": grid,
             "fft_grid": grid * 2,
             "polarization": lens.polarization,

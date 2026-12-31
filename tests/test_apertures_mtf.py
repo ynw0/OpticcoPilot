@@ -21,6 +21,7 @@ from opticcopilot.model import (
     effective_mechanical_radii,
     optical_elements,
 )
+from opticcopilot.tools import execute
 from opticcopilot.zmx import convert as convert_zmx
 from opticcopilot.zmx_export import export_zmx
 from opticcopilot.zos_engine import _fft_mtf_comparison
@@ -404,6 +405,72 @@ def test_analyze_lens_polychromatic_mtf_and_ts_inversion():
     tilted = Lens.model_validate(tilted_data)
     with pytest.raises(ValueError, match="同轴"):
         analyze_lens(tilted, rings=8, frequency=20.0, grid=128)
+
+
+def test_polychromatic_diagnosis_uses_observation_frequency_in_every_configuration():
+    lens = _load_lens(COOKE_PATH).model_copy(update={"wavelength_weights": [1., 3., 2.]})
+    before = lens.model_dump()
+    gap = lens.surfaces[-1].gap
+    # 评价方案在 40 lp/mm 设单色硬限。复色诊断独立观察 20 lp/mm。
+    plan = dict(limits=dict(frequency_lp_mm=40, min_mtf=1, verification_rings=8,
+                            configurations=[dict(name="缩小入瞳", aperture=9, min_ray_fraction=0.98)]),
+                variables=[dict(surface=len(lens.surfaces), parameter="gap", lower=gap, upper=gap+0.2)])
+    result = execute("diagnose", dict(plan=plan, polychromatic=True, frequency_lp_mm=20, grid=128), lens)
+    assert result["metric"] == "polychromatic_mtf"
+    assert "wavelength_nm" not in result["worst"]
+    assert result["violations"] and result["recommended"] is None
+    assert len(result["trials"]) == 1
+
+    def reference(current):
+        values = {}
+        for name, diameter in (("基准", current.epd), ("缩小入瞳", 9.)):
+            optic = current.model_copy(update={"epd": diameter})
+            for number, angle in enumerate(current.fields, 1):
+                # 独立单场路径直接追迹每色 PSF，再在公共像面叠加。
+                pair = polychromatic(optic, angle, [20.], rings=8, grid=128)["mtf"]
+                for axis in ("T", "S"):
+                    values[name, number, axis] = pair[axis][0]
+        return values
+
+    original = reference(lens)
+    assert {(r["configuration"], r["field_number"], r["axis"]): r["value"]
+            for r in result["readings"]} == pytest.approx(original, abs=1e-10)
+    worst = result["worst"]
+    assert worst["value"] == pytest.approx(min(original.values()), abs=1e-10)
+    assert result["min_ray_fraction"] == (1 if worst["configuration"] == "基准" else 0.98)
+    evidence = result["evidence"]
+    sources = evidence["sources"]
+    assert [row["condition"]["wavelength_nm"] for row in evidence["by_wavelength"]] == lens.wavelengths
+    assert sum(s["fraction"] for s in sources) == pytest.approx(1)
+    for axis in ("T", "S"):
+        reading = evidence["mtf"][axis]
+        combined = sum(complex(s[axis]["weighted_real"], s[axis]["weighted_imag"]) for s in sources)
+        assert combined == pytest.approx(complex(reading["otf_real"], reading["otf_imag"]), abs=1e-12)
+        assert abs(combined) == pytest.approx(worst[axis], abs=1e-12)
+        assert worst[axis] <= reading["aligned_limit"] + 1e-12
+    brief = json.loads(tool_content("diagnose", result))
+    assert [s["wavelength_nm"] for s in brief["sources"]] == lens.wavelengths
+    assert "seidel" not in brief and len(brief["field_mtf"]) == len(lens.fields)
+
+    trial, = result["trials"]
+    changed = lens.model_dump()
+    changed["surfaces"][-1]["gap"] = trial["value"]
+    after = reference(Lens.model_validate(changed))
+    for axis in ("T", "S"):
+        value = after[worst["configuration"], worst["field_number"], axis]
+        assert trial["original_field"][axis] == pytest.approx(value, abs=1e-10)
+    assert trial["gain"] == pytest.approx(min(after.values()) - min(original.values()), abs=1e-10)
+    assert lens.model_dump() == before
+
+
+def test_polychromatic_diagnosis_rejects_missing_spectral_conditions():
+    lens = _load_lens(COOKE_PATH)
+    with pytest.raises(ValueError, match="frequency_lp_mm"):
+        execute("diagnose", {"polychromatic": True}, lens)
+    with pytest.raises(ValueError, match="至少两条谱线"):
+        execute("diagnose", {"polychromatic": True, "frequency_lp_mm": 20}, _load_lens(SINGLET_PATH))
+    with pytest.raises(ValueError, match="复色 MTF.*缺测"):
+        execute("diagnose", {"polychromatic": True, "frequency_lp_mm": 1e6}, lens)
 
 
 def test_http_endpoints_analyze_auto_apertures_and_text_report():

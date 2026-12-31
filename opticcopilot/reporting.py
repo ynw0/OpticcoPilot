@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field
 
 from .design import Limits, _single_summary, resolved_configurations
+from .imaging import mtf_sample
 from .jobs import progress
 from .model import Lens, Model, Positive, field_identity, require_coaxial, require_transmissive
 
@@ -49,16 +50,8 @@ def fingerprint(lens: Lens):
 
 
 def _mtf_at(item, frequency):
-    if item["at_lp_mm"] == frequency:
-        return item["value"]
-    return next(
-        (
-            sample["value"]
-            for sample in item.get("samples", [])
-            if sample["frequency"] == frequency
-        ),
-        None,
-    )
+    sample = mtf_sample(item, frequency)
+    return sample["value"] if sample is not None else None
 
 
 def _condition_rows(name, lines, frequency):

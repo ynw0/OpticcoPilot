@@ -19,6 +19,10 @@ dialog pre{max-height:52vh;overflow:auto}
 .wizardReview .opticalResults td{max-width:22em;white-space:normal;overflow-wrap:anywhere}
 .opticalDiagnosis section{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
 .opticalDiagnosis button[aria-pressed=true]{background:var(--blue);color:white}
+.spectralMtf{display:grid;grid-template-columns:max-content minmax(3em,1fr) max-content;align-items:center;gap:10px;margin:12px 0;font-variant-numeric:tabular-nums}
+.spectralMtfTrack{position:relative;height:14px;background:#edf1f5}
+.spectralMtfTrack span{position:absolute;inset:0 auto 0 0;background:#9ccef5}
+.spectralMtfTrack span+span{background:var(--blue)}
 .opticalResults{max-height:46vh;overflow:auto;margin:8px 0 16px;font-variant-numeric:tabular-nums}
 .opticalResults table{margin:0;width:100%}
 .opticalResults th{position:sticky;top:0;background:#e4eef6}

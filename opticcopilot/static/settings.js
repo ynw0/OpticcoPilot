@@ -105,7 +105,7 @@ function updateReasoningOptions(){
   field.value=choices.includes(choice)?choice:"auto";
   field.title=model?.source??"尚未探测，可在模型设置中探测思考等级";
 }
-const defaultModelLengths={context_window:1000000,max_output_tokens:384000,compaction_percent:80,
+const defaultModelLengths={context_window:1000000,max_output_tokens:16384,compaction_percent:80,
   summary_tokens:0,keep_recent_tokens:0};
 function limitsFor(key){
   const limits={...defaultModelLengths,output_parameter:"max_tokens"};

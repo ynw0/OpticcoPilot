@@ -12,7 +12,7 @@ from .model import Model
 
 class ModelLimits(Model):
     context_window: int = Field(default=1000000, gt=0)
-    max_output_tokens: int = Field(default=384000, gt=0)
+    max_output_tokens: int = Field(default=16384, gt=0)
     output_parameter: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     compaction_percent: int = Field(default=80, ge=0, le=100)
     summary_tokens: int = Field(default=0, ge=0)

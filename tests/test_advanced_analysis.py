@@ -98,6 +98,9 @@ def test_polychromatic_focus_and_spatial_mtf_agree():
     matrix = np.asarray(surface["mtf2d"], dtype=float)
     np.testing.assert_allclose(matrix[6, 6:], z0["mtf"]["S"], atol=1e-10)
     np.testing.assert_allclose(matrix[6:, 6], z0["mtf"]["T"], atol=1e-10)
+    signed = polychromatic(lens, 5, surface["frequencies_lp_mm"], 4, 64)["mtf"]
+    np.testing.assert_allclose(matrix[6], signed["S"], atol=1e-10)
+    np.testing.assert_allclose(matrix[:, 6], signed["T"], atol=1e-10)
     np.testing.assert_allclose(matrix, matrix[::-1, ::-1], atol=1e-10)
     assert surface["png"]
     out = engineering(lens, "mtf3d", field_deg=5, frequency=10000)

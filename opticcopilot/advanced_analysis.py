@@ -1,6 +1,7 @@
 """Spectral, defocus and field analyses on the actual sequential optical model."""
 
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 from .aberrations import wavefront_pupil
 from .cone import trace_bundle
@@ -423,7 +424,7 @@ def _transfer_axes(payload, frequency, diffraction_mode):
             _, image, pitch, offset = item
             t, s = _otf_from_psf(image, pitch * 1000, frequency, offset)
             for k, (axis, response) in enumerate((("S", s), ("T", t))):
-                valid[axis] &= frequency <= 0.5 / pitch[k]
+                valid[axis] &= abs(frequency) <= 0.5 / pitch[k]
                 otf[axis] += w * response
         else:
             _, xy, weights = item
@@ -441,18 +442,18 @@ def _transfer_axes(payload, frequency, diffraction_mode):
 
 
 def _transfer_surface(payload, frequency):
-    otf = np.zeros((len(frequency), len(frequency)), complex)
+    fx, fy = np.meshgrid(frequency, frequency)
+    otf = np.zeros(fx.shape, complex)
     valid = np.ones(otf.shape, bool)
     for source, image, pitch, offset in payload:
         ny, nx = image.shape
-        x = (np.arange(nx) - nx // 2) * pitch[0] + offset[0]
-        y = (np.arange(ny) - ny // 2) * pitch[1] + offset[1]
-        ex = np.exp(-2j * np.pi * np.outer(frequency, x))
-        ey = np.exp(-2j * np.pi * np.outer(frequency, y))
-        otf += source["normalized_weight"] * (ey @ image @ ex.T)
-        valid &= (abs(frequency[:, None]) <= 0.5 / pitch[1]) & (
-            abs(frequency[None, :]) <= 0.5 / pitch[0]
-        )
+        valid &= (abs(fx) <= 0.5 / pitch[0]) & (abs(fy) <= 0.5 / pitch[1])
+        # 与 _otf_from_psf 共用原点和频率步长。负频率在 FFT 数组尾部。
+        grid = np.fft.fft2(np.fft.ifftshift(image))
+        coords = [fy * (ny * pitch[1]), fx * (nx * pitch[0])]
+        response = map_coordinates(grid, coords, order=1, mode="grid-wrap")
+        phase = np.exp(-2j * np.pi * (fx * offset[0] + fy * offset[1]))
+        otf += source["normalized_weight"] * response * phase
     return np.where(valid, abs(otf), None).tolist()
 
 

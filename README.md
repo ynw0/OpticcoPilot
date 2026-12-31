@@ -365,7 +365,7 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 - `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。
 - 本地 MTF 按像面 Y（T）和 X（S）取截面。二维场下这两轴未随场点旋转，和 OpticStudio 局部子午、弧矢方向可能不同。FFT 文本保留两轴各自的采样频率。分析窗口的 Zemax 点列支持二维场，独立逐光线对照和 OS Optics 同瞳复算仍限一维角度场。
 
-多色 FFT MTF 对各色真实 PSF 投影的复 OTF 计入 X、Y 主光线像移，再按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
+多色 FFT MTF 从各色 PSF 求复 OTF。一维曲线和三维曲面在同一离散频率网格上分别做线性和双线性插值，再计入 X、Y 主光线像移，按谱权重和透过通量合成。零频归一为 1。低频曲线受有限窗口影响，宜对照加密采样。T/S 沿瞳面 Y/X，斜向二维场没有旋转到局部子午坐标。
 
 **像面模拟**　在分析窗口设置靶标、单色或 RGB、传感器半高、采样和分区数。仅适用于一维角度视场的旋转对称透射镜头。按主光线像高映射，复用 Optiland 相对照度和各区 FFT PSF，按传感器像元面积累计能量。启用退化项时，视场外没有输入光。RGB 为长、中、短波的通道示意，双波长时 R、G 共用长波，不能用于比色。工具 `image_simulation` 的 `target=custom` 可传入 PNG/JPEG 的 `source_image_b64`。
 

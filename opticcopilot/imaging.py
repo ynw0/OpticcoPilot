@@ -592,9 +592,13 @@ def _otf_from_psf(image, pixel_um, frequencies, offset_mm=(0., 0.)):
         lsf = image.sum(axis=k) / total
         n = len(lsf)
         otf_grid = np.fft.rfft(np.fft.ifftshift(lsf))
+        # 奇数点惠更斯像面在 Nyquist 两侧各有一个共轭频点。
+        if n % 2:
+            otf_grid = np.append(otf_grid, otf_grid[-1].conj())
         df = 1000.0 / (n * float(pixel_um[k]))
         f_grid = np.arange(len(otf_grid), dtype=float) * df
-        ot = np.interp(f, f_grid, otf_grid.real) + 1j * np.interp(f, f_grid, otf_grid.imag)
+        ot = np.interp(abs(f), f_grid, otf_grid)
+        ot = np.where(f < 0, ot.conj(), ot)
         if offset_mm[k]:
             ot = ot * np.exp(-2j * np.pi * f * float(offset_mm[k]))
         out.append(ot)
@@ -1028,8 +1032,8 @@ def polychromatic(lens, field_deg, frequencies, rings=12, grid=128, *, field_num
             psf_data["image"], psf_data["pixel_um"], f, offset
         )
         # valid[0] 对应 S（nyquist_lp_mm[1]），valid[1] 对应 T（nyquist_lp_mm[0]）
-        valid[0] &= f <= psf_data["nyquist_lp_mm"][1]
-        valid[1] &= f <= psf_data["nyquist_lp_mm"][0]
+        valid[0] &= abs(f) <= psf_data["nyquist_lp_mm"][1]
+        valid[1] &= abs(f) <= psf_data["nyquist_lp_mm"][0]
         otf[0] += weight * otf_s
         otf[1] += weight * otf_t
         total += weight

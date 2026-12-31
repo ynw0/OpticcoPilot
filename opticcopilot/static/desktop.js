@@ -1137,7 +1137,7 @@ function renderIndependentResult(state,entry,display) {
     });
   }
   if (entry.result.source!=="zemax" && entry.result.engine_comparison) {
-    const cmpNode = renderEngineComparison(entry.result.engine_comparison);
+    const cmpNode = renderEngineComparison(entry.result.engine_comparison, null, entry.result);
     if (cmpNode) content.prepend(cmpNode);
   }
   state.body.replaceChildren(...content.childNodes);

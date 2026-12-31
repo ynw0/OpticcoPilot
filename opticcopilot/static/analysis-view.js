@@ -591,7 +591,60 @@ function drawZemaxZernike(comp,table,card){
       ...(rows?[x[i],rows[i].field_x,rows[i].field_deg,rows[i].field_unit,rows[i].error??""]:
         [scan.field_density,comp.args.basis==="annular"?scan.obscuration:null,x[i]]),...row]))));
 }
-function drawZemaxSpots(comp,card){
+const SPOT_COLORS=["#1854db","#129437","#e02929","#8340b0","#d87b00","#008b9d","#ba397d","#67732b","#636363","#85282d","#0d7771","#7960aa"];
+const SPOT_MARKERS=["+","s","^","o","x","D","v","P","<",">","*","h"];
+function fmtWaveNm(w){
+  const n=Number(w);
+  return Number.isFinite(n)?String(Number(n.toPrecision(6))):String(w??"");
+}
+function niceTickStep(span){
+  if(!(span>0))return 1;
+  const raw=span/5,pow=Math.pow(10,Math.floor(Math.log10(raw))),norm=raw/pow;
+  const step=norm<=1.2?1:norm<=2.4?2:norm<=5.5?5:10;
+  return step*pow;
+}
+function drawSpotMarker(ctx,marker,x,y,r,color){
+  ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.15;
+  if(marker==="+"){
+    ctx.beginPath();ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r);ctx.stroke();
+  }else if(marker==="x"){
+    const d=r*0.78;ctx.beginPath();ctx.moveTo(x-d,y-d);ctx.lineTo(x+d,y+d);ctx.moveTo(x+d,y-d);ctx.lineTo(x-d,y+d);ctx.stroke();
+  }else if(marker==="s"){
+    const s=r*1.45;ctx.fillRect(x-s/2,y-s/2,s,s);
+  }else if(marker==="^"){
+    ctx.beginPath();ctx.moveTo(x,y-r*1.05);ctx.lineTo(x+r*0.95,y+r*0.85);ctx.lineTo(x-r*0.95,y+r*0.85);ctx.closePath();ctx.fill();
+  }else if(marker==="v"){
+    ctx.beginPath();ctx.moveTo(x,y+r*1.05);ctx.lineTo(x+r*0.95,y-r*0.85);ctx.lineTo(x-r*0.95,y-r*0.85);ctx.closePath();ctx.fill();
+  }else if(marker==="D"){
+    ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath();ctx.fill();
+  }else{
+    ctx.beginPath();ctx.arc(x,y,r*0.8,0,Math.PI*2);ctx.fill();
+  }
+}
+function summarizeZemaxField(fieldRows){
+  let sumR2=0,count=0,geo=0,arrived=0,launched=0,center=null;
+  for(const r of fieldRows){
+    arrived+=r.arrived??0;launched+=r.launched??0;
+    if(!center&&r.center_mm)center=r.center_mm;
+    if(r.center_mm&&r.spots_mm?.length){
+      for(const [x,y] of r.spots_mm){
+        const dx=(x-r.center_mm[0])*1000,dy=(y-r.center_mm[1])*1000,r2=dx*dx+dy*dy;
+        sumR2+=r2;count++;
+        const dist=Math.sqrt(r2);if(dist>geo)geo=dist;
+      }
+    }else if(r.rms_um!=null&&r.arrived>0){
+      sumR2+=r.rms_um*r.rms_um*r.arrived;count+=r.arrived;
+      if((r.geo_um??0)>geo)geo=r.geo_um;
+    }
+  }
+  return {
+    row:fieldRows[0],
+    rms_um:count>0?Math.sqrt(sumR2/count):null,
+    geo_um:count>0?geo:null,
+    arrived,launched,center_mm:center,
+  };
+}
+function drawZemaxSpots(comp,card,nativeData=null){
   const rows=comp.rows,groups=new Map();
   for(const row of rows){
     const key=row.field_number??row.field_deg;
@@ -599,44 +652,211 @@ function drawZemaxSpots(comp,card){
     groups.get(key).push(row);
   }
   const fields=[...groups.values()];
-  const figure=document.createElement("figure"),canvas=document.createElement("canvas");
-  const scale=comp.args?.plot_scale_um||2.2*Math.max(...rows.map(r=>r.geo_um??0));
+  const fieldSummaries=fields.map(summarizeZemaxField);
+
+  // KPI highlight cards matching Optiland standard_spot
+  const highlights=document.createElement("div");
+  highlights.className="resultHighlights";
+  const validRms=fieldSummaries.filter(f=>Number.isFinite(f.rms_um));
+  if(validRms.length){
+    const worst=validRms.reduce((a,b)=>b.rms_um>a.rms_um?b:a);
+    const box=document.createElement("div");
+    box.append(reportElement("span","Zemax 最大 RMS 半径"),reportElement("strong",fmt(worst.rms_um,3)+" μm"),reportElement("small",opticalFieldLabel(worst.row)));
+    highlights.append(box);
+  }
+  const validGeo=fieldSummaries.filter(f=>Number.isFinite(f.geo_um));
+  if(validGeo.length){
+    const worst=validGeo.reduce((a,b)=>b.geo_um>a.geo_um?b:a);
+    const box=document.createElement("div");
+    box.append(reportElement("span","Zemax 最大 GEO 半径"),reportElement("strong",fmt(worst.geo_um,3)+" μm"),reportElement("small",opticalFieldLabel(worst.row)));
+    highlights.append(box);
+  }
+  const validThru=fieldSummaries.filter(f=>f.launched>0);
+  if(validThru.length){
+    const worst=validThru.reduce((a,b)=>(b.arrived/b.launched)<(a.arrived/a.launched)?b:a);
+    const box=document.createElement("div");
+    box.append(reportElement("span","Zemax 最低通光比例"),reportElement("strong",fmt(100*worst.arrived/worst.launched,3)+" %"),reportElement("small",opticalFieldLabel(worst.row)+" · "+worst.arrived+"/"+worst.launched));
+    highlights.append(box);
+  }
+  if(highlights.childElementCount)card.append(highlights);
+
+  const autoMaxGeo=Math.max(...fieldSummaries.map(f=>f.geo_um??0),...rows.map(r=>r.geo_um??0),0);
+  let scale=comp.args?.plot_scale_um||0;
+  if(!(scale>0)){
+    const zemaxAuto=2.2*autoMaxGeo;
+    if(nativeData?.plot_scale_um>0&&zemaxAuto<=nativeData.plot_scale_um*1.15)scale=nativeData.plot_scale_um;
+    else scale=zemaxAuto;
+  }
+
+  // Metadata bar matching Optiland .analysisMetaBar
+  const waves=[...new Set(rows.map(r=>fmtWaveNm(r.wavelength_nm)))];
+  const refLabel=comp.reference==="chief_ray"?"主光线 "+fmtWaveNm(comp.reference_nm)+" nm":
+    comp.reference==="centroid"?"加权质心":"逐谱线质心";
+  const launchedPerField=fieldSummaries[0]?.launched??0;
+  const metaBar=document.createElement("div");
+  metaBar.className="analysisMetaBar";
+  metaBar.textContent=[
+    "Zemax"+(comp.opticstudio?" "+comp.opticstudio:""),
+    waves.join("/")+" nm",
+    refLabel,
+    launchedPerField?launchedPerField+" 光线/场":null,
+    scale>0?"图格 "+fmt(scale,3)+" μm":null,
+  ].filter(Boolean).join(" · ");
+  card.append(metaBar);
+
   if(scale>0){
-    const cols=Math.min(3,fields.length);
-    canvas.width=cols*320;canvas.height=Math.ceil(fields.length/cols)*330;
+    const cols=Math.min(3,fields.length),gridRows=Math.ceil(fields.length/cols);
+    const dpr=2;
+    const cellW=310,cellH=315,plotSize=224,marginL=52,marginT=64,padTop=34,padBottom=46,padX=14;
+    const W=cols*cellW+padX*2,H=padTop+gridRows*cellH+padBottom;
+    const canvas=document.createElement("canvas");
+    canvas.width=W*dpr;canvas.height=H*dpr;
+    canvas.className="spotPlotImg";
     const ctx=canvas.getContext("2d");
+    ctx.scale(dpr,dpr);
+    ctx.fillStyle="#ffffff";ctx.fillRect(0,0,W,H);
+
+    // Suptitle matching Optiland
+    const refEn=comp.reference==="chief_ray"?fmtWaveNm(comp.reference_nm)+" nm chief ray":"weighted centroid";
+    ctx.fillStyle="#111827";
+    ctx.font="500 13.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText("Zemax spot diagram · "+refEn+" · scale "+Number(scale.toPrecision(3))+" μm",W/2,18);
+
+    const half=scale/2,step=niceTickStep(scale);
+    const ticks=[];
+    for(let v=-Math.floor(half/step)*step;v<=half+1e-9;v+=step){
+      const clean=Math.abs(v)<1e-9?0:Number(v.toPrecision(6));
+      if(Math.abs(clean)<=half+1e-9)ticks.push(clean);
+    }
+    const useSymbols=comp.args?.symbols!==false;
+
     fields.forEach((fieldRows,i)=>{
-      ctx.save();ctx.translate((i%cols)*320+160,Math.floor(i/cols)*330+168);
-      ctx.strokeStyle="#aec0d4";ctx.strokeRect(-136,-136,272,272);
-      ctx.font="16px sans-serif";ctx.textAlign="center";ctx.fillText(opticalFieldLabel(fieldRows[0]),0,-144,300);
-      ctx.beginPath();ctx.rect(-136,-136,272,272);ctx.clip();
+      const col=i%cols,rowIdx=Math.floor(i/cols);
+      const ox=padX+col*cellW+marginL,oy=padTop+rowIdx*cellH+marginT;
+      const cx=ox+plotSize/2,cy=oy+plotSize/2;
+      const k=plotSize/scale; // px per μm
+      const summary=fieldSummaries[i];
+
+      // 3-line subplot title matching Optiland
+      ctx.fillStyle="#111827";
+      ctx.font="500 11.5px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign="center";ctx.textBaseline="alphabetic";
+      ctx.fillText(opticalFieldLabel(fieldRows[0]),cx,oy-34,cellW-12);
+      const metrics=summary.rms_um!=null
+        ?"RMS "+fmt(summary.rms_um,3)+" μm  |  GEO "+fmt(summary.geo_um,3)+" μm"
+        :"No valid reference / rays";
+      ctx.fillText(metrics,cx,oy-19,cellW-12);
+      const imgTxt=summary.center_mm
+        ?"Image ("+fmt(summary.center_mm[0],5)+", "+fmt(summary.center_mm[1],5)+") mm"
+        :"Image —";
+      ctx.fillText(imgTxt,cx,oy-5,cellW-12);
+
+      // Gridlines & ticks
+      ctx.strokeStyle="#d9dee5";ctx.lineWidth=0.75;
+      ctx.beginPath();
+      for(const t of ticks){
+        const px=cx+t*k,py=cy-t*k;
+        ctx.moveTo(px,oy);ctx.lineTo(px,oy+plotSize);
+        ctx.moveTo(ox,py);ctx.lineTo(ox+plotSize,py);
+      }
+      ctx.stroke();
+
+      // Plot points (clipped to box)
+      ctx.save();
+      ctx.beginPath();ctx.rect(ox,oy,plotSize,plotSize);ctx.clip();
+      ctx.globalAlpha=0.85;
       for(const r of fieldRows){
-        if(!r.center_mm)continue;
-        ctx.fillStyle=palette(r.line);
+        if(!r.center_mm||!r.spots_mm?.length)continue;
+        const idx=(r.line??0)%SPOT_COLORS.length;
+        const color=SPOT_COLORS[idx];
+        const marker=useSymbols?SPOT_MARKERS[idx%SPOT_MARKERS.length]:"o";
+        const mr=useSymbols?2.4:1.6;
         for(const [x,y] of r.spots_mm){
-          const k=272000/scale;
-          ctx.fillRect((x-r.center_mm[0])*k-1.25,(r.center_mm[1]-y)*k-1.25,2.5,2.5);
+          const px=cx+(x-r.center_mm[0])*1000*k;
+          const py=cy-(y-r.center_mm[1])*1000*k;
+          drawSpotMarker(ctx,marker,px,py,mr,color);
         }
       }
       ctx.restore();
+
+      // Axis border & tick marks/labels
+      ctx.strokeStyle="#334155";ctx.lineWidth=0.95;
+      ctx.strokeRect(ox,oy,plotSize,plotSize);
+      ctx.fillStyle="#334155";ctx.font="10.5px 'Segoe UI', system-ui, sans-serif";
+      for(const t of ticks){
+        const px=cx+t*k,py=cy-t*k;
+        ctx.beginPath();
+        ctx.moveTo(px,oy+plotSize);ctx.lineTo(px,oy+plotSize+3.5);
+        ctx.moveTo(ox,py);ctx.lineTo(ox-3.5,py);
+        ctx.stroke();
+        ctx.textAlign="center";ctx.textBaseline="top";
+        ctx.fillText(String(t),px,oy+plotSize+5);
+        ctx.textAlign="right";ctx.textBaseline="middle";
+        ctx.fillText(String(t),ox-6,py);
+      }
+      // Axis titles
+      ctx.fillStyle="#1e293b";ctx.font="11px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign="center";ctx.textBaseline="top";
+      ctx.fillText("X (μm)",cx,oy+plotSize+20);
+      ctx.save();
+      ctx.translate(ox-36,cy);ctx.rotate(-Math.PI/2);
+      ctx.textAlign="center";ctx.textBaseline="bottom";
+      ctx.fillText("Y (μm)",0,0);
+      ctx.restore();
     });
-    figure.append(reportElement("figcaption","Zemax 点列图 · 图格宽 "+fmt(scale,3)+" μm"),canvas);
-    for(const r of fields[0]){
-      const label=reportElement("span"," ● "+r.wavelength_nm+" nm　");
-      label.style.color=palette(r.line);figure.append(label);
+
+    // Centered bottom legend box matching Optiland matplotlib legend
+    const legItems=fields[0].map(r=>({
+      line:r.line??0,
+      text:fmtWaveNm(r.wavelength_nm)+" nm",
+      color:SPOT_COLORS[(r.line??0)%SPOT_COLORS.length],
+      marker:useSymbols?SPOT_MARKERS[(r.line??0)%SPOT_MARKERS.length]:"o",
+    }));
+    ctx.font="11.5px 'Segoe UI', system-ui, sans-serif";
+    const itemW=legItems.map(it=>ctx.measureText(it.text).width+26);
+    const totalLegW=itemW.reduce((a,b)=>a+b,0)+12,legH=24;
+    const legX=(W-totalLegW)/2,legY=H-legH-10;
+    ctx.fillStyle="#ffffff";ctx.strokeStyle="#cbd5e1";ctx.lineWidth=0.9;
+    ctx.beginPath();if(ctx.roundRect)ctx.roundRect(legX,legY,totalLegW,legH,4);else ctx.rect(legX,legY,totalLegW,legH);ctx.fill();ctx.stroke();
+    let lx=legX+12;
+    for(let i=0;i<legItems.length;i++){
+      const it=legItems[i],my=legY+legH/2;
+      drawSpotMarker(ctx,it.marker,lx+4,my,3.2,it.color);
+      ctx.fillStyle="#1e293b";ctx.textAlign="left";ctx.textBaseline="middle";
+      ctx.fillText(it.text,lx+13,my+0.5);
+      lx+=itemW[i];
     }
-    card.append(figure);
+
+    card.append(canvas);
   }
   if(!comp.comparison_rows?.length)opticalTable(card,"Zemax 点列",["视场","波长 nm","到达 / 发射","RMS μm","GEO μm"],
-    rows.map(r=>[opticalFieldLabel(r),r.wavelength_nm,r.arrived+" / "+r.launched,textNum(r.rms_um),textNum(r.geo_um)]));
-  if(rows.some(r=>r.spots_mm?.length))card.append(control("导出 Zemax 点列 CSV",()=>saveTableCsv("Zemax 点列",
+    rows.map(r=>[opticalFieldLabel(r),fmtWaveNm(r.wavelength_nm),r.arrived+" / "+r.launched,textNum(r.rms_um),textNum(r.geo_um)]));
+  if(rows.some(r=>r.spots_mm?.length))card.append(bar(control("导出 Zemax 点列 CSV",()=>saveTableCsv("Zemax 点列",
     ["波长 nm","场号","视场 X","视场 Y","视场单位","Hx","Hy","像面 X mm","像面 Y mm","参考 X mm","参考 Y mm"],
     rows.flatMap(r=>r.spots_mm.map(([x,y])=>[r.wavelength_nm,r.field_number,r.field_x,r.field_deg,r.field_unit??"°",
-      r.hx,r.hy,x,y,r.center_mm?.[0],r.center_mm?.[1]])))));
+      r.hx,r.hy,x,y,r.center_mm?.[0],r.center_mm?.[1]]))))));
 }
-function drawZemaxAnalysis(comp,card){
-  if(comp.rows?.length)drawZemaxSpots(comp,card);
+function zemaxMtfSeries(labels,values){
+  const fieldOrder=[];
+  const isDiffLimit=name=>/衍射极限|diffraction\s*limit/i.test(name);
+  const isSagittal=name=>/弧矢|sagittal|\bS$/i.test(name);
+  const fieldKey=name=>name.replace(/\s*[·・\-]\s*(子午|弧矢|tangential|sagittal)\s*$/i,"").trim();
+  return labels.map((name,i)=>{
+    const y=values.map(row=>row[i]);
+    if(isDiffLimit(name))return {name,y,color:"#64748b",dashed:true};
+    const fk=fieldKey(name);
+    let fi=fieldOrder.indexOf(fk);
+    if(fi<0){fi=fieldOrder.length;fieldOrder.push(fk);}
+    return {name,y,color:palette(fi),dashed:isSagittal(name)};
+  });
+}
+function drawZemaxAnalysis(comp,card,nativeData=null){
+  if(comp.rows?.length)drawZemaxSpots(comp,card,nativeData);
   const tables=zemaxTables(comp);
+  const multiGrid=tables.length>1&&(comp.native_analysis?.ray_fan||comp.native_analysis?.wavefront);
+  const chartHost=multiGrid?document.createElement("div"):card;
+  if(multiGrid){chartHost.className="analysisCharts";card.append(chartHost);}
   for(const table of tables){
     const {title,x,values,labels,grid}=table;
     if(comp.native_analysis?.zernike_fields||comp.native_analysis?.zernike_vs_field){
@@ -653,12 +873,10 @@ function drawZemaxAnalysis(comp,card){
     if(grid){
       let lo=Infinity,hi=-Infinity;
       for(const row of values)for(const v of row)if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}
-      if(!Number.isFinite(lo)){card.append(reportElement("p",title+" 无有效采样点"));continue;}
-      densityMap(title+" · "+lo.toPrecision(5)+" 至 "+hi.toPrecision(5),values,false,hi-lo||1,card,lo);
+      if(!Number.isFinite(lo)){chartHost.append(reportElement("p",title+" 无有效采样点"));continue;}
+      densityMap(title+" · "+lo.toPrecision(5)+" 至 "+hi.toPrecision(5),values,false,hi-lo||1,chartHost,lo);
     }else if(comp.native_analysis?.huygens_mtf){
-      const dashed=comp.options.use_dashes;
-      chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
-        color:palette(dashed?Math.floor(i/2):i),dashed:dashed&&i%2===1})),card,null,{axes:"频率 lp/mm → MTF"});
+      chart("Zemax · "+title,x,zemaxMtfSeries(labels,values),chartHost,null,{axes:"频率 lp/mm → MTF",scaleMax:1});
       mtfFrequencyReadout(card,x,(i,target)=>analysisTable(["原生曲线","MTF"],
         labels.map((label,j)=>[label,textNum(values[i][j],7)]),target));
       const selected=comp.field_number!=null;
@@ -666,22 +884,16 @@ function drawZemaxAnalysis(comp,card){
         [...(selected?["场号","视场 X","视场 Y","视场单位"]:[]),"频率 lp/mm",...labels],
         values.map((row,i)=>[...(selected?[comp.field_number,comp.field_x,comp.field_deg,comp.field_unit]:[]),x[i],...row]))));
     }else if(comp.fft_mtf){
-      const fieldOrder=[];
-      const isDiffLimit=name=>/衍射极限|diffraction\s*limit/i.test(name);
-      const isSagittal=name=>/弧矢|sagittal|S$/i.test(name);
-      const fieldKey=name=>name.replace(/\s*[·・\-]\s*(子午|弧矢|tangential|sagittal)\s*$/i,"").trim();
-      const series=labels.map((name,i)=>{
-        const y=values.map(row=>row[i]);
-        if(isDiffLimit(name))return {name,y,color:"#64748b",dashed:true};
-        const fk=fieldKey(name);
-        let fi=fieldOrder.indexOf(fk);
-        if(fi<0){fi=fieldOrder.length;fieldOrder.push(fk);}
-        return {name,y,color:palette(fi),dashed:isSagittal(name)};
-      });
-      chart("Zemax · "+title,x,series,card,null,{axes:"频率 lp/mm → MTF",scaleMax:1});
+      chart("Zemax · "+title,x,zemaxMtfSeries(labels,values),chartHost,null,{axes:"频率 lp/mm → MTF",scaleMax:1});
+    }else if(comp.native_analysis?.focus_mtf){
+      chart("Zemax · "+title,x,zemaxMtfSeries(labels,values),chartHost,null,{axes:"离焦 mm → MTF",scaleMax:1});
+    }else if(comp.native_analysis?.ray_fan){
+      chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),color:palette(i)})),
+        chartHost,null,{axes:"归一化瞳坐标 → 像差 μm"});
     }else{
+      const axes=table.axis?table.axis+" → 数值":"横坐标 → 纵坐标";
       chart("Zemax · "+title,x,labels.map((name,i)=>({name,y:values.map(row=>row[i]),
-        dashed:comp.options?.use_dashes&&i%2===1})),card);
+        color:palette(i),dashed:comp.options?.use_dashes&&i%2===1})),chartHost,null,{axes});
     }
   }
   if(comp.fft_mtf||comp.native_analysis){
@@ -690,7 +902,7 @@ function drawZemaxAnalysis(comp,card){
     if(!tables.length)card.append(reportElement("pre",formatGenericText(analysis.data)));
   }
 }
-function renderEngineComparison(comp, host=null) {
+function renderEngineComparison(comp, host=null, nativeData=null) {
   if (host) host.replaceChildren();
   if (!comp) return null;
   const card = document.createElement("div");
@@ -740,7 +952,7 @@ function renderEngineComparison(comp, host=null) {
         ["wavefront","zernike","zernike_fields","zernike_vs_field"].includes(op)&&comp.options?.grid?
           "瞳面 "+comp.options.grid+" × "+comp.options.grid:""].filter(Boolean).join(" · ")));
     }
-    drawZemaxAnalysis(comp,card);
+    drawZemaxAnalysis(comp,card,nativeData);
   }
   if (comp.status === "unsupported") {
     card.append(reportElement("p",comp.message));

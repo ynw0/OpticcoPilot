@@ -1071,11 +1071,11 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   display: none;
 }
 .engineCompareCard {
-  margin: 8px 0 12px;
+  margin: 8px 0 14px;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid #ddd6fe;
-  background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%);
+  border-radius: 8px;
+  border: 1px solid #cfdee9;
+  background: #ffffff;
 }
 .engineCompareCard.unavailable {
   border-color: #fde68a;
@@ -1086,7 +1086,9 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #e6eff6;
 }
 .engineBadge {
   display: inline-flex;

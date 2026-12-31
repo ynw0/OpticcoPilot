@@ -449,7 +449,7 @@ function drawStandardSpot(data, panel) {
   description.className="analysisMetaBar";
   description.textContent=[
     data.engine,
-    waves.join("/")+" nm",
+    waves.map(w=>Number.isFinite(+w)?String(Number((+w).toPrecision(6))):w).join("/")+" nm",
     data.reference==="chief_ray"?"主光线 "+(data.reference_nm??data.wavelength_nm)+" nm":"加权质心",
     ({hexapolar:data.sampling+" 环六角",uniform:data.sampling+"² 均匀",random:data.sampling+" 随机"}[data.distribution]),
     data.cone_sampling?coneSamplingLabel(data.cone_sampling)+" · 立体角加权":null,

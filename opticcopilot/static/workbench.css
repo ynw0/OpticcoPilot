@@ -307,8 +307,8 @@ dialog.resized .plan-content{flex:1;min-height:0}
 .indepSettingsPopover .zemaxPopoverFoot label{margin-right:auto;display:flex;align-items:center;gap:4px}
 .indepSettingsPopover .zemaxPopoverFoot button{min-width:60px}
 .independentResult .engineCompareCard figure{margin:10px 0}
-.independentResult .engineCompareCard canvas{width:100%;height:auto}
-.independentResult .engineCompareCard canvas.psf{width:min(100%,460px)}
+.independentResult .engineCompareCard figure:has(.legend) canvas{width:100%;max-width:1120px;height:auto;margin-inline:auto;display:block}
+.independentResult .engineCompareCard canvas.psf{width:min(100%,460px);height:auto;margin-inline:auto;display:block}
 .independentResult .engineCompareCard pre{max-height:25em;overflow:auto}
 .independentAnalysis .error:empty{display:none}
 
@@ -319,7 +319,7 @@ dialog.resized .plan-content{flex:1;min-height:0}
 .resultHighlights>div:nth-child(3) strong{color:#a85d0a}
 .resultHighlights>div:nth-child(4){background:linear-gradient(110deg,#f3effe,#fbfaff);border-color:#d6caf5}
 .resultHighlights>div:nth-child(4) strong{color:#5b35b5}
-.spotPlotImg{display:block;border-radius:6px;border:1px solid #d3e2ee;background:white;padding:4px}
+.spotPlotImg{display:block;max-width:min(100%,960px);height:auto;margin:6px auto 10px;border-radius:8px;border:1px solid #cfdee9;background:white;padding:6px}
 .windowBody.zoomManual{overflow:auto}
 
 .analysisTextView{display:flex;flex-direction:column;gap:8px;min-height:0}

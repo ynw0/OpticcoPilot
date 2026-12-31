@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from scipy.optimize import brentq
 from scipy.spatial.transform import Rotation
 
+from .forbes import departure
+
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -139,7 +141,7 @@ POLY_KEY_RE = re.compile(r"^[xX](\d+)[yY](\d+)$")
 
 
 class Surface(Model):
-    surface_type: Literal["standard", "toroidal", "polynomial", "zernike", "coordinate_break"] = "standard"
+    surface_type: Literal["standard", "qbfs", "qcon", "toroidal", "polynomial", "zernike", "coordinate_break"] = "standard"
     comment: str = Field(default="", max_length=160)
     radius: float | None = None
     radius_x: float | None = Field(default=None, description="Toroidal 的有符号旋转半径 mm，空为 X 平直。radius 为 Y 基圆半径")
@@ -175,9 +177,13 @@ class Surface(Model):
     a6: float = 0
     a8: float = 0
     a10: float = 0
+    q0: float = 0
+    q1: float = 0
+    q2: float = 0
+    q3: float = 0
     norm_radius: Positive | None = Field(
         default=None,
-        description="自由曲面归一化半径 mm（XY 多项式可选，Zernike 留空默认取净半口径 clear）",
+        description="归一化半径 mm（Q 型必填，XY 多项式可选，Zernike 留空默认取净半口径）",
     )
     poly_coeffs: dict[str, float] = Field(
         default_factory=dict,
@@ -253,6 +259,30 @@ class Surface(Model):
         return self.surface_type in ("polynomial", "zernike")
 
     @property
+    def is_q(self):
+        return self.surface_type in ("qbfs", "qcon")
+
+    @property
+    def q_coefficients(self):
+        return self.q0, self.q1, self.q2, self.q3
+
+    @property
+    def q_terms(self):
+        if not self.norm_radius:
+            raise ValueError("Q 型面需指定归一化半径。")
+        return departure(self.surface_type, self.q_coefficients, self.norm_radius, self.radius)
+
+    @property
+    def curvature_offset(self):
+        if self.surface_type == "qbfs":
+            return float(self.q_terms[2].coef[0])
+        return 2*self.a2
+
+    @property
+    def vertex_curvature(self):
+        return (1/self.radius if self.radius else 0.) + self.curvature_offset
+
+    @property
     def effective_norm_radius(self):
         return self.norm_radius if self.norm_radius is not None else self.clear
 
@@ -299,6 +329,12 @@ class Surface(Model):
         return [self.a3, self.a4, self.a5, self.a6, self.a7, self.a8, self.a9, self.a10]
 
     def geometry(self):
+        if self.surface_type == "qbfs":
+            return dict(surface_type="forbes_qbfs", radial_terms=dict(enumerate(self.q_coefficients)),
+                        norm_radius=self.norm_radius, tol=1e-10)
+        if self.surface_type == "qcon":
+            coefficients = self.q_terms[0].coef[2::2].tolist()
+            return dict(surface_type="even_asphere", coefficients=coefficients or [0.], tol=1e-10)
         if self.is_toroidal:
             return dict(surface_type="toroidal", radius_x=self.radius_x or np.inf,
                         radius_y=self.radius or np.inf, toroidal_coeffs_poly_y=self.y_coefficients,
@@ -337,6 +373,9 @@ class Surface(Model):
         """有符号子午截面的一阶导数，height 可为标量或采样数组。"""
         u = height / self.radius if self.radius else 0.0 * height
         slope = u / (1 - (1 + self.conic) * u**2)**0.5
+        if self.is_q:
+            _, first, _, b = self.q_terms
+            return slope + first(height)/(1-b*height**2)**1.5
         for k, coefficient in self.meridian_terms():
             slope += k * coefficient * height * abs(height)**(k-2)
         return slope
@@ -353,6 +392,9 @@ class Surface(Model):
         delta += abs(height)**3 * (self.a3 + r2 * (self.a5 + r2 * (self.a7 + r2 * self.a9)))
         if self.is_toroidal:
             delta += r2*self.a2 + r2**6 * (self.a12 + r2*self.a14)
+        if self.is_q:
+            p, _, _, b = self.q_terms
+            delta = p(height)/(1-b*r2)**.5
         if self.radius is None:
             return delta
         sqrt = np.sqrt if isinstance(height, np.ndarray) else math.sqrt
@@ -473,7 +515,7 @@ def power_terms(surfaces, rule, line):
         return 0.0, delta
     front = surfaces[j-1]
     before = surfaces[j-2].index(line) if j > 1 else 1.0
-    phi = (mid-before)/front.radius if front.radius else 0.0
+    phi = (mid-before)*front.vertex_curvature
     return element_power_terms(phi, delta, front.gap, mid)
 
 
@@ -536,6 +578,10 @@ def resolve_surfaces(lens):
             if rule.source > n:
                 raise ValueError(f"S{i} 的拾取源 S{rule.source} 超出范围。")
             source = (rule.source_parameter or param) if isinstance(rule, Pickup) else param
+            if param.startswith("a") and (surfaces[i-1].is_q or surfaces[rule.source-1].is_q):
+                raise ValueError(f"S{i} 不能对 Q 型面拾取 A 系数。")
+            if param == "conic" and surfaces[i-1].surface_type == "qbfs":
+                raise ValueError(f"S{i} 的 Qbfs 基球不能拾取圆锥系数。")
             if source != param and not {source, param} <= {"radius", "gap", "clear"}:
                 raise ValueError(f"S{i}.{param} 与源参数 {source} 的量纲不同。")
             deps = [(rule.source, source)]
@@ -581,6 +627,7 @@ def resolve_surfaces(lens):
             continue
         if isinstance(rule, MarginalSlope):
             curvature = _marginal_curvature(lens, result, rule, wavelengths.index(rule.wavelength_nm))
+            curvature -= surface.curvature_offset
             if curvature == 0:
                 result[i-1] = surface.model_copy(update={"radius": None})
                 continue
@@ -589,8 +636,8 @@ def resolve_surfaces(lens):
             base, coeff = power_terms(result, rule, wavelengths.index(rule.wavelength_nm))
             if abs(coeff) < 1e-14:
                 raise ValueError(f"S{i} 的曲率不能独立控制指定光焦度。")
-            curvature = (rule.target_dpt/1000-base)/coeff
-            if curvature == 0 or rule.target_dpt == 1000*base:
+            curvature = (rule.target_dpt/1000-base)/coeff - surface.curvature_offset
+            if curvature == 0 or (not surface.curvature_offset and rule.target_dpt == 1000*base):
                 result[i-1] = surface.model_copy(update={"radius": None})
                 continue
             value = 1/curvature
@@ -783,8 +830,15 @@ class Lens(Model):
             direction = signs[i]
             if not s.is_toroidal and (s.radius_x is not None or s.a2 or s.a12 or s.a14):
                 raise ValueError(f"第 {i+1} 面的 X 旋转半径及 A2、A12、A14 仅用于环曲面。")
-            if not s.is_freeform and (s.norm_radius is not None or s.poly_coeffs or s.zernike_coeffs):
-                raise ValueError(f"第 {i+1} 面的自由曲面归一化半径、XY 多项式或 Zernike 系数仅用于自由曲面。")
+            if not s.is_freeform and (s.poly_coeffs or s.zernike_coeffs or (not s.is_q and s.norm_radius is not None)):
+                raise ValueError(f"第 {i+1} 面的归一化半径或自由曲面系数与面型不匹配。")
+            if s.is_q:
+                if s.norm_radius is None or any(s.asphere):
+                    raise ValueError(f"S{i+1} Q 型面需指定归一化半径，不能混用 A3–A10。")
+                if s.surface_type == "qbfs" and s.conic:
+                    raise ValueError(f"S{i+1} Qbfs 使用球面基底，圆锥系数应为零。")
+            elif any(s.q_coefficients):
+                raise ValueError(f"S{i+1} 的 Q0–Q3 仅用于 Q 型面。")
             if s.is_polynomial and (any(s.asphere) or s.zernike_coeffs):
                 raise ValueError(f"第 {i+1} 面为 XY 多项式自由曲面，不能同时设置径向非球面 A3–A10 或 Zernike 系数。")
             if s.is_zernike and (any(s.asphere) or s.poly_coeffs):
@@ -916,8 +970,8 @@ class Lens(Model):
                 raise ValueError(f"第 {i + 1} 面在指定口径内无有效面型。")
             if s.is_toroidal:
                 _validate_toroid(s, i+1)
-            if s.is_zernike and s.norm_radius is not None and s.clear > s.norm_radius + 1e-12:
-                raise ValueError(f"第 {i + 1} 面为 Zernike 自由曲面，净半口径 {s.clear:g} mm 超出归一化半径有效域 {s.norm_radius:g} mm。")
+            if (s.is_zernike or s.is_q) and s.norm_radius is not None and s.clear > s.norm_radius + 1e-12:
+                raise ValueError(f"第 {i+1} 面净半口径 {s.clear:g} mm 超出归一化半径 {s.norm_radius:g} mm。")
             if s.mech is not None and s.mech < s.clear - 1e-12:
                 raise ValueError(f"第 {i + 1} 面机械半直径 {s.mech:g} mm 小于净半口径 {s.clear:g} mm。")
         if any(self.surfaces[-1].index(i) != 1 for i in range(len(self.wavelengths))):
@@ -999,7 +1053,7 @@ def _apply_local_transform(origin, rotation, surface: Surface):
 @dataclass(frozen=True)
 class SurfaceFrame:
     surface: int | Literal["image"]
-    surface_type: Literal["standard", "toroidal", "polynomial", "zernike", "coordinate_break", "image"]
+    surface_type: Literal["standard", "qbfs", "qcon", "toroidal", "polynomial", "zernike", "coordinate_break", "image"]
     origin: np.ndarray
     rotation: np.ndarray
     before_rotation: np.ndarray
@@ -1159,6 +1213,14 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
         powers = [(k-2, k*(k-1)*sum(sign*getattr(s, f"a{k}") for sign, s in active))
                   for k in range(3, 11)]
         powers = [(p, c) for p, c in powers if c]
+        # Q 型偏离的二阶导数各项 r^p/(1−βr²)^(5/2) 在区间内也单调。
+        q = {}
+        for sign, s in active:
+            if s.is_q:
+                _, _, second, beta = s.q_terms
+                for p, c in enumerate(second.coef):
+                    q[p, beta] = q.get((p, beta), 0.) + sign*c
+        q_terms = [(p, beta, c) for (p, beta), c in q.items() if c]
         cones = [(sign/s.radius, s) for sign, s in active if s.radius]
         if len(cones) == 2 and first.radius == last.radius and first.conic == last.conic:
             cones = []
@@ -1177,6 +1239,10 @@ def minimum_sag_difference(first, last, lo, hi, *, samples=0):
                 upper += max(ca, cb)
             for p, c in powers:
                 ca, cb = c*a**p, c*b**p
+                lower += min(ca, cb)
+                upper += max(ca, cb)
+            for p, beta, c in q_terms:
+                ca, cb = c*a**p/(1-beta*a*a)**2.5, c*b**p/(1-beta*b*b)**2.5
                 lower += min(ca, cb)
                 upper += max(ca, cb)
             if upper <= 0:
@@ -1228,10 +1294,8 @@ def _matrix(surfaces, line, *, to_next=False, initial_index=1.0, axis="y"):
         if s.is_mirror:
             direction = -direction
         m = direction * s.index(line)
-        radius = s.radius_x if s.is_toroidal and axis == "x" else s.radius
-        power = (m - n) / radius if radius else 0.0
-        if s.is_toroidal and axis == "y":
-            power += (m - n) * 2 * s.a2
+        curvature = (1/s.radius_x if s.radius_x else 0.) if s.is_toroidal and axis == "x" else s.vertex_curvature
+        power = (m - n) * curvature
         c, d = c - power * a, d - power * b
         if to_next or i + 1 < len(surfaces):
             a, b = a + s.gap * c / m, b + s.gap * d / m

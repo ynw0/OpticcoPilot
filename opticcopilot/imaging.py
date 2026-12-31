@@ -242,10 +242,9 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
             is_stop=s.stop,
             aperture=aperture,
         )
-        if s.is_toroidal and s.a2:
-            # Optiland 0.7.0 的 ToroidalGeometry 默认以 Y 基圆作瞄准种子。
-            # 和 EvenAsphere 一样加入二次项的顶点曲率，不改真实求交所用的基圆。
-            cy = (1/s.radius if s.radius else 0.) + 2*s.a2
+        if s.curvature_offset:
+            # 环曲面与 Qbfs 的近轴瞄准用顶点曲率，实追迹保留原基圆。
+            cy = s.vertex_curvature
             o.surfaces[opt_idx].geometry.paraxial_radius = 1/cy if cy else np.inf
         if not s.is_mirror:
             before = material

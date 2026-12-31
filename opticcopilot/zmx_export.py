@@ -130,6 +130,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
 
     require_coaxial(lens, "当前 ZMX 导出", allow_toroidal=True, allow_freeform=True)
     require_transmissive(lens, "当前 ZMX 导出")
+    if any(s.surface_type == "qbfs" for s in lens.surfaces):
+        raise ValueError("ZMX 导出尚未映射 Qbfs 系数，请保存为本机工程。")
     if not 0 <= line < len(lens.wavelengths):
         raise ValueError("工作谱线超出镜头范围。")
     requested_line = line
@@ -170,6 +172,9 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
         surfaces={0: {"DISZ": distance or "INFINITY"}}, glass_catalogs=[],
     )
     notes = ["保留可映射的参数关系。优化边界、公差和会话仅保留在本地工程。"]
+    if any(s.surface_type == "qcon" for s in lens.surfaces):
+        notes.append("Qcon 按等价 EVENASPH 导出。Q 系数和变量标记保留在本机工程。")
+        variables = [v for v in variables if not v.parameter.startswith("q")]
     if line != requested_line:
         reason = "视场像高" if lens.field_type.endswith("image_height") else "F/#"
         notes.append(f"为保留{reason}，主波长采用参考谱线 {lens.wavelengths[line]:g} nm。")
@@ -191,6 +196,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
     for i, s in enumerate(lens.surfaces, 1):
         geom = s.geometry()
         if i in steps:
+            if s.is_q:
+                raise ValueError(f"S{i} 的 A 系数拾取与 Q 型基函数不兼容。")
             geom = (dict(surface_type="odd_asphere", coefficients=[0, 0, *s.asphere]) if steps[i] == 1
                     else dict(surface_type="even_asphere", coefficients=[0, *s.asphere[1::2]]))
         if s.is_freeform:

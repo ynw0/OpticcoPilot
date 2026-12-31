@@ -24,7 +24,7 @@ def os_project(lens: Lens, line: int = 0):
     for i, surface in enumerate(lens.surfaces, 1):
         if surface.apertures:
             raise ValueError(f"第 {i} 面设置了孔径或遮光，OS Optics 当前的圆形半口径转换无法保留。")
-        if any(surface.asphere):
+        if surface.is_q or any(surface.asphere):
             raise ValueError(f"第 {i} 面有高阶非球面项，当前 OS Optics 转换不支持。")
     wave = lens.wavelengths[line]
     low, high = wave - 0.5, wave + 0.5

@@ -24,6 +24,12 @@ def slope_limits(s):
     if b >= 1:
         raise ValueError("净口径边缘斜率不有限。")
     p = Polynomial([0., *(k*(k-1)*v*a**(k-2) for k, v in s.meridian_terms())])
+    if s.is_q:
+        p = s.q_terms[2](Polynomial([0., a]))
+        if s.surface_type == "qbfs":
+            # 球面与偏离通分，z'' 的符号只由分子决定。
+            p += c*Polynomial([1., 0., -b])
+            b = c = 0.
     derivative = p.deriv()*Polynomial([1., 0., -b]) - p*Polynomial([0., 3*b])
     cuts = [0., *(float(x.real) for x in derivative.roots() if abs(x.imag) < 1e-10 and 0 < x.real < 1), 1.]
 
@@ -49,7 +55,7 @@ def slope_limits(s):
 
 def best_fit_sphere(s):
     """在投影圆盘上按面积最小化轴向矢高 RMS，曲率与顶点偏移均自由。"""
-    if not s.conic and not any(s.asphere):
+    if not s.conic and not any(s.asphere) and not any(s.q_coefficients):
         return dict(BFSDEV=0., BFSRMS=0., radius_mm=s.radius, shift_mm=0., peak_mm=0.)
     a = s.clear
     sag = s.sag(a*_rho)

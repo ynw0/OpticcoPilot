@@ -245,15 +245,16 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     const nd=(stage.nd_range??[1.4,2.1]).map((n,i)=>number(group,i?"nd 上限":"nd 下限",n,true));
     const vd=(stage.vd_range??[15,100]).map((n,i)=>number(group,i?"Vd 上限":"Vd 下限",n,true));
     const aspheres=textField("升阶面号",(stage.asphere_surfaces??[]).join(", "),"如 2, 4, 6");
-    const order=select(group,[4,6,8,10].map(n=>[n,"升至 A"+n]),stage.max_order??8,"非球面最高阶");
-    const edge=number(group,"各项边缘变化 ±μm",stage.edge_um??10,true);
+    const basis=select(group,[["keep","保留面型"],["qcon","Qcon · 圆锥或偶次面"],["qbfs","Qbfs · 球面"]],stage.basis??"keep","升阶基函数");
+    const order=select(group,[4,6,8,10].map((n,i)=>[n,"A"+n+" / Q"+i]),stage.max_order??8,"非球面最高阶");
+    const edge=number(group,"单项峰值变化 ±μm",stage.edge_um??10,true);
     controls.append(caption,group);
     toggle.onchange=()=>group.disabled=group.hidden=!toggle.checked;
     toggle.onchange();
     const numbers=input=>input.value.trim()?input.value.trim().split(/[,，\s]+/).map(Number):[];
     readStages=()=>toggle.checked?{glass_surfaces:numbers(glass),catalog:catalog.value.trim()||null,
       neighbors:neighbors(),nd_range:nd.map(get=>get()),vd_range:vd.map(get=>get()),
-      asphere_surfaces:numbers(aspheres),max_order:+order.value,edge_um:edge()}:null;
+      asphere_surfaces:numbers(aspheres),basis:basis.value,max_order:+order.value,edge_um:edge()}:null;
   } else {
     trials = number(controls, "抽样次数", plan.trials, true, true);
   }

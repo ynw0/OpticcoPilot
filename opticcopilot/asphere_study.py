@@ -7,6 +7,7 @@ from pydantic import Field
 
 from .candidate_study import evaluate_trials
 from .design import Optimization
+from .forbes import peak_departure
 from .model import Lens, Model, Positive, Surface, require_coaxial, require_transmissive
 
 
@@ -43,8 +44,10 @@ def _fit(surface, order):
 
 
 def edge_variable(surface, number, power, edge_um):
-    span = edge_um / 1000 / surface.clear**power
-    name = f"a{power}"
+    n = (power-4)//2
+    name = f"q{n}" if surface.is_q else f"a{power}"
+    response = peak_departure(surface, n) if surface.is_q else surface.clear**power
+    span = edge_um / 1000 / response
     center = getattr(surface, name)
     return dict(surface=number, parameter=name, lower=center-span, upper=center+span)
 
@@ -53,6 +56,8 @@ def _convert(lens, spec, number):
     if number > len(lens.surfaces):
         raise ValueError(f"S{number} 超出当前处方。")
     surface = lens.surfaces[number-1]
+    if surface.is_q:
+        raise ValueError(f"S{number} 是 Q 型面，请在分阶段优化中指定升阶面号。")
     previous = lens.surfaces[number-2] if number > 1 else None
     if all(surface.index(i) == (previous.index(i) if previous else 1) for i in range(len(lens.wavelengths))):
         raise ValueError(f"S{number} 在输入谱线下两侧折射率相同，未作为折射面优化。")

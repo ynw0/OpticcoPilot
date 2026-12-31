@@ -42,9 +42,12 @@ from .pupil import PupilSampling, working_field
 from .zernike import ZernikeSettings
 
 
+QParameter = Literal["q0", "q1", "q2", "q3"]
+
+
 class Parameter(Model):
     surface: int = Field(ge=1)
-    parameter: SurfaceParameter | Literal["radius_x", "a2", "a12", "a14"]
+    parameter: SurfaceParameter | QParameter | Literal["radius_x", "a2", "a12", "a14"]
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
@@ -52,6 +55,10 @@ class Parameter(Model):
         if lens.is_solved(self.surface, self.parameter):
             raise ValueError(f"S{self.surface}.{self.parameter} 由求解控制，请改动源参数或解除求解。")
         s = lens.surfaces[self.surface - 1]
+        if (self.parameter.startswith("q") and not s.is_q
+                or s.is_q and self.parameter.startswith("a") and self.parameter[1:].isdigit()
+                or s.surface_type == "qbfs" and self.parameter == "conic"):
+            raise ValueError(f"S{self.surface}.{self.parameter} 与当前面型不匹配。")
         if self.parameter in ("radius_x", "a2", "a12", "a14") and not s.is_toroidal:
             raise ValueError(f"S{self.surface}.{self.parameter} 仅适用于柱面或环曲面。")
         if s.is_toroidal and self.parameter in ("a3", "a5", "a7", "a9"):
@@ -189,6 +196,9 @@ class Configuration(Model):
                     if rule.get("height_mm") is not None:
                         rule["height_mm"] *= scale
             for surface in data["surfaces"]:
+                if surface["surface_type"] in ("qcon", "qbfs"):
+                    for key in ("norm_radius", "q0", "q1", "q2", "q3"):
+                        surface[key] *= scale
                 for key in ("gap", "clear", "mech", "radius", "radius_x"):
                     if surface[key] is not None:
                         surface[key] *= scale
@@ -252,7 +262,7 @@ NON_COAXIAL_TOL_PARAMS = DECENTER_TILT_PARAMS + WEDGE_PARAMS + ELEMENT_DECENTER_
 TIRR_REF_WAVELENGTH_MM = 0.00054607
 
 ToleranceParameter = (
-    SurfaceParameter
+    SurfaceParameter | QParameter
     | Literal[
         "radius_x", "a2", "a12", "a14",
         "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg",
@@ -263,7 +273,7 @@ ToleranceParameter = (
     ]
 )
 CompensatorParameter = (
-    SurfaceParameter
+    SurfaceParameter | QParameter
     | Literal["radius_x", "a2", "a12", "a14", "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg"]
 )
 
@@ -315,7 +325,7 @@ class Deviation(Parameter):
         if self.parameter in SURFACE_FIGURE_PARAMS:
             if s.clear is None or s.clear <= 0:
                 raise ValueError(f"S{self.surface} 缺少有效净半口径，无法施加面形不规则度或 Zernike 扰动。")
-            if s.is_toroidal or s.is_polynomial or any(s.asphere):
+            if s.is_toroidal or s.is_polynomial or s.is_q or any(s.asphere):
                 raise ValueError(f"S{self.surface} 为非球面、环曲面或 XY 多项式面，面形不规则度/Zernike 扰动当前支持标准球面、圆锥面与 Zernike 面。")
             if s.is_zernike and s.zernike_type != "fringe":
                 raise ValueError(f"S{self.surface} 为 {s.zernike_type} 排序 Zernike 面，不规则度/Fringe 扰动需使用 fringe 排序。")
@@ -576,7 +586,7 @@ def _operand_values(lens, rows, operand, combined, paths, analyses, rings, grid)
             yield shape_value(s, i, key, analyses)
             return
         if key in ("CURV", "CONIC"):
-            curvature = 1 / s.radius if s.radius else 0.0
+            curvature = s.vertex_curvature
             yield f"面 {i}", curvature if key == "CURV" else s.conic
             return
         distance = s.gap
@@ -989,9 +999,10 @@ class Stages(Model):
     nd_range: tuple[Positive, Positive] = (1.4, 2.1)
     vd_range: tuple[Positive, Positive] = (15, 100)
     neighbors: int = Field(default=3, ge=1, le=50, description="每片按实际色散挑选的候选数")
-    asphere_surfaces: list[int] = Field(default_factory=list, description="多面同步逐阶放开 A4 至 max_order")
+    asphere_surfaces: list[int] = Field(default_factory=list, description="多面同步逐阶放开，A4/6/8/10 对应 Q0/1/2/3")
+    basis: Literal["keep", "qcon", "qbfs"] = Field(default="keep", description="保留面型，或在升阶时将指定面转为 Qcon / Qbfs")
     max_order: Literal[4, 6, 8, 10] = 8
-    edge_um: Positive = Field(default=10, description="每项边缘矢高相对初值的允许变化 μm")
+    edge_um: Positive = Field(default=10, description="每项在起始净口径内的轴向矢高峰值变化 μm")
 
 
 class Optimization(Model):
@@ -2666,7 +2677,7 @@ def tolerance_wizard(lens: Lens, spec: ToleranceWizard):
             if not isinstance(s.n, (int, float)):
                 add_item(surface=i, parameter="abbe_vd_pct", sigma=preset["abbe_vd_pct"])
         if spec.include_irregularity:
-            if s.is_toroidal or s.is_polynomial or any(s.asphere) or (s.is_zernike and s.zernike_type != "fringe"):
+            if s.is_toroidal or s.is_polynomial or s.is_q or any(s.asphere) or (s.is_zernike and s.zernike_type != "fringe"):
                 skipped.append(f"S{i} 非标准球面/圆锥面，跳过 TIRR 面形不规则度。")
             elif s.clear and s.clear > 0:
                 add_item(surface=i, parameter="irregularity_fringes", sigma=preset["irregularity_fringes"])
@@ -2878,8 +2889,7 @@ def _match_element_power(lens, data, surface, indices, target):
     front, back = lens.surfaces[surface-1:surface+1]
     before = lens.surfaces[surface-2].index(line) if surface > 1 else 1.0
     n = indices[line]
-    c1 = 1/front.radius if front.radius else 0.0
-    c2 = 1/back.radius if back.radius else 0.0
+    c1, c2 = front.vertex_curvature, back.vertex_curvature
     x = np.polynomial.Polynomial([0., 1.])
     if len(free) == 2:
         if c1 == c2 == 0:
@@ -2898,6 +2908,7 @@ def _match_element_power(lens, data, surface, indices, target):
     value = min(roots, key=lambda r: abs(r-1))
     for number in free:
         curvature = (c1 if number == surface else c2)(value)
+        curvature -= lens.surfaces[number-1].curvature_offset
         data["surfaces"][number-1]["radius"] = float(1/curvature) if curvature else None
 
 

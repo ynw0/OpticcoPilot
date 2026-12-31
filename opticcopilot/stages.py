@@ -4,6 +4,7 @@ import numpy as np
 from optiland.materials.abbe import AbbeMaterial
 
 from .asphere_study import edge_variable
+from .forbes import change_basis
 from .design import (MTF_METRICS, ROW_METRICS, WAVE_METRICS, Operand, Optimization,
                      Stages, Variable, optimize, summary)
 from .jobs import progress
@@ -117,8 +118,9 @@ def _early_limits(plan):
     ops = [op for op in plan.limits.operands if op.metric not in excluded]
     if ops and not any(op.weight and op.metric in ("RMS", "RMSX", "RMSY") for op in ops):
         ops.append(Operand(metric="RMS", target=0, scale=plan.rms_scale_um))
-    return plan.limits.model_copy(update=dict(operands=ops, min_mtf=None, frequency_lp_mm=None,
-                                               max_rms_um=None, field_rms=[]))
+    deferred = dict(min_mtf=None, frequency_lp_mm=None, max_rms_um=None)
+    configurations = [cfg.model_copy(update=deferred) for cfg in plan.limits.configurations]
+    return plan.limits.model_copy(update=dict(operands=ops, field_rms=[], configurations=configurations, **deferred))
 
 
 def staged_optimize(lens, plan, *, record_trace):
@@ -131,6 +133,24 @@ def staged_optimize(lens, plan, *, record_trace):
     seeds = [_seed(lens, i) for i in settings.glass_surfaces]
     if seeds and len(lens.wavelengths) < 2:
         raise ValueError("单色不能分辨 nd 与 Vd，请至少设置两条工作谱线。")
+
+    def degree(v):
+        if v.parameter.startswith("q"):
+            return 4 + 2*int(v.parameter[1:])
+        return int(v.parameter[1:]) if v.parameter.startswith("a") else 0
+
+    # 按升阶后的维数检查预算，避免到最后一阶段才发现无法完成一次差分。
+    plan.check_variables(lens, require_bounds=True)
+    geometric = [v for v in plan.variables if not degree(v)]
+    terms = {(v.surface, degree(v)) for v in plan.variables if degree(v)}
+    terms.update((i, k) for i in settings.asphere_surfaces for k in range(4, settings.max_order+1, 2))
+    dimension = len(geometric) + len(terms)
+    required = len(geometric) + max(len(terms), 2*len(seeds)) + 2
+    if plan.method == "differential_evolution":
+        required = max(required, 10*dimension)
+    if plan.max_evaluations < required:
+        raise ValueError(f"升阶后 {dimension} 个变量，连续玻璃阶段 {len(geometric)+2*len(seeds)} 个变量，"
+                         f"每起点预算至少需要 {required} 次。")
     early = _early_limits(plan)
     original = summary(lens, plan.limits)
     work = lens
@@ -139,11 +159,8 @@ def staged_optimize(lens, plan, *, record_trace):
     # 有界 DLS 预热，最终阶段沿用用户指定的求解器、全部起点及完整评价表。
     def warm(title, variables, glass=False):
         nonlocal work
-        dimension = len(variables) + (2*len(seeds) if glass else 0)
-        if not dimension:
+        if not variables and not glass:
             return
-        if dimension + 2 > plan.max_evaluations:
-            raise ValueError(f"{title} 有 {dimension} 个变量，每阶段预算至少需要 {dimension+2}。")
         kwargs = dict(method="dls", starts=1, search_rings=plan.search_rings, max_evaluations=plan.max_evaluations,
                       variables=variables, limits=early, initial_damping=plan.initial_damping,
                       difference_step=plan.difference_step, rms_scale_um=plan.rms_scale_um)
@@ -168,35 +185,48 @@ def staged_optimize(lens, plan, *, record_trace):
             real, report, trials = _snap(Lens.model_validate(result["candidate"]), targets, settings, plan.limits)
             totals["verification_evaluations"] += len(trials)
             current = summary(work, plan.limits)
-            accepted = not report["violations"] and (current["violations"] or report["merit"] < current["merit"])
+            accepted = not report["violations"] and (bool(current["violations"]) or report["merit"] < current["merit"])
+            # 两者均未达到最终指标时，允许几何阶段改善的实材进入后续升阶。最终仍按原表判定。
+            if current["violations"] and report["violations"] and dimension:
+                initial, trial = summary(work, early), summary(real, early)
+                accepted = not trial["violations"] and (bool(initial["violations"]) or trial["merit"] < initial["merit"])
             log.append(dict(stage="实玻璃吸附", before=current["merit"], after=report["merit"],
-                            accepted=bool(accepted), evaluations=len(trials), trials=trials))
+                            accepted=bool(accepted), evaluations=len(trials), trials=trials,
+                            status="进入下一阶段，待完整复核" if accepted and report["violations"] else ""))
             if accepted:
                 work = real
         elif result["improved"]:
             work = Lens.model_validate(result["candidate"])
 
-    plan.check_variables(lens, require_bounds=True)
     first = [v for v in plan.variables if v.parameter in ("radius", "radius_x")
              or (v.parameter == "gap" and v.surface == len(lens.surfaces))]
-    geometric = [v for v in plan.variables if not v.parameter.startswith("a")]
     warm("曲率与焦面", first)
     if seeds:
         warm("连续模型玻璃", geometric, True)
     if geometric != first or seeds:
         warm("间隔与实玻璃", geometric)
+    if settings.basis != "keep" and settings.asphere_surfaces:
+        data = work.model_dump()
+        for i in settings.asphere_surfaces:
+            if any(v.surface == i and v.parameter.startswith("a") for v in plan.variables):
+                raise ValueError(f"S{i} 切换 Q 型基函数前请移除 A 系数变量。")
+            data["surfaces"][i-1] = change_basis(work.surfaces[i-1], settings.basis, i).model_dump()
+        work = Lens.model_validate(data)
+    # 同一面后续升阶沿用首次开放前的口径与基底。
+    reference = work
     variables = list(plan.variables)
     for order in range(4, 11, 2):
         if order <= settings.max_order:
             for i in settings.asphere_surfaces:
-                surface = lens.surfaces[i-1]
+                surface = reference.surfaces[i-1]
                 if surface.is_toroidal or surface.is_freeform or surface.is_coordinate_break:
                     raise ValueError(f"S{i} 自动升阶需要旋转对称面。")
-                if not any(v.surface == i and v.parameter == f"a{order}" for v in variables):
+                if not any(v.surface == i and degree(v) == order for v in variables):
                     variables.append(Variable(**edge_variable(surface, i, order, settings.edge_um)))
-        active = [v for v in variables if v in geometric or int(v.parameter[1:]) <= order]
-        if any(v.parameter == f"a{order}" for v in active):
-            warm(f"放开至 A{order}", active)
+        active = [v for v in variables if degree(v) <= order]
+        opened = sorted({v.parameter.upper() for v in active if degree(v) == order})
+        if opened:
+            warm("放开至 " + " / ".join(opened), active)
 
     final = Optimization.model_validate(dict(plan.model_dump(), variables=variables, stages=None))
     if variables:
@@ -211,11 +241,13 @@ def staged_optimize(lens, plan, *, record_trace):
     else:
         raise ValueError("请指定优化变量、模型玻璃面或非球面。")
     after = result["after"]
-    accepted = not after["violations"] and (bool(original["violations"]) or after["merit"] < original["merit"])
+    accepted = bool(not after["violations"] and (original["violations"] or after["merit"] < original["merit"]))
     log.append(dict(stage="完整评价", before=original["merit"], after=after["merit"], accepted=accepted,
                     evaluations=result["evaluations"]-totals["evaluations"]))
     if not accepted:
-        result.update(candidate=lens.model_dump(), after=original)
+        result.update(candidate=lens.model_dump(), after=original, selected_start=None)
+        for point in result.get("trajectory", {}).get("points", []):
+            point.pop("selected", None)
     result.update(before=original, feasible=not result["after"]["violations"], improved=accepted,
                   stages=log, candidate_plan=final.model_dump() if accepted and variables else None)
     return result

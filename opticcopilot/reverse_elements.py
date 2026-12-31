@@ -83,6 +83,8 @@ def _flip(lens, first, last):
         radius = float(geo.radius)
         row.update(radius=None if math.isinf(radius) else radius, n=layer.n, gap=layer.gap)
         row["layers"].reverse()  # 工作台膜层固定按入射侧至基底记录。
+        if source.is_q:
+            row.update({f"q{j}": -v for j, v in enumerate(source.q_coefficients)})
         if any(source.asphere):
             step = 1 if any(source.asphere[::2]) else 2
             for k in range(3 if step == 1 else 4, 11, step):

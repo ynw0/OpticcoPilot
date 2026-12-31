@@ -158,8 +158,7 @@ def solve_report(lens):
             for j in range(start, i+1):
                 face = surfaces[j]
                 after = face.index(line)
-                if face.radius is not None:
-                    u -= h*(after-n)/face.radius
+                u -= h*(after-n)*face.vertex_curvature
                 if j != i:
                     h += face.gap*u/after
                 n = after

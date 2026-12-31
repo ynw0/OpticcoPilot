@@ -281,6 +281,8 @@ def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
             "gap", "clear", "radius", "radius_x", "mech", "decenter_x_mm", "decenter_y_mm", "norm_radius")
             if getattr(surf, k) is not None}
         upd["apertures"] = [_scaled_region(r, factor) for r in surf.apertures]
+        if surf.is_q:
+            upd.update({f"q{i}": v*factor for i, v in enumerate(surf.q_coefficients)})
         for field_name, order in _ASPHERE_FIELDS:
             if getattr(surf, field_name):
                 upd[field_name] = getattr(surf, field_name)*factor**(1-order)
@@ -640,6 +642,8 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
                 "n": next_n,
                 "stop": src.stop,
             }
+            if src.is_q:
+                upd.update({f"q{i}": -v for i, v in enumerate(src.q_coefficients)})
             for fname, _ in _ASPHERE_FIELDS:
                 val = getattr(src, fname, 0.0)
                 if val:
@@ -690,6 +694,8 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
                 surfs[idx] = surfs[idx].model_copy(update=upd)
             else:
                 upd = {"conic": 0.0, **{fname: 0.0 for fname, _ in _ASPHERE_FIELDS}}
+                if surfs[idx].is_q:
+                    upd.update(q0=0., q1=0., q2=0., q3=0.)
                 surfs[idx] = surfs[idx].model_copy(update=upd)
         note = f"已{'启用' if spec.enable_asphere else '清零'}面 {spec.surfaces} 的非球面项。"
 

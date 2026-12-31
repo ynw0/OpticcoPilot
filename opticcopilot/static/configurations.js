@@ -18,6 +18,10 @@ const engineeringTolParams = [
   ["index_nd","折射率熔炼 Δnd"], ["abbe_vd_pct","阿贝数熔炼 ΔVd %"],
 ];
 function designParams(s) {
+  if (["qbfs","qcon"].includes(s?.surface_type)) {
+    const params=surfaceParams.slice(0,4).filter(([k])=>k!=="conic" || s.surface_type==="qcon");
+    return [...params,...qKeys.map(k=>[k,k.toUpperCase()+" mm"])];
+  }
   if(s?.surface_type!=="toroidal")return surfaceParams;
   return [["radius","Y 基圆半径 mm"],["radius_x","X 旋转半径 mm"],
     ...surfaceParams.slice(1,4),...[2,4,6,8,10,12,14].map(n=>["a"+n,"Y · A"+n])];

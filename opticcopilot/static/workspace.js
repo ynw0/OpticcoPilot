@@ -1701,7 +1701,7 @@ function surfaceProperties() {
   const panel = info("第 " + (selected+1) + " 面 · 面型、孔径、坐标与膜系");
   const form = document.createElement("form");
   form.innerHTML = `<div class="bar">
-    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="toroidal">柱面 / 环曲面 · Toroidal</option><option value="polynomial">XY 多项式 · Extended Polynomial</option><option value="zernike">Zernike 自由曲面 · Zernike Sag</option><option value="coordinate_break">坐标断点</option></select></label>
+    <label>面型 <select name="kind"><option value="standard">标准二次曲面</option><option value="even">偶次非球面</option><option value="odd">一般径向非球面</option><option value="qbfs">Qbfs · 斜率正交</option><option value="qcon">Qcon · 圆锥基底</option><option value="toroidal">柱面 / 环曲面 · Toroidal</option><option value="polynomial">XY 多项式 · Extended Polynomial</option><option value="zernike">Zernike 自由曲面 · Zernike Sag</option><option value="coordinate_break">坐标断点</option></select></label>
     <label id="mirrorLabel"><input type="checkbox" name="is_mirror"> 反射面 (MIRROR)</label>
     <label><span id="baseCurvature">顶点曲率</span> 1/mm <input name="curvature" type="number" step="any" required></label>
     <label>X 旋转半径 mm <input name="radius_x" type="number" step="any" placeholder="∞"></label>
@@ -1750,10 +1750,10 @@ function surfaceProperties() {
   panel.append(form);
   const f = form.elements;
   const regions = surfaceApertureEditor($("surfaceRegions"),s);
-  f.kind.value = ["toroidal", "polynomial", "zernike", "coordinate_break"].includes(s.surface_type) ? s.surface_type :
+  f.kind.value = ["toroidal", "polynomial", "zernike", "qbfs", "qcon", "coordinate_break"].includes(s.surface_type) ? s.surface_type :
     asphericKeys.some(k => s[k] && +k.slice(1)%2) ? "odd" :
     asphericKeys.some(k => s[k]) ? "even" : "standard";
-  if(!["toroidal", "polynomial", "zernike", "coordinate_break"].includes(s.surface_type) && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
+  if(!["toroidal", "polynomial", "zernike", "qbfs", "qcon", "coordinate_break"].includes(s.surface_type) && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
   f.radius_x.value=s.radius_x??"";
   f.norm_radius.value = s.norm_radius ?? "";
   f.zernike_type.value = s.zernike_type ?? "noll";
@@ -1776,10 +1776,10 @@ function surfaceProperties() {
   f.coating.value = s.coating ?? "ideal";
   f.curvature.readOnly=!!ruleFor(current,selected+1,"radius");
   f.conic.readOnly=!!ruleFor(current,selected+1,"conic");
-  const coeffKeys=["a2",...asphericKeys,"a12","a14"];
+  const coeffKeys=["a2",...asphericKeys,"a12","a14",...qKeys];
   for (const key of coeffKeys) {
     const label = document.createElement("label");
-    label.innerHTML = key.toUpperCase() + ' <input type="number" step="any" name="' + key + '" required>';
+    label.innerHTML = key.toUpperCase() + (qKeys.includes(key)?' mm':'') + ' <input type="number" step="any" name="' + key + '" required>';
     $("coefficients").append(label);
     f[key].value = s[key] ?? 0;
     f[key].readOnly=!!ruleFor(current,selected+1,key);
@@ -1811,22 +1811,25 @@ function surfaceProperties() {
     const isZernike=f.kind.value==="zernike";
     const isFreeform=isPoly || isZernike;
     f.radius_x.disabled=f.radius_x.parentNode.hidden=$("toroidHint").hidden=!toroidal;
-    $("freeformPanel").hidden = !isFreeform;
-    f.norm_radius.disabled = !isFreeform;
+    const isQ = ["qbfs","qcon"].includes(f.kind.value);
+    $("freeformPanel").hidden = f.norm_radius.disabled = !isFreeform && !isQ;
+    f.norm_radius.required = isQ;
+    if (isQ && !f.norm_radius.value) f.norm_radius.value = s.clear ?? "";
     $("zernikeTypeLabel").hidden = !isZernike;
     f.zernike_type.disabled = !isZernike;
     $("polyPanel").hidden = !isPoly;
     f.poly_coeffs.disabled = !isPoly;
     $("zernikePanel").hidden = !isZernike;
     f.zernike_coeffs.disabled = !isZernike;
-    $("baseCurvature").textContent=toroidal?"Y 基圆曲率":"顶点曲率";
-    f.conic.disabled = f.conic.parentNode.hidden = isCB;
+    $("baseCurvature").textContent=toroidal?"Y 基圆曲率":f.kind.value==="qbfs"?"基球曲率":"顶点曲率";
+    f.conic.disabled = f.conic.parentNode.hidden = isCB || f.kind.value === "qbfs";
     $("aperturePanel").hidden = isCB;
     $("surfaceRegions").disabled = $("surfaceRegions").hidden = isCB;
     f.clear_mode.disabled = isCB;
     f.mech.disabled = isCB;
     for (const key of coeffKeys) {
-      f[key].disabled = f[key].parentNode.hidden = isCB || isFreeform || f.kind.value === "standard" ||
+      f[key].disabled = f[key].parentNode.hidden = isQ ? !qKeys.includes(key) :
+        qKeys.includes(key) || isCB || isFreeform || f.kind.value === "standard" ||
         (!toroidal && !asphericKeys.includes(key)) ||
         ((toroidal || f.kind.value === "even") && +key.slice(1)%2 === 1);
     }
@@ -1893,9 +1896,9 @@ function surfaceProperties() {
         }
       }
     }
-    s.surface_type = isCB ? "coordinate_break" : ["toroidal", "polynomial", "zernike"].includes(f.kind.value) ? f.kind.value : "standard";
+    s.surface_type = isCB ? "coordinate_break" : ["toroidal", "polynomial", "zernike", "qbfs", "qcon"].includes(f.kind.value) ? f.kind.value : "standard";
     s.radius_x = f.radius_x.disabled ? null : f.radius_x.valueAsNumber || null;
-    s.norm_radius = (isPoly || isZernike) && f.norm_radius.value.trim() !== "" ? f.norm_radius.valueAsNumber : null;
+    s.norm_radius = !f.norm_radius.disabled && f.norm_radius.value.trim() !== "" ? f.norm_radius.valueAsNumber : null;
     s.poly_coeffs = isPoly ? parsedPoly : {};
     s.zernike_type = isZernike ? f.zernike_type.value : "noll";
     s.zernike_coeffs = isZernike ? parsedZernike : [];
@@ -1922,7 +1925,7 @@ function surfaceProperties() {
     } else {
       if (f.curvature.valueAsNumber !== (s.radius == null ? 0 : 1/s.radius))
         s.radius = f.curvature.valueAsNumber === 0 ? null : 1/f.curvature.valueAsNumber;
-      s.conic = f.conic.valueAsNumber;
+      s.conic = f.conic.disabled ? 0 : f.conic.valueAsNumber;
       s.clear_mode = f.clear_mode.value;
       s.mech = f.mech.value.trim() === "" ? null : f.mech.valueAsNumber;
       if (s.clear == null) s.clear = 10;

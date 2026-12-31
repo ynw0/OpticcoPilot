@@ -155,6 +155,8 @@ SEIDEL_TERMS = ("SI", "SII", "SIII", "SIV", "SV")
 def seidel_contributions(lens, coefficients):
     """Optiland SI–SV，先按项汇总，保留相消前的逐面有符号量。"""
     require_coaxial(lens, "赛德尔三级像差分解")
+    if any(s.surface_type == "qbfs" and any(s.q_coefficients) for s in lens.surfaces):
+        raise ValueError("Optiland 三级展开未计入 Qbfs 偏离项，请使用实光线像差或波前分析。")
     terms = np.asarray(coefficients, dtype=float)
     if not np.isfinite(terms).all():
         raise ValueError("三级像差系数无效，请检查像方近轴边缘光线斜率和共轭。")
@@ -187,7 +189,7 @@ def yni_contributions(lens, line, system):
     for k, surface in enumerate(lens.surfaces, 1):
         before = 1.0 if k == 1 else lens.surfaces[k - 2].index(line)
         height = float(heights[k])
-        incidence = float(slopes[k - 1]) + (height / surface.radius if surface.radius else 0)
+        incidence = float(slopes[k - 1]) + height*surface.vertex_curvature
         yni = height * before * incidence
         if not math.isfinite(yni):
             raise ValueError(f"S{k} 近轴边缘光线无效，无法计算 YNI。")

@@ -969,7 +969,7 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
   }else if(["mfd_um","fiber_na","sensor_half_height_mm","object_distance_m","target_size_m","scene_lux"].includes(key)){
     input=document.createElement("input");
     input.type="number";input.step="any";input.min="0";
-    input.placeholder=key==="object_distance_m"?"无穷远 / 默认":key==="target_size_m"?"铺满全视场":key==="scene_lux"?"按预设照度":"自动";
+    input.placeholder=key==="object_distance_m"?"无穷远（填米数按空间缩放）":key==="target_size_m"?"按靶标默认":key==="scene_lux"?"按预设照度":"自动";
     input.value=value??"";
     readValue=()=>input.value===""?null:input.valueAsNumber;
   }else if(state.view==="image_simulation"&&key==="illumination_preset"){

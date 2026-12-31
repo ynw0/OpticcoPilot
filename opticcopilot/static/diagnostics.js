@@ -483,7 +483,9 @@ function renderDiagnostic(view,data,args,display,panel){
         `视场宽 ${fmt(d.fov_width_m, 2)} m · GSD ${fmt(d.gsd_mm, 2)} mm/px`,
       ];
       if (d.target_size_m != null) {
-        distItems.push(`目标宽 ${fmt(d.target_size_m, 2)} m · 占 ${fmt(d.pixels_on_target, 1)} px · ${d.johnson_level || ""}`);
+        const szTag = d.target_size_is_default ? "默认" : "手动";
+        const fillTxt = d.fill_ratio != null ? `占视场 ${fmt(d.fill_ratio * 100, 1)}%` : "";
+        distItems.push(`目标宽 ${fmt(d.target_size_m, 2)} m（${szTag}）· ${fillTxt} · ${fmt(d.pixels_on_target, 1)} px · ${d.johnson_level || ""}`);
       }
       panel.append(bar(...distItems));
     }
@@ -508,6 +510,59 @@ function renderDiagnostic(view,data,args,display,panel){
       a.download = "image_simulation.png";
       a.click();
     })));
+    // 物空间几何与环境示意图（直观呈现物距、目标物理尺寸、视场锥与当前照明氛围）
+    {
+      const lux = il ? il.scene_lux : 10000;
+      const isNight = lux <= 2.0, isTwilight = lux > 2.0 && lux < 500;
+      const skyTop = isNight ? "#0b1426" : isTwilight ? "#28365c" : "#cfe6fb";
+      const skyBot = isNight ? "#1c2b45" : isTwilight ? "#8f6a60" : "#eef6fd";
+      const gndCol = isNight ? "#131b24" : isTwilight ? "#373332" : "#dce5d8";
+      const textCol = isNight ? "#dbeafe" : isTwilight ? "#f8fafc" : "#15324e";
+      const subCol = isNight ? "#93c5fd" : isTwilight ? "#e2e8f0" : "#4a6785";
+      const coneFill = isNight ? "rgba(125,211,252,0.14)" : "rgba(59,130,246,0.12)";
+      const coneStroke = isNight ? "#60a5fa" : "#2563eb";
+      const W = 680, H = 136, lensX = 68, cy = 70;
+      const maxX = W - 46;
+      const distM = d ? d.object_distance_m : null;
+      // 对数映射物距 0.5m ~ 2000m 到空间轴位置
+      const tPos = distM == null ? 0.92 : Math.max(0.14, Math.min(0.92, (Math.log10(Math.max(0.5, distM)) - Math.log10(0.5)) / (Math.log10(2000) - Math.log10(0.5))));
+      const targetX = Math.round(lensX + 36 + tPos * (maxX - lensX - 52));
+      const halfConeEnd = 46;
+      const frac = (targetX - lensX) / (maxX - lensX);
+      const coneHalfAtTarget = Math.max(10, halfConeEnd * frac);
+      const fillRatio = d && d.fill_ratio != null ? d.fill_ratio : 1.0;
+      const targetHalfH = Math.max(4, Math.min(coneHalfAtTarget * 1.35, coneHalfAtTarget * fillRatio));
+      const gid = "spSky_" + Math.random().toString(36).slice(2, 7);
+      const stars = isNight ? [
+        [150,18],[215,28],[290,14],[370,24],[455,16],[530,30],[605,19],[410,36],[260,40]
+      ].map(([sx,sy]) => `<circle cx="${sx}" cy="${sy}" r="1.2" fill="#e0f2fe" opacity="0.8"/>`).join("") : "";
+      const distLabel = distM == null ? "物距 ∞（铺满视场）" : `物距 ${fmt(distM, 2)} m`;
+      const sizeLabel = d && d.target_size_m != null
+        ? `目标 ${fmt(d.target_size_m, 2)} m / 视场 ${fmt(d.fov_width_m, 2)} m`
+        : `全视场 ±${fmt(data.max_field_deg, 1)}°（填目标物距即按真实尺寸缩放）`;
+      const luxLabel = il ? `环境 ${(il.scene_lux < 0.01 ? il.scene_lux.toExponential(1) : fmt(il.scene_lux, 3))} lux` : "日光环境";
+
+      const spaceBox = document.createElement("div");
+      spaceBox.style.cssText = "margin:6px 0 10px;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#f8fafc;";
+      spaceBox.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;max-width:720px;height:auto;">
+        <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${skyTop}"/><stop offset="100%" stop-color="${skyBot}"/></linearGradient></defs>
+        <rect x="0" y="0" width="${W}" height="${cy + 18}" fill="url(#${gid})"/>
+        <rect x="0" y="${cy + 18}" width="${W}" height="${H - cy - 18}" fill="${gndCol}"/>
+        ${stars}
+        <polygon points="${lensX},${cy} ${maxX},${cy - halfConeEnd} ${maxX},${cy + halfConeEnd}" fill="${coneFill}" stroke="${coneStroke}" stroke-width="1" stroke-dasharray="4 3"/>
+        <line x1="${lensX}" y1="${cy}" x2="${maxX}" y2="${cy}" stroke="${subCol}" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/>
+        <rect x="${lensX - 26}" y="${cy - 16}" width="26" height="32" rx="4" fill="#1e3a5f" stroke="#93c5fd" stroke-width="1.2"/>
+        <ellipse cx="${lensX}" cy="${cy}" rx="5" ry="15" fill="#60a5fa" opacity="0.85"/>
+        <text x="${lensX - 13}" y="${cy + 30}" text-anchor="middle" fill="${textCol}" font-size="11" font-weight="600">光学系统</text>
+        <line x1="${lensX + 6}" y1="${H - 14}" x2="${targetX - 4}" y2="${H - 14}" stroke="${subCol}" stroke-width="1.2"/>
+        <text x="${Math.round((lensX + targetX) / 2)}" y="${H - 18}" text-anchor="middle" fill="${textCol}" font-size="11" font-weight="600">${distLabel}</text>
+        <rect x="${targetX - 4}" y="${(cy - targetHalfH).toFixed(1)}" width="8" height="${(targetHalfH * 2).toFixed(1)}" rx="2" fill="#f59e0b" stroke="#92400e" stroke-width="1.2"/>
+        <text x="${Math.min(W - 8, targetX + 10)}" y="${Math.max(16, cy - targetHalfH - 4)}" text-anchor="${targetX > W - 180 ? "end" : "start"}" fill="${textCol}" font-size="11" font-weight="600">${targetNames[data.target] || data.target}</text>
+        <text x="${W - 12}" y="18" text-anchor="end" fill="${textCol}" font-size="11" font-weight="600">${luxLabel}</text>
+        <text x="${W - 12}" y="34" text-anchor="end" fill="${subCol}" font-size="10.5">${sizeLabel}</text>
+      </svg>`;
+      panel.append(spaceBox);
+    }
     const gridWrap = document.createElement("div");
     gridWrap.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:8px 0;";
     for (const [title, srcUrl] of [["理想物面靶标", data.source_png_b64], ["光学模拟像面（畸变 + 照度 + 空变 PSF）", data.simulated_png_b64]]) {

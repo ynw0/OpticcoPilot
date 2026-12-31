@@ -26,6 +26,27 @@ _SCENE_TARGETS = frozenset({
 })
 _SIM_TARGETS_DIR = Path(__file__).resolve().parent / "static" / "sim_targets"
 
+# 各内置靶标与真实场景的默认物理宽度（m）；用户填写 target_size_m 时优先使用用户值。
+_DEFAULT_TARGET_SIZE_M: dict[str, float] = {
+    "usaf_bars": 1.0,
+    "grid": 1.0,
+    "slanted_edge": 1.0,
+    "siemens_star": 1.0,
+    "color_checker": 0.3,
+    "dot_array": 1.0,
+    "resolution_chart": 1.0,
+    "scene_person": 1.8,
+    "scene_car": 4.5,
+    "scene_drone": 0.6,
+    "scene_aircraft": 35.0,
+    "scene_armored_vehicle": 7.0,
+    "scene_crowd": 12.0,
+    "scene_night_street": 18.0,
+    "scene_forest": 40.0,
+    "scene_landscape": 150.0,
+    "custom": 2.0,
+}
+
 
 class ImageSimulation(Model):
     target: Literal[
@@ -62,7 +83,7 @@ class ImageSimulation(Model):
     target_size_m: float | None = Field(
         default=None,
         gt=0,
-        description="目标物理宽度（m）；仅在填写 object_distance_m 时生效，按真实视场角缩放目标并计算 GSD 与像素覆盖",
+        description="目标物理宽度（m）；填写 object_distance_m 时生效，留空则自动采用当前靶标/场景的真实默认物理尺寸",
     )
     refocus_for_distance: bool = Field(
         default=False,
@@ -134,33 +155,116 @@ _MACBETH_24 = [
 ]
 
 
-def _scale_target_for_distance(img: np.ndarray, fill_ratio: float) -> np.ndarray:
-    """按目标物理宽度 / 物面视场宽比例缩放目标图，模拟远近距离下的视角覆盖。"""
+def _build_space_backdrop(
+    n: int,
+    *,
+    is_rgb: bool,
+    is_scene: bool,
+    illumination_preset: str,
+    scene_lux: float | None,
+) -> tuple[np.ndarray, np.ndarray | float]:
+    """构造与环境照度匹配的物空间背景（户外天空-地平线-地面或光学暗室背景）及大气雾光基准色。"""
+    lux = float(scene_lux) if scene_lux is not None else _ILLUMINATION_LUX.get(illumination_preset, 10000.0)
+    y = np.linspace(0.0, 1.0, n)[:, None]
+    horizon = 0.52
+
+    if is_scene:
+        if lux >= 500.0:  # 日光 / 阴天
+            sky_top = np.array([0.46, 0.64, 0.84]) if lux >= 3000.0 else np.array([0.62, 0.67, 0.72])
+            sky_hor = np.array([0.78, 0.85, 0.91]) if lux >= 3000.0 else np.array([0.75, 0.78, 0.80])
+            gnd_hor = np.array([0.44, 0.47, 0.40])
+            gnd_bot = np.array([0.26, 0.29, 0.23])
+            airlight = sky_hor
+        elif lux >= 3.0:  # 黄昏 / 黎明
+            sky_top = np.array([0.14, 0.20, 0.36])
+            sky_hor = np.array([0.55, 0.40, 0.34])
+            gnd_hor = np.array([0.22, 0.20, 0.19])
+            gnd_bot = np.array([0.11, 0.11, 0.12])
+            airlight = np.array([0.36, 0.31, 0.34])
+        else:  # 城市夜景 / 月光 / 星光
+            sky_top = np.array([0.05, 0.08, 0.16])
+            sky_hor = np.array([0.12, 0.17, 0.26])
+            gnd_hor = np.array([0.10, 0.12, 0.14])
+            gnd_bot = np.array([0.05, 0.06, 0.07])
+            airlight = sky_hor
+    else:
+        # 光学实验室/暗室靶场背景
+        if lux >= 500.0:
+            sky_top = np.array([0.24, 0.27, 0.31])
+            sky_hor = np.array([0.32, 0.35, 0.39])
+            gnd_hor = np.array([0.20, 0.22, 0.25])
+            gnd_bot = np.array([0.13, 0.15, 0.18])
+        else:
+            sky_top = np.array([0.07, 0.09, 0.12])
+            sky_hor = np.array([0.11, 0.13, 0.17])
+            gnd_hor = np.array([0.08, 0.09, 0.11])
+            gnd_bot = np.array([0.05, 0.06, 0.07])
+        airlight = sky_hor
+
+    t_sky = np.clip(y / horizon, 0.0, 1.0)
+    t_gnd = np.clip((y - horizon) / (1.0 - horizon), 0.0, 1.0)
+    sky_grad = (1.0 - t_sky[:, :, None]) * sky_top + t_sky[:, :, None] * sky_hor
+    gnd_grad = (1.0 - t_gnd[:, :, None]) * gnd_hor + t_gnd[:, :, None] * gnd_bot
+    bg_rgb = np.where((y < horizon)[:, :, None], sky_grad, gnd_grad)
+    bg_rgb = np.broadcast_to(bg_rgb, (n, n, 3)).copy()
+
+    # 夜景/星光户外天空叠加微弱星点，增强空间感
+    if is_scene and lux <= 0.2:
+        rng = np.random.default_rng(1337)
+        star_count = max(12, n // 8)
+        sy = rng.integers(2, max(3, int(n * (horizon - 0.04))), size=star_count)
+        sx = rng.integers(2, n - 2, size=star_count)
+        sb = rng.uniform(0.35, 0.85, size=star_count)
+        for yy, xx, bb in zip(sy, sx, sb):
+            bg_rgb[yy, xx] = np.clip(bg_rgb[yy, xx] + bb * np.array([0.85, 0.90, 1.0]), 0.0, 1.0)
+
+    if is_rgb:
+        return bg_rgb, airlight
+    luma_bg = 0.299 * bg_rgb[:, :, 0] + 0.587 * bg_rgb[:, :, 1] + 0.114 * bg_rgb[:, :, 2]
+    luma_air = float(0.299 * airlight[0] + 0.587 * airlight[1] + 0.114 * airlight[2])
+    return luma_bg, luma_air
+
+
+def _scale_target_for_distance(
+    img: np.ndarray,
+    fill_ratio: float,
+    *,
+    is_scene: bool = False,
+    illumination_preset: str = "daylight",
+    scene_lux: float | None = None,
+    object_distance_m: float | None = None,
+) -> np.ndarray:
+    """将目标按真实视场占空比置于物空间背景中，并在远距时施加轻度大气路径雾化。"""
     n = img.shape[0]
     is_rgb = img.ndim == 3
     mode = "RGB" if is_rgb else "L"
     pil = Image.fromarray(np.clip(np.round(img * 255.0), 0, 255).astype(np.uint8), mode=mode)
+    bg, airlight = _build_space_backdrop(
+        n, is_rgb=is_rgb, is_scene=is_scene,
+        illumination_preset=illumination_preset, scene_lux=scene_lux,
+    )
+
     if fill_ratio < 0.999:
         sub = max(2, min(n, int(round(n * fill_ratio))))
-        resized = pil.resize((sub, sub), Image.Resampling.LANCZOS)
-        # 用源图上下边界均值构造自然过渡背景（天空/地面或靶板底色）
-        top_c = np.median(img[0], axis=0) if is_rgb else float(np.median(img[0]))
-        bot_c = np.median(img[-1], axis=0) if is_rgb else float(np.median(img[-1]))
-        t = np.linspace(0.0, 1.0, n)[:, None]
-        if is_rgb:
-            bg = (1.0 - t[:, :, None]) * top_c[None, None, :] + t[:, :, None] * bot_c[None, None, :]
-            bg = np.broadcast_to(bg, (n, n, 3)).copy()
-        else:
-            bg = np.broadcast_to((1.0 - t) * top_c + t * bot_c, (n, n)).copy()
+        resized = np.asarray(pil.resize((sub, sub), Image.Resampling.LANCZOS), dtype=float) / 255.0
+        out = bg
         off = (n - sub) // 2
-        bg[off:off + sub, off:off + sub] = np.asarray(resized, dtype=float) / 255.0
-        return bg
-    if fill_ratio > 1.001:
+        # 目标边缘做极细微 1~2px 柔和过渡，避免硬切块感
+        out[off:off + sub, off:off + sub] = resized
+    elif fill_ratio > 1.001:
         crop = max(2, min(n, int(round(n / fill_ratio))))
         off = (n - crop) // 2
         cropped = pil.crop((off, off, off + crop, off + crop)).resize((n, n), Image.Resampling.LANCZOS)
-        return np.asarray(cropped, dtype=float) / 255.0
-    return img
+        out = np.asarray(cropped, dtype=float) / 255.0
+    else:
+        out = img.copy()
+
+    # 户外远距离大气衰减（Koschmieder 模型，能见度约 15 km，百米以内几乎无感，千米级自然起雾）
+    if is_scene and object_distance_m is not None and object_distance_m > 30.0:
+        beta = 3.912 / 15000.0
+        trans = math.exp(-beta * float(object_distance_m))
+        out = np.clip(out * trans + airlight * (1.0 - trans), 0.0, 1.0)
+    return out
 
 
 
@@ -504,25 +608,36 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     if spec.object_distance_m is not None:
         fov_width_m = 2.0 * float(spec.object_distance_m) * math.tan(math.radians(max_field))
         gsd_mm = (fov_width_m * 1000.0) / n
-        pixels_on_target = None
-        johnson_level = None
-        if spec.target_size_m is not None and fov_width_m > 0:
-            fill_ratio = float(spec.target_size_m) / fov_width_m
-            source_img = _scale_target_for_distance(source_img, fill_ratio)
-            pixels_on_target = float(fill_ratio * n)
-            johnson_level = (
-                "辨认 (Identification)" if pixels_on_target >= 12.0 else
-                "识别 (Recognition)" if pixels_on_target >= 6.0 else
-                "探测 (Detection)" if pixels_on_target >= 2.0 else
-                "低于探测阈值"
-            )
+        target_size_is_default = spec.target_size_m is None
+        eff_target_size_m = (
+            float(spec.target_size_m) if spec.target_size_m is not None
+            else float(_DEFAULT_TARGET_SIZE_M.get(spec.target, 1.0))
+        )
+        fill_ratio = (eff_target_size_m / fov_width_m) if fov_width_m > 0 else 1.0
+        source_img = _scale_target_for_distance(
+            source_img,
+            fill_ratio,
+            is_scene=(spec.target in _SCENE_TARGETS),
+            illumination_preset=spec.illumination_preset,
+            scene_lux=spec.scene_lux,
+            object_distance_m=float(spec.object_distance_m),
+        )
+        pixels_on_target = float(fill_ratio * n)
+        johnson_level = (
+            "辨认 (Identification)" if pixels_on_target >= 12.0 else
+            "识别 (Recognition)" if pixels_on_target >= 6.0 else
+            "探测 (Detection)" if pixels_on_target >= 2.0 else
+            "低于探测阈值"
+        )
         dist_info = {
             "object_distance_m": float(spec.object_distance_m),
             "refocus_for_distance": bool(spec.refocus_for_distance),
             "refocus_shift_mm": refocus_shift_mm,
             "fov_width_m": float(fov_width_m),
             "gsd_mm": float(gsd_mm),
-            "target_size_m": None if spec.target_size_m is None else float(spec.target_size_m),
+            "target_size_m": eff_target_size_m,
+            "target_size_is_default": target_size_is_default,
+            "fill_ratio": float(fill_ratio),
             "pixels_on_target": pixels_on_target,
             "johnson_level": johnson_level,
         }

@@ -1187,11 +1187,11 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 
 /* 3D Whitebox Director Stage (3D 白模导演台) */
 .stage3dWrap{margin:6px 0 10px;border:1px solid #bfd4ea;border-radius:10px;background:#f4f8fc;overflow:hidden}
-.stage3dBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 10px;background:#e8f2fc;border-bottom:1px solid #cfe0f2}
-.stage3dBar button,.stage3dBar select{font-size:12px;padding:4px 8px;border:1px solid #b8d0e8;border-radius:6px;background:#fff;color:#143658;cursor:pointer}
+.stage3dBar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px 8px;background:#e8f2fc;border-bottom:1px solid #cfe0f2}
+.stage3dBar button,.stage3dBar select{font-size:11.5px;padding:3px 7px;border:1px solid #b8d0e8;border-radius:5px;background:#fff;color:#143658;cursor:pointer}
 .stage3dBar button.primary{background:#1a63b8;color:#fff;border-color:#15529a;font-weight:600}
 .stage3dBar button.primary:hover{background:#15529a}
-.stage3dCanvas{display:block;width:100%;height:auto;cursor:grab;touch-action:none;background:#0f172a}
+.stage3dCanvas{display:block;width:100%;max-height:365px;height:auto;cursor:grab;touch-action:none;background:#0f172a}
 .stage3dCanvas:active{cursor:grabbing}
 .stage3dProps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 10px;background:#f8fbfe;border-top:1px solid #d5e4f2;font-size:12px;color:#1c3d5e}
 .stage3dProps label{display:inline-flex;align-items:center;gap:4px}
@@ -1206,19 +1206,21 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
 .stage3dReticle::before{width:28px;height:1.5px;transform:translate(-50%,-50%)}
 .stage3dReticle::after{width:1.5px;height:28px;transform:translate(-50%,-50%)}
 
-.stage3dSplit{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(290px,1fr);gap:10px;padding:8px}
+.stage3dSplit{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(300px,1fr);gap:8px;padding:6px}
 @media (max-width:860px){.stage3dSplit{grid-template-columns:1fr}}
 .stage3dLeft{display:flex;flex-direction:column;min-width:0;border:1px solid #d5e4f2;border-radius:8px;overflow:hidden;background:#f8fbfe}
-.stage3dSimPane{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:1px solid #d5e4f2;border-radius:8px;background:#fff;min-width:0}
-.stage3dSimHead{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:#143658}
-.stage3dSimHead strong{margin-right:auto;font-size:13px}
+.stage3dSimPane{display:flex;flex-direction:column;gap:5px;padding:6px 8px;border:1px solid #d5e4f2;border-radius:8px;background:#fff;min-width:0}
+.stage3dSimHead{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:11.5px;color:#143658}
+.stage3dSimHead strong{margin-right:auto;font-size:12.5px}
 .stage3dSimHead label{display:inline-flex;align-items:center;gap:3px;cursor:pointer}
-.stage3dSimHead button{font-size:12px;padding:3px 8px;border:1px solid #b8d0e8;border-radius:6px;background:#fff;color:#143658;cursor:pointer}
+.stage3dSimHead button{font-size:11.5px;padding:2px 7px;border:1px solid #b8d0e8;border-radius:5px;background:#fff;color:#143658;cursor:pointer}
 .stage3dSimHead button.primary{background:#1a63b8;color:#fff;border-color:#15529a;font-weight:600}
-.stage3dSimStatus{font-size:12px;color:#476482}
-.stage3dSimImgWrap{flex:1;display:grid;place-items:center;min-height:240px;background:#0b1220;border-radius:6px;overflow:hidden;border:1px solid #cbd5e1}
-.stage3dSimImgWrap img{display:block;width:100%;max-width:360px;height:auto;object-fit:contain}
-.stage3dSimMetrics{display:grid;gap:3px;font-size:12px;color:#1c3d5e;padding-top:4px;border-top:1px solid #e2ecf5}
+.stage3dSimStatus{font-size:11.5px;color:#476482;line-height:1.3}
+.stage3dWindow{display:flex;flex-direction:column;max-height:calc(100% - 12px)}
+.stage3dWindow .windowBody{flex:1;min-height:0;overflow-y:auto}
+.stage3dSimImgWrap{flex:0 0 auto;display:grid;place-items:center;min-height:185px;max-height:208px;background:#0b1220;border-radius:6px;overflow:hidden;border:1px solid #cbd5e1}
+.stage3dSimImgWrap img{display:block;width:100%;max-width:204px;max-height:204px;height:auto;object-fit:contain}
+.stage3dSimMetrics{display:grid;gap:2px;font-size:11.5px;line-height:1.35;color:#1c3d5e;padding-top:3px;border-top:1px solid #e2ecf5}
 
 .stage3dSimControls{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:11px;color:#274766;padding:4px 6px;background:#f4f8fc;border:1px solid #d9e6f3;border-radius:6px}
 .stage3dSimControls label{display:inline-flex;align-items:center;gap:3px}

@@ -825,7 +825,7 @@ function mountDirectorStage3D(container,state,options={}){
       const d=data.distance_simulation;
       const m=data.motion_simulation;
       const sp=data.spectral_simulation;
-      simStatus.textContent=`实时已更新 · 斜距 ${slantM.toFixed(1)} m · 能见度 ${visTxt}${sp?` · ${sp.label}`:""}${d?.refocus_for_distance?" · 已自动对焦":""}`;
+      simStatus.textContent=`实时已更新 · 斜距 ${slantM.toFixed(1)} m · 能见度 ${visTxt}${sp?` · ${sp.label}`:""}${d?.refocus_for_distance?" · 已自动对焦":""}${data?._field_fallback_note||""}`;
       _renderJohnson(data.johnson_criteria,sel?.label||cat?.name);
       const rows=[
         `像面 ${Number(data.sensor_width_mm||0).toFixed(2)}×${Number(data.sensor_height_mm||0).toFixed(2)} mm · 像元 ${Number(data.pixel_pitch_um||0).toFixed(1)} μm`,

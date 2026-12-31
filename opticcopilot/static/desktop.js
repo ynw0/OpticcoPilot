@@ -868,9 +868,10 @@ function openStage3DWindow() {
   win=document.createElement("section");
   win.id="stage3dWindow";
   win.className="stage3dWindow";
-  win.style.top="4%";
+  win.style.top="2%";
   win.style.left="3%";
-  win.style.width="min(1160px, 94vw)";
+  win.style.width="min(1180px, 94vw)";
+  win.style.height="min(820px, 88vh)";
   const body=document.createElement("div");
   body.style.padding="8px 10px 10px";
   win.append(body);
@@ -882,7 +883,14 @@ function openStage3DWindow() {
   win._stage3dState=st;
   win._stage3dApi=mountDirectorStage3D(body,st,{
     onSimulateFrame:async ({pngB64,objectDistanceM,illumination,refocus,imageSizePx,spectralMode,thermalNetdMk,exposureMs,motionSpeedMps,motionAngleDeg,jitterUrad,targetCriticalDimM})=>{
-      const curLens=read();
+      let curLens=read();
+      const rawMaxField=Math.max(0,...(curLens.fields||[]).map(v=>Math.abs(Number(v)||0)));
+      let fieldFallbackNote="";
+      if(rawMaxField<=0){
+        curLens=structuredClone(curLens);
+        curLens.fields=[0,5,10];
+        fieldFallbackNote="（当前镜头仅 0° 视场，已按 ±10° 临时演示）";
+      }
       const mf=Math.max(5,...(curLens.fields||[14]).map(v=>Math.abs(Number(v)||0)));
       st.fovDeg=mf;
       const args={
@@ -906,7 +914,9 @@ function openStage3DWindow() {
         include_psf:true,
       };
       if(targetCriticalDimM>0)args.target_critical_dim_m=Number(targetCriticalDimM);
-      return await request("tool/image_simulation",{lens:curLens,args});
+      const res=await request("tool/image_simulation",{lens:curLens,args});
+      if(res&&fieldFallbackNote)res._field_fallback_note=fieldFallbackNote;
+      return res;
     },
   });
   return win;

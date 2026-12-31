@@ -237,7 +237,7 @@ ruff format --check opticcopilot tests
 - [x] 分阶段优化。分批放开曲率、厚度、材料和多面偶次项，按净半径和允许边缘矢高给定边界，最后复核 MTF 与原始约束。（stages.py · staged_optimize、static/plans.js，待核对分阶段回退和边界，未运行测试）
 - [x] 加速多变量差分并扩展 Hammer 跨盆地搜索，保持预算、起点和可重复性。（dls.py、design.py、compute_pool.py，待核对串并行一致性和多起点重放，未运行测试）
 - [ ] 参照 Forbes 原文和 Optiland 接入 Qbfs、Qcon 正交非球面，核对归一化、矢高、斜率和实光线。
-- [ ] 根据靶面和视角反求焦距，支持锁定近轴 BFL 或总长的定向缩放，检查边厚与各场追迹。
+- [x] 无限远同轴透射镜头按靶面和视角反求焦距，锁定近轴 BFL 或总长，复核全径片厚、净孔内全反射和各场到达率。（modeling.py · scale_lens、imaging.py · _check_tir、static/candidate-study.js，未运行测试，待核对前后平窗、两种锁定和临界角）
 
 - [x] 按谱线和视场用 WFNO、SFNO、TFNO 评价实光线四边缘、弧矢和子午工作 F/#，同一工况共用追迹结果。支持需求表生成评价行。（design.py · _operand_values、pupil.py · working_field、merit_wizard.py、static/studies.js，未运行测试）
 - [x] 单结构 ZMX 按原生无附加参数的 WFNO 行读写轴上主波长工作 F/#，保留目标和等效权重。多工况、硬约束不自动改写。（zmx_merit.py · _decode / _encode，未运行测试）

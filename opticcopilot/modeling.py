@@ -105,9 +105,10 @@ def _paraxial_summary(lens: Lens, line: int = 0) -> dict[str, Any]:
     }
 
 
-def _weighted_rms_um(lens: Lens, rings: int = 8) -> tuple[float, float, int, int]:
+def _weighted_rms_um(lens: Lens, rings: int = 8, *, lines=None) -> tuple[float, float, int, int]:
     """返回 (多色加权 RMS μm, 最差视场 RMS μm, 到达光线数, 发射光线数)。"""
-    lines = trace(lens, rings=rings)
+    if lines is None:
+        lines = trace(lens, rings=rings)
     w_cfg = lens.wavelength_weights or [1.0] * len(lens.wavelengths)
     f_cfg = lens.field_weights or [1.0] * len(lens.fields)
     total_w = 0.0
@@ -180,104 +181,184 @@ class ScaleLens(Model):
     fields_x: list[float] | None = Field(default=None, description="可选：同步替换 X 视场列表")
     refocus: bool = Field(default=False, description="缩放后是否按近轴后焦重新对焦")
     line: int = Field(default=0, ge=0, description="计算近轴焦距的参考谱线索引")
+    sensor_mm: tuple[Positive, Positive] | None = Field(default=None, description="有效靶面宽、高 mm")
+    diagonal_fov_deg: float | None = Field(default=None, gt=0, lt=180, description="对角全视场 °，直线投影")
+    preserve: Literal["none", "bfl", "ttl"] = "none"
+    min_edge_mm: float = Field(default=0., ge=0)
+    min_ray_fraction: float = Field(default=0., ge=0, le=1)
+    rings: int = Field(default=8, ge=2, le=64)
+
+
+def _retarget_focus(lens, line, efl, back):
+    """只改首尾折射面光焦度。平窗、光阑等前后空气段单独计入。"""
+    from .model import _matrix, first_order
+
+    surfaces = list(lens.surfaces)
+    indices = [1., *(s.index(line) for s in surfaces)]
+    faces = [i for i in range(len(surfaces)) if indices[i] != indices[i+1]]
+    if len(faces) < 2 or indices[-1] != 1 or back <= 0:
+        raise ValueError("定向缩放需要两个不同的折射面、空气像方及正后焦距。")
+    first, last = faces[0], faces[-1]
+    a, b, c, d = _matrix(surfaces[first:last+1], line)
+    tail = sum(s.gap for s in surfaces[last:-1])
+    target_a = (back + tail)/efl
+    if abs(b) < 1e-12 or abs(target_a) < 1e-12:
+        raise ValueError("首末折射面无法独立控制焦距和后焦距。")
+    delta1 = (a-target_a)/b
+    delta2 = (c-d*delta1+1/efl)/target_a
+    changes = []
+    for i, delta in ((first, delta1), (last, delta2)):
+        s = surfaces[i]
+        curvature = (1/s.radius if s.radius else 0.) + delta/(indices[i+1]-indices[i])
+        radius = 1/curvature if curvature else None
+        changes.append(dict(surface=i+1, scaled_radius_mm=s.radius, radius_mm=radius))
+        surfaces[i] = s.model_copy(update=dict(radius=radius))
+    surfaces[-1] = surfaces[-1].model_copy(update=dict(gap=back))
+    result = _rebuild(lens, surfaces=surfaces)
+    check = first_order(result, line)
+    if not (math.isclose(check["efl_mm"], efl, rel_tol=1e-8) and math.isclose(check["bfl_mm"], back, rel_tol=1e-8)):
+        raise ValueError("定向缩放的焦距或后焦距残差超限。")
+    return result, changes
+
+
+def _scaled_region(region, factor):
+    data = region.model_dump()
+    for name, value in data.items():
+        if name == "vertices_mm":
+            data[name] = [(x*factor, y*factor) for x, y in value]
+        elif name.endswith("_mm"):
+            data[name] = value*factor
+    return type(region).model_validate(data)
 
 
 def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
-    """按比例或目标有效焦距整体缩放镜头几何与非球面系数，并可同步更新口径、视场和波长。"""
-    before = _paraxial_summary(lens, min(spec.line, len(lens.wavelengths) - 1))
-    if spec.factor is None and spec.target_efl_mm is None:
-        raise ValueError("请提供 factor 或 target_efl_mm 中的至少一项。")
-    if spec.factor is not None:
-        s = float(spec.factor)
-    else:
-        cur_efl = before["efl_mm"]
-        if cur_efl is None or abs(cur_efl) < 1e-9:
-            raise ValueError("当前镜头近轴焦距无效，无法按 target_efl_mm 缩放，请改用 factor。")
-        s = abs(float(spec.target_efl_mm) / float(cur_efl))
-        if not math.isfinite(s) or s <= 0:
-            raise ValueError("计算得到的缩放比例无效。")
+    from .assembly import glass_surfaces, minimum_thickness
+    from .model import first_order, require_coaxial, require_transmissive
 
-    new_surfaces: list[Surface] = []
-    for surf in lens.surfaces:
-        upd: dict[str, Any] = {
-            "gap": float(surf.gap) * s,
-            "clear": float(surf.clear) * s,
-        }
-        if surf.radius is not None:
-            upd["radius"] = float(surf.radius) * s
-        if surf.radius_x is not None:
-            upd["radius_x"] = float(surf.radius_x) * s
-        if surf.mech is not None:
-            upd["mech"] = float(surf.mech) * s
-        if surf.decenter_x_mm:
-            upd["decenter_x_mm"] = float(surf.decenter_x_mm) * s
-        if surf.decenter_y_mm:
-            upd["decenter_y_mm"] = float(surf.decenter_y_mm) * s
-        if surf.norm_radius is not None:
-            upd["norm_radius"] = float(surf.norm_radius) * s
-        for field_name, order in _ASPHERE_FIELDS:
-            val = getattr(surf, field_name, 0.0)
-            if val:
-                upd[field_name] = float(val) * (s ** (1 - order))
-        new_surfaces.append(surf.model_copy(update=upd))
-
-    lens_upd: dict[str, Any] = {"surfaces": new_surfaces}
-    if spec.epd_mm is not None:
-        lens_upd["epd"] = float(spec.epd_mm)
-        if lens.aperture_type == "EPD" and lens.aperture_value is not None:
-            lens_upd["aperture_value"] = float(spec.epd_mm)
-    elif spec.target_fno is not None:
-        ref_efl = abs(float(spec.target_efl_mm)) if spec.target_efl_mm is not None else abs((before["efl_mm"] or 0.0) * s)
-        if ref_efl <= 0:
-            raise ValueError("无法由当前焦距推算目标 F/# 对应的入瞳直径。")
-        new_epd = ref_efl / float(spec.target_fno)
-        lens_upd["epd"] = new_epd
-        if lens.aperture_type == "EPD" and lens.aperture_value is not None:
-            lens_upd["aperture_value"] = new_epd
-        elif lens.aperture_type in ("imageFNO", "workingFNO") and lens.aperture_value is not None:
-            lens_upd["aperture_value"] = float(spec.target_fno)
-    else:
-        lens_upd["epd"] = float(lens.epd) * s
-        if lens.aperture_type == "EPD" and lens.aperture_value is not None:
-            lens_upd["aperture_value"] = float(lens.aperture_value) * s
-
+    line = spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出输入波长表。")
+    before = _paraxial_summary(lens, line)
+    if spec.epd_mm and spec.target_fno:
+        raise ValueError("入瞳直径与目标 F/# 只能指定一项。")
+    if spec.diagonal_fov_deg and not spec.sensor_mm:
+        raise ValueError("对角视场反推焦距需要靶面宽、高。")
+    if sum(v is not None for v in (spec.factor, spec.target_efl_mm, spec.diagonal_fov_deg)) != 1:
+        raise ValueError("请选择缩放比例、目标焦距或靶面对角全视场中的一项。")
+    directed = spec.preserve != "none" or spec.sensor_mm is not None
+    if directed:
+        require_coaxial(lens, "靶面与定向缩放")
+        require_transmissive(lens, "靶面与定向缩放")
+        if lens.object_distance_mm is not None:
+            raise ValueError("靶面与定向缩放按无限远成像计算。")
+    if spec.sensor_mm and (spec.fields is not None or spec.fields_x is not None):
+        raise ValueError("靶面定标将生成轴上、中间场和对角边场，请勿同时传视场表。")
+    base = lens
     if spec.wavelengths_nm is not None:
-        lens_upd["wavelengths"] = list(spec.wavelengths_nm)
-        if spec.wavelength_weights is not None:
-            lens_upd["wavelength_weights"] = list(spec.wavelength_weights)
-        else:
-            lens_upd["wavelength_weights"] = [1.0] * len(spec.wavelengths_nm)
+        if line >= len(spec.wavelengths_nm):
+            raise ValueError("参考谱线超出目标波长表。")
+        if spec.wavelengths_nm != lens.wavelengths and any(isinstance(s.n, list) for s in lens.surfaces):
+            raise ValueError("数值折射率表不能移到其他波长，请先指定目录玻璃。")
+        base = _rebuild(base, wavelengths=spec.wavelengths_nm, wavelength_weights=spec.wavelength_weights)
     elif spec.wavelength_weights is not None:
-        lens_upd["wavelength_weights"] = list(spec.wavelength_weights)
+        base = _rebuild(base, wavelength_weights=spec.wavelength_weights)
 
-    if spec.fields is not None:
-        lens_upd["fields"] = list(spec.fields)
-        lens_upd["field_weights"] = [1.0] * len(spec.fields)
+    target = spec.target_efl_mm
+    if spec.diagonal_fov_deg:
+        target = math.hypot(*spec.sensor_mm)/(2*math.tan(math.radians(spec.diagonal_fov_deg/2)))
+    rotational = base.is_coaxial and not (base.has_mirrors or base.has_toroid or base.has_freeform)
+    if not rotational and spec.min_edge_mm:
+        raise ValueError("最小片厚限制需要旋转对称透射镜头。")
+    if not rotational and (target is not None or spec.target_fno or spec.refocus):
+        raise ValueError("目标焦距、F/# 和自动调焦需要旋转对称透射镜头。")
+    efl = first_order(base, line)["efl_mm"] if rotational and (target is not None or directed or spec.refocus) else None
+    factor = spec.factor if spec.factor else target/efl
+    if not math.isfinite(factor) or factor <= 0:
+        raise ValueError("焦距不得为零或在缩放时改变正负号。")
+    surfaces = []
+    for surf in base.surfaces:
+        upd = {k: getattr(surf, k)*factor for k in (
+            "gap", "clear", "radius", "radius_x", "mech", "decenter_x_mm", "decenter_y_mm", "norm_radius")
+            if getattr(surf, k) is not None}
+        upd["apertures"] = [_scaled_region(r, factor) for r in surf.apertures]
+        for field_name, order in _ASPHERE_FIELDS:
+            if getattr(surf, field_name):
+                upd[field_name] = getattr(surf, field_name)*factor**(1-order)
+        if surf.is_zernike:
+            upd["zernike_coeffs"] = [v*factor for v in surf.zernike_coeffs]
+        if surf.is_polynomial:
+            import re
+            upd["poly_coeffs"] = {k: v*factor**(1 if surf.norm_radius else 1-sum(map(int, re.findall(r"\d+", k))))
+                                  for k, v in surf.poly_coeffs.items()}
+        surfaces.append(surf.model_copy(update=upd))
+
+    updates = dict(surfaces=surfaces, solves=[])
+    if spec.epd_mm:
+        updates.update(aperture_type="EPD", epd=spec.epd_mm)
+    elif spec.target_fno:
+        updates.update(aperture_type="imageFNO", aperture_value=spec.target_fno, working_fno_line=line)
+    elif base.epd is not None:
+        updates["epd"] = base.epd*factor
+    if base.object_distance_mm is not None:
+        updates["object_distance_mm"] = base.object_distance_mm*factor
+    sensor = None
+    if spec.sensor_mm:
+        f = efl*factor
+        if f <= 0:
+            raise ValueError("靶面反推需要正有效焦距。")
+        w, h = spec.sensor_mm
+        half = math.degrees(math.atan2(math.hypot(w, h)/2, f))
+        sensor = dict(width_mm=w, height_mm=h, diagonal_fov_deg=2*half,
+                      horizontal_fov_deg=2*math.degrees(math.atan2(w/2, f)),
+                      vertical_fov_deg=2*math.degrees(math.atan2(h/2, f)))
+        updates.update(field_type="angle", fields=[0., math.degrees(math.atan2(math.hypot(w,h)/4, f)), half],
+                       fields_x=None, field_weights=None)
+    elif spec.fields is not None:
+        updates.update(fields=spec.fields, fields_x=spec.fields_x, field_weights=None)
+    else:
+        mul = 1 if base.field_type == "angle" else factor
+        updates["fields"] = [y*mul for y in base.fields]
         if spec.fields_x is not None:
-            lens_upd["fields_x"] = list(spec.fields_x)
-        else:
-            lens_upd["fields_x"] = None
-    elif spec.fields_x is not None:
-        lens_upd["fields_x"] = list(spec.fields_x)
+            updates["fields_x"] = spec.fields_x
+        elif base.fields_x:
+            updates["fields_x"] = [x*mul for x in base.fields_x]
+    cand = _rebuild(base, **updates)
+    changes = []
+    if spec.preserve != "none":
+        back = (first_order(lens, line)["bfl_mm"] if spec.preserve == "bfl" else
+                sum(s.gap for s in lens.surfaces)-sum(s.gap for s in cand.surfaces[:-1]))
+        cand, changes = _retarget_focus(cand, line, efl*factor, back)
+    elif spec.refocus:
+        from .optical_solves import solve_image
+        from .model import ParaxialFocus
+        focus = solve_image(cand, ParaxialFocus(kind="paraxial_focus", surface=len(cand.surfaces), wavelength_nm=cand.wavelengths[line]))
+        cand = _rebuild(cand, surfaces=[*cand.surfaces[:-1], focus])
 
-    if lens.solves:
-        lens_upd["solves"] = []
-    cand = _rebuild(lens, **lens_upd)
-    if spec.refocus:
-        cand = _set_paraxial_focus(cand, min(spec.line, len(cand.wavelengths) - 1))
-    after = _paraxial_summary(cand, min(spec.line, len(cand.wavelengths) - 1))
-    rms, worst, arrived, launched = _weighted_rms_um(cand, rings=6)
-    return {
-        "scale_factor": round(s, 6),
-        "before": before,
-        "after": after,
-        "weighted_rms_um": round(rms, 4) if math.isfinite(rms) else None,
-        "worst_rms_um": round(worst, 4) if math.isfinite(worst) else None,
-        "arrived": arrived,
-        "launched": launched,
-        "candidate": cand.model_dump(),
-        "improved": True,
-    }
+    after = _paraxial_summary(cand, line)
+    if directed and not math.isclose(after["efl_mm"], efl*factor, abs_tol=1e-6):
+        raise ValueError("Optiland 复核的焦距与定标结果不一致。")
+    if spec.preserve == "bfl" and not math.isclose(after["bfl_mm"], before["bfl_mm"], abs_tol=2e-6):
+        raise ValueError("Optiland 复核的后焦距与输入镜头不一致。")
+    if spec.preserve == "ttl" and not math.isclose(after["ttl_mm"], before["ttl_mm"], abs_tol=1e-6):
+        raise ValueError("缩放后总长与输入镜头不一致。")
+    edges = [minimum_thickness(cand, i) for i in glass_surfaces(cand)] if rotational else []
+    for edge in edges:
+        if edge["mm"] <= 0 or edge["mm"] < spec.min_edge_mm:
+            raise ValueError(f"S{edge['surface']} 在半径 {edge['height_mm']:.6g} mm 处片厚 {edge['mm']:.6g} mm 不足。")
+    lines = trace(cand, spec.rings, with_chief=True, check_tir=rotational)
+    for wave in lines:
+        for field in wave["fields"]:
+            if field["arrived"] < spec.min_ray_fraction*field["launched"]:
+                raise ValueError(f"{wave['wavelength_nm']} nm · F{field['field_number']} 到达 {field['arrived']}/{field['launched']}，低于要求。")
+    rms, worst, arrived, launched = _weighted_rms_um(cand, lines=lines)
+    if sensor:
+        chief = lines[line]["fields"][-1]["chief"]
+        sensor["actual_corner_mm"] = abs(chief["height_mm"]) if chief else None
+        sensor["target_corner_mm"] = math.hypot(*spec.sensor_mm)/2
+    return dict(scale_factor=factor, before=before, after=after, sensor=sensor, preserve=spec.preserve,
+                adjusted_surfaces=changes, thickness=edges, fields=[dict(wavelength_nm=w["wavelength_nm"],
+                points=w["fields"]) for w in lines], frozen_solves=len(lens.solves), weighted_rms_um=rms,
+                worst_rms_um=worst, arrived=arrived, launched=launched, candidate=cand.model_dump(), primary_line=line)
 
 
 class SplitElement(Model):

@@ -76,7 +76,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
         guide=(
             "建模与结构改造指南："
             "1) 优先用确定性结构原语修改镜头，避免手写整份 JSON 导致曲率/厚度错乱。"
-            "2) scale_lens 按 factor 或 target_efl_mm 整体缩放曲率、间隔、口径与非球面系数（自动按阶次缩放 a2–a14），并可同步更新入瞳/F/#、视场和波长；"
+            "2) scale_lens 按 factor 或 target_efl_mm 整体缩放曲率、间隔、口径与非球面系数（自动按阶次缩放 a2–a14），靶面传 sensor_mm=[宽,高] 和 diagonal_fov_deg 对角全视场或 target_efl_mm。preserve=bfl/ttl 保后焦距或总长，检查实际边场像高、最小片厚及到达率。候选固定原求解。"
             "3) heal_geometry 修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并近轴对焦；quick_focus 用 paraxial（近轴 BFL）或 rms（多色加权一维寻优）找最佳像面；"
             "4) split_element 保光焦度把强光焦度单片拆为空气双片（air_spaced）或双胶合（doublet）；insert_element 在指定气隙安全插入单片/双胶合/保护窗；"
             "5) edit_surface_ops 支持 flip_element（翻转完整镜组）、move_stop（移动或插入光阑）、toggle_asphere（开关非球面项）与 delete_element（删除面/元件）。"

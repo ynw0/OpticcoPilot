@@ -635,6 +635,33 @@ def _toroidal_mesh(lens):
     return mesh
 
 
+def _check_tir(lens, line, group, field):
+    """同轴透射面。对实际到达净孔内的入射光线检验 Snell 判别式。"""
+    from .apertures import physical_aperture
+
+    for j, surface in enumerate(lens.surfaces, 1):
+        n1 = lens.surfaces[j-2].index(line) if j > 1 else 1.
+        n2 = surface.index(line)
+        if n1 <= n2:
+            continue
+        x, y = group.x[j], group.y[j]
+        radius = np.hypot(x, y)
+        hit = (group.intensity[j-1] > 0) & np.isfinite(radius) & (radius <= surface.clear)
+        if surface.apertures:
+            hit &= physical_aperture(surface.clear, surface.apertures).contains(x, y)
+        r = radius[hit]
+        if not r.size:
+            continue
+        slope = surface.sag_slope(r)
+        dot = (x[hit]*group.L[j-1][hit] + y[hit]*group.M[j-1][hit])
+        radial = np.divide(dot, r, out=np.zeros_like(r), where=r>0)
+        cosine2 = (group.N[j-1][hit]-slope*radial)**2 / (1+slope**2)
+        tir = n1*n1*(1-cosine2) > n2*n2
+        if tir.any():
+            raise ValueError(f"S{j} · {lens.wavelengths[line]:g} nm · F{field} 有 {tir.sum()} 条光线全反射，"
+                             f"最近轴半径 {r[tir].min():.6g} mm。")
+
+
 def trace(
     lens: Lens,
     rings=8,
@@ -645,6 +672,7 @@ def trace(
     with_distortion=False,
     extra_frequencies=(),
     with_chief=False,
+    check_tir=False,
     include_mtf_curves=False,
     _psf_cache=None,
 ):
@@ -699,6 +727,8 @@ def trace(
             except ValueError as exc:
                 raise ValueError(f"{flabel}、{wave:g} nm 追迹失败，{exc}") from exc
             group = o.surfaces
+            if check_tir:
+                _check_tir(lens, line, group, f_idx+1)
             xg, yg, zg = np.asarray(group.x[-1]), np.asarray(group.y[-1]), np.asarray(group.z[-1])
             power = bundle.power
             ok = (power > 0) & np.isfinite(power) & np.isfinite(xg) & np.isfinite(yg) & np.isfinite(zg)

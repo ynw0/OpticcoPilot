@@ -465,3 +465,73 @@ function reversePanel(data,body=null){
     ["面","参数","下限","上限"],data.reversed_plan.variables.map(v=>["S"+v.surface,v.parameter,v.lower,v.upper]));
   panel.append(expandable("翻转后的完整镜头数据",()=>JSON.stringify(design,null,2)));
 }
+
+function scaleLensDialog(){
+  const lens=read(), panel=info("镜头缩放 · "+lens.name);
+  const box=document.createElement("form");
+  box.className="controls";
+  function field(key,title,options,value=""){
+    const label=document.createElement("label"), input=document.createElement(options?"select":"input");
+    if(options)for(const [v,t] of options)input.add(new Option(t,v));
+    else {input.type="number";input.step="any";}
+    input.name=key;
+    input.value=value;
+    label.append(title,input);box.append(label);
+    return input;
+  }
+  const mode=field("mode","定标方式",[["factor","比例"],["target_efl_mm","目标焦距"],["diagonal_fov_deg","靶面与对角视场"]],"factor");
+  const factor=field("factor","比例",null,1), efl=field("target_efl_mm","焦距 mm");
+  const fov=field("diagonal_fov_deg","对角全视场 °");
+  const width=field("width","有效宽 mm"),height=field("height","有效高 mm");
+  field("target_fno","目标 F/#");
+  field("line","参考波长",lens.wavelengths.map((w,i)=>[i,w+" nm"]),$("line").value||0);
+  const preserve=field("preserve","轴向尺寸",[["none","等比缩放"],["bfl","保持近轴后焦距"],["ttl","保持首面至像面总长"]],"none");
+  const focus=field("focus","像面",[["scale","随比例缩放"],["refocus","近轴调焦"]],"scale");
+  field("min_edge_mm","最小片厚 mm",null,0).min="0";
+  const fraction=field("fraction","最低到达率 %",null,0);fraction.min=0;fraction.max=100;
+  function sync(){
+    for(const input of [factor,efl,fov]){
+      input.required=input.name===mode.value;
+      input.disabled=input.parentElement.hidden=!input.required;
+    }
+    width.required=height.required=fov.required||!!(width.value||height.value);
+    focus.disabled=focus.parentElement.hidden=preserve.value!=="none";
+  }
+  box.oninput=sync;sync();
+  if(lens.solves?.length)panel.append(reportElement("p","候选将固定 "+lens.solves.length+" 项求解的当前值。"));
+  const run=reportElement("button","计算并预览");run.className="primary";run.type="submit";box.append(run);
+  panel.append(box);
+  box.onsubmit=event=>{
+    event.preventDefault();
+    guard(async()=>{
+      const form=new FormData(box);
+      const args={[mode.value]:Number(form.get(mode.value)),line:Number(form.get("line")),
+        preserve:preserve.value,refocus:form.get("focus")==="refocus",min_edge_mm:Number(form.get("min_edge_mm")),
+        min_ray_fraction:fraction.valueAsNumber/100,rings:$("rings").valueAsNumber};
+      if(width.value)args.sensor_mm=[width.valueAsNumber,height.valueAsNumber];
+      if(form.get("target_fno"))args.target_fno=Number(form.get("target_fno"));
+      $("workspaceInfo").close();
+      await queueCalculation("scale_lens",{lens,args},result=>{
+        record={name:"scale_lens",lens,args,result};
+        $("download").disabled=false;
+        const out=info("缩放复核 · "+lens.name);
+        analysisTable(["尺寸","输入","候选"],[["焦距 mm","efl_mm"],["后焦距 mm","bfl_mm"],["总长 mm","ttl_mm"],["F/#","fno"],["入瞳 mm","epd_mm"]]
+          .map(([name,key])=>[name,result.before[key],result.after[key]]),out);
+        const s=result.sensor;
+        if(s)out.append(reportElement("p","水平 / 垂直 / 对角全视场 "+[s.horizontal_fov_deg,s.vertical_fov_deg,s.diagonal_fov_deg].map(x=>x.toFixed(4)+"°").join(" / ")+
+          " · 半对角 "+s.target_corner_mm.toFixed(5)+" mm · 主光线像高 "+(s.actual_corner_mm?.toFixed(5)??"未通过")+" mm"));
+        if(result.adjusted_surfaces.length)analysisTable(["面号","等比半径 mm","定向半径 mm"],
+          result.adjusted_surfaces.map(v=>[v.surface,v.scaled_radius_mm??"∞",v.radius_mm??"∞"]),out);
+        if(result.thickness.length)analysisTable(["镜片起始面","最小厚度 mm","所在半径 mm"],
+          result.thickness.map(v=>[v.surface,v.mm,v.height_mm]),out);
+        analysisTable(["波长 nm","视场","到达 / 发射","RMS μm"],result.fields.flatMap(w=>w.points.map(p=>
+          [w.wavelength_nm,opticalFieldLabel(p),p.arrived+" / "+p.launched,p.rms_um])),out);
+        out.append(control("送入候选对比",()=>{
+          if(JSON.stringify(read())!==JSON.stringify(lens)){status("输入已改变，请重新定标。");return;}
+          setCandidate(result.candidate,null,{name:"scale_lens",lens,args,result});
+          expandCandidate(true);$("workspaceInfo").close();
+        }));
+      });
+    });
+  };
+}

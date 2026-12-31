@@ -371,7 +371,7 @@ TOOLS = {
     ),
     "scale_lens": (
         ScaleLens,
-        "按比例 factor 或目标有效焦距 target_efl_mm 整体缩放镜头曲率、间隔、口径与非球面系数，并可同步更新入瞳/F/#、视场和波长，返回已追迹候选。",
+        "镜头定标。factor、target_efl_mm 或 sensor_mm=[宽,高] 配 diagonal_fov_deg 对角全视场。保留后焦距或总长用 preserve=bfl/ttl。可设 target_fno、min_edge_mm 和 min_ray_fraction，检查逐场实光线。候选固定原求解。",
     ),
     "split_element": (
         SplitElement,

@@ -865,7 +865,9 @@ const independentParameterControls={
 };
 function independentParameterLabel(key,view) {
   if(view==="fiber_coupling"||view==="image_simulation"){
-    const label={target:"靶标",image_size_px:"像面边长 px",psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",
+    const label={target:"靶标 / 场景",source_image_b64:"上传自定义图",image_size_px:"像面边长 px",
+      psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",object_distance_m:"目标物距 m",
+      target_size_m:"目标物理宽 m",refocus_for_distance:"按物距自动对焦",
       include_psf:"空变 PSF",include_illumination:"相对照度",include_distortion:"畸变与倍率色差",
       sensor_half_height_mm:"传感器半高 mm",mfd_um:"模场直径 μm",fiber_na:"光纤 NA（未填直径时）",
       decenter_x_um:"X 偏心 μm",decenter_y_um:"Y 偏心 μm",tilt_x_deg:"X 倾斜 °",tilt_y_deg:"Y 倾斜 °",
@@ -950,16 +952,46 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
     state.readers.push([key,()=>JSON.parse(input.value||"null")]);
     return input;
   }
-  if(["mfd_um","fiber_na","sensor_half_height_mm"].includes(key)){
+  if(key==="source_image_b64"){
     input=document.createElement("input");
-    input.type="number";input.step="any";input.placeholder="自动";input.value=value??"";
+    input.type="file";input.accept="image/png,image/jpeg,image/webp";
+    input.dataset.b64=value??"";
+    input.onchange=()=>{
+      const file=input.files?.[0];
+      if(!file)return;
+      const reader=new FileReader();
+      reader.onload=()=>{input.dataset.b64=String(reader.result||"");state.changed?.();};
+      reader.readAsDataURL(file);
+    };
+    readValue=()=>input.dataset.b64||null;
+  }else if(["mfd_um","fiber_na","sensor_half_height_mm","object_distance_m","target_size_m"].includes(key)){
+    input=document.createElement("input");
+    input.type="number";input.step="any";input.min="0";
+    input.placeholder=key==="object_distance_m"?"无穷远 / 默认":key==="target_size_m"?"铺满全视场":"自动";
+    input.value=value??"";
     readValue=()=>input.value===""?null:input.valueAsNumber;
   }else if((state.view==="image_simulation"&&["target","psf_grid"].includes(key))||
            (state.view==="fiber_coupling"&&key==="grid")){
     input=document.createElement("select");
-    const items=key==="target"?{usaf_bars:"分辨率条纹",grid:"网格",slanted_edge:"斜边"}:
-      key==="psf_grid"?{32:32,64:64,128:128}:{64:64,128:128,256:256};
-    for(const [id,title] of Object.entries(items))input.add(new Option(title,id));
+    if(key==="target"){
+      const groups=[
+        ["光学测试靶标",[["usaf_bars","USAF 分辨率条纹"],["grid","棋盘格畸变靶"],["slanted_edge","斜边 SFR 靶"],
+          ["siemens_star","西门子星标 (72 辐条)"],["color_checker","24 色标准色卡"],["dot_array","点阵畸变标定板"],
+          ["resolution_chart","ISO 12233 综合分辨率卡"]]],
+        ["真实场景",[["scene_person","人物（人像细节）"],["scene_car","车辆与车牌"],["scene_drone","无人机（空中）"],
+          ["scene_aircraft","飞机（远距长焦）"],["scene_landscape","雪山湖泊景色"],["scene_forest","森林步道"],
+          ["scene_crowd","城市人群广场"],["scene_armored_vehicle","轮式装甲车"],["scene_night_street","夜景街灯（点光源/彗差）"]]],
+        ["自定义",[["custom","上传自定义图片..."]]],
+      ];
+      for(const [gLabel,entries] of groups){
+        const og=document.createElement("optgroup");og.label=gLabel;
+        for(const [id,title] of entries)og.append(new Option(title,id));
+        input.append(og);
+      }
+    }else{
+      const items=key==="psf_grid"?{32:32,64:64,128:128}:{64:64,128:128,256:256};
+      for(const [id,title] of Object.entries(items))input.add(new Option(title,id));
+    }
     input.value=value;
     readValue=()=>key==="target"?input.value:Number(input.value);
   }else if(analysisChoices[key]){
@@ -1322,6 +1354,7 @@ function setupWindowSettings(state,details,spec){
     }
     if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
     if(state.view==="opd")show("section_points",engine!=="zemax");
+    if(state.view==="image_simulation")show("source_image_b64",fields.target?.value==="custom");
     if(state.view==="zernike")syncIndependentZernike(fields,engine);
     if(fields.mtfMode){
       show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");

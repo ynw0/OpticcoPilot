@@ -464,11 +464,29 @@ function renderDiagnostic(view,data,args,display,panel){
       }),
     );
   } else if (view === "image_simulation") {
-    const s = data.summary || {};
+    const s = data.summary || {}, d = data.distance_simulation;
+    const targetNames = {
+      usaf_bars:"USAF 分辨率条纹",grid:"棋盘格畸变靶",slanted_edge:"斜边 SFR 靶",
+      siemens_star:"西门子星标",color_checker:"24 色标准色卡",dot_array:"点阵标定板",
+      resolution_chart:"ISO 12233 综合分辨率卡",scene_person:"真实场景 · 人物",
+      scene_car:"真实场景 · 车辆",scene_drone:"真实场景 · 无人机",scene_aircraft:"真实场景 · 飞机",
+      scene_landscape:"真实场景 · 景色",scene_forest:"真实场景 · 森林",scene_crowd:"真实场景 · 人群",
+      scene_armored_vehicle:"真实场景 · 装甲车",scene_night_street:"真实场景 · 夜景街灯",custom:"自定义图片",
+    };
     panel.append(bar(
-      `靶标 ${data.target} · ${data.color ? "彩色 RGB" : "单色"}（${(data.wavelengths_nm || []).map(w => fmt(w, 1)).join(" / ")} nm）`,
+      `${targetNames[data.target] || data.target} · ${data.color ? "彩色 RGB" : "单色"}（${(data.wavelengths_nm || []).map(w => fmt(w, 1)).join(" / ")} nm）`,
       `像面 ${fmt(data.sensor_width_mm, 3)}×${fmt(data.sensor_height_mm, 3)} mm · 像元 ${fmt(data.pixel_pitch_um, 2)} μm`,
     ));
+    if (d) {
+      const distItems = [
+        `物距 ${fmt(d.object_distance_m, 2)} m（${d.refocus_for_distance ? "已自动对焦，补偿 " + fmt(d.refocus_shift_mm, 4) + " mm" : "保持原对焦"}）`,
+        `视场宽 ${fmt(d.fov_width_m, 2)} m · GSD ${fmt(d.gsd_mm, 2)} mm/px`,
+      ];
+      if (d.target_size_m != null) {
+        distItems.push(`目标宽 ${fmt(d.target_size_m, 2)} m · 占 ${fmt(d.pixels_on_target, 1)} px · ${d.johnson_level || ""}`);
+      }
+      panel.append(bar(...distItems));
+    }
     panel.append(bar(
       `最大畸变 ${fmt(s.max_distortion_pct, 3)}%`,
       `最大场相对照度 ${fmt(s.corner_illumination_pct, 2)}%`,
@@ -1066,6 +1084,10 @@ function analysisRequest(view,plot) {
   } else if (view === "image_simulation") {
     Object.assign(args, {
       line:null, sensor_half_height_mm:null, target: "usaf_bars",
+      source_image_b64: null,
+      object_distance_m: null,
+      target_size_m: null,
+      refocus_for_distance: false,
       image_size_px: 256,
       psf_grid: 64,
       psf_zones: 3,

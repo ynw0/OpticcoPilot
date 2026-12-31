@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
@@ -18,10 +19,25 @@ from .imaging import chief_intercept, chief_ray, fft_psf, field_axis, normalized
 from .model import Lens, Model, propagation_signs, require_coaxial, require_transmissive
 
 
+_SCENE_TARGETS = frozenset({
+    "scene_person", "scene_car", "scene_drone", "scene_aircraft",
+    "scene_landscape", "scene_forest", "scene_crowd",
+    "scene_armored_vehicle", "scene_night_street",
+})
+_SIM_TARGETS_DIR = Path(__file__).resolve().parent / "static" / "sim_targets"
+
+
 class ImageSimulation(Model):
-    target: Literal["usaf_bars", "grid", "slanted_edge", "custom"] = Field(
+    target: Literal[
+        "usaf_bars", "grid", "slanted_edge", "siemens_star", "color_checker",
+        "dot_array", "resolution_chart",
+        "scene_person", "scene_car", "scene_drone", "scene_aircraft",
+        "scene_landscape", "scene_forest", "scene_crowd",
+        "scene_armored_vehicle", "scene_night_street",
+        "custom",
+    ] = Field(
         default="usaf_bars",
-        description="内置测试靶标（usaf_bars 分辨率条纹、grid 棋盘格畸变靶、slanted_edge 斜边靶）或 custom 自定义图片",
+        description="内置光学靶标（usaf_bars、grid、slanted_edge、siemens_star、color_checker、dot_array、resolution_chart）、真实场景（scene_person/car/drone/aircraft/landscape/forest/crowd/armored_vehicle/night_street）或 custom 自定义图片",
     )
     source_image_b64: str | None = Field(
         default=None,
@@ -37,6 +53,20 @@ class ImageSimulation(Model):
         default=None,
         gt=0,
         description="像面半高（mm）；留空时按最大视场实主光线像高自动确定",
+    )
+    object_distance_m: float | None = Field(
+        default=None,
+        gt=0,
+        description="目标物距（m）；留空沿用镜头默认物距/无穷远，填写后按有限物距实光线追迹模拟离焦/景深与视场覆盖",
+    )
+    target_size_m: float | None = Field(
+        default=None,
+        gt=0,
+        description="目标物理宽度（m）；仅在填写 object_distance_m 时生效，按真实视场角缩放目标并计算 GSD 与像素覆盖",
+    )
+    refocus_for_distance: bool = Field(
+        default=False,
+        description="填写物距时是否自动近轴对焦到该物距（关闭则保持当前像面位置以观察真实离焦模糊）",
     )
     psf_grid: Literal[32, 64, 128] = Field(default=64, description="Optiland FFT PSF 光瞳采样网格")
     psf_zones: int = Field(default=3, ge=2, le=5, description="径向空变 PSF 采样区数（中心到边缘）")
@@ -80,6 +110,43 @@ def _encode_png_b64(img_float: np.ndarray) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+_MACBETH_24 = [
+    (115, 82, 68), (194, 150, 130), (98, 122, 157), (87, 108, 67), (133, 128, 177), (103, 189, 170),
+    (214, 126, 44), (80, 91, 166), (193, 90, 99), (94, 60, 108), (157, 188, 64), (224, 163, 46),
+    (56, 61, 150), (70, 148, 73), (175, 54, 60), (231, 199, 31), (187, 86, 149), (8, 133, 161),
+    (243, 243, 242), (200, 200, 200), (160, 160, 160), (122, 122, 121), (85, 85, 85), (52, 52, 52),
+]
+
+
+def _scale_target_for_distance(img: np.ndarray, fill_ratio: float) -> np.ndarray:
+    """按目标物理宽度 / 物面视场宽比例缩放目标图，模拟远近距离下的视角覆盖。"""
+    n = img.shape[0]
+    is_rgb = img.ndim == 3
+    mode = "RGB" if is_rgb else "L"
+    pil = Image.fromarray(np.clip(np.round(img * 255.0), 0, 255).astype(np.uint8), mode=mode)
+    if fill_ratio < 0.999:
+        sub = max(2, min(n, int(round(n * fill_ratio))))
+        resized = pil.resize((sub, sub), Image.Resampling.LANCZOS)
+        # 用源图上下边界均值构造自然过渡背景（天空/地面或靶板底色）
+        top_c = np.median(img[0], axis=0) if is_rgb else float(np.median(img[0]))
+        bot_c = np.median(img[-1], axis=0) if is_rgb else float(np.median(img[-1]))
+        t = np.linspace(0.0, 1.0, n)[:, None]
+        if is_rgb:
+            bg = (1.0 - t[:, :, None]) * top_c[None, None, :] + t[:, :, None] * bot_c[None, None, :]
+            bg = np.broadcast_to(bg, (n, n, 3)).copy()
+        else:
+            bg = np.broadcast_to((1.0 - t) * top_c + t * bot_c, (n, n)).copy()
+        off = (n - sub) // 2
+        bg[off:off + sub, off:off + sub] = np.asarray(resized, dtype=float) / 255.0
+        return bg
+    if fill_ratio > 1.001:
+        crop = max(2, min(n, int(round(n / fill_ratio))))
+        off = (n - crop) // 2
+        cropped = pil.crop((off, off, off + crop, off + crop)).resize((n, n), Image.Resampling.LANCZOS)
+        return np.asarray(cropped, dtype=float) / 255.0
+    return img
+
+
 def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
     n = spec.image_size_px
     if spec.target == "custom":
@@ -87,7 +154,13 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
             raise ValueError("target=custom 时必须提供 source_image_b64。")
         raw = spec.source_image_b64.split(",", 1)[-1]
         pil = Image.open(io.BytesIO(base64.b64decode(raw)))
-        pil = pil.convert("RGB" if color else "L").resize((n, n), Image.Resampling.BILINEAR)
+        pil = pil.convert("RGB" if color else "L").resize((n, n), Image.Resampling.LANCZOS)
+        return np.asarray(pil, dtype=float) / 255.0
+    if spec.target in _SCENE_TARGETS:
+        path = _SIM_TARGETS_DIR / f"{spec.target}.jpg"
+        if not path.is_file():
+            raise ValueError(f"内置场景图缺失：{path.name}")
+        pil = Image.open(path).convert("RGB" if color else "L").resize((n, n), Image.Resampling.LANCZOS)
         return np.asarray(pil, dtype=float) / 255.0
 
     yy, xx = np.mgrid[0:n, 0:n]
@@ -95,16 +168,70 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
     v = (yy - (n - 1) / 2.0) / (n / 2.0)
     img = np.full((n, n), 0.12, dtype=float)
 
-    if spec.target == "grid":
+    if spec.target == "color_checker":
+        rgb = np.full((n, n, 3), 0.14, dtype=float)
+        pad = max(6, n // 24)
+        cell_w = (n - 2 * pad) / 6.0
+        cell_h = (n - 2 * pad) / 4.0
+        gap = max(2, int(round(min(cell_w, cell_h) * 0.12)))
+        for idx, (r, g, b) in enumerate(_MACBETH_24):
+            row, col = divmod(idx, 6)
+            x0 = int(round(pad + col * cell_w + gap / 2))
+            x1 = int(round(pad + (col + 1) * cell_w - gap / 2))
+            y0 = int(round(pad + row * cell_h + gap / 2))
+            y1 = int(round(pad + (row + 1) * cell_h - gap / 2))
+            rgb[y0:y1, x0:x1] = (r / 255.0, g / 255.0, b / 255.0)
+        if color:
+            return rgb
+        return 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    if spec.target == "siemens_star":
+        img[:] = 0.92
+        r = np.hypot(u, v)
+        theta = np.arctan2(v, u)
+        spokes = 0.5 + 0.5 * np.cos(36.0 * theta)
+        star = 0.08 + 0.84 * np.clip((spokes - 0.35) / 0.30, 0.0, 1.0)
+        img = np.where((r <= 0.88) & (r >= 0.03), star, img)
+        img = np.where(r < 0.03, 0.50, img)
+    elif spec.target == "dot_array":
+        img[:] = 0.94
+        count = 11
+        coords = np.linspace(-0.82, 0.82, count)
+        rad = 0.028
+        for cy in coords:
+            for cx in coords:
+                mask = (u - cx) ** 2 + (v - cy) ** 2 <= rad * rad
+                img = np.where(mask, 0.08, img)
+        # 中心十字基准
+        img = np.where((np.abs(u) <= 0.008) & (np.abs(v) <= 0.12), 0.08, img)
+        img = np.where((np.abs(v) <= 0.008) & (np.abs(u) <= 0.12), 0.08, img)
+    elif spec.target == "resolution_chart":
+        img[:] = 0.92
+        r = np.hypot(u, v)
+        theta = np.arctan2(v, u)
+        # 中心小西门子星 + 四角斜边 + 十字基准圆
+        spokes = 0.5 + 0.5 * np.cos(24.0 * theta)
+        img = np.where((r <= 0.30) & (r >= 0.03), np.where(spokes > 0.5, 0.92, 0.08), img)
+        ring = np.abs(r - 0.65) <= 0.009
+        img = np.where(ring, 0.15, img)
+        for cx, cy in [(-0.62, -0.62), (0.62, -0.62), (-0.62, 0.62), (0.62, 0.62)]:
+            dx, dy = u - cx, v - cy
+            ang = math.radians(5.5)
+            rx = dx * math.cos(ang) + dy * math.sin(ang)
+            ry = -dx * math.sin(ang) + dy * math.cos(ang)
+            img = np.where((np.abs(rx) <= 0.18) & (np.abs(ry) <= 0.18), 0.10, img)
+        b = max(2, n // 64)
+        img[b:b + 2, b:n - b] = 0.12
+        img[n - b - 2:n - b, b:n - b] = 0.12
+        img[b:n - b, b:b + 2] = 0.12
+        img[b:n - b, n - b - 2:n - b] = 0.12
+    elif spec.target == "grid":
         step = max(8, n // 16)
         chk = (((xx // step) + (yy // step)) % 2) == 0
         img = np.where(chk, 0.90, 0.12)
-        # 叠加细网格线方便观察畸变
         line_mask = ((xx % step) == 0) | ((yy % step) == 0)
         img = np.where(line_mask, 0.55, img)
     elif spec.target == "slanted_edge":
         img[:] = 0.85
-        # 中心与四象限斜边方块（倾斜 ~5.7°）
         for cx, cy, sz in [(0.0, 0.0, 0.28), (-0.55, -0.55, 0.22), (0.55, -0.55, 0.22), (-0.55, 0.55, 0.22), (0.55, 0.55, 0.22)]:
             dx = u - cx
             dy = v - cy
@@ -114,7 +241,6 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
             mask = (np.abs(rx) <= sz) & (np.abs(ry) <= sz)
             img = np.where(mask, 0.10, img)
     else:
-        # usaf_bars：中心与四象限三线分辨率条纹组 + 边框参考线
         img[:] = 0.92
         centers = [(0.0, 0.0), (-0.58, -0.58), (0.58, -0.58), (-0.58, 0.58), (0.58, 0.58)]
         for cx, cy in centers:
@@ -123,17 +249,14 @@ def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
                 bar_len = max(6, period_px * 3)
                 px0 = int(round((cx + ox + 1.0) * 0.5 * n))
                 py0 = int(round((cy + oy + 1.0) * 0.5 * n))
-                # 3 条竖条
                 for k in range(3):
                     x0 = px0 + k * period_px
                     y0 = py0
                     img[max(0, y0):min(n, y0 + bar_len), max(0, x0):min(n, x0 + bar_w)] = 0.08
-                # 3 条横条
                 for k in range(3):
                     x0 = px0
                     y0 = py0 + bar_len + max(2, period_px) + k * period_px
                     img[max(0, y0):min(n, y0 + bar_w), max(0, x0):min(n, x0 + bar_len)] = 0.08
-        # 外框参考线
         b = max(2, n // 64)
         img[b:b + 2, b:n - b] = 0.12
         img[n - b - 2:n - b, b:n - b] = 0.12
@@ -213,7 +336,28 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     if spec.line is not None and spec.line >= len(lens.wavelengths):
         raise ValueError("所选谱线超出波长表。")
 
-    lens_eff = shared_aperture(lens)
+    sim_lens = lens
+    refocus_shift_mm = 0.0
+    if spec.object_distance_m is not None:
+        dist_mm = float(spec.object_distance_m) * 1000.0
+        sim_lens = lens.model_copy(update={"object_distance_mm": dist_mm})
+        if spec.refocus_for_distance and sim_lens.surfaces:
+            # 用参考波长近轴边光线计算厚透镜精确对焦补偿量 Δz = -y_img / u_img
+            tmp_eff = shared_aperture(sim_lens)
+            tmp_sys = optic(tmp_eff, spec.line if spec.line is not None else len(tmp_eff.wavelengths) // 2)
+            y_trace, u_trace = tmp_sys.paraxial.marginal_ray()
+            y_img = float(np.asarray(y_trace).ravel()[-1])
+            u_img = float(np.asarray(u_trace).ravel()[-1])
+            if abs(u_img) > 1e-12:
+                dz = -y_img / u_img
+                last = sim_lens.surfaces[-1]
+                if last.gap + dz > 0.05:
+                    surfaces = list(sim_lens.surfaces)
+                    surfaces[-1] = last.model_copy(update={"gap": last.gap + dz})
+                    sim_lens = sim_lens.model_copy(update={"surfaces": surfaces})
+                    refocus_shift_mm = float(dz)
+
+    lens_eff = shared_aperture(sim_lens)
     final_sign = propagation_signs(lens_eff)[-1]
 
     # 选择模拟通道：单色（指定 line 或仅 1 个波长）或 RGB 三通道
@@ -247,6 +391,32 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     sensor_pitch_um = (2.0 * half_h_mm * 1000.0) / n
 
     source_img = _build_target_image(spec, color=is_color)
+    dist_info = None
+    if spec.object_distance_m is not None:
+        fov_width_m = 2.0 * float(spec.object_distance_m) * math.tan(math.radians(max_field))
+        gsd_mm = (fov_width_m * 1000.0) / n
+        pixels_on_target = None
+        johnson_level = None
+        if spec.target_size_m is not None and fov_width_m > 0:
+            fill_ratio = float(spec.target_size_m) / fov_width_m
+            source_img = _scale_target_for_distance(source_img, fill_ratio)
+            pixels_on_target = float(fill_ratio * n)
+            johnson_level = (
+                "辨认 (Identification)" if pixels_on_target >= 12.0 else
+                "识别 (Recognition)" if pixels_on_target >= 6.0 else
+                "探测 (Detection)" if pixels_on_target >= 2.0 else
+                "低于探测阈值"
+            )
+        dist_info = {
+            "object_distance_m": float(spec.object_distance_m),
+            "refocus_for_distance": bool(spec.refocus_for_distance),
+            "refocus_shift_mm": refocus_shift_mm,
+            "fov_width_m": float(fov_width_m),
+            "gsd_mm": float(gsd_mm),
+            "target_size_m": None if spec.target_size_m is None else float(spec.target_size_m),
+            "pixels_on_target": pixels_on_target,
+            "johnson_level": johnson_level,
+        }
 
     # 归一化像面网格坐标（单位 mm 与相对像高）
     yy, xx = np.mgrid[0:n, 0:n]
@@ -348,6 +518,7 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             "edge_strehl": ref_zones[-1]["strehl"] if ref_zones else None,
             "contrast_retention": contrast_retention,
         },
+        "distance_simulation": dist_info,
         "psf_zones": ref_zones,
         "source_png_b64": _encode_png_b64(source_img),
         "simulated_png_b64": _encode_png_b64(sim_img),

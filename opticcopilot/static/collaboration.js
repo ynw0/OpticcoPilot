@@ -21,6 +21,7 @@ function refreshConversationExports() {
   $("chatSessions").title="切换历史会话与子 Agent（当前："+currentChatName()+"）";
   $("chatTitleLine").textContent=currentChatName()+" · "+conversation.length+" 轮";
   for (const id of ["exportChatMarkdown","exportChatJson"]) $(id).disabled=!conversation.length;
+  if (!conversation.length && $("agentLive").hidden && typeof updateContextRing==="function") updateContextRing(null);
   if (typeof refreshAgentDrawer==="function") refreshAgentDrawer();
 }
 
@@ -182,7 +183,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         const b=budgetSummaryElement(response.budget_usage);
         if(b)target.append(b);
       }
-      if(response.context_usage?.context_window)target.append(contextMeter(response.context_usage));
+      if(response.context_usage?.context_window&&typeof updateContextRing==="function")updateContextRing(response.context_usage);
     }
   }
   if(response.incomplete||/导出.{0,12}日志|下载.{0,12}日志/.test(task))

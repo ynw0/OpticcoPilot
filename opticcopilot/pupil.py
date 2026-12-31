@@ -317,7 +317,7 @@ def _boundary(system, angle, clear, pupil_z, stop_scale, spokes, rings, toleranc
                 uncertainty[start+k] += abs((r+sign*width)**2-r*r)
                 edge_specs.append((int(keys[k]), r, kind, blocker, width))
         return density, uncertainty, dict(launched=launched, radial_probes=radial_probes,
-                                          added_edge_pairs=added_pairs)
+                                          added_edge_pairs=int(added_pairs))
 
     weights, history = _integrate_spokes(spokes, depth, area_tolerance, evaluate)
     edge_specs.sort()

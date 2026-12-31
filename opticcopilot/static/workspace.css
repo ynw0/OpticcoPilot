@@ -1133,3 +1133,25 @@ dialog .bar input[type=search]{border-radius:7px;padding:5px 10px}
   color: #475569;
   background: #f8fafc;
 }
+
+/* 右下角圆环百分比上下文预估与点击详情浮层 */
+.contextRingHost{position:relative;display:inline-flex;align-items:center;flex:none}
+.contextRingHost[hidden]{display:none!important}
+.contextRingBtn{position:relative;width:30px;height:30px;padding:0!important;border-radius:999px!important;
+  border:1px solid #d4e3f0!important;background:#f8fbfe!important;display:inline-flex;align-items:center;justify-content:center;
+  cursor:pointer;box-shadow:none;flex:none}
+.contextRingBtn:hover{background:#eef6fc!important;border-color:#9fc0db!important}
+.contextRingBtn svg{display:block}
+.contextRingBtn span{position:absolute;font-size:8.5px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-0.3px}
+.contextRingBtn.compacting svg{animation:contextRingPulse 1.2s ease-in-out infinite}
+@keyframes contextRingPulse{0%,100%{opacity:1}50%{opacity:.45}}
+.contextRingPopover{position:absolute;right:0;bottom:calc(100% + 8px);z-index:80;width:min(300px,82vw);
+  padding:10px 12px;border-radius:9px;border:1px solid #c6dbee;background:#ffffff;color:#1e293b;
+  box-shadow:0 8px 24px #102a4324;font-size:12px;line-height:1.55;font-variant-numeric:tabular-nums}
+.contextRingPopover[hidden]{display:none!important}
+.contextRingHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+.contextRingHead strong{color:#102a43;font-size:12.5px}
+.contextRingHead span{font-size:11px;color:#486581;background:#eef5fb;padding:1px 6px;border-radius:999px}
+.contextRingPopover progress{width:100%;height:6px;margin-bottom:6px;accent-color:#0b65ad}
+.contextRingMain{font-weight:600;color:#102a43;margin-bottom:4px}
+.contextRingPopover>div:not(.contextRingHead):not(.contextRingMain){color:#486581}

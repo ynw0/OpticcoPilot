@@ -1,6 +1,7 @@
 """对接 OpenAI 兼容工具调用。候选保留在独立工作副本中。"""
 
 import json
+import numpy as np
 import math
 import os
 import re
@@ -879,6 +880,19 @@ def _spot_summary(spot):
     return result
 
 
+
+def _json_default(obj):
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        return float(obj)
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
 def tool_content(name, data):
     if name == "reverse_elements" and "reversed_lens" in data:
         visible = {k: data[k] for k in ("first", "last", "condition_count", "increased_count",
@@ -889,11 +903,11 @@ def tool_content(name, data):
                                 weighted_rms_um=report["weighted_rms_um"],
                                 violation_count=len(report["violations"]), violations=report["violations"][:5])
         visible["notice"] = "仅试翻，未更改工作处方。超限各列最多五项。面号对应、处方和完整结果可用 read_record 回查。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "terminal":
-        return json.dumps(data, ensure_ascii=False, allow_nan=False)
+        return json.dumps(data, ensure_ascii=False, allow_nan=False, default=_json_default)
     if "mcp" in data:
-        text = json.dumps(data, ensure_ascii=False, allow_nan=False)
+        text = json.dumps(data, ensure_ascii=False, allow_nan=False, default=_json_default)
         if len(text) > 25000:
             return json.dumps({"notice": "外部 MCP 结果过长，按本轮工具编号用 read_record 分页查阅。",
                                "total_chars": len(text), "excerpt": text[:18000]}, ensure_ascii=False)
@@ -917,12 +931,12 @@ def tool_content(name, data):
             for r in data.get("ranked") or []
         ]
         visible["notice"] = "各分支中间试算已隔离在子日志中，可用 read_record(source='subagent', subagent_ref=...) 按需回查；用 adopt_subagent_candidate 升格候选。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "adopt_subagent_candidate" and "candidate_ref" in data:
         visible = {k: v for k, v in data.items() if k not in ("candidate", "candidate_plan")}
         if data.get("adopted") and data.get("candidate"):
             visible["working_lens"] = data["candidate"]
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name in ("zos_lde", "zos_optimize") and "spot_check" in data:
         data = {**data, "spot_check": _spot_summary(data["spot_check"])}
         data.pop("native_trace", None)
@@ -941,7 +955,7 @@ def tool_content(name, data):
             selected_verification=selected, labels=data["trajectory"]["labels"],
             first_error=next((p["error"] for p in points if "error" in p), None),
         )
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "analyze" and "lines" in data:
         # Keep the engine curves in the local action. The model only needs
         # the requested frequency and the measured range, even in a small case.
@@ -955,28 +969,28 @@ def tool_content(name, data):
     if name == "wave_optics" and "maps" in data:
         visible = {k: v for k, v in data.items() if k != "maps"}
         visible["map_names"] = list(data["maps"])
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "element_drawing" and ("svg" in data or "pdf_b64" in data):
         visible = {k: v for k, v in data.items() if k not in ("svg", "pdf_b64")}
         visible["notice"] = "SVG 与 PDF 原始数据已保留在工作台记录中，可直接预览或下载。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "export_dxf" and ("dxf_text" in data or "dxf_b64" in data):
         visible = {k: v for k, v in data.items() if k not in ("dxf_text", "dxf_b64")}
         visible["notice"] = "DXF 原始文件已保留在工作台记录中，可直接下载。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "sag_table" and "csv" in data:
         visible = {k: v for k, v in data.items() if k != "csv"}
         visible["notice"] = "CSV 文本已省略，完整表格见 tables 或工作台导出。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "image_simulation" and ("source_png_b64" in data or "simulated_png_b64" in data):
         visible = {k: v for k, v in data.items() if k not in ("source_png_b64", "simulated_png_b64")}
         visible["notice"] = "原始与模拟图像已保留在工作台记录中。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "polarization_pupil_map" and "samples" in data:
         visible = {k: v for k, v in data.items() if k != "samples"}
         visible["sample_count"] = len(data["samples"])
         visible["notice"] = "全瞳逐点数据已省略，汇总统计见 summary，明细可用 read_record 回查。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "full_field" and "points" in data:
         visible = {k: v for k, v in data.items() if k not in ("points", "seidel")}
         if "seidel" in data:
@@ -987,7 +1001,7 @@ def tool_content(name, data):
         if len(data["x"]) % 2 and len(data["y"]) % 2:
             visible["center"] = data["points"][len(data["points"])//2]
         visible["notice"] = "峰值、均值只含成功格点。失效位置节选前 12 个，逐点原始报告可用 read_record 读取。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "zernike" and "convention" in data:
         visible = {k: v for k, v in data.items() if k not in ("fields", "sections", "fit_samples", "coefficients")}
         rows = data.get("fields", [data])
@@ -1005,7 +1019,7 @@ def tool_content(name, data):
                  residual_waves=r.get("residual_waves"), rms_waves=r.get("rms_waves"),
                  waves=[t["waves"] for t in r.get("coefficients", [])[:limit]]) for r in rows
         ]
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "zos_lde" and "state" in data:
         visible = {k: v for k, v in data.items() if k not in ("candidate", "candidate_plan")}
         for stage in ("before", "after"):
@@ -1016,7 +1030,7 @@ def tool_content(name, data):
                 visible[key+"_count"] = len(visible[key])
                 visible[key] = visible[key][:30]
                 visible["notice"] = "仅节选前 30 项，详见工作台对照记录。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name in ("zos_compare", "zos_optimize") and "zip" in data:
         visible = {k: v for k, v in data.items() if k not in ("zip", "checks")}
         differences = [{"stage": step["stage"], **row} for step in data["checks"]
@@ -1027,7 +1041,7 @@ def tool_content(name, data):
                 visible[key+"_count"] = len(visible[key])
                 visible[key] = visible[key][:20]
                 visible["notice"] = "工况仅节选前 20 项，完整结果见复核包。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "optimization_targets" and data.get("dimensions"):
         # 模型读取极值和判定，剖面采样留在可展开的工作台计算记录中。
         visible = {**data, "dimensions": [{k: v for k, v in row.items() if k != "section_mm"}
@@ -1051,7 +1065,7 @@ def tool_content(name, data):
                 merit=result["merit"], violation_count=len(result["violations"]), violations=result["violations"][:10],
                 largest_residuals=sorted(samples, key=lambda r: -abs(r["residual"]))[:10],
             )
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "diagnose" and "evidence" in data:
         evidence = data["evidence"]
         rays = [dict(px=r["px"], py=r["py"], error=r.get("error"), last=r["path"][-1] if "path" in r else None)
@@ -1070,13 +1084,13 @@ def tool_content(name, data):
                                        key=lambda pair: (pair[0] != data["recommended"],
                                                          -pair[1].get("gain", float("-inf"))))[:8]],
         )
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "engineering" and data.get("kind") == "vignetting":
-        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "engineering" and data.get("kind") == "working_fno":
         visible = dict(data, fields=[{k: v for k, v in row.items() if k != "rays"} for row in data["fields"]],
                        notice="各视场的主光线和四条边缘光线可用 read_record 回查。")
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "engineering" and data.get("kind") == "surface" and data.get("rows"):
         rows = data["rows"]
         visible = {k: v for k, v in data.items() if k != "curves"}
@@ -1089,7 +1103,7 @@ def tool_content(name, data):
     if name == "engineering" and data.get("kind") == "object_cone":
         visible = {k: v for k, v in data.items() if k != "rays"}
         visible["notice"] = "逐光线方向、权重、失效面与落点可用 read_record 按本轮工具编号回查。"
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "engineering" and "seidel" in data:
         visible = dict(wavelength_nm=data["wavelength_nm"], **data["seidel"])
     if name == "engineering" and data.get("kind") == "axial_color":
@@ -1099,28 +1113,28 @@ def tool_content(name, data):
                                    edge_shift_um=r["shifts_um"][-1], missing_zones=r["shifts_um"].count(None))
                               for r in data["lines"]])
     if name in ("candidate_study", "asphere_study") and "scores" in data:
-        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "substitute" and "reference_optimization" in data:
-        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False)
+        return json.dumps(_brief(data), ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "zemax_sample":
         visible = {k: v for k, v in data.items() if k != "unmapped_lines"}
     if name == "zmx_export":
         visible = {k: v for k, v in data.items() if k not in ("zip", "zmx")}
-    content = json.dumps(visible, ensure_ascii=False, allow_nan=False)
+    content = json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if len(content) > 25000 and name == "analyze" and "lines" in data:
         return json.dumps({
             "notice": "逐谱线保留最差实测工况，缺测另计。完整数据见运行日志。",
             "lines": [_trace_extrema(line) for line in data["lines"]],
-        }, ensure_ascii=False, allow_nan=False)
+        }, ensure_ascii=False, allow_nan=False, default=_json_default)
     if len(content) > 25000 and name == "through_focus" and "samples" in data:
         # Keep the whole focus sweep, including gaps in the samples.
         keys = ["dz_mm", "ttl_mm", "rms_um", "T", "S", "arrived", "launched", "error"]
         visible = {k: v for k, v in data.items() if k != "samples"}
         visible.update(columns=keys, samples=[[r.get(k) for k in keys] for r in data["samples"]])
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if len(content) > 25000 and "seidel" in data:
         visible.pop("surfaces")
-        return json.dumps(visible, ensure_ascii=False, allow_nan=False)
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     return json.dumps(_brief(data), ensure_ascii=False) if len(content) > 25000 else content
 
 

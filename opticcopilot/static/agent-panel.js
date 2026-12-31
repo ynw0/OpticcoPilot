@@ -199,6 +199,81 @@ function contextMeter(usage){
   for(const line of lines)meter.append(reportElement("div",line));
   return meter;
 }
+
+let _contextRingOutsideBound=false;
+function updateContextRing(usage){
+  const host=$("contextRingHost");
+  if(!host)return;
+  if(!usage||!usage.context_window){
+    host.hidden=true;
+    host.dataset.usage="";
+    host.replaceChildren();
+    return;
+  }
+  const key=JSON.stringify(usage);
+  if(host.dataset.usage===key&&host.firstChild){host.hidden=false;return;}
+  const wasOpen=host.querySelector(".contextRingPopover")?.hidden===false;
+  host.dataset.usage=key;
+  host.hidden=false;
+
+  const pct=Math.max(0,Math.min(100,Math.round(usage.percent??(100*usage.tokens/usage.context_window))));
+  const r=11,circ=2*Math.PI*r,offset=circ*(1-pct/100);
+  const stroke=pct>=90?"#dc2626":pct>=70?"#d97706":"#0b65ad";
+  const fmt=n=>Number(n).toLocaleString();
+  const source=({provider:"服务商回报",reported_plus_estimate:"回报加估算",estimate:"估算"})[usage.source]??"估算";
+
+  const btn=document.createElement("button");
+  btn.type="button";
+  btn.className="contextRingBtn"+(usage.compacting?" compacting":"");
+  btn.setAttribute("aria-label","上下文占用 "+pct+"%");
+  btn.setAttribute("aria-expanded",String(wasOpen));
+  btn.title=(usage.compacting?"正在压缩 · ":"上下文 ")+pct+"%（"+fmt(usage.tokens)+" / "+fmt(usage.context_window)+"）· 点击查看详情";
+  btn.innerHTML=
+    `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">`+
+    `<circle cx="14" cy="14" r="${r}" fill="none" stroke="#dbe7f2" stroke-width="2.6"/>`+
+    `<circle cx="14" cy="14" r="${r}" fill="none" stroke="${stroke}" stroke-width="2.6" stroke-linecap="round" `+
+    `stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 14 14)"/>`+
+    `</svg><span style="color:${stroke}">${pct}%</span>`;
+
+  const pop=document.createElement("div");
+  pop.className="contextRingPopover";
+  pop.hidden=!wasOpen;
+  const head=document.createElement("div");head.className="contextRingHead";
+  head.append(reportElement("strong",(usage.compacting?"正在压缩 · ":"上下文 ")+pct+"%"),reportElement("span",source));
+  const barEl=document.createElement("progress");
+  barEl.max=usage.context_window;barEl.value=usage.tokens;
+  const mainLine=reportElement("div",fmt(usage.tokens)+" / "+fmt(usage.context_window)+" tokens"+
+    (usage.compactions?" · 已压缩 "+usage.compactions+" 次":""));
+  mainLine.className="contextRingMain";
+  pop.append(head,barEl,mainLine);
+
+  const lines=["最大输出 "+fmt(usage.max_output_tokens)+" tokens",
+    usage.trigger_tokens?"触发线 "+fmt(usage.trigger_tokens)+" · 保留近期 "+fmt(usage.keep_recent_tokens)+" · 摘要上限 "+fmt(usage.summary_tokens):"自动压缩已关闭"];
+  if(usage.prompt_tokens)lines.unshift("服务商输入 "+fmt(usage.prompt_tokens)+(usage.completion_tokens!=null?" · 输出 "+fmt(usage.completion_tokens):""));
+  if(usage.reused_answers)lines.push("已复用 "+usage.reused_answers+" 条历史回答的摘要");
+  if(usage.available_output<usage.max_output_tokens)
+    lines.push("按输入余量可用输出约 "+fmt(usage.available_output)+" tokens");
+  if(usage.last_compaction)
+    lines.push("最近压缩 "+fmt(usage.last_compaction.before_tokens)+" → 约 "+fmt(usage.last_compaction.after_tokens)+" · 摘要约 "+fmt(usage.last_compaction.summary_tokens)+" tokens");
+  for(const line of lines)pop.append(reportElement("div",line));
+
+  btn.onclick=(e)=>{
+    e.stopPropagation();
+    pop.hidden=!pop.hidden;
+    btn.setAttribute("aria-expanded",String(!pop.hidden));
+  };
+  pop.onclick=(e)=>e.stopPropagation();
+  if(!_contextRingOutsideBound){
+    _contextRingOutsideBound=true;
+    document.addEventListener("click",()=>{
+      const p=$("contextRingHost")?.querySelector(".contextRingPopover");
+      const b=$("contextRingHost")?.querySelector(".contextRingBtn");
+      if(p&&!p.hidden){p.hidden=true;b?.setAttribute("aria-expanded","false");}
+    });
+  }
+  host.replaceChildren(btn,pop);
+}
+
 function toolCard(action){
   const data=action.result,failed=data.error||data.timed_out||data.exit_code;
   const card=expandable(toolLabel({...action,error:data.error,timed_out:data.timed_out,exit_code:data.exit_code}),()=>{
@@ -775,11 +850,7 @@ function refreshAgentLive(ownerJobs){
       subagentsBox.replaceChildren();
       if(s.subagents?.length)subagentsBox.append(subagentCollapsibleSection(s.subagents,null,true));
     }
-    if(s.context_usage?.context_window&&budget.dataset.usage!==JSON.stringify(s.context_usage)){
-      const meter=contextMeter(s.context_usage);
-      meter.open=budget.firstChild?.open??false;
-      budget.replaceChildren(meter);budget.dataset.usage=JSON.stringify(s.context_usage);
-    }
+    if(s.context_usage?.context_window)updateContextRing(s.context_usage);
     const metaKey=JSON.stringify([s.budget_usage??null,s.active_toolsets??[]]);
     if(runtimeMeta.dataset.value!==metaKey){
       runtimeMeta.dataset.value=metaKey;

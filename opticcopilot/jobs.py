@@ -334,7 +334,9 @@ def _finish(job, future):
             if future.cancelled():
                 job.update(state="cancelled", finished=monotonic())
             else:
-                job.update(state="failed", error=f"计算中断：{type(future.exception()).__name__}",
+                exc = future.exception()
+                detail = str(exc).strip()[:300]
+                job.update(state="failed", error=f"计算中断：{type(exc).__name__}" + (f"：{detail}" if detail else ""),
                            finished=monotonic())
 
 

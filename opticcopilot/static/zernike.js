@@ -25,10 +25,10 @@ function zernikeParameters(){
     field_points:scan==="single"?0:$("zernPoints").valueAsNumber};
 }
 
-function setupIndependentZernike({basis,terms,obscuration,scan,field_points,field_deg}){
+function setupIndependentZernike({basis,terms,obscuration,scan,field_points,field_number}){
   function update(){
     const single=scan.value==="single",annular=basis.value==="annular";
-    field_deg.parentElement.hidden=!single;
+    field_number.parentElement.hidden=!single;
     field_points.parentElement.hidden=single;
     obscuration.parentElement.hidden=!annular;
     if(single)field_points.value=0;
@@ -92,7 +92,7 @@ function zernikeSamplePlot(panel,data){
   const samples=data.fit_samples,ctx=canvas.getContext("2d"),cx=336,cy=229,radius=206;
   function draw(){
     const column=+mode.value,max=samples.reduce((a,s)=>Math.max(a,Math.abs(s[column])),0);
-    caption.textContent=data.convention+" · "+data.wavelength_nm+" nm · "+data.field_deg+"° · "+
+    caption.textContent=data.convention+" · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data)+" · "+
       names[column-3]+" · 蓝负红正 · 色标 ±"+Number(max.toPrecision(6))+" λ";
     ctx.fillStyle="white";ctx.fillRect(0,0,720,476);
     ctx.fillStyle="#e6edf4";ctx.beginPath();ctx.arc(cx,cy,radius,0,2*Math.PI);ctx.fill();
@@ -127,8 +127,9 @@ function zernikeSamplePlot(panel,data){
   mode.onchange=draw;
   figure.append(caption,canvas,readout);
   panel.append(bar(mode,control("样点 CSV",()=>saveTableCsv("Zernike-样点",
-    ["制式","拟合项数","遮拦比","波长 nm","视场 °","去活塞和倾斜","Px","Py","原始权重","OPD λ","拟合 λ","残差 λ"],
-    samples.map(s=>[data.convention,data.terms,data.obscuration,data.wavelength_nm,data.field_deg,data.remove_tilt,...s])))),figure);
+    ["制式","拟合项数","遮拦比","波长 nm","场号","视场 X","视场 Y","单位","去活塞和倾斜","Px","Py","原始权重","OPD λ","拟合 λ","残差 λ"],
+    samples.map(s=>[data.convention,data.terms,data.obscuration,data.wavelength_nm,data.field_number,data.field_x,
+      data.field_deg,data.field_unit,data.remove_tilt,...s])))),figure);
   draw();
 }
 
@@ -177,7 +178,7 @@ function drawZernike(panel,data){
     graph.replaceChildren();error.textContent="";
     const label=unit.value==="waves"?"λ":"nm";
     if(!scan){
-      chart(title+" · "+data.field_deg+"° · 系数 "+label+" / j",terms.map(t=>t.j),[{name:"系数",y:terms.map(value)}],graph);
+      chart(title+" · "+opticalFieldLabel(data)+" · 系数 "+label+" / j",terms.map(t=>t.j),[{name:"系数",y:terms.map(value)}],graph);
       return;
     }
     const ids=new Set();
@@ -199,7 +200,7 @@ function drawZernike(panel,data){
   if(data.fit_samples)zernikeSamplePlot(panel,data);
   analysisTable(summary,rows.map(r=>summaryRow(r).map(v=>typeof v==="string"?v:num(v))),panel);
   picker.setAttribute("aria-label","查看系数的视场");
-  valid.forEach((r,i)=>picker.add(new Option(r.field_deg+"°",i)));
+  valid.forEach((r,i)=>picker.add(new Option(opticalFieldLabel(r),i)));
   if(scan)panel.append(bar("逐项系数",picker));
   picker.onchange=()=>{
     table.replaceChildren();

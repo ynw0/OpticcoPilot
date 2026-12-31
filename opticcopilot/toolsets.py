@@ -171,7 +171,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
         }),
         guide=(
             "波前与衍射指南："
-            "1) wavefront 算主光线参考球全瞳及双轴 OPD 截面(λ)；zernike 支持 osa(0..27)/fringe/standard/annular(1起算)，ZERN 取有符号 λ 并保留活塞和倾斜，比较前统一制式、项数、采样、去项与遮拦比，缺失视场不可用于判断达标；"
+            "1) wavefront 算主光线参考球全瞳及双轴 OPD 截面(λ)。它与单场 zernike、object_cone、wave_rms_focus、wave_rms_spectrum 均按 field_number 从 1 选场。zernike 支持 osa(0..27)/fringe/standard/annular(1起算)，ZERN 取有符号 λ 并保留活塞和倾斜，比较前统一制式、项数、采样、去项与遮拦比，缺失视场不可用于判断达标；"
             "2) full_field 逐场追迹实光线 OPD 联合拟合 Standard Zernike，报告离焦、像散与彗差幅值和方向、有效点与网格外点、失效点与残差，不能用最大场赛德尔近似代替实光线波前；"
             "3) wave_optics 为单色标量分析：interferogram 默认各臂主光线零相位，按方案结构名选臂（省略 configurations 沿用当前方案），include_opl=true 说明起点、A-B 光程差 mm 与相位偏置 λ，顶点参考限小偏移，出瞳投影只影响显示；foucault 刀口方向表示遮挡侧；contrast_loss 相对同振幅零相位；max_step_waves>0.5 时先提 grid 复核；"
             "4) 柱面与环曲面：surface_type=toroidal，radius 为 Y 基圆半径，radius_x 为 X 旋转半径，仅用 Y 向 a2–a14 偶次项；analyze 不启用畸变，同轴读 paraxial_axes.x/y，FFT MTF 欠采样提 grid；用 wavefront/zernike 或 engineering 的 huygens/huygens_mtf/huygens_focus_mtf/huygens_field_mtf（以 YZ 出瞳定参考球，undersampled 先加密）；环曲面支持 radius_x 变量和公差，不能用单一焦距或 OS 同瞳复算；二维场本地 MTF 沿像面 Y(T)/X(S)，未旋转到局部子午方向；"

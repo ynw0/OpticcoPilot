@@ -175,6 +175,8 @@ def wave_distribution(lens, spec):
         )
     else:
         base_lens = fixed_object_fields(lens)
+        index = lens.field_index(spec.field_deg, spec.field_number)
+        original = lens.field_info(index)
         for dz in focus:
             try:
                 shifted = _shifted(base_lens, dz)
@@ -186,13 +188,13 @@ def wave_distribution(lens, spec):
                 row = {
                     "dz_mm": float(dz),
                     "wavelength_nm": wave,
-                    "field_deg": spec.field_deg,
+                    **original,
                 }
                 try:
                     if failure is not None:
                         raise ValueError(failure)
                     system = optic(shifted, line)
-                    field = selected_field(system, lens, spec.field_deg)
+                    field = normalized_field_xy(system, index)
                     row.update(_wave_point(lens, system, field, wave, spec))
                 except (ArithmeticError, ValueError) as exc:
                     row["error"] = str(exc)

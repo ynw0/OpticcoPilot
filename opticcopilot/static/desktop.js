@@ -1052,7 +1052,7 @@ function independentDisplay(state) {
   };
 }
 function independentRequest(state) {
-  const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray"].includes(state.view)),engine=activeComputeEngine(state.win);
+  const display=independentDisplay(state),args=independentArgs(state,["huygens_mtf","polarization_ray","zernike"].includes(state.view)),engine=activeComputeEngine(state.win);
   const engine_options={plot:state.win.dataset.plot};
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
@@ -1313,7 +1313,7 @@ function setupWindowSettings(state,details,spec){
     if(state.view==="opd")show("section_points",engine!=="zemax");
     if(state.view==="zernike"){
       for(const key of ["basis","scan","remove_tilt"])show(key,engine!=="zemax");
-      show("field_deg",engine==="zemax"||fields.scan.value==="single");
+      show("field_number",engine==="zemax"||fields.scan.value==="single");
       show("field_points",engine!=="zemax"&&fields.scan.value!=="single");
       show("obscuration",engine!=="zemax"&&fields.basis.value==="annular");
     }
@@ -1417,18 +1417,17 @@ function createIndependentAnalysis(spec,current=read()) {
     handLimits().configurations??[]:args.configurations??[];
   if(view==="rms_field")Object.assign(args,{rms_data:"spot",rms_reference:"centroid",orientation:"+Y",
     all_wavelengths:false,field_points:17,remove_tilt:true,...args});
+  const params=view==="zernike"?{basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args}:
+    view==="interferogram"?{...pupilDefaults,...args}:
+    view==="polarization_ray"?{jx:1,jy:0,x_phase_deg:0,y_phase_deg:0,...args}:args;
+  for(const [key,value] of Object.entries(params)){
+    if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
+      if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
+    }else addIndependentParameter(state,key,value);
+  }
   if(view==="zernike"){
-    const params={basis:"osa",terms:28,scan:"single",field_points:0,obscuration:0,...args};
-    const fields=Object.fromEntries(Object.entries(params).map(([key,value])=>[key,addIndependentParameter(state,key,value)]));
-    state.syncZernike=setupIndependentZernike(fields);
-  }else{
-    const params=view==="interferogram"?{...pupilDefaults,...args}:
-      view==="polarization_ray"?{jx:1,jy:0,x_phase_deg:0,y_phase_deg:0,...args}:args;
-    for(const [key,value] of Object.entries(params)){
-      if(key==="field_deg"&&(view==="standard_spot"||numberedFieldViews.has(view))){
-        if(!Object.hasOwn(params,"field_number"))addIndependentParameter(state,"field_number",legacyFieldNumber(value,current.fields));
-      }else addIndependentParameter(state,key,value);
-    }
+    if(!state.fields.field_number)addIndependentParameter(state,"field_number",1);
+    state.syncZernike=setupIndependentZernike(state.fields);
   }
   if(view==="quality"||view==="energy"){
     const line=document.createElement("select"),label=document.createElement("label");
@@ -1502,7 +1501,7 @@ function createIndependentAnalysis(spec,current=read()) {
 function captureIndependentSession(win) {
   const state=win.independentAnalysis;
   let args,display;
-  try {args=structuredClone(independentArgs(state,state.view==="polarization_ray"));display=independentDisplay(state);}
+  try {args=structuredClone(independentArgs(state,["polarization_ray","zernike"].includes(state.view)));display=independentDisplay(state);}
   catch(error){throw Error(state.title+" 的参数未完成："+error.message+"。请完成设置或仅导出工程。");}
   const archived=state.entry?workspaceLiveSnapshot(independentDisplayedRecord(state),state.body,state.title,state.view,win):null;
   const settings=state.snapshot();

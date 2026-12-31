@@ -113,6 +113,13 @@ function analysisTable(columns, rows, target=$("diagnostic")) {
   target.append(table);
 }
 
+function opdAxes(data) {
+  return [
+    [data.field_x?"Py（Px=0）":"子午 Py（Px=0）", data.sections?.tangential],
+    [data.field_x?"Px（Py=0）":"弧矢 Px（Py=0）", data.sections?.sagittal],
+  ];
+}
+
 function drawDiagnostic(view, data, args={}, display=null) {
   const panel = display?.target ?? $("diagnostic");
   renderDiagnostic(view,data,args,display,panel);
@@ -669,10 +676,7 @@ function renderDiagnostic(view,data,args,display,panel){
         "/" +
         data.launched,
     );
-    const sections = [
-      ["子午 Py（Px=0）", data.sections.tangential],
-      ["弧矢 Px（Py=0）", data.sections.sagittal],
-    ];
+    const sections = opdAxes(data);
     drawChart("光瞳 OPD 截面 · λ / 归一化瞳坐标", [-1, 1],
       sections.map(([label, part]) => ({
         name: label + " · 到达/发射 " + part.arrived + "/" + part.launched,
@@ -692,18 +696,18 @@ function renderDiagnostic(view,data,args,display,panel){
         part.opd_waves[i] == null ? "未通光" : "通过",
       ])), detail);
     panel.append(bar(control("导出 OPD 双轴截面 CSV",()=>saveTableCsv("OPD-双轴截面",
-      ["波长 nm","视场 X","视场 Y","单位","环数","截面点数设置","参考基准","去除倾斜与活塞",
+      ["波长 nm","场号","视场 X","视场 Y","单位","环数","截面点数设置","参考基准","去除倾斜与活塞",
        ...(data.cone_sampling?["光锥采样","半锥角 °","有符号发射角 °"]:[]),
        "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射","出瞳基准","参考球采样半径 mm"],
       sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
-        data.wavelength_nm,data.field_x??0,data.field_deg,data.field_unit??"°",data.rings,data.section_points,data.reference,data.remove_tilt,
+        data.wavelength_nm,data.field_number,data.field_x??0,data.field_deg,data.field_unit??"°",data.rings,data.section_points,data.reference,data.remove_tilt,
         ...(data.cone_sampling?[data.cone_sampling,data.half_angle_deg,part.angle_deg[i]]:[]),
         label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
         data.pupil_reference,data.reference_radius_mm,
       ]))))));
     if(data.sample_weights)panel.append(bar(control("导出全瞳 OPD 与权重 CSV",()=>saveTableCsv("OPD-通光瞳点",
-      ["波长 nm","视场 X","视场 Y","单位","光锥采样","半锥角 °","去除倾斜与活塞","Px","Py","OPD λ","发射立体角占比"],
-      data.samples.map((point,i)=>[data.wavelength_nm,data.field_x,data.field_deg,data.field_unit,
+      ["波长 nm","场号","视场 X","视场 Y","单位","光锥采样","半锥角 °","去除倾斜与活塞","Px","Py","OPD λ","发射立体角占比"],
+      data.samples.map((point,i)=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,
         data.cone_sampling,data.half_angle_deg,data.remove_tilt,...point,data.sample_weights[i]])))));
     panel.append(detail);
   } else if (view === "psf") {
@@ -960,6 +964,7 @@ function qualityArgs(design, useWindowSampling=true, plot="both") {
   return supportsAxialAnalysis(design)?sampled:{rings:sampled.rings};
 }
 const numberedFieldViews=new Set(["ray","polarization_ray","psf","fft_sections","through_focus","huygens","huygens_mtf",
+  "opd","zernike","object_cone","wave_rms_spectrum","wave_rms_focus",
   "huygens_focus_mtf","poly_mtf","geometric_mtf","poly_focus_mtf","geometric_focus_mtf","mtf3d"]);
 function initialPolarization(fallback){
   const state=$("polarization").value;
@@ -1060,7 +1065,7 @@ function analysisRequest(view,plot) {
   }
   if(numberedFieldViews.has(view)){
     delete args.field_deg;
-    args.field_number=$("angle").selectedIndex+1;
+    if(view!=="zernike"||args.scan==="single")args.field_number=$("angle").selectedIndex+1;
   }
   args=applyWindowSampling(view,args);
   return {name,args,line,angle};

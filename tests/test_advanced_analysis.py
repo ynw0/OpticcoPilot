@@ -77,6 +77,25 @@ def test_wave_distributions_keep_actual_pupil_samples(remove_tilt):
     )
 
 
+def test_wavefront_uses_same_numbered_xy_field_for_fit_and_zero_defocus():
+    values = two_color_lens().model_dump()
+    values.update(fields=[0, 0], fields_x=[0, 5])
+    lens = Lens.model_validate(values)
+    with pytest.raises(ValueError, match="多个 X"):
+        execute("wavefront", {"field_deg": 0}, lens)
+    opd = execute("wavefront", dict(field_number=2, rings=4), lens)
+    fit = execute("zernike", dict(field_number=2, rings=4, terms=10), lens)
+    assert opd["hx"] == pytest.approx(1)
+    assert opd["hy"] == pytest.approx(0)
+    assert fit["rms_waves"] == pytest.approx(opd["rms_waves"])
+    for kind in ("wave_rms_spectrum", "wave_rms_focus"):
+        result = engineering(lens, kind, field_number=2)
+        mid = next(p for p in result["points"] if p["dz_mm"] == 0 and p["wavelength_nm"] == lens.wavelengths[0])
+        for record in (opd, fit, result, mid):
+            assert (record["field_number"], record["field_x"], record["field_deg"], record["field_unit"]) == (2, 5, 0, "°")
+        assert mid["rms_waves"] == pytest.approx(opd["rms_waves"])
+
+
 def test_polychromatic_focus_and_spatial_mtf_agree():
     lens = two_color_lens()
     nominal = lens.model_dump()

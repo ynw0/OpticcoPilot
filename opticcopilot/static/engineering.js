@@ -152,7 +152,8 @@ function densityMap(title, values, logarithmic, peak = 1, panel=$("diagnostic"),
   panel.append(figure);
 }
 function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOptions[0].text,style={}) {
-  if(data.field_number!=null)panel.append(bar(opticalFieldLabel(data),data.field_x?"像面 Y (T) / X (S)":""));
+  if(data.field_number!=null&&data.kind!=="object_cone")
+    panel.append(bar(opticalFieldLabel(data),data.field_x&&!data.kind.startsWith("wave_rms_")?"像面 Y (T) / X (S)":""));
   panel.append(data.note || "");
   if (data.kind==="cardinal_points") return drawCardinalPoints(data,panel);
   if (data.kind==="working_fno") return drawWorkingFno(data,panel);
@@ -373,9 +374,9 @@ function drawFieldMap(panel,data) {
 function drawWaveDistribution(panel, data) {
   const num=v=>v==null?"—":Number(v.toPrecision(7));
   const map=data.kind==="wave_rms_map";
-  const header=["波长 nm",...(map?["X "+data.unit,"Y "+data.unit]:["视场 °","离焦 mm"]),
+  const header=["波长 nm",...(map?["X "+data.unit,"Y "+data.unit]:["场号","视场 X","视场 Y","单位","离焦 mm"]),
     "RMS λ","RMS nm","PV λ","到达","发射","通量","异常原因"];
-  const rows=data.points.map(p=>[p.wavelength_nm,...(map?[p.x,p.y]:[p.field_deg,p.dz_mm]),
+  const rows=data.points.map(p=>[p.wavelength_nm,...(map?[p.x,p.y]:[data.field_number,data.field_x,p.field_deg,data.field_unit,p.dz_mm]),
     p.rms_waves,p.rms_nm,p.pv_waves,p.arrived,p.launched,p.flux,p.error??""]);
   panel.append(bar(data.rings+" 环 · "+(data.remove_tilt?"已去活塞/倾斜":"保留活塞/倾斜"),
     control("导出波前 CSV",()=>saveTableCsv(data.kind,header,rows))));
@@ -426,7 +427,7 @@ function drawWaveDistribution(panel, data) {
     const spectrum=data.kind==="wave_rms_spectrum";
     const x=spectrum?[...data.wavelengths_nm].sort((a,b)=>a-b):data.focus_mm;
     for(const [key,label] of [["rms_waves","RMS λ"],["rms_nm","RMS nm"]]){
-      const series=spectrum?[{name:data.field_deg+"°",y:x.map(w=>data.points.find(p=>p.wavelength_nm===w)?.[key]??null)}]:
+      const series=spectrum?[{name:opticalFieldLabel(data),y:x.map(w=>data.points.find(p=>p.wavelength_nm===w)?.[key]??null)}]:
         data.wavelengths_nm.map(w=>({name:w+" nm",y:data.points.filter(p=>p.wavelength_nm===w).map(p=>p[key]??null)}));
       chart(label+" / "+(spectrum?"波长 nm":"离焦 mm"),x,series,panel);
     }
@@ -742,15 +743,17 @@ function drawCone(panel,data) {
   const num=x=>x==null?"—":String(+x.toPrecision(6)), pct=x=>num(100*x)+"%";
   const {rays,bands,centroid_mm:center}=data;
   const mode=coneSamplingLabel(data.cone_sampling);
-  const title="物方光锥-"+data.wavelength_nm+"nm-"+data.field_deg+"°-"+mode;
+  const field=opticalFieldLabel(data);
+  const title="物方光锥-"+data.wavelength_nm+"nm-"+field+"-"+mode;
   const statusOf=r=>r.image_mm?"到达":r.lost_surface==="image"?"像面失效":"第 "+r.lost_surface+" 面失效";
   const header=["序号","环","相对主光线 °","方位 °","相对 +Z °","L","M","N","立体角 sr","发射权重","到达功率","像面 X mm","像面 Y mm","状态"];
   const row=(r,i)=>[i+1,r.ring,r.angle_deg,r.azimuth_deg,r.polar_deg,...r.direction,r.solid_angle_sr,
     r.weight,r.power,r.image_mm?.[0],r.image_mm?.[1],statusOf(r)];
-  panel.append(bar(data.wavelength_nm+" nm · "+data.field_deg+"° · 半锥角 "+data.half_angle_deg+"° · "+mode+" · "+data.rings+" 环",
+  panel.append(bar(data.wavelength_nm+" nm · "+field+" · 半锥角 "+data.half_angle_deg+"° · "+mode+" · "+data.rings+" 环",
     control("导出逐光线 CSV",()=>saveTableCsv(title,
-      ["波长 nm","视场 °","采样","半锥角 °","物点 X mm","物点 Y mm","物点 Z mm",...header],
-      rays.map((r,i)=>[data.wavelength_nm,data.field_deg,mode,data.half_angle_deg,...data.origin_mm,...row(r,i)])))));
+      ["波长 nm","场号","视场 X","视场 Y","单位","采样","半锥角 °","物点 X mm","物点 Y mm","物点 Z mm",...header],
+      rays.map((r,i)=>[data.wavelength_nm,data.field_number,data.field_x,data.field_deg,data.field_unit,
+        mode,data.half_angle_deg,...data.origin_mm,...row(r,i)])))));
   panel.append(reportElement("p","物点 ("+data.origin_mm.map(num).join(", ")+") mm · 主光线 ("+
     data.axis.map(num).join(", ")+") · "+data.aiming+" · Ω "+num(data.solid_angle_sr)+" sr"));
   panel.append(reportElement("p","到达 "+data.arrived+" / "+data.launched+" · 通过立体角 "+pct(data.passed_weight)+

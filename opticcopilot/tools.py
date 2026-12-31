@@ -244,7 +244,7 @@ TOOLS = {
                     "同轴透射柱面和环曲面的惠更斯 PSF 与 MTF 按两轴估计带宽，检查 undersampled 和外圈能量。"
                     "working_fno 按 line（从 0 开始）算同轴透射系统两向入瞳、像方和近轴工作 F/#，并在每个视场忽略面孔径追迹主光线和四边缘，给出实光线工作 F/#。"
                     "cardinal_points 按 line 计算同轴透射系统 first_surface 至 last_surface（从 1 开始，含两端，默认全镜）的 XZ/YZ 近轴基点与光焦度。物方位置相对首面，像方相对末面，沿 +Z 为正。"
-                    "object_cone 对有限物距物方半锥角按 line、field_deg 和 rings 追迹，"
+                    "object_cone 对有限物距物方半锥角按 line、field_number 和 rings 追迹，"
                     "返回各环发射角、立体角权重、通过比例、相对通量和逐光线方向、失效面与像面坐标。"
                     "seidel 按最大场给出逐面三级系数和正负贡献，yni 为近轴冷反射指标，axial_color 逐色算近轴及实光线交轴色焦移（line 为参考，rings 为瞳带数）。vignetting 按 line 谱线计算所有视场的有效入瞳边缘、瞄准残差 μm 和渐晕因子，pupil_spokes 为初始方位数，rings 为径向分段，pupil_tolerance 为归一化半径容差。pupil_refinements=1 至 5 启用自适应加密，pupil_area_tolerance 为面积比绝对容差。bands、history 分别报告通光区间和收敛记录。field_map 按 map_size 奇数网格追迹二维场点并计算 RMS、通光和 X/Y 几何与 FFT MTF，frequency 单位 lp/mm。wave_rms_spectrum、wave_rms_focus、wave_rms_map 为波前 RMS 的波长、离焦及二维场分布；poly_focus_mtf、geometric_focus_mtf、mtf3d 为多色衍射离焦、几何离焦与三维空间频率 MTF。单场 PSF、MTF 频率曲线和离焦 MTF 可传 field_number（场号从 1 开始），省略时按唯一 Y 值 field_deg 选择。huygens_mtf 在当前像面计算 Y(T)、X(S) 频率曲线，huygens_all_fields=true 使用所有系统场点。huygens_focus_mtf、huygens_field_mtf 分别计算惠更斯离焦、随视场 MTF。三者的 frequency 为频率上限 lp/mm，huygens_all=false 仅用 line，huygens_pupil、huygens_image 为瞳面与像面每轴点数，huygens_pitch_um=0 自动采样，field_points=0 使用原场点。diffraction_energy、geometric_energy 为多色圈入能量与线扩散，line 为参考谱线（或 energy_reference=centroid）；energy_radius_um、energy_bins 控制计算半径和采样，source_width_um 为局部像面等效均匀线源宽度。按 kind 选择表面、膜系、光束、散射、像差、衍射、光谱或偏振。line 从 0 开始，surface 从 1 开始。"),
     "field_survey": (FieldSurvey, "逐谱线追迹全视场的主光线角度、横向色差与相对照度，line 为参考谱线。"),
@@ -259,13 +259,13 @@ TOOLS = {
                     "contrast_loss 用 frequency (lp/mm) 和 direction 计算复瞳自相关的局部损失。"
                     "grid 为每轴点数。maps 的行沿瞳面 Y 递增，列沿 X 递增。"),
     "zernike": (ZernikeAnalysis, "实光线主光线参考球 OPD 拟合。basis=osa 从 0 编号，fringe、standard、annular 从 1 编号。"
-                "terms 为项数，annular 的 obscuration 为遮拦半径比。scan=single 时选 field_deg，±X 或 ±Y 扫描可用原场点或指定 field_points。"
+                "terms 为项数，annular 的 obscuration 为遮拦半径比。单场用 field_number（从 1 开始）或唯一的 field_deg，±X 或 ±Y 扫描可用原场点或指定 field_points。"
                 "逐项返回有符号 λ 和 nm，附有效点数、条件数和拟合残差。"),
     "standard_spot": (StandardSpot, "Optiland 原生 SpotDiagram，默认全视场、全波长共用参考叠加。field_number 从 1 开始选单场，line 从 0 开始选单波长，reference_line 指定多色主光线。可选颜色、符号、图格宽度与六角、方格、随机采样。include_points=true 返回各波长实际绝对落点，可选 OS 同瞳复算。"),
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
         Wavefront,
-        "实光线光程差分析，返回指定视场的 RMS、峰谷值及子午 Py / 弧矢 Px 的实际瞳轴采样截面，单位 λ。被挡光线返回空值。可去除倾斜与活塞。objectCone 按物方立体角加权，截面列出有符号发射角 °。",
+        "按 field_number（从 1 开始）选场，返回实光线光程差 RMS、峰谷值及固定 Py / Px 轴采样截面，单位 λ。被挡光线返回空值。可去除倾斜与活塞。objectCone 按物方立体角加权，截面列出有符号发射角 °。",
     ),
     "aberrations": (
         Aberrations,

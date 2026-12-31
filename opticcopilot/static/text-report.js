@@ -411,7 +411,7 @@ function formatOptilandText(entry, options = {}) {
       "采样半径 "+textNum(d.reference_radius_mm)+" mm");
     if(d.cone_sampling)out.push("半锥角 "+d.half_angle_deg+"° · "+coneSamplingLabel(d.cone_sampling)+
       " · RMS 按立体角加权 · 通光占比 "+textNum(d.passed_weight,6)+" · 通量 "+textNum(d.flux,6));
-    for (const [label, part] of [["子午 Py (Px=0)", d.sections?.tangential], ["弧矢 Px (Py=0)", d.sections?.sagittal]]) {
+    for (const [label, part] of opdAxes(d)) {
       if (!part?.pupil?.length) continue;
       out.push("", `${label} (到达/发射 ${part.arrived}/${part.launched}):`);
       out.push(textTable(
@@ -466,7 +466,7 @@ function formatOptilandText(entry, options = {}) {
     const vector = values => values.map(v => textNum(v, 8)).join("  ");
     return [
       "物方光锥   "+(entry.lens?.name || "未命名"),
-      textWave(d.wavelength_nm)+" nm   视场 "+d.field_deg+"°   半锥角 "+d.half_angle_deg+"°   "+coneSamplingLabel(d.cone_sampling),
+      textWave(d.wavelength_nm)+" nm   视场 "+opticalFieldLabel(d)+"   半锥角 "+d.half_angle_deg+"°   "+coneSamplingLabel(d.cone_sampling),
       "物点 mm   "+vector(d.origin_mm),
       "主光线    "+vector(d.axis)+"   "+textAimLabel(d.aiming),
       "立体角 "+d.solid_angle_sr.toPrecision(9)+" sr   到达 "+d.arrived+"/"+d.launched+

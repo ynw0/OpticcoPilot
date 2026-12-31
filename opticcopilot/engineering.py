@@ -20,8 +20,9 @@ from .jobs import progress
 from .model import Lens, Positive, require_coaxial, require_transmissive
 from .pupil import PupilSampling, working_fno
 
-SINGLE_FIELD_MTF = (TRANSFER_KINDS - {"huygens_field_mtf"}) | {
+NUMBERED_FIELD_KINDS = (TRANSFER_KINDS - {"huygens_field_mtf"}) | {
     "fft_sections", "huygens", "poly_mtf", "geometric_mtf",
+    "object_cone", "wave_rms_spectrum", "wave_rms_focus",
 }
 
 
@@ -70,7 +71,7 @@ class Engineering(Diffraction, PupilSampling):
     @model_validator(mode="after")
     def check_single_field(self):
         if self.field_number is not None:
-            if self.kind not in SINGLE_FIELD_MTF:
+            if self.kind not in NUMBERED_FIELD_KINDS:
                 raise ValueError(f"{self.kind} 不支持按场号选择单场。")
             if self.kind == "huygens_mtf" and self.huygens_all_fields:
                 raise ValueError("请选择单个场号或全部系统视场。")
@@ -509,7 +510,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map", "field_map")
                   or (spec.kind == "huygens_mtf" and spec.huygens_all_fields))
     field_info = {}
-    if spec.kind in SINGLE_FIELD_MTF and not all_fields:
+    if spec.kind in NUMBERED_FIELD_KINDS and not all_fields:
         index = lens.field_index(spec.field_deg, spec.field_number)
         field_info = lens.field_info(index)
         spec = spec.model_copy(update={"field_deg": lens.fields[index], "field_number": index + 1})
@@ -544,7 +545,7 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         lens = shared_aperture(lens)
     if spec.kind == "object_cone":
         system = optic(lens, spec.line)
-        field = selected_field(system, lens, spec.field_deg)
+        field = selected_field(system, lens, spec.field_deg, spec.field_number)
         result = cone_report(system, lens, field, spec.rings, [0, *optical_surface_indices(lens)])
     elif spec.kind in WAVE_KINDS:
         result = wave_distribution(lens, spec)

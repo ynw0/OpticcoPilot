@@ -387,7 +387,8 @@ def run_with_engine(
     if engine not in ("zemax", "both"):
         raise ValueError(f"不支持的计算引擎：{engine}")
     spec = TOOLS[name][0].model_validate(args) if name in ZEMAX_CAPABLE_TOOLS else None
-    if spec is None or (name == "engineering" and spec.kind not in _ENGINEERING):
+    if (spec is None or (name == "engineering" and spec.kind not in _ENGINEERING)
+            or (name == "zernike" and spec.scan != "single")):
         if engine == "zemax":
             raise ValueError("该分析尚无 Zemax 对应项，请选择 Optiland 原生引擎。")
         result = native_executor()

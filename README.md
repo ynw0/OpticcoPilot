@@ -360,6 +360,7 @@ HTTP、MCP 和澄光使用 `engineering`，首条谱线的默认参数如下。
 
 **二维视场与多色分析**　在系统视场表输入 X、Y，或按谱线换算到目标类型。单光线、逐面偏振、标准点列、FFT 和惠更斯 PSF、MTF 频率曲线及离焦窗口按系统场号选点。场号从 1 开始，选择框显示 X、Y 和单位，角度用 °，物高和像高用 mm。改变坐标时窗口跟随原场号。连续角度扫描使用一维视场。
 
+- `wavefront`、单场 `zernike` 和 `engineering` 的 `object_cone`、`wave_rms_spectrum`、`wave_rms_focus` 共用 `field_number`。波前离焦扫描固定原物点，保留原视场表的坐标和单位。OPD 截面沿固定瞳轴 Py、Px，斜场不随方位旋转。ZOS-API 仅返回单场标准 Zernike，随场扫描由本地引擎完成。
 - `single_ray` 和 `polarization_ray` 使用 `field_number`、`line` 和单位圆内的 `px`、`py`。例如 `{"field_number":2,"line":0,"px":0.5,"py":0}` 追迹第 2 场、第 1 条谱线。逐面偏振窗口初始沿用系统偏振，系统设为忽略时默认 H。可单独选择无偏振、线偏振、圆偏振或自定义 Jones 振幅与相位（°）。自定义振幅按单位入射功率归一化。
 - 无偏振光没有单一 Jones 矢量，偏振光线、光瞳图和透过率结果中的 `input_jones` 为 `null`。Zemax 原生偏振光瞳图需要明确的 Jones 入射态。
 - `diffraction`、`through_focus` 和 `engineering` 的单场 PSF、MTF 分析优先使用 `field_number`。例如 `{"kind":"huygens_mtf","field_number":2}` 取视场表第 2 行。旧参数 `field_deg` 仅在 Y 唯一时可定位。FFT MTF 窗口从 Optiland 全场结果中按场号显示，Zemax 原生分析按同一场号请求。

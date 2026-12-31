@@ -304,9 +304,9 @@ def _render_iso10110_svg(lens: Lens, geom: dict, grade: IsoGrade, line: int) -> 
         '<line x1="0" y1="0" x2="0" y2="8" stroke="#94a3b8" stroke-width="1"/></pattern></defs>',
         f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" fill="#ffffff"/>',
         f'<rect x="18" y="18" width="{W - 36:.0f}" height="{H - 36:.0f}" fill="none" stroke="#0f172a" stroke-width="1.6"/>',
-        f'<text x="32" y="44" font-size="15" font-weight="bold" fill="#0f172a">ISO 10110 LENS ELEMENT DRAWING — {escape(lens.name)} · Element #{geom["element"]}</text>',
-        f'<text x="810" y="44" font-size="11" text-anchor="end" fill="#475569">Units: mm · Ref λ = {lens.wavelengths[line]:g} nm · {escape(str(spec["label"]))}</text>',
-        f'<line x1="18" y1="54" x2="{W - 18:.0f}" y2="54" stroke="#cbd5e1" stroke-width="1"/>',
+        f'<text x="32" y="39" font-size="14" font-weight="bold" fill="#0f172a">ISO 10110 LENS ELEMENT DRAWING — {escape(lens.name)} · Element #{geom["element"]}</text>',
+        f'<text x="32" y="55" font-size="10.5" fill="#475569">Units: mm · Ref λ = {lens.wavelengths[line]:g} nm · {escape(str(spec["label"]))}</text>',
+        f'<line x1="18" y1="63" x2="{W - 18:.0f}" y2="63" stroke="#cbd5e1" stroke-width="1"/>',
         # 光轴中心线
         f'<line x1="160" y1="{cy:.1f}" x2="682" y2="{cy:.1f}" stroke="#64748b" stroke-width="1" stroke-dasharray="10,4,2,4"/>',
     ]

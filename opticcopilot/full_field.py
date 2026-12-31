@@ -7,7 +7,7 @@ import numpy as np
 from pydantic import Field
 
 from .aberrations import _system, seidel_contributions, wavefront_pupil
-from .imaging import chief_intercept, require_wavefront
+from .imaging import chief_intercept, require_wavefront, selected_field
 from .jobs import progress
 from .model import Lens, Model
 from .zernike import ZernikeSettings, fit_coefficients, fit_grid
@@ -15,7 +15,7 @@ from .zernike import ZernikeSettings, fit_coefficients, fit_grid
 
 class FullField(Model):
     line: int = Field(default=0, ge=0, description="镜头谱线序号，从 0 开始")
-    field_deg: float = Field(default=0, ge=0, lt=90, description="网格中心，镜头中定义的 +Y 半视场角")
+    field_deg: float = Field(default=0, description="按镜头视场表的 Y 值定位网格中心，保留 X 和原单位")
     field_shape: Literal["ellipse", "rectangle"] = "ellipse"
     half_x: float = Field(default=0, ge=0, description="X 半宽，无穷远用度，有限物距用物高 mm，0 取最大场")
     half_y: float = Field(default=0, ge=0, description="Y 半宽，单位同 half_x")
@@ -47,20 +47,21 @@ def _peaks(points, mode):
 
 def full_field(lens: Lens, spec: FullField):
     require_wavefront(lens, "全视场波前像差")
-    if spec.field_deg not in lens.fields or not lens.fields[-1]:
-        raise ValueError("中心须为镜头已有视场，且全视场分析至少需要一个非零场。")
     if spec.term > spec.fit_terms:
         raise ValueError(f"Z{spec.term} 超过当前拟合的 {spec.fit_terms} 项。")
     system = _system(lens, spec.line)
     wave = lens.wavelengths[spec.line]
     finite = lens.object_distance_mm is not None
     limit = float(system.fields.max_field)
-    center = lens.object_distance_mm * math.tan(math.radians(spec.field_deg)) if finite else spec.field_deg
+    if not limit:
+        raise ValueError("全视场分析至少需要一个非零场点。")
+    hx0, hy0 = selected_field(system, lens, spec.field_deg)
+    center_x, center = float(hx0*limit), float(hy0*limit)
     width, height = spec.half_x or limit, spec.half_y or limit
     gx, gy = np.linspace(-1., 1., spec.x_points), np.linspace(-1., 1., spec.y_points)
-    xs, ys = gx*width, center + gy*height
+    xs, ys = center_x + gx*width, center + gy*height
     basis = ZernikeSettings(basis="standard", terms=spec.fit_terms)
-    pupil, weights, matrix, terms = fit_grid(basis, spec.rings)
+    pupil, area, matrix, terms = fit_grid(basis, spec.rings)
     selected = sorted({4, 5, 6, 7, 8, spec.term})
     points, valid = [], []
     excluded = {"shape": 0, "field": 0}
@@ -86,7 +87,8 @@ def full_field(lens: Lens, spec: FullField):
                 if chief is None:
                     raise ValueError("主光线未到达像面，无法建立参考球。")
                 row["chief_mm"] = chief.tolist()
-                _, data, opd, passed, _ = wavefront_pupil(system, field, spec.rings, spec.remove_tilt, pupil, weights)
+                _, data, opd, passed, _, weights = wavefront_pupil(
+                    lens, system, field, spec.rings, spec.remove_tilt, pupil, area)
                 row["reference_radius_mm"] = data.radius
                 row.update(arrived=int(passed.sum()), launched=len(passed), valid_weight=float(weights[passed].sum()))
                 fit, _ = fit_coefficients(matrix, weights, terms, opd, passed, wave)
@@ -101,11 +103,14 @@ def full_field(lens: Lens, spec: FullField):
     if not requested:
         raise ValueError("网格中没有落入有效视场的采样点，请调整半宽或采样点数。")
     result = dict(wavelength_nm=wave, settings=spec.model_dump(), unit="mm" if finite else "°",
-                  x=xs.tolist(), y=ys.tolist(), limit=limit, center_y=center, excluded=excluded,
+                  x=xs.tolist(), y=ys.tolist(), limit=limit, center_x=center_x, center_y=center, excluded=excluded,
                   requested=requested, valid=len(valid), complete=len(valid)==requested,
                   basis="Standard (Noll)", sampling="gaussian_quad", reference="chief_ray_sphere",
                   columns=[terms[j-1] for j in selected], points=points,
                   note="实光线主光线参考球 OPD · 固定 X/Y 瞳轴 · 单位圆 RMS 归一。场均值按有效格点等权，先平均各系数，再合成幅值与方向。")
+    if lens.aperture_type == "objectCone":
+        result.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value)
+        result["note"] += "光锥拟合按物方立体角加权。"
     if valid:
         # 先对每个有符号分量求均值，再计算向量模和方向。掩膜及失败点不参与。
         means = {j: math.fsum(p["z_waves"][k] for p in valid)/len(valid) for k, j in enumerate(selected)}

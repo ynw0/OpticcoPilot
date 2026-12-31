@@ -63,7 +63,7 @@ def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | Non
                      chief_xy_mm=chief["xyz_mm"][:2])
     elif chief_intercept(system, field) is None:
         raise ValueError(f"{angle:g}° 主光线未通过，无法建立波前参考球。")
-    _, data, values, passed, _ = wavefront_pupil(system, field, n, remove_tilt, pupil)
+    _, data, values, passed, _, weights = wavefront_pupil(lens, system, field, n, remove_tilt, pupil)
     if interferometer and interferometer.vertex_reference:
         # 在参考球上将球心从主光线交点移向像面顶点。取光程一阶变化，主光线相位不变。
         radius = abs(data.radius)
@@ -83,7 +83,8 @@ def _wave(lens, line, angle, n, remove_tilt, *, interferometer: WaveOptics | Non
     w[y, x] = values[passed]
     intensity[y, x] = np.asarray(data.intensity)[passed]
     stats.update(epd_mm=float(np.asarray(system.paraxial.EPD()).item()),
-                 arrived=len(x), launched=len(passed), rms_waves=float(np.sqrt(np.mean(values[passed]**2))),
+                 arrived=len(x), launched=len(passed),
+                 rms_waves=float(np.sqrt(np.average(values[passed]**2, weights=weights[passed]))),
                  pv_waves=float(np.ptp(values[passed])), max_step_waves=phase_step(w, intensity > 0))
     return system, field, w, intensity, stats
 

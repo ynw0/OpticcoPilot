@@ -7,7 +7,6 @@ import numpy as np
 from pydantic import Field
 from scipy.optimize.elementwise import find_root
 
-from .cone import trace_directions
 from .imaging import aperture_axes, normalized_field, optic, selected_field
 from .jobs import progress
 from .model import Model, require_coaxial, require_transmissive
@@ -19,13 +18,7 @@ def _working_field(system, lens, angle, field):
 
     wave = system.primary_wavelength
     # Optiland 0.7.0 get_working_FNO 的记录次序为主光线、+Y、−Y、+X、−X。
-    reference = None
-    if lens.aperture_type == "objectCone":
-        alpha = np.radians(lens.aperture_value)
-        trace_directions(system, lens, field, wave, np.array([0., alpha, alpha, alpha, alpha]),
-                         np.radians([0., 90., -90., 0., 180.]))
-    else:
-        reference = float(get_working_FNO(system, field, wave))
+    reference = float(get_working_FNO(system, field, wave))
     stop = system.surfaces[system.surfaces.stop_index]
     image = system.image_surface
     hits = np.column_stack((stop.x, stop.y))
@@ -57,7 +50,7 @@ def _working_field(system, lens, angle, field):
 
     # 原生算法允许忽略失效边缘。只采纳完整光束，并用叉积复核 arccos 在小角度下的精度。
     combined = fno(records[1:], "四边缘")
-    if reference is not None and combined is not None:
+    if combined is not None:
         if not math.isclose(reference, combined, rel_tol=1e-6):
             raise ValueError("Optiland 工作 F/# 与四边缘方向余弦不一致。")
         combined = reference

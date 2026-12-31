@@ -5,7 +5,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from .cone import cone_bundle, cone_marginals
+from .cone import cone_bundle
 from .engines import os_project
 from .imaging import chief_intercept, normalized_field_xy, optic
 from .jobs import progress
@@ -408,7 +408,8 @@ def standard_spot(lens: Lens, spec: StandardSpot, detail: bool):
                 return SpotData(g.x[-1], g.y[-1], bundle.intensity, bundle.weight)
 
             def generate_marginal_rays_cosines(self, H_x, H_y, wavelength):
-                rays = cone_marginals(self.optic, lens, (H_x, H_y), wavelength)
+                rays = self.optic.trace_generic(H_x, H_y, np.array([0., 0., 1., -1.]),
+                                                np.array([1., -1., 0., 0.]), wavelength)
                 directions = np.column_stack((rays.L, rays.M, rays.N))
                 directions[~(rays.i > 0)] = np.nan
                 return tuple(directions)

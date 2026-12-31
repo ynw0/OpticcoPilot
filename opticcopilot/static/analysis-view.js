@@ -87,9 +87,9 @@ function resultHighlights(view,data,field,mtfFields=null,mtfMode="mono"){
   }else if(view==="psf"){
     item("Strehl 比",Number.isFinite(data.strehl)?show(data.strehl):"—",current);
     item("像素尺寸",data.pixel_um.map(show).join(" × ")+" μm",data.shape.join(" × ")+" px");
-    if(data.pupil_reference==="YZ"){
+    if(data.max_step_waves!=null){
       item("截止频率 · X / Y",data.cutoff_lp_mm.slice().reverse().map(show).join(" / ")+" lp/mm","边缘方向余弦标定");
-      item("最大相邻 OPD 差",show(data.max_step_waves)+" λ","YZ 出瞳 · 参考球半径 "+show(data.reference_radius_mm)+" mm");
+      item("最大相邻 OPD 差",show(data.max_step_waves)+" λ",(data.pupil_reference==="YZ"?"YZ 出瞳 · ":"")+"参考球半径 "+show(data.reference_radius_mm)+" mm");
     }
   }else if(view==="energy"){
     const rows=data.fields.filter(f=>f.field_deg===field);

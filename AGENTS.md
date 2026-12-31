@@ -141,7 +141,8 @@ ruff format --check opticcopilot tests
 - [x] 同轴透射柱面与环曲面用 Optiland 主光线参考球追迹 OPD、拟合 Zernike，支持波前 RMS 扫描、全视场像差和逐场逐色 WFE、ZERN 评价。（aberrations.py · wavefront / zernike、full_field.py、advanced_analysis.py、design.py，未运行测试）
 - [x] 同轴透射柱面与环曲面按两轴实际瞳点选取像面间距，计算惠更斯 PSF、MTF、离焦和视场扫描，导出采样依据和风险。（advanced_analysis.py · huygens_image / transfer_analysis、engineering.py、static/engineering.js，未运行测试）
 - [x] 同轴透射柱面与环曲面按边缘方向余弦分别标定双轴 FFT PSF/MTF，支持离焦、多色、圈入能量、几何 MTF 及 STREHL、MTFT/S、POLYT/S 评价。FFT 要求两轴标定有效且相邻通光点 OPD 差不超过半波。（imaging.py · fft_psf、aberrations.py、engineering.py、design.py、static/diagnostics.js，未运行测试）
-- [ ] 柱面与环曲面按物方锥角实际发射波前采样光线，核对有限共轭下的初始光程与瞳面积权重。
+- [x] 同轴透射柱面与环曲面按物方锥角发射几何与波前实光线，复用 Optiland 有限共轭共同物点零光程。OPD、Zernike、波前扫描及评价按立体角加权，支持双轴发射角和全瞳权重 CSV。（dual_pupil.py · ObjectConeAimer、cone.py · cone_weights、aberrations.py · wavefront_pupil、static/diagnostics.js，未运行测试）
+- [x] 同轴物方光锥 FFT 按发射角映射计入切趾，惠更斯按参考球面元和物方立体角加权，报告相邻相位差和积分区域。FFT 限近似线性瞳映射，惠更斯面元按邻点估计。（imaging.py · fft_pupil、advanced_analysis.py · _cone_huygens、static/engineering.js，未运行测试）
 - [ ] 扩展 TOROIDAL 的 Zernike 叠加、参数列拾取及多结构变化，回读 ZOS-API 的面型、X 旋转半径、Y 向系数和面孔径，再开放交互扩展核对。
 - [x] 复用 Optiland 0.7.0 支持 XY 多项式（Extended Polynomial）与 Zernike 自由曲面（Noll / Fringe / OSA），报告有效域（Zernike 单位圆盘与通光口径）及逐面交点残差/求交失败位置，接入面属性、XZ/YZ 表面截面、三维线框、实光线追迹、点列图及 ZMX XPOLYNOM/SZERNIKE/FZERNSAG 双向转换。（model.py · Surface.geometry / polynomial_matrix / local_geometry / validate_geometry / _toroidal_gap、imaging.py · _toroidal_mesh / trace、aberrations.py · trace_path / spot_matrix、spot_analysis.py、engineering.py · surface_data、zmx.py / zmx_export.py、static/app.js / workspace.js / desktop.js / diagnostics.js，未运行测试）
 - [ ] 支持网格矢高自由曲面（Grid Sag）及自由曲面系数优化变量。
@@ -157,6 +158,8 @@ ruff format --check opticcopilot tests
 - [ ] 扩展到非圆口径后再支持旋转和偏心瞳拟合。
 
 ### 像质、像差与波前
+
+- [x] 统一 FFT 随视场曲线、二维视场图与单场 PSF 的频率读数。支持 2–100 个场点扫描，不改镜头视场表，逐点保留失败原因。（engineering.py · _field_mtf / engineering，未运行测试。待核对 21、100 点、原场点、截光及双轴不同截止频率。）
 
 - [x] 复查 b03c2a1、78eae26、07c4fb3。像高参考谱线由工作台设置并映射 ZMX PWAV。逐色和离焦复算保持物点，主追迹、点列矩阵、自动口径、工作 F/# 和惠更斯全场分析按 X/Y 取光线。两向像移均进入多色复 OTF。（fields.py、imaging.py · fixed_object_fields / analyze_lens、aberrations.py、advanced_analysis.py、pupil.py、zmx.py / zmx_export.py、static/app.js，未运行测试）
 - [x] FFT、惠更斯 PSF、MTF 和离焦分析按场号选取同 Y 不同 X 的场点。窗口、图文、CSV、记录和澄光摘要保留场号与坐标。FFT 文本保留双轴各自频点。（model.py · Lens.field_index / field_info，aberrations.py、advanced_analysis.py、engineering.py、static/desktop.js、static/text-report.js，未运行测试）
@@ -484,6 +487,8 @@ ruff format --check opticcopilot tests
 - [x] 加深全站字体对比度：将主正文、次级文字（`--dim`）、表单标签、占位提示、镜头数据表、功能区菜单、设置与工具权限卡片及助手侧栏的浅灰文字统一加深至高对比深色系。（static/style.css、static/workspace.css、static/workbench.css；按规范未运行测试，待浏览器刷新核对观感）
 
 ### 待验证事项
+
+- [ ] 有限物点波前与衍射（未运行测试）。tests/test_pupil.py 用物距、光阑到像面距离均为 100 mm 的均匀空气、5° 半锥角和 500 nm。按直线与球面近交点核对两种分布 p=0.5 的 OPD（1e-7 λ），按 200/cos θ 核对累计光程（1e-8 mm），权重和通量误差 ≤1e-12，65 点网格的参考球面积与解析球冠相差 ≤2%。另核对离轴、偏振、部分挡光、双轴入瞳、FFT 近轴极限、惠更斯网格收敛、CSV 和 OpticStudio 实机。
 
 - [ ] 双轴孔径（未运行测试）。首面为光阑，Rx=50 mm、Ry=100 mm，n=1.5，平面出射。无限远 XZ/YZ 的焦距为 100/200 mm，像方 F/10 选 XZ、YZ 得直径 10、20 mm。物距 200 mm，XZ 近轴工作 F/10 得 20 mm，YZ 像方平行。绝对误差目标 1e-8 mm。核对非首参考色、前置柱面、X/Y 切换、结构 APER 四种单位和 ZMX 回读。
 

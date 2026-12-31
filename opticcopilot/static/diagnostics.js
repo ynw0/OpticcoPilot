@@ -654,6 +654,8 @@ function renderDiagnostic(view,data,args,display,panel){
     panel.append(
       pupil,
       "主光线参考球" + (data.pupil_reference==="YZ"?" · YZ 出瞳":"") +
+        (data.cone_sampling?" · 半锥角 "+data.half_angle_deg+"° · "+coneSamplingLabel(data.cone_sampling)+
+          " · 通光立体角 "+fmt(100*data.passed_weight,3)+"% · 通量 "+fmt(100*data.flux,3)+"%":"")+
         (data.reference_radius_mm!=null?" · 采样半径 "+fmt(data.reference_radius_mm,5)+" mm":"") +
         " · " + (data.remove_tilt ? "已去除倾斜和活塞" : "保留倾斜和活塞") +
         " · 光程差蓝至红 ±" +
@@ -677,26 +679,32 @@ function renderDiagnostic(view,data,args,display,panel){
         x: part.pupil, y: part.opd_waves,
       })));
     const note = document.createElement("p");
-    note.textContent = "全瞳 "+data.rings+" 环 · 两轴各独立追迹 "+data.section_points+
-      " 点 · 主光线共用，遮挡处断线。";
+    note.textContent = "全瞳 "+data.rings+" 环 · "+(data.section_points?"两轴各独立追迹 "+data.section_points+
+      " 点":"截面取自全瞳轴点")+(data.cone_sampling?" · RMS 按立体角加权":"")+" · 遮挡处断线";
     panel.append(note);
     const detail = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = "截面采样数据";
     detail.append(summary);
-    drawTable(["方向", "归一化瞳坐标", "OPD λ", "状态"],
+    drawTable(["方向", "归一化瞳坐标", ...(data.cone_sampling?["有符号发射角 °"]:[]), "OPD λ", "状态"],
       sections.flatMap(([label, part]) => part.pupil.map((p, i) => [
-        label, fmt(p, 6), fmt(part.opd_waves[i], 6),
+        label, fmt(p, 6), ...(part.angle_deg?[fmt(part.angle_deg[i],6)]:[]), fmt(part.opd_waves[i], 6),
         part.opd_waves[i] == null ? "未通光" : "通过",
       ])), detail);
     panel.append(bar(control("导出 OPD 双轴截面 CSV",()=>saveTableCsv("OPD-双轴截面",
-      ["波长 nm","视场 °","环数","截面点数设置","参考基准","去除倾斜与活塞",
+      ["波长 nm","视场 X","视场 Y","单位","环数","截面点数设置","参考基准","去除倾斜与活塞",
+       ...(data.cone_sampling?["光锥采样","半锥角 °","有符号发射角 °"]:[]),
        "方向","归一化瞳坐标","OPD λ","状态","本轴到达","本轴发射","出瞳基准","参考球采样半径 mm"],
       sections.flatMap(([label,part])=>part.pupil.map((p,i)=>[
-        data.wavelength_nm,data.field_deg,data.rings,data.section_points,data.reference,data.remove_tilt,
+        data.wavelength_nm,data.field_x??0,data.field_deg,data.field_unit??"°",data.rings,data.section_points,data.reference,data.remove_tilt,
+        ...(data.cone_sampling?[data.cone_sampling,data.half_angle_deg,part.angle_deg[i]]:[]),
         label,p,part.opd_waves[i],part.opd_waves[i]==null?"未通光":"通过",part.arrived,part.launched,
         data.pupil_reference,data.reference_radius_mm,
       ]))))));
+    if(data.sample_weights)panel.append(bar(control("导出全瞳 OPD 与权重 CSV",()=>saveTableCsv("OPD-通光瞳点",
+      ["波长 nm","视场 X","视场 Y","单位","光锥采样","半锥角 °","去除倾斜与活塞","Px","Py","OPD λ","发射立体角占比"],
+      data.samples.map((point,i)=>[data.wavelength_nm,data.field_x,data.field_deg,data.field_unit,
+        data.cone_sampling,data.half_angle_deg,data.remove_tilt,...point,data.sample_weights[i]])))));
     panel.append(detail);
   } else if (view === "psf") {
     const canvas = document.createElement("canvas");
@@ -724,7 +732,7 @@ function renderDiagnostic(view,data,args,display,panel){
         fmt(data.strehl, 5) +
         " · 像素间距 " +
         data.pixel_um.map((n) => fmt(n, 4)).join(" × ") +
-        " μm · 对数显示 0–1",
+        " μm · 对数显示 0–1"+(data.cone_sampling?" · "+coneSamplingLabel(data.cone_sampling)+" · 半锥角 "+data.half_angle_deg+"°":""),
     );
   }
 }

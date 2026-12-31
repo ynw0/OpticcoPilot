@@ -648,7 +648,7 @@ class Lens(Model):
                            "workingFNO", "objectCone"] = "EPD"
     aperture_value: Positive | None = None
     cone_sampling: Literal["solid_angle", "angle"] = Field(
-        default="solid_angle", description="物方半锥角的几何光束径向分布，等立体角或等角度")
+        default="solid_angle", description="物方半锥角的发射分布，几何与波前共用等立体角或等角度")
     fno_axis: Literal["x", "y"] = Field(default="y", description="柱面、环曲面定义像方或近轴工作 F/# 的主截面 XZ 或 YZ")
     working_fno_line: int = Field(default=0, ge=0, description="像方或近轴工作 F/# 的孔径参考谱线，从 0 开始")
     agf_absorption: bool = False

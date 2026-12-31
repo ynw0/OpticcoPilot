@@ -416,7 +416,11 @@ function snapshotConditions(record, analysisName) {
     r.include_opl?"主光线 A − B "+r.chief_opl_difference_mm+" mm · 光程相位偏置 "+r.opl_offset_waves+" λ":null,
     r.comparison?.reference_name?("实测阴影 "+r.comparison.reference_name):null,
     r.kind==="vignetting"?"光阑 S"+r.stop+" · "+r.aiming+" · 入瞳 Z "+r.pupil_z_mm+" mm":null,
-    l.aperture_type==="objectCone"&&l.cone_sampling?"物方半锥角 "+l.aperture_value+"° · 几何采样 "+coneSamplingLabel(l.cone_sampling):null,
+    l.aperture_type==="objectCone"&&l.cone_sampling?"物方半锥角 "+l.aperture_value+"° · "+coneSamplingLabel(l.cone_sampling):null,
+    ["imageFNO","workingFNO"].includes(l.aperture_type)?
+      (l.aperture_type==="imageFNO"?"像方":"近轴工作")+" F/# "+l.aperture_value+
+      (l.surfaces?.some(s=>s.surface_type==="toroidal")?" · "+(l.fno_axis??"y").toUpperCase()+"Z":"")+
+      " · 参考波长 "+l.wavelengths[l.working_fno_line??0]+" nm":null,
     referenceNm!=null?"参考波长 "+referenceNm+" nm":
       Number.isInteger(a.reference_line)&&l.wavelengths?.[a.reference_line]!=null?
         "参考波长 "+l.wavelengths[a.reference_line]+" nm":null,
@@ -2063,7 +2067,9 @@ function switchSheet(tab) {
     };
     add(["工程",$("name").value,"面数",$("rows").rows.length]);
     add(["孔径",$("apertureType").selectedOptions[0].text,"设定值",$("epd").value || "浮动"]);
-    if($("apertureType").value==="objectCone")add(["光锥采样",$("coneSampling").selectedOptions[0].text,"几何权重","立体角"]);
+    if($("apertureType").value==="objectCone")add(["光锥采样",$("coneSampling").selectedOptions[0].text,"积分权重","立体角"]);
+    if(!$("workingFnoLabel").hidden)add(["F/# 参考波长",$("workingFnoLine").selectedOptions[0]?.text??"—",
+      "F/# 方向",$("fnoAxisLabel").hidden?"旋转对称":$("fnoAxis").selectedOptions[0].text]);
     add(["视场 °",$("fields").value,"波长 nm",$("waves").value]);
     add(["瞄准",$("aiming").selectedOptions[0].text,"物距 mm",$("objectDistance").value || "∞"]);
     if (!lines.length) panel.append("点击追迹计算有效焦距、后焦距与实际入瞳。");

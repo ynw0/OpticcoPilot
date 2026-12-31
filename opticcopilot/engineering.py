@@ -57,7 +57,7 @@ class Engineering(Diffraction, PupilSampling):
     remove_tilt: bool = False
     huygens_pupil: int = Field(default=48, ge=8, le=256, description="惠更斯积分瞳面每轴采样点数")
     huygens_image: int = Field(default=96, ge=16, le=512, description="惠更斯像面每轴采样点数")
-    huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面间距 μm，0 按各色工作 F/# 自动确定，柱面与环曲面按两轴较高带宽确定")
+    huygens_pitch_um: float = Field(default=0, ge=0, description="惠更斯像面间距 μm，0 自动。柱面、环曲面及物方锥角按两轴较高带宽确定")
     huygens_all: bool = Field(default=True, description="惠更斯 MTF 扫描使用所有谱线，关闭时仅计算 line")
     huygens_all_fields: bool = Field(default=False, description="惠更斯 MTF 使用全部系统场点，启用时不传 field_number")
     rms_data: Literal["spot", "wavefront"] = "spot"
@@ -423,21 +423,31 @@ def diagrams(o, spec, detail, lens):
     return result
 
 
+def _field_mtf(lens, system, field, spec):
+    from .imaging import _otf_from_psf, fft_psf
+
+    if chief_intercept(system, field) is None:
+        raise ValueError("主光线未通过，无法计算 FFT MTF")
+    psf = fft_psf(system, field, spec.grid, lens)
+    transfer = _otf_from_psf(psf["image"], psf["pixel_um"], [spec.frequency])
+    limits = psf["cutoff_lp_mm"]
+    values = [float(abs(c[0])) if spec.frequency <= limit else None
+              for c, limit in zip(transfer, limits, strict=True)]
+    return values, limits
+
+
 def field_map(lens, spec):
     """按当前系统的二维归一化场坐标独立追迹。坐标轴固定在像面。"""
-    from .imaging import fft_axes, sample_curve
-
-    maximum = lens.fields[-1]
-    if not maximum:
+    system = optic(lens, spec.line)
+    extent = float(system.fields.max_field)
+    if not extent:
         raise ValueError("二维视场图至少需要一个离轴视场。")
     if spec.map_size % 2 == 0:
         raise ValueError("二维视场图的每轴点数须为奇数，确保包含轴上场点。")
-    system = optic(lens, spec.line)
     half = spec.map_size // 2
     coordinates = [(i, j) for j in range(-half, half+1) for i in range(-half, half+1)
                    if i*i + j*j <= half*half]
     distance = lens.object_distance_mm
-    extent = distance * np.tan(np.radians(maximum)) if distance else maximum
     points = []
     for i, j in coordinates:
         progress("二维视场追迹", len(points), len(coordinates))
@@ -463,15 +473,10 @@ def field_map(lens, spec):
             weights = power[valid] / power[valid].sum()
             gx, gy = np.abs(weights @ np.exp(-2j*np.pi*spec.frequency*xy))
             point.update(geo_x=float(gx), geo_y=float(gy))
-            chief = system.trace_generic(hx, hy, 0., 0., system.primary_wavelength)
-            if not (chief.i[0] > 0 and np.isfinite([chief.x[0], chief.y[0]]).all()):
-                point["error"] = "主光线未通过，无法计算 FFT MTF"
-                continue
-            for axis, (freq, mtf) in zip(("y", "x"), fft_axes(system, (hx, hy), spec.grid), strict=True):
-                point["fft_"+axis] = sample_curve(freq, mtf, spec.frequency)
-                point["limit_"+axis] = float(freq[-1])
-                if point["fft_"+axis] is None:
-                    point["error"] = "目标频率超出采样范围"
+            values, limits = _field_mtf(lens, system, (hx, hy), spec)
+            point.update(fft_y=values[0], fft_x=values[1], limit_y=limits[0], limit_x=limits[1])
+            if None in values:
+                point["error"] = "目标频率超出采样范围"
         except (ArithmeticError, ValueError) as exc:
             point["error"] = str(exc)[:300]
     return dict(points=points, size=spec.map_size, extent=float(extent), unit="mm" if distance else "°",
@@ -480,6 +485,10 @@ def field_map(lens, spec):
 
 
 def engineering(lens: Lens, spec: Engineering, detail=False):
+    wave_curve = spec.kind == "wave_field" and (lens.has_toroid or lens.aperture_type == "objectCone")
+    if wave_curve:
+        # 原生 RMS 曲线按点等权，光锥须与波前窗口共用立体角权重。
+        spec = spec.model_copy(update=dict(kind="rms_field", rms_data="wavefront", all_wavelengths=False))
     if spec.kind in ("cardinal_points", "working_fno"):
         if spec.line >= len(lens.wavelengths):
             raise ValueError("所选谱线超出镜头波长表。")
@@ -495,9 +504,9 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             require_wavefront(lens, "波前与衍射分析")
         else:
             require_coaxial(lens, "同轴工程分析", allow_toroidal=spec.kind in {
-                "rms_field", "geometric_mtf", "geometric_focus_mtf", "geometric_energy"})
+                "rms_field", "geometric_mtf", "geometric_focus_mtf", "geometric_energy", "field_map"})
         require_transmissive(lens, "工程分析")
-    all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map")
+    all_fields = (spec.kind in ("huygens_field_mtf", "rms_field", "mtf_field", "spectrum", "wave_rms_map", "field_map")
                   or (spec.kind == "huygens_mtf" and spec.huygens_all_fields))
     field_info = {}
     if spec.kind in SINGLE_FIELD_MTF and not all_fields:
@@ -574,16 +583,20 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
         if not lens.fields[-1]:
             raise ValueError("请增加非零视场。")
         axis = field_axis(lens, spec.field_points) if spec.field_points else np.asarray(lens.fields)
-        values = lens.model_dump(exclude={"solves"})
-        values.update(fields=axis.tolist(), field_weights=None,
-                      wavelengths=[lens.wavelengths[spec.line]], wavelength_weights=None)
-        for surface, original in zip(values["surfaces"], lens.surfaces, strict=True):
-            if isinstance(original.n, list):
-                surface["n"] = original.index(spec.line)
-        rows = trace(Lens.model_validate(values), spec.rings, frequency=spec.frequency, grid=spec.grid)[0]["fields"]
+        system = optic(lens, spec.line)
+        rows = []
+        for i, angle in enumerate(axis):
+            progress("FFT MTF 随视场", i, len(axis))
+            try:
+                field = (0., float(normalized_field(system, angle)))
+                values, limits = _field_mtf(lens, system, field, spec)
+                rows.append([float(angle), *values, *limits, "目标频率超出截止" if None in values else ""])
+            except (ArithmeticError, ValueError) as exc:
+                rows.append([float(angle), None, None, None, None, str(exc)])
         chart = {"title": f"FFT MTF · {spec.frequency:g} lp/mm / 半视场 °", "x": axis.tolist(),
-                 "series": [{"name": k, "y": [r["mtf"][k]["value"] for r in rows]} for k in "TS"]}
-        result = {"curves": [chart]}
+                 "series": [{"name": k, "y": [r[j] for r in rows]} for j, k in enumerate("TS", 1)]}
+        result = dict(curves=[chart], columns=["半视场 °", "T", "S", "T 截止 lp/mm", "S 截止 lp/mm", "说明"],
+                      rows=rows, frequency=spec.frequency, grid=spec.grid)
     elif spec.kind == "spectrum":
         lines = sorted(trace(lens, spec.rings, frequency=spec.frequency, grid=spec.grid),
                        key=lambda line: line["wavelength_nm"])
@@ -593,7 +606,8 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
             series = {}
             for j, angle in enumerate(lens.fields):
                 rows = [line["fields"][j] for line in lines]
-                series[f"{angle:g}°"] = [
+                label = f"({lens.fields_x[j]:g}, {angle:g})" if lens.has_2d_fields else f"{angle:g}"
+                series[label + lens.field_unit] = [
                     (v["mtf"][key]["value"] if v["mtf"][key]["value"] is not None else np.nan)
                     if key in ("T", "S") else v[key] for v in rows]
             result["curves"].append(curve(key+" / 波长 nm", axis, **series))
@@ -610,10 +624,17 @@ def engineering(lens: Lens, spec: Engineering, detail=False):
     if wave and lens.has_toroid:
         result["note"] = "同一主光线参考球，半径按 YZ 近轴出瞳确定。" + result.get("note", "")
     result.update(field_info)
+    if wave and lens.aperture_type == "objectCone":
+        result.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value)
+    if wave_curve:
+        return dict(result, kind="wave_field", rms_waves=result["curves"][0]["series"][0]["y"],
+                    wavelength_nm=lens.wavelengths[spec.line])
     if spec.kind in HUYGENS_SCANS or spec.kind == "rms_field":
         return dict(result, kind=spec.kind,
                     wavelength_nm=result["wavelengths_nm"][0] if len(result["wavelengths_nm"]) == 1 else None,
                     field_deg=None if all_fields else spec.field_deg)
+    if not field_info and not all_fields and lens.fields.count(spec.field_deg) == 1:
+        result.update(field_x=lens.field_points()[lens.fields.index(spec.field_deg)][0], field_unit=lens.field_unit)
     return dict(result, kind=spec.kind, wavelength_nm=lens.wavelengths[spec.line],
                 field_deg=spec.field_deg, surface=spec.surface)
 

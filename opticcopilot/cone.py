@@ -29,70 +29,39 @@ def trace_bundle(system, lens: Lens, field, rings: int) -> Bundle:
     return cone_bundle(system, lens, field, system.primary_wavelength, rings, "hexapolar")
 
 
+def polar_angle(radius, alpha, sampling):
+    """OpticStudio 19.4 第 70 页，按半角正弦计算，避免小锥角时相减损失精度。"""
+    if sampling == "angle":
+        return alpha * radius
+    return 2 * np.arcsin(radius * np.sin(alpha / 2))
+
+
+def cone_weights(lens, samples, *, rings=None, area=None):
+    """每个发射方向的立体角占比。六角环精确分带，方格和高斯求积使用圆盘雅可比。"""
+    alpha = np.radians(lens.aperture_value)
+    radius = np.hypot(samples.x, samples.y)
+    if rings is not None:
+        ring = np.rint(radius * rings).astype(int)
+        bounds = np.r_[0., (np.arange(rings) + .5) / rings, 1.]
+        theta = polar_angle(bounds, alpha, lens.cone_sampling)
+        fraction = np.square(np.sin(theta / 2) / np.sin(alpha / 2))
+        return (np.diff(fraction) / np.bincount(ring))[ring]
+    weight = np.ones_like(radius) if area is None else area
+    if lens.cone_sampling == "angle":
+        weight = weight * np.sinc(alpha * radius / np.pi)
+    return weight / weight.sum()
+
+
 def cone_bundle(system, lens, field, wave, count, distribution):
     from optiland.distribution import create_distribution
 
     samples = create_distribution(distribution)
     samples.generate_points(count)
-    alpha = np.radians(lens.aperture_value)
-    radius = np.hypot(samples.x, samples.y)
-    phi = np.arctan2(samples.y, samples.x)
-
-    def theta(p):
-        if lens.cone_sampling == "angle":
-            return alpha * p
-        return 2 * np.arcsin(p * np.sin(alpha / 2))
-
-    if distribution == "hexapolar":
-        ring = np.rint(radius * count).astype(int)
-        radius = ring / count
-        # 环边界取归一化半径的中点。用 sin² 半角差积分，避免小角度下 1-cos 的抵消。
-        bounds = np.r_[0., (np.arange(count) + .5) / count, 1.]
-        fraction = np.square(np.sin(theta(bounds) / 2) / np.sin(alpha / 2))
-        weight = (np.diff(fraction) / np.bincount(ring))[ring]
-    else:
-        # 方格与随机点在单位圆盘均匀，线性角度映射的面积雅可比正比于 sin(θ)/θ。
-        weight = np.sinc(alpha * radius / np.pi) if lens.cone_sampling == "angle" else np.ones_like(radius)
-        weight /= weight.sum()
-    rays, origin, directions = trace_directions(system, lens, field, wave, theta(radius), phi)
-    return Bundle(weight, rays.i, origin, directions)
-
-
-def cone_marginals(system, lens, field, wave):
-    """艾里椭圆和自动净口径共用 +Y、−Y、+X、−X 四条边缘光线。"""
-    angles = np.full(4, np.radians(lens.aperture_value))
-    rays, _, _ = trace_directions(system, lens, field, wave, angles, np.radians([90., -90., 0., 180.]))
-    return rays
-
-
-def trace_directions(system, lens, field, wave, angles, phi):
-    from optiland.rays.polarized_rays import PolarizedRays
-
-    # 只瞄准主光线。对其余方向再次瞄准光阑会改变指定的发射角。
-    zero = np.zeros(1)
-    chief = system.ray_tracer.ray_generator.generate_rays(
-        np.atleast_1d(field[0]), np.atleast_1d(field[1]), zero, zero, wave)
-    origin = np.array([chief.x[0], chief.y[0], chief.z[0]])
-    axis = np.array([chief.L[0], chief.M[0], chief.N[0]])
-    pupil_z = float(np.asarray(system.paraxial.entrance_pupil_axial_position()).item())
-    if not np.isfinite(pupil_z) or pupil_z <= origin[2]:
-        raise ValueError("物方锥角要求入瞳在物点前进方向的有限位置。")
-    alpha = np.radians(lens.aperture_value)
-    if not np.isfinite(axis).all() or axis[2] <= np.sin(alpha):
-        raise ValueError("主光线无效或光锥包含非正向光线，请核对物距、视场和半锥角。")
-    # 方位角零点为全局 +X 在主光线法平面上的投影。
-    ey = np.cross(axis, [1., 0., 0.])
-    ey /= np.linalg.norm(ey)
-    ex = np.cross(ey, axis)
-    radial = np.outer(np.cos(phi), ex) + np.outer(np.sin(phi), ey)
-    directions = np.outer(np.cos(angles), axis) + np.sin(angles)[:, None] * radial
-    # 沿用引擎生成的 RealRays / PolarizedRays 类型，保留未被传播改写的方向。
-    rays = type(chief)(*(np.full_like(angles, value) for value in origin), *directions.T.copy(),
-                       intensity=np.ones_like(angles), wavelength=np.full_like(angles, wave))
-    system.surfaces.trace(rays)
-    if isinstance(rays, PolarizedRays):
-        rays.update_intensity(system.polarization_state)
-    return rays, origin, directions
+    weight = cone_weights(lens, samples, rings=count if distribution == "hexapolar" else None)
+    rays = system.trace(*field, wave, distribution=samples, retain_launch=True)
+    launch = rays._launch_state
+    origin = np.array([launch.x[0], launch.y[0], launch.z[0]])
+    return Bundle(weight, rays.i, origin, np.column_stack((launch.L, launch.M, launch.N)))
 
 
 def cone_report(system, lens, field, rings, surface_ids):

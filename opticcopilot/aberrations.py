@@ -8,7 +8,7 @@ import numpy as np
 from pydantic import Field, model_validator
 
 from .apertures import aperture_map, loss_reasons
-from .cone import trace_bundle
+from .cone import cone_weights, polar_angle, trace_bundle
 from .design import Configuration, resolved_configurations
 from .imaging import (
     _UNSUPPORTED_PARAXIAL_MSG,
@@ -251,32 +251,40 @@ def _opd_sections(px, py, values, passed):
     return sections
 
 
-def wavefront_pupil(system, field, rings, remove_tilt, distribution="hexapolar", area_weights=None):
+def wavefront_pupil(lens, system, field, rings, remove_tilt, distribution="hexapolar", area_weights=None):
     """Trace one OPD pupil and use the same plane fit for all wavefront analyses."""
+    from optiland.distribution import HexagonalDistribution
     from optiland.wavefront.opd import OPD
 
     opd = OPD(system, field, "primary", num_rays=rings,
               strategy="chief_ray", distribution=distribution)
     data = opd.get_data(field, system.primary_wavelength)
+    if lens.aperture_type == "objectCone" and data.E_exits is not None:
+        # 逐面记录早于最终偏振投影。出射场已含发射功率和损耗，只投影一次。
+        power = sum(np.sum(np.abs(e)**2, axis=1) for e in data.E_exits)
+        data.intensity = np.where(data.intensity > 0, power, 0.)
     passed = np.asarray(data.intensity) > 0
     all_values = np.asarray(data.opd)
     if not passed.any() or not np.isfinite(all_values[passed]).all():
         raise ValueError("当前视场无法获得有效波前。")
     check_reference_sphere(data, passed)
+    if lens.aperture_type == "objectCone":
+        area_weights = cone_weights(lens, opd.distribution, area=area_weights,
+                                    rings=rings if isinstance(opd.distribution, HexagonalDistribution) else None)
+    elif area_weights is None:
+        area_weights = np.full(passed.size, 1 / passed.size)
     plane = None
     if remove_tilt:
         # 在实际参考球瞳坐标中只拟合一次，截面与全瞳共用同一平面。
         x, y = np.asarray(data.pupil_x)[passed], np.asarray(data.pupil_y)[passed]
         basis = np.column_stack((np.ones_like(x), x, y))
-        w = np.sqrt(np.asarray(data.intensity)[passed])
-        if area_weights is not None:
-            w *= np.sqrt(area_weights[passed])
+        w = np.sqrt(np.asarray(data.intensity)[passed] * area_weights[passed])
         plane, _, rank, _ = np.linalg.lstsq(basis*w[:, None], all_values[passed]*w, rcond=None)
         if rank < 3:
             raise ValueError("有效瞳点无法独立拟合活塞与两个方向的倾斜。")
         all_values = all_values.copy()
         all_values[passed] -= basis @ plane
-    return opd, data, all_values, passed, plane
+    return opd, data, all_values, passed, plane, area_weights
 
 
 def _sections(system, field, spec, px, py, all_values, passed, plane):
@@ -309,8 +317,8 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         raise ValueError(f"Y={spec.field_deg:g}{lens.field_unit} 主光线未通过，无法建立波前参考球。")
     if spec.section_points is not None and spec.section_points % 2 == 0:
         raise ValueError("截面点数须为奇数，确保包含主光线。")
-    opd, data, all_values, passed, plane = wavefront_pupil(
-        system, field, spec.rings, spec.remove_tilt
+    opd, data, all_values, passed, plane, weights = wavefront_pupil(
+        lens, system, field, spec.rings, spec.remove_tilt
     )
     px = np.asarray(opd.distribution.x)
     py = np.asarray(opd.distribution.y)
@@ -320,7 +328,7 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         "wavelength_nm": lens.wavelengths[spec.line],
         "field_x": lens.field_points()[lens.fields.index(spec.field_deg)][0], "field_unit": lens.field_unit,
         "field_deg": spec.field_deg,
-        "rms_waves": float(np.sqrt(np.mean(values**2))),
+        "rms_waves": float(np.sqrt(np.average(values**2, weights=weights[passed]))),
         "pv_waves": float(np.ptp(values)),
         "arrived": int(values.size),
         "launched": int(passed.size),
@@ -333,6 +341,16 @@ def wavefront(lens: Lens, spec: Wavefront, detail: bool):
         "sections": sections,
         "section_points": spec.section_points,
     }
+    if lens.aperture_type == "objectCone":
+        alpha = np.radians(lens.aperture_value)
+        result.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value,
+                      passed_weight=float(weights[passed].sum()),
+                      flux=float(weights[passed] @ np.asarray(data.intensity)[passed]))
+        for part in sections.values():
+            radius = np.asarray(part["pupil"])
+            part["angle_deg"] = np.degrees(polar_angle(radius, alpha, lens.cone_sampling)).tolist()
+        if detail:
+            result["sample_weights"] = weights[passed].tolist()
     if detail:
         # 直接返回通光的瞳面采样点，保留遮挡区域。
         result["samples"] = np.column_stack((px[passed], py[passed], values)).tolist()
@@ -689,10 +707,12 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
     if single:
         angles = [spec.field_deg]
     else:
+        if lens.has_2d_fields or lens.field_type != "angle":
+            raise ValueError("沿 X/Y 轴扫描 Zernike 需要一维角度视场。二维或高度场点请用单场拟合。")
         angles = field_axis(lens, spec.field_points) if spec.field_points else lens.fields
         if len(angles) < 2:
             raise ValueError("随视场分析需要至少一个非零视场。")
-    pupil, weights, matrix, terms = fit_grid(spec, spec.rings)
+    pupil, area, matrix, terms = fit_grid(spec, spec.rings)
     wave = lens.wavelengths[spec.line]
     report = dict(basis=spec.basis, terms=spec.count, obscuration=spec.obscuration, scan=spec.scan,
                   convention={"osa": "OSA/ANSI", "fringe": "Fringe", "standard": "Standard (Noll)",
@@ -702,6 +722,8 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
                   sampling="hexapolar" if spec.basis == "osa" else "gaussian_quad",
                   rings=spec.rings, wavelength_nm=wave, reference="chief_ray_sphere", remove_tilt=spec.remove_tilt,
                   pupil_reference="YZ" if lens.has_toroid else "axial")
+    if lens.aperture_type == "objectCone":
+        report.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value)
     rows = []
     for index, angle in enumerate(angles):
         angle = float(angle)
@@ -719,8 +741,8 @@ def zernike(lens: Lens, spec: ZernikeAnalysis | Wavefront, detail=False):
         try:
             if chief_intercept(system, field) is None:
                 raise ValueError("主光线未通过，无法建立参考球。")
-            _, data, values, passed, plane = wavefront_pupil(
-                system, field, spec.rings, spec.remove_tilt, pupil, weights if spec.basis != "osa" else None)
+            _, data, values, passed, plane, weights = wavefront_pupil(
+                lens, system, field, spec.rings, spec.remove_tilt, pupil, area)
             row.update(arrived=int(passed.sum()), launched=len(passed), reference_radius_mm=data.radius,
                        reference_center_mm=data.reference_center)
             fit, fitted = fit_coefficients(matrix, weights, terms, values, passed, wave)

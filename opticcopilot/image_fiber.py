@@ -404,7 +404,7 @@ def _fiber_overlap(
 
 def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
     """单模光纤耦合效率（对标 Zemax Single Mode Fiber Coupling）：复重叠积分 + 偏心/倾斜/离焦失调扫描。"""
-    from optiland.psf.fft import FFTPSF
+    from .imaging import fft_pupil
     from .pupil import working_field
 
     require_coaxial(lens, "同轴单模光纤耦合效率分析")
@@ -414,7 +414,7 @@ def fiber_coupling(lens: Lens, spec: FiberCoupling) -> dict:
         raise ValueError(f"{spec.field_deg:g}° 主光线未通过，无法计算光纤耦合。")
 
     wave_um = lens.wavelengths[spec.line] / 1000.0
-    psf = FFTPSF(system, field, "primary", num_rays=spec.grid, grid_size=spec.grid * 2)
+    psf = fft_pupil(system, field, spec.grid, lens)
 
     # Optiland 的偶数均匀瞳以 (N-1)/2 为中心。ifftshift 后原点为 -1/2，
     # 必须移除半样本线性相位，单看强度无法发现这一偏差。

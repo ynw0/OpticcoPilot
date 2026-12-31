@@ -8,7 +8,7 @@ import numpy as np
 from pydantic import Field
 
 from .apertures import physical_aperture
-from .cone import cone_marginals, trace_bundle
+from .cone import trace_bundle
 from .model import (
     Lens,
     Model,
@@ -288,13 +288,26 @@ def optic(lens: Lens, line: int, *, scatter=None, all_wavelengths=False, unclipp
         from optiland.rays.polarization_state import create_polarization
 
         o.updater.set_polarization(create_polarization(lens.polarization))
-    if (lens.aiming == "paraxial" and coaxial and not lens.has_mirrors
-            and any(s.is_toroidal for s in lens.surfaces[:o.surfaces.stop_index-1])):
+    dual = (coaxial and not lens.has_mirrors
+            and any(s.is_toroidal for s in lens.surfaces[:o.surfaces.stop_index-1]))
+    if lens.aiming == "paraxial" and dual:
         from .dual_pupil import AIMING_MODE
 
         o.ray_tracer.set_aiming(AIMING_MODE, pupils=entrance_pupils(lens, line, o), distance=distance)
     else:
         o.ray_tracer.set_aiming(lens.aiming)
+    if lens.aperture_type == "objectCone":
+        from .dual_pupil import CONE_MODE
+
+        chief = o.ray_tracer.ray_aiming_config
+        if dual:
+            pupils = chief.get("pupils") or entrance_pupils(lens, line, o)
+            lengths = [distance + p["epl_mm"] for p in pupils.values()]
+        else:
+            lengths = [float(np.asarray(o.paraxial.entrance_pupil_axial_position() - o.object_surface.geometry.cs.z).item())]
+        if not all(math.isfinite(d) and d > 0 for d in lengths):
+            raise ValueError("物方锥角要求入瞳在物点前进方向的有限位置。")
+        o.ray_tracer.set_aiming(CONE_MODE, chief=chief, half_angle_deg=lens.aperture_value, sampling=lens.cone_sampling)
     return o
 
 
@@ -472,8 +485,6 @@ def require_wavefront(lens, operation):
     require_coaxial(lens, operation, allow_toroidal=True)
     if lens.has_toroid:
         require_transmissive(lens, operation)
-        if lens.aperture_type == "objectCone":
-            raise ValueError(f"{operation}尚不支持柱面或环曲面的物方锥角瞳采样。")
 
 
 def check_reference_sphere(data, passed):
@@ -509,34 +520,46 @@ def pupil_phase_step(analysis, data):
     return phase_step(grid, np.isfinite(grid))
 
 
-def fft_axes(system, field, grid):
-    """Optiland MTF 按像面 Y、X 方向依次返回频率轴和调制度，显式指定瞳面与 FFT 网格避免静默降采样。"""
-    from optiland.mtf import FFTMTF
+def fft_pupil(system, field, grid, lens):
+    from optiland.psf.fft import FFTPSF
 
-    m = FFTMTF(system, fields=[field], num_rays=grid, grid_size=grid * 2)
-    if not np.isfinite(m.psf[0]).all() or np.max(m.psf[0]) <= 0:
-        raise ValueError("瞳面没有有效的衍射能量。")
-    return [(np.asarray(axis[0]), np.asarray(m.mtf[0][j]))
-            for j, axis in enumerate((m.freq_tang, m.freq_sag))]
+    # 仅在 FFT 等间距网格上应用，几何积分和 OPD 已单独带权。
+    if lens.aperture_type != "objectCone" or lens.cone_sampling == "solid_angle":
+        return FFTPSF(system, field, "primary", num_rays=grid, grid_size=grid * 2)
+    from .dual_pupil import AngularApodization
+
+    previous = system.apodization
+    system.updater.set_apodization(AngularApodization(lens.aperture_value))
+    try:
+        return FFTPSF(system, field, "primary", num_rays=grid, grid_size=grid * 2)
+    finally:
+        system.updater.set_apodization(previous)
 
 
 def fft_psf(system, field, grid, lens):
     """使用显式 num_rays=grid、grid_size=2*grid 计算 FFT PSF 及其像面间距与截止频率。"""
     from optiland.psf._fft_sampling import pupil_frequency_steps
-    from optiland.psf.fft import FFTPSF
 
-    psf = FFTPSF(system, field, "primary", num_rays=grid, grid_size=grid * 2)
+    psf = fft_pupil(system, field, grid, lens)
     image = np.asarray(psf.psf, dtype=float)
     if not np.isfinite(image).all() or image.max() <= 0:
         raise ValueError("瞳面没有有效的衍射能量。")
     data = psf.get_data(field, system.primary_wavelength)
     sampling = {}
-    if lens.has_toroid:
+    if lens.has_toroid or lens.aperture_type == "objectCone":
         check_reference_sphere(data, data.intensity > 0)
         step = pupil_phase_step(psf, data)
         if step is None or step > 0.5:
             raise ValueError("FFT 通光瞳点不足或相邻 OPD 差超过半波，请加密瞳面网格。")
-        sampling = dict(max_step_waves=step, reference_radius_mm=data.radius, pupil_reference="YZ")
+        sampling = dict(max_step_waves=step, reference_radius_mm=data.radius,
+                        pupil_reference="YZ" if lens.has_toroid else "axial")
+    strehl = float(np.asarray(psf.strehl_ratio()).item())
+    if lens.aperture_type == "objectCone":
+        sampling.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value)
+        if lens.polarization == "ignore":
+            # 0.7.0 标量 FFT 使用通光点数平方作理想峰值。切趾后需用同振幅零相位峰值。
+            amplitude = np.abs(psf.pupils[0])
+            strehl *= (np.count_nonzero(amplitude) / amplitude.sum())**2
     # Optiland 0.7 的切向和弧矢频率步长分别由 ±Y、±X 边缘方向余弦标定。
     step_y, step_x = pupil_frequency_steps(system, field, system.primary_wavelength, grid)
     step_x, step_y = (float(np.asarray(v).item()) for v in (step_x, step_y))
@@ -551,7 +574,7 @@ def fft_psf(system, field, grid, lens):
         "pupil_launched": int(data.intensity.size),
         "pupil_grid": int(psf.num_rays),
         "fft_grid": int(psf.grid_size),
-        "strehl": float(np.asarray(psf.strehl_ratio()).item()),
+        "strehl": float(strehl),
         "pixel_um": (dx_um, dy_um),
         "cutoff_lp_mm": ((grid-1)*step_y, (grid-1)*step_x),
         "nyquist_lp_mm": (500.0 / dy_um, 500.0 / dx_um),
@@ -1076,10 +1099,7 @@ def compute_apertures(lens: Lens, spec: AutoAperture) -> dict:
         for field in o.fields.get_field_coords():
             trace_bundle(o, lens_tr, field, spec.rings)
             _record_hits(o.surfaces)
-            if lens_tr.aperture_type == "objectCone":
-                cone_marginals(o, lens_tr, field, o.primary_wavelength)
-            else:
-                o.trace_generic(*field, cardinal_px, cardinal_py, wave / 1000.0)
+            o.trace_generic(*field, cardinal_px, cardinal_py, wave / 1000.0)
             _record_hits(o.surfaces)
 
     updated_dict = lens.model_dump()

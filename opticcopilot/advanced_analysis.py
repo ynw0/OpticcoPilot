@@ -39,7 +39,7 @@ def rms_vs_field(lens, spec):
             field = (h, 0.) if spec.orientation.endswith("X") else (0., h)
             error = ""
             if wavefront:
-                point = _wave_point(system, field, wave, spec)
+                point = _wave_point(lens, system, field, wave, spec)
                 value = point["rms_waves"]
                 arrived, launched = point["arrived"], point["launched"]
                 error = point.get("error", "")
@@ -80,7 +80,7 @@ def _rays(system, field, rings, lens, *, geometric=False):
     return np.column_stack((x[passed], y[passed])), weights[passed], len(power)
 
 
-def _wave_point(system, field, wave, spec):
+def _wave_point(lens, system, field, wave, spec):
     """Effective pupil counts are measured on each real OPD trace, including clipped rays."""
     point = {
         "rms_waves": None,
@@ -93,12 +93,12 @@ def _wave_point(system, field, wave, spec):
     try:
         if chief_intercept(system, field) is None:
             raise ValueError("主光线未通过，无法建立波前参考球。")
-        _, data, values, passed, _ = wavefront_pupil(
-            system, field, spec.rings, spec.remove_tilt
+        _, data, values, passed, _, weights = wavefront_pupil(
+            lens, system, field, spec.rings, spec.remove_tilt
         )
         intensity = np.asarray(data.intensity)[passed]
         valid = values[passed]
-        rms = float(np.sqrt(np.mean(valid**2)))
+        rms = float(np.sqrt(np.average(valid**2, weights=weights[passed])))
         point.update(
             rms_waves=rms,
             rms_nm=rms * wave,
@@ -106,20 +106,20 @@ def _wave_point(system, field, wave, spec):
             reference_radius_mm=data.radius,
             arrived=int(passed.sum()),
             launched=int(passed.size),
-            flux=float(intensity.sum() / passed.size),
+            flux=float(weights[passed] @ intensity),
         )
     except (ArithmeticError, ValueError, np.linalg.LinAlgError) as exc:
         point["error"] = str(exc)
         # OPD may be undefined despite some transmitted rays, so preserve actual clipping.
         try:
-            system.trace(*field, system.primary_wavelength, spec.rings, "hexapolar")
+            bundle = trace_bundle(system, lens, field, spec.rings)
             group = system.surfaces
-            intensity = np.asarray(group.intensity[-1])
+            intensity = bundle.intensity
             live = (intensity > 0) & np.isfinite(intensity) & np.isfinite(group.x[-1]) & np.isfinite(group.y[-1])
             point.update(
                 arrived=int(live.sum()),
                 launched=intensity.size,
-                flux=float(intensity[live].sum() / intensity.size),
+                flux=float(bundle.power[live].sum()),
             )
         except (ArithmeticError, ValueError):
             pass
@@ -164,7 +164,7 @@ def wave_distribution(lens, spec):
                         iy=j + half,
                         x=float(x * extent),
                         y=float(y * extent),
-                        **_wave_point(system, (x, y), wave, spec),
+                        **_wave_point(lens, system, (x, y), wave, spec),
                     )
                 )
         base.update(
@@ -192,22 +192,21 @@ def wave_distribution(lens, spec):
                         raise ValueError(failure)
                     system = optic(shifted, line)
                     field = selected_field(system, lens, spec.field_deg)
-                    row.update(_wave_point(system, field, wave, spec))
+                    row.update(_wave_point(lens, system, field, wave, spec))
                 except (ArithmeticError, ValueError) as exc:
                     row["error"] = str(exc)
                 points.append(row)
         base["focus_mm"] = [float(v) for v in focus]
+    measure = "按物方立体角加权" if lens.aperture_type == "objectCone" else "按通光瞳点等权"
     return dict(
         base,
         points=points,
-        note="逐谱线实际 OPD 追迹，主光线参考球；RMS 为通光瞳点等权平方均方根。"
-        "可去除按剩余光强拟合的活塞与倾斜。缺失值未用零代替。",
+        note=f"主光线参考球 · 波前 RMS {measure}。去活塞与倾斜时另计剩余光强。",
     )
 
 
-def _toroidal_sampling(system, field, size):
+def _huygens_sampling(system, opd, data, passed):
     """由实际积分瞳在主光线像点处的方向余弦跨度估计两个方向的局部带宽。"""
-    opd, data, _, passed, _ = wavefront_pupil(system, field, size, False, "uniform")
     # 惠更斯球面子波到像点的相位梯度为方向余弦 / λ。强度的频率由两子波之差给出。
     scale = 1000 / (system.primary_wavelength * data.radius)
     cx, cy = (float(np.ptp(axis[passed]) * scale) for axis in (data.pupil_x, data.pupil_y))
@@ -217,6 +216,46 @@ def _toroidal_sampling(system, field, size):
                 max_step_waves=pupil_phase_step(opd, data))
 
 
+def _cone_huygens(opd, data, passed, weights, pitch, size, wavelength_mm):
+    """有限物点均匀辐射。以实光线投到参考球的局部面元作 Optiland 惠更斯求积。"""
+    from optiland.psf.huygens_fresnel_strategies import NumbaSummation
+
+    q = np.column_stack((data.pupil_x, data.pupil_y, data.pupil_z))[passed]
+    n = opd.num_rays
+    x, y = (1 + np.rint((p[passed]+1)*(n-1)/2).astype(int) for p in (opd.distribution.x, opd.distribution.y))
+    grid = np.full((n+2, n+2, 3), np.nan)
+    grid[y, x] = q
+
+    # 在相邻通光点上按网格步长拟合两个切向量。圆盘四极点只有内侧、斜向邻点。
+    offsets = np.array([(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    delta = grid[y[:, None]+offsets[:, 1], x[:, None]+offsets[:, 0]] - q[:, None, :]
+    valid = np.isfinite(delta[:, :, 0])
+    basis = offsets * valid[:, :, None]
+    transposed = basis.transpose(0, 2, 1)
+    try:
+        tangent = np.linalg.solve(transposed @ basis, transposed @ np.where(valid[:, :, None], delta, 0.))
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("通光邻点不足以估计参考球面元，请加密惠更斯瞳面。") from exc
+    center = np.asarray(data.reference_center)
+    normal = (center - q) / data.radius
+    signed = np.sum(np.cross(tangent[:, 0], tangent[:, 1]) * normal, axis=1)
+    if not (np.all(signed > 0) or np.all(signed < 0)):
+        raise ValueError("出瞳映射退化或折叠，无法用单层参考球积分。请核对焦面和瞳采样。")
+    area = np.abs(signed)
+    # dP ∝ I dΩ，|E|² dA = dP。积分项 E dA 的权重为 sqrt(dΩ dA)。
+    factor = np.sqrt(weights[passed] * area)
+    offset = (np.arange(size) - size//2) * pitch
+    xx, yy = np.meshgrid(center[0] + offset, center[1] + offset)
+    zz = np.full_like(xx, center[2])
+    kernel = NumbaSummation()
+    components = ([np.sqrt(data.intensity[passed])] if data.E_exits is None else
+                  [e[passed, j] for e in data.E_exits for j in range(3)])
+    path = data.opd[passed] * wavelength_mm
+    image = sum(kernel.compute(xx, yy, zz, *q.T, amp * factor, path, wavelength_mm,
+                               data.radius, data.reference_center) for amp in components)
+    return image, float(area.sum())
+
+
 def huygens_image(system, field, spec, lens):
     """Optiland integrates the actual exit pupil. Pitch is in mm internally."""
     from optiland.psf.huygens_fresnel import HuygensPSF
@@ -224,27 +263,38 @@ def huygens_image(system, field, spec, lens):
 
     pitch = spec.huygens_pitch_um / 1000 or None
     sampling = {}
-    if lens.has_toroid:
-        sampling = _toroidal_sampling(system, field, spec.huygens_pupil)
+    cone = lens.aperture_type == "objectCone"
+    if lens.has_toroid or cone:
+        opd, data, _, passed, _, weights = wavefront_pupil(lens, system, field, spec.huygens_pupil, False, "uniform")
+        sampling = _huygens_sampling(system, opd, data, passed)
+        sampling["pupil_reference"] = "YZ" if lens.has_toroid else "axial"
         cutoff = max(sampling["cutoff_x_lp_mm"], sampling["cutoff_y_lp_mm"])
         # 沿用 Optiland 的两倍奈奎斯特采样，两个方向使用相同的物理像素间距。
         if pitch is None:
             pitch = 0.25 / cutoff
-    psf = HuygensPSF(
-        system, field, "primary", num_rays=spec.huygens_pupil,
-        image_size=spec.huygens_image, strategy="chief_ray", remove_tilt=False,
-        pixel_pitch=pitch, oversample=2,
-    )
-    image = np.asarray(psf.psf, dtype=float)
-    pitch = float(psf.pixel_pitch)
+    if cone:
+        image, area = _cone_huygens(opd, data, passed, weights, pitch, spec.huygens_image, system.primary_wavelength / 1000)
+        sampling.update(cone_sampling=lens.cone_sampling, half_angle_deg=lens.aperture_value,
+                        reference_area_mm2=area, passed_weight=float(weights[passed].sum()))
+        pupil = np.asarray(data.intensity)
+        integrator = "Optiland · NumbaSummation"
+    else:
+        psf = HuygensPSF(
+            system, field, "primary", num_rays=spec.huygens_pupil,
+            image_size=spec.huygens_image, strategy="chief_ray", remove_tilt=False,
+            pixel_pitch=pitch, oversample=2,
+        )
+        image = np.asarray(psf.psf, dtype=float)
+        pitch = float(psf.pixel_pitch)
+        pupil = np.asarray(psf.get_data(field, system.primary_wavelength).intensity)
+        integrator = type(psf).__name__
     if not np.isfinite(pitch) or pitch <= 0 or not np.isfinite(image).all() or image.sum() <= 0:
         raise ValueError("惠更斯积分未得到有效的像面间距或能量。")
-    pupil = np.asarray(psf.get_data(field, system.primary_wavelength).intensity)
     arrived = int(np.count_nonzero(pupil > 0))
     if not arrived:
         raise ValueError("惠更斯积分没有有效出瞳采样。")
     nyquist = 0.5 / pitch
-    if not lens.has_toroid:
+    if not sampling:
         cutoff = nyquist / 2
         if spec.huygens_pitch_um:
             fno = float(get_working_FNO(system, field, system.primary_wavelength))
@@ -254,7 +304,7 @@ def huygens_image(system, field, spec, lens):
     edge = image[[0, -1], :].sum() + image[1:-1, [0, -1]].sum()
     return image, {
         **sampling,
-        "integrator": type(psf).__name__,
+        "integrator": integrator,
         "pupil_grid": spec.huygens_pupil, "image_grid": spec.huygens_image,
         "pupil_arrived": arrived, "pupil_launched": int(pupil.size),
         "pixel_um": [pitch * 1000] * 2, "window_um": pitch * 1000 * spec.huygens_image,

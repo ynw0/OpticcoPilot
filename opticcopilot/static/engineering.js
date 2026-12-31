@@ -194,10 +194,13 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
       [[s.integrator,s.pupil_arrived+" / "+s.pupil_launched,fmt(s.pixel_um[0],6),fmt(s.window_um,4),
         fmt(100*s.edge_fraction,4)+"%",fmt(s.reference_cutoff_lp_mm,3),fmt(s.nyquist_lp_mm,3)]],panel);
     if(s.cutoff_x_lp_mm!=null){
-      opticalTable(panel,"双轴采样 · "+data.wavelength_nm+" nm · "+data.field_deg+"°",
+      opticalTable(panel,"双轴采样 · "+data.wavelength_nm+" nm · "+opticalFieldLabel(data),
         ["参考球采样半径 mm","X 估计带宽 lp/mm","Y 估计带宽 lp/mm","相邻 OPD 最大差 λ","混叠风险"],
         [[s.reference_radius_mm,s.cutoff_x_lp_mm,s.cutoff_y_lp_mm,s.max_step_waves,s.undersampled?"有":"无"]]);
     }
+    if(s.cone_sampling)opticalTable(panel,"物方光锥 · "+coneSamplingLabel(s.cone_sampling),
+      ["半锥角 °","通光立体角占比","参考球通光面积估计 mm²"],
+      [[s.half_angle_deg,s.passed_weight,s.reference_area_mm2]]);
   }
   if (data.image) {
     densityMap("PSF · 对数显示 · 像素 " + data.pixel_um.map(v => fmt(v,5)).join(" × ") + " μm", data.image,true,1,panel,0,data.pixel_um);
@@ -218,7 +221,9 @@ function drawEngineering(data,panel=$("diagnostic"),title=$("view").selectedOpti
   for (const c of data.curves ?? []) chart(c.title,c.x,c.series,panel,null,style);
   if(data.rows){
     const rows=data.rows.map(row=>row.map(v=>Number.isFinite(v)?Number(v.toPrecision(8)):v??"—"));
-    if(data.kind==="rms_field"||data.kind==="surface")
+    if(data.kind==="mtf_field")
+      opticalTable(panel,"FFT MTF 随视场 · "+data.wavelength_nm+" nm · "+data.frequency+" lp/mm",data.columns,data.rows);
+    else if(data.kind==="rms_field"||data.kind==="surface")
       opticalTable(panel,data.kind==="rms_field"?"RMS 随视场":"S"+data.surface+" 表面截面",data.columns,rows);
     else analysisTable(data.columns,rows,panel);
   }
@@ -453,16 +458,19 @@ function drawTransferAnalysis(panel,data) {
   const positionRow=(pos,r=data)=>[...(scan?[pos]:[]),
     ...(numbered?[r.field_number,r.field_x,r.field_deg,r.field_unit]:[])];
   const dual=huygens&&data.samples.some(r=>r.sources?.some(s=>s.cutoff_x_lp_mm!=null));
+  const cone=huygens&&data.samples.some(r=>r.sources?.some(s=>s.cone_sampling));
   const sourceHeader=[...positionHeader,"波长 nm","谱线权重","透过通量","有效权重","归一权重",
     "像面 X mm","像面 Y mm","偏移 X μm","偏移 Y μm","六角到达","六角发射","积分瞳到达","积分瞳采样","瞳面网格",
     ...(huygens?["积分器","像面网格","像面间距 μm","窗口宽 μm","外圈能量占比","频率间隔 lp/mm","参考截止 lp/mm","混叠风险",dual?"Y 入瞳 mm":"入瞳 mm"]:["FFT 网格"]),
     ...(dual?["参考球采样半径 mm","X 估计带宽 lp/mm","Y 估计带宽 lp/mm","相邻 OPD 最大差 λ"]:[]),
+    ...(cone?["光锥采样","半锥角 °","通光立体角占比","参考球通光面积估计 mm²"]:[]),
     "Nyquist X lp/mm","Nyquist Y lp/mm","异常原因"];
   const sourceRow=(s,pos,r)=>[...positionRow(pos,r),s.wavelength_nm,s.spectral_weight,s.flux,s.weight,s.normalized_weight,
     s.image_x_mm,s.image_y_mm,s.dx_um,s.dy_um,s.arrived,s.launched,s.pupil_arrived,s.pupil_launched,s.pupil_grid,
     ...(huygens?[s.integrator,s.image_grid,s.pixel_x_um,s.window_um,s.edge_fraction,s.frequency_step_lp_mm,
       s.reference_cutoff_lp_mm,s.undersampled==null?null:s.undersampled?"有":"无",s.epd_mm]:[s.fft_grid]),
     ...(dual?[s.reference_radius_mm,s.cutoff_x_lp_mm,s.cutoff_y_lp_mm,s.max_step_waves]:[]),
+    ...(cone?[s.cone_sampling,s.half_angle_deg,s.passed_weight,s.reference_area_mm2]:[]),
     s.nyquist_x,s.nyquist_y,s.error??""];
   function sourceTable(rows,target) {
     analysisTable(sourceHeader,rows.map(row=>row.map(num)),target);

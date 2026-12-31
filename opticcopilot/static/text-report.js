@@ -409,13 +409,15 @@ function formatOptilandText(entry, options = {}) {
     ];
     if(d.reference_radius_mm!=null)out.push("主光线参考球 · "+(d.pupil_reference==="YZ"?"YZ 出瞳 · ":"")+
       "采样半径 "+textNum(d.reference_radius_mm)+" mm");
+    if(d.cone_sampling)out.push("半锥角 "+d.half_angle_deg+"° · "+coneSamplingLabel(d.cone_sampling)+
+      " · RMS 按立体角加权 · 通光占比 "+textNum(d.passed_weight,6)+" · 通量 "+textNum(d.flux,6));
     for (const [label, part] of [["子午 Py (Px=0)", d.sections?.tangential], ["弧矢 Px (Py=0)", d.sections?.sagittal]]) {
       if (!part?.pupil?.length) continue;
       out.push("", `${label} (到达/发射 ${part.arrived}/${part.launched}):`);
       out.push(textTable(
-        ["归一化瞳坐标", "OPD λ"],
-        part.pupil.map((p, i) => [textNum(p, 5), textNum(part.opd_waves?.[i], 6)]),
-        [true, true],
+        ["归一化瞳坐标", ...(part.angle_deg?["发射角 °"]:[]), "OPD λ"],
+        part.pupil.map((p, i) => [textNum(p, 5), ...(part.angle_deg?[textNum(part.angle_deg[i],6)]:[]), textNum(part.opd_waves?.[i], 6)]),
+        part.angle_deg?[true,true,true]:[true,true],
       ));
     }
     return out.join("\n");
@@ -489,6 +491,9 @@ function formatOptilandText(entry, options = {}) {
       if(row.sources.some(s=>s.cutoff_x_lp_mm!=null))
         lines.push(textTable(["波长 nm","采样半径 mm","X 带宽 lp/mm","Y 带宽 lp/mm","最大相邻 OPD 差 λ"],row.sources.map(s=>[
           s.wavelength_nm,textNum(s.reference_radius_mm),textNum(s.cutoff_x_lp_mm),textNum(s.cutoff_y_lp_mm),textNum(s.max_step_waves)])));
+      if(row.sources.some(s=>s.cone_sampling))
+        lines.push(textTable(["波长 nm","光锥采样","半锥角 °","通光立体角占比","参考球面积估计 mm²"],row.sources.map(s=>[
+          s.wavelength_nm,coneSamplingLabel(s.cone_sampling),textNum(s.half_angle_deg),textNum(s.passed_weight),textNum(s.reference_area_mm2)])));
       lines.push("共同采样上限 "+textNum(row.nyquist_lp_mm)+" lp/mm"+(row.undersampled?" · 存在混叠风险":""),
         textTable(["波长 nm","像面间距 μm","归一权重","异常原因"],row.sources.map(s=>[
           textWave(s.wavelength_nm),textNum(s.pixel_x_um),textNum(s.normalized_weight),s.error??""])),

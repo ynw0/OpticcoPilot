@@ -265,7 +265,7 @@ TOOLS = {
     "spot_matrix": (SpotMatrix, "逐结构、离焦、波长及视场追迹点列。centroid 或 chief 独立参考，common_centroid 或 common_chief 共用 line 谱线参考。返回质心、参考偏移、两种 RMS 和通光数。"),
     "wavefront": (
         Wavefront,
-        "实光线光程差分析，返回指定视场的 RMS、峰谷值及子午 Py / 弧矢 Px 的实际瞳轴采样截面，单位 λ。被挡光线返回空值。可去除倾斜与活塞。",
+        "实光线光程差分析，返回指定视场的 RMS、峰谷值及子午 Py / 弧矢 Px 的实际瞳轴采样截面，单位 λ。被挡光线返回空值。可去除倾斜与活塞。objectCone 按物方立体角加权，截面列出有符号发射角 °。",
     ),
     "aberrations": (
         Aberrations,

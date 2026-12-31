@@ -868,6 +868,8 @@ function independentParameterLabel(key,view) {
     const label={target:"靶标 / 场景",source_image_b64:"上传自定义图",image_size_px:"像面边长 px",
       psf_grid:"瞳面每轴点数",psf_zones:"径向分区数",object_distance_m:"目标物距 m",
       target_size_m:"目标物理宽 m",refocus_for_distance:"按物距自动对焦",
+      illumination_preset:"照明条件",scene_lux:"自定义照度 lux",exposure_ms:"曝光时间 ms",
+      quantum_efficiency:"量子效率 QE",read_noise_e:"读出噪声 e⁻",auto_gain:"自动增益 AGC",
       include_psf:"空变 PSF",include_illumination:"相对照度",include_distortion:"畸变与倍率色差",
       sensor_half_height_mm:"传感器半高 mm",mfd_um:"模场直径 μm",fiber_na:"光纤 NA（未填直径时）",
       decenter_x_um:"X 偏心 μm",decenter_y_um:"Y 偏心 μm",tilt_x_deg:"X 倾斜 °",tilt_y_deg:"Y 倾斜 °",
@@ -964,12 +966,28 @@ function addIndependentParameter(state,key,value,displayOnly=false) {
       reader.readAsDataURL(file);
     };
     readValue=()=>input.dataset.b64||null;
-  }else if(["mfd_um","fiber_na","sensor_half_height_mm","object_distance_m","target_size_m"].includes(key)){
+  }else if(["mfd_um","fiber_na","sensor_half_height_mm","object_distance_m","target_size_m","scene_lux"].includes(key)){
     input=document.createElement("input");
     input.type="number";input.step="any";input.min="0";
-    input.placeholder=key==="object_distance_m"?"无穷远 / 默认":key==="target_size_m"?"铺满全视场":"自动";
+    input.placeholder=key==="object_distance_m"?"无穷远 / 默认":key==="target_size_m"?"铺满全视场":key==="scene_lux"?"按预设照度":"自动";
     input.value=value??"";
     readValue=()=>input.value===""?null:input.valueAsNumber;
+  }else if(state.view==="image_simulation"&&key==="illumination_preset"){
+    input=document.createElement("select");
+    const presets=[
+      ["daylight","日光 · 理想无噪声"],
+      ["overcast","阴天 · 1000 lux"],
+      ["twilight","黄昏 / 黎明 · 10 lux"],
+      ["urban_night","城市夜景 · 1 lux"],
+      ["full_moon","满月夜 · 0.1 lux"],
+      ["quarter_moon","半月夜 · 0.01 lux"],
+      ["starlight","星光夜 · 0.001 lux (1 mlux)"],
+      ["overcast_starlight","阴天无月星光 · 0.0001 lux"],
+      ["custom_lux","自定义照度 (填写 lux)"],
+    ];
+    for(const [id,title] of presets)input.add(new Option(title,id));
+    input.value=value;
+    readValue=()=>input.value;
   }else if((state.view==="image_simulation"&&["target","psf_grid"].includes(key))||
            (state.view==="fiber_coupling"&&key==="grid")){
     input=document.createElement("select");
@@ -1354,7 +1372,12 @@ function setupWindowSettings(state,details,spec){
     }
     if(state.view==="through_focus"||state.view==="opd"||state.view==="zernike")show("rings",engine!=="zemax");
     if(state.view==="opd")show("section_points",engine!=="zemax");
-    if(state.view==="image_simulation")show("source_image_b64",fields.target?.value==="custom");
+    if(state.view==="image_simulation"){
+      show("source_image_b64",fields.target?.value==="custom");
+      const lowLight=fields.illumination_preset&&fields.illumination_preset.value!=="daylight";
+      show("scene_lux",fields.illumination_preset?.value==="custom_lux");
+      for(const k of ["exposure_ms","quantum_efficiency","read_noise_e","auto_gain"])show(k,lowLight);
+    }
     if(state.view==="zernike")syncIndependentZernike(fields,engine);
     if(fields.mtfMode){
       show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");

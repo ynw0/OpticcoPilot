@@ -487,6 +487,15 @@ function renderDiagnostic(view,data,args,display,panel){
       }
       panel.append(bar(...distItems));
     }
+    const il = data.illumination_simulation;
+    if (il) {
+      const luxTxt = il.scene_lux < 0.01 ? il.scene_lux.toExponential(1) : fmt(il.scene_lux, 4);
+      panel.append(bar(
+        `照度 ${luxTxt} lux · F/${fmt(il.working_fno, 2)} · 曝光 ${fmt(il.exposure_ms, 1)} ms · QE ${fmt(il.quantum_efficiency * 100, 0)}%`,
+        `平均信号 ${fmt(il.mean_signal_e, 1)} e⁻ · 读噪 ${fmt(il.read_noise_e, 1)} e⁻ · SNR ${fmt(il.mean_snr_db, 1)} dB`,
+        il.auto_gain ? `AGC 增益 ${fmt(il.gain_applied, 1)}×` : "固定增益 1×",
+      ));
+    }
     panel.append(bar(
       `最大畸变 ${fmt(s.max_distortion_pct, 3)}%`,
       `最大场相对照度 ${fmt(s.corner_illumination_pct, 2)}%`,
@@ -1088,6 +1097,12 @@ function analysisRequest(view,plot) {
       object_distance_m: null,
       target_size_m: null,
       refocus_for_distance: false,
+      illumination_preset: "daylight",
+      scene_lux: null,
+      exposure_ms: 33.3,
+      quantum_efficiency: 0.65,
+      read_noise_e: 2.0,
+      auto_gain: true,
       image_size_px: 256,
       psf_grid: 64,
       psf_zones: 3,

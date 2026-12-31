@@ -68,6 +68,22 @@ class ImageSimulation(Model):
         default=False,
         description="填写物距时是否自动近轴对焦到该物距（关闭则保持当前像面位置以观察真实离焦模糊）",
     )
+    illumination_preset: Literal[
+        "daylight", "overcast", "twilight", "urban_night",
+        "full_moon", "quarter_moon", "starlight", "overcast_starlight", "custom_lux",
+    ] = Field(
+        default="daylight",
+        description="场景照度预设：daylight(默认无噪声)、overcast(1000 lx)、twilight(10 lx)、urban_night(1 lx)、full_moon(0.1 lx)、quarter_moon(0.01 lx)、starlight(0.001 lx 星光)、overcast_starlight(0.0001 lx 极暗星光)、custom_lux",
+    )
+    scene_lux: float | None = Field(
+        default=None,
+        gt=0,
+        description="自定义场景照度（lux）；填写后优先于预设照度",
+    )
+    exposure_ms: float = Field(default=33.3, gt=0, le=10000.0, description="传感器曝光时间（ms，默认 33.3 ms ≈ 30 fps）")
+    quantum_efficiency: float = Field(default=0.65, gt=0, le=1.0, description="传感器量子效率 QE")
+    read_noise_e: float = Field(default=2.0, ge=0, le=100.0, description="传感器读出噪声（e- RMS）")
+    auto_gain: bool = Field(default=True, description="低照度时是否启用自动增益（AGC）提亮显示噪声与信噪比")
     psf_grid: Literal[32, 64, 128] = Field(default=64, description="Optiland FFT PSF 光瞳采样网格")
     psf_zones: int = Field(default=3, ge=2, le=5, description="径向空变 PSF 采样区数（中心到边缘）")
     include_distortion: bool = Field(default=True, description="是否施加真实主光线畸变与倍率色差")
@@ -145,6 +161,99 @@ def _scale_target_for_distance(img: np.ndarray, fill_ratio: float) -> np.ndarray
         cropped = pil.crop((off, off, off + crop, off + crop)).resize((n, n), Image.Resampling.LANCZOS)
         return np.asarray(cropped, dtype=float) / 255.0
     return img
+
+
+
+_ILLUMINATION_LUX = {
+    "daylight": 10000.0,
+    "overcast": 1000.0,
+    "twilight": 10.0,
+    "urban_night": 1.0,
+    "full_moon": 0.1,
+    "quarter_moon": 0.01,
+    "starlight": 0.001,
+    "overcast_starlight": 0.0001,
+}
+
+
+def _apply_low_light_radiometry(
+    sim_img: np.ndarray,
+    inside_mask: np.ndarray,
+    *,
+    scene_lux: float,
+    working_fno: float,
+    pixel_pitch_um: float,
+    exposure_ms: float,
+    qe: float,
+    read_noise_e: float,
+    auto_gain: bool,
+    preset: str,
+) -> tuple[np.ndarray, dict]:
+    """按 E_sensor = E_scene * rho * T / (4 * F#^2) 计算像元光电子数，叠加泊松散粒噪声与高斯读出噪声。"""
+    # 555 nm 视见函数：1 lux = 1 lm/m^2 ≈ 4.09e15 photons / (s * m^2)
+    photons_per_lux_s_m2 = 4.09e15
+    transmittance = 0.85
+    max_reflectance = 0.90
+    pixel_area_m2 = (pixel_pitch_um * 1e-6) ** 2
+    t_s = exposure_ms * 1e-3
+    fno = max(0.5, float(working_fno))
+
+    # 满白 (sim_img = 1.0) 对应的光电子数
+    full_white_e = (
+        scene_lux * max_reflectance * transmittance / (4.0 * fno * fno)
+        * photons_per_lux_s_m2 * pixel_area_m2 * t_s * qe
+    )
+    signal_e = np.clip(sim_img, 0.0, 1.0) * full_white_e
+    dark_e = 0.5 * t_s  # 典型室温暗电流 ~0.5 e-/s
+
+    rng = np.random.default_rng(20261230)
+    lam = np.clip(signal_e + dark_e, 0.0, 1e12)
+    noisy_e = rng.poisson(lam).astype(float) - dark_e
+    if read_noise_e > 0:
+        noisy_e = noisy_e + rng.normal(0.0, read_noise_e, size=noisy_e.shape)
+
+    # 仅在有效圆形视场内统计平均信号与信噪比
+    valid_sig = signal_e[inside_mask] if inside_mask.any() else signal_e.ravel()
+    mean_sig_e = float(np.mean(valid_sig)) if valid_sig.size else 0.0
+    peak_sig_e = float(np.percentile(valid_sig, 99.0)) if valid_sig.size else 0.0
+    noise_rms = math.sqrt(max(mean_sig_e, 0.0) + dark_e + read_noise_e * read_noise_e)
+    mean_snr_db = float(20.0 * math.log10(mean_sig_e / noise_rms)) if mean_sig_e > 1e-6 and noise_rms > 0 else -99.0
+
+    # 标称白电平满阱参考（约 2500 e- 对应 1.0）
+    nominal_full_e = 2500.0
+    if auto_gain:
+        ref_e = max(peak_sig_e, full_white_e * 0.65, 1e-6)
+        gain = min(4096.0, nominal_full_e / ref_e)
+    else:
+        gain = 1.0
+
+    out = np.clip((noisy_e * gain) / nominal_full_e, 0.0, 1.0)
+    # 极暗星光下彩色通道做轻度暗视觉去饱和（接近人眼/星光夜视微光色彩响应）
+    if out.ndim == 3 and scene_lux <= 0.05:
+        sat = max(0.25, min(1.0, (math.log10(max(scene_lux, 1e-5)) + 5.0) / 3.7))
+        luma = 0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2]
+        out = np.clip(luma[:, :, None] + sat * (out - luma[:, :, None]), 0.0, 1.0)
+
+    if inside_mask.any():
+        if out.ndim == 3:
+            out = np.where(inside_mask[:, :, None], out, 0.0)
+        else:
+            out = np.where(inside_mask, out, 0.0)
+
+    return out, {
+        "preset": preset,
+        "scene_lux": float(scene_lux),
+        "working_fno": float(fno),
+        "exposure_ms": float(exposure_ms),
+        "quantum_efficiency": float(qe),
+        "read_noise_e": float(read_noise_e),
+        "auto_gain": bool(auto_gain),
+        "full_white_e": float(full_white_e),
+        "mean_signal_e": mean_sig_e,
+        "peak_signal_e": peak_sig_e,
+        "mean_snr_db": mean_snr_db,
+        "gain_applied": float(gain),
+    }
 
 
 def _build_target_image(spec: ImageSimulation, color: bool) -> np.ndarray:
@@ -495,6 +604,30 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
     ref_zones, max_dist_pct, corner_ri_pct = channel_cache[ref_line]
     # 只在参考色覆盖的圆形视场内比较标准差，排除视场外的黑边。
     inside = rr_mm <= (full_height_mm if spec.include_distortion else ideal_h[-1])
+
+    illum_info = None
+    active_lux = spec.scene_lux if spec.scene_lux is not None else (
+        None if spec.illumination_preset == "daylight" else _ILLUMINATION_LUX.get(spec.illumination_preset)
+    )
+    if active_lux is not None:
+        try:
+            wfno = abs(float(ref_sys.paraxial.FNO()))
+            if not math.isfinite(wfno) or wfno <= 0:
+                wfno = 2.0
+        except Exception:
+            wfno = 2.0
+        sim_img, illum_info = _apply_low_light_radiometry(
+            sim_img, inside,
+            scene_lux=float(active_lux),
+            working_fno=wfno,
+            pixel_pitch_um=float(sensor_pitch_um),
+            exposure_ms=float(spec.exposure_ms),
+            qe=float(spec.quantum_efficiency),
+            read_noise_e=float(spec.read_noise_e),
+            auto_gain=bool(spec.auto_gain),
+            preset=spec.illumination_preset,
+        )
+
     src_std = float(np.std(source_img[inside])) if inside.any() else 0.
     contrast_retention = float(np.std(sim_img[inside])) / src_std if src_std > 0 else None
 
@@ -519,6 +652,7 @@ def image_simulation(lens: Lens, spec: ImageSimulation) -> dict:
             "contrast_retention": contrast_retention,
         },
         "distance_simulation": dist_info,
+        "illumination_simulation": illum_info,
         "psf_zones": ref_zones,
         "source_png_b64": _encode_png_b64(source_img),
         "simulated_png_b64": _encode_png_b64(sim_img),

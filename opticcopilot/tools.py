@@ -177,7 +177,7 @@ TOOLS = {
         FieldConversion,
         "在视场角(angle)、物高(object_height)、近轴像高(paraxial_image_height)和实像高(real_image_height)之间精确换算当前镜头的二维 (X, Y) 视场坐标。",
     ),
-    "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。"),
+    "solve_report": (Empty, "复核当前镜头的参数求解，给出解值、参考条件、目标、实算值与残差。环曲面可同列拾取 radius_x 和 Y 向 a2–a14 偶次项，X 平直按 0 拾取。"),
     "reverse_elements": (
         ReverseElements,
         "只读复核同轴透射镜组翻转。first、last 是完整镜组首末面，包含两端。使用原工况复算，"
@@ -241,8 +241,9 @@ TOOLS = {
     "substitute": (Substitution, "逐项替换指定面后的目录材料，按当前规则重算几何。可选 preserve_power_nm 指定工作谱线，替换时保持该片基准近轴光焦度，单片联调两面，胶合件只调空气侧。"
         "field_comparison 列出逐工况 RMS 变化，alternative 保留通过约束的处方供审阅。可指定 optimization 对原材料和各替换候选按同一方案真实重优化，优化后光焦度可改变。"
         "material_constraints 使用实查目录折射率/阿贝数/温区热色散和用户提供的可供货、报价及来源，缺失采购信息不视为满足硬约束。仅当满足全部条件且相对同条件原材料改善或解除材料限制时返回顶层 candidate。"),
-    "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查最大 RMS，指定 frequency_lp_mm 改查逐色最低 FFT MTF。"
-                 "多谱线可设 polychromatic=true 查复色最弱场和逐色复 OTF 贡献。逐色列出实光线、三级贡献和近轴 YNI。"
+    "diagnose": (Diagnosis, "按 plan 的结构、谱线和视场查径向或 X/Y 最大 RMS，指定 frequency_lp_mm 改查逐色最低 FFT MTF。"
+                 "多谱线可设 polychromatic=true 查复色最弱场和逐色复 OTF 贡献。逐色列出实光线及适用的三级贡献和近轴 YNI。"
+                 "同轴透射柱面和环曲面给出双轴焦距及方向 RMS。"
                  "仅在已有界限内逐变量正负试调，复算全部工况，不修改镜头。"),
     "engineering": (Engineering, "系统工程分析。surface 按面号输出矢高、斜率、曲率，柱面和环曲面分别输出 XZ、YZ 截面。"
                     "同轴透射柱面和环曲面的惠更斯 PSF 与 MTF 按两轴估计带宽，检查 undersampled 和外圈能量。"

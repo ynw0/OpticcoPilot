@@ -5,7 +5,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from .aberrations import SingleRay, seidel_contributions, single_ray, yni_contributions
+from .aberrations import SingleRay, seidel_contributions, trace_path, yni_contributions
 from .design import Optimization, Variable, field_label, summary
 from .imaging import optic, polychromatic_field
 from .jobs import progress
@@ -14,8 +14,11 @@ from .reporting import _mtf_at
 
 
 class DiagnosticSettings(Model):
+    rms_axis: Literal["radial", "x", "y"] | None = Field(
+        default=None, description="几何 RMS 诊断方向，默认沿用方案 rms_axis。指定频率时改查双方向 FFT MTF。"
+    )
     frequency_lp_mm: Positive | None = Field(
-        default=None, description="省略时查最大 RMS 半径。指定频率时查子午和弧矢方向的最低 FFT MTF。"
+        default=None, description="省略时查所选方向的最大 RMS。指定频率时查 T、S 两方向的最低 FFT MTF。"
     )
     polychromatic: bool = Field(default=False, description="指定频率后设为 true，按多谱线复色 FFT MTF 诊断和试调。默认逐谱线。")
     rings: int | None = Field(default=None, ge=2, le=64, description="默认沿用方案复核环数")
@@ -27,8 +30,9 @@ class Diagnosis(DiagnosticSettings):
     plan: Optimization = Field(default_factory=Optimization)
 
 
-def _measure(lens, limits, spec):
+def _measure(lens, limits, spec, metric):
     frequency = spec.frequency_lp_mm
+    direction = {"rms_x_um": "X", "rms_y_um": "Y"}.get(metric)
     result = summary(lens, limits, spec.rings, observation=frequency, grid=spec.grid)
     states = result.get("configurations") or [result]
     readings = []
@@ -53,7 +57,7 @@ def _measure(lens, limits, spec):
                 condition = dict(configuration=state.get("name", "基准"), wavelength_nm=line["wavelength_nm"],
                                  **field_identity(field), arrived=field["arrived"], launched=field["launched"])
                 if frequency is None:
-                    readings.append(dict(condition, axis=None, value=field["rms_um"]))
+                    readings.append(dict(condition, axis=direction, value=field[metric]))
                 else:
                     for axis in ("T", "S"):
                         reading = field["mtf"][axis]
@@ -68,18 +72,14 @@ def _measure(lens, limits, spec):
     return result, readings, index
 
 
-def _surface_evidence(lens, worst):
-    line = lens.wavelengths.index(worst["wavelength_nm"])
+def _rotational_evidence(lens, line, worst):
     angle = worst["field_deg"]
     # Optiland 用最大场归一化主光线。只更改分析场，不重解依赖原场点的镜头。
     seidel = not lens.has_2d_fields and lens.field_type == "angle" and angle >= 0
     field_lens = lens.model_copy(update={"fields": [0.0, angle] if angle else [0.0],
                                          "fields_x": None, "field_weights": None}) if seidel else lens
     system = optic(field_lens, line)
-    condition = dict(configuration=worst["configuration"], wavelength_nm=worst["wavelength_nm"],
-                     aiming=lens.aiming, pupil_reference="per_wavelength",
-                     **field_identity(worst))
-    data = dict(condition=condition, yni=yni_contributions(lens, line, system), rays=[])
+    data = dict(yni=yni_contributions(lens, line, system))
     try:
         if not seidel:
             raise ValueError("逐面三级像差诊断仅支持非负 Y 方向的一维角度场。")
@@ -88,12 +88,29 @@ def _surface_evidence(lens, worst):
         data["seidel"] = seidel_contributions(field_lens, system.aberrations.seidels_per_surface())
     except (ValueError, ArithmeticError) as exc:
         data["seidel_error"] = str(exc)
-    # 在实际问题场上追迹中心瞳及两侧边缘。保留首个被截面，避免把截光坐标当作像面落点。
-    for side in (-1, 0, 1):
-        px, py = (side, 0) if worst["axis"] == "S" else (0, side)
+    return data
+
+
+def _surface_evidence(lens, worst, lines):
+    line = lens.wavelengths.index(worst["wavelength_nm"])
+    if lens.has_toroid:
+        # 从选中的结构、谱线、场号取同一次追迹的双轴数据，避免用单轴 YNI 和赛德尔项。
+        result = lines[line]
+        field = result["fields"][worst["field_number"]-1]
+        data = dict(paraxial_axes=result.get("paraxial_axes"), paraxial_note=result["paraxial_note"],
+                    spot={key: field[key] for key in ("rms_um", "rms_x_um", "rms_y_um")})
+        pupil = [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)]
+    else:
+        data = _rotational_evidence(lens, line, worst)
+        pupil = [(side, 0) if worst["axis"] in ("S", "X") else (0, side) for side in (-1, 0, 1)]
+    data["condition"] = dict(configuration=worst["configuration"], wavelength_nm=worst["wavelength_nm"],
+                             aiming=lens.aiming, pupil_reference="per_wavelength", **field_identity(worst))
+    data["rays"] = []
+    system = optic(lens, line)
+    for px, py in pupil:
         sample = dict(px=px, py=py)
         try:
-            ray = single_ray(lens, SingleRay(line=line, field_number=worst["field_number"], px=px, py=py))
+            ray = trace_path(system, lens, SingleRay(line=line, field_number=worst["field_number"], px=px, py=py))
             sample.update(arrived=ray["arrived"], first_failed_surface=ray["first_failed_surface"], path=[
                 dict(surface=p["surface"], xyz_mm=p["xyz_mm"] if p["passed"] else None,
                      incidence_deg=p["incidence_deg"], passed=p["passed"], error=p.get("error")) for p in ray["path"]
@@ -111,7 +128,7 @@ def _spectral_evidence(lens, lines, worst, frequency):
     for line, source in zip(lines, field["sources"], strict=True):
         hit = line["fields"][i]
         source.update(arrived=hit["arrived"], launched=hit["launched"], rms_um=hit["rms_um"])
-        by_wave.append(_surface_evidence(lens, dict(worst, wavelength_nm=line["wavelength_nm"])))
+        by_wave.append(_surface_evidence(lens, dict(worst, wavelength_nm=line["wavelength_nm"]), lines))
     field["condition"] = dict(configuration=worst["configuration"], **field_identity(worst),
                               aiming=lens.aiming, polarization=lens.polarization, pupil_reference="per_wavelength",
                               frequency_lp_mm=frequency, axis=worst["axis"])
@@ -120,22 +137,24 @@ def _spectral_evidence(lens, lines, worst, frequency):
 
 
 def diagnose(lens: Lens, spec: Diagnosis):
-    require_coaxial(lens, "同轴像差诊断与试步")
+    require_coaxial(lens, "同轴像差诊断与试步", allow_toroidal=True)
     require_transmissive(lens, "像差诊断与试步")
     if spec.polychromatic and (spec.frequency_lp_mm is None or len(lens.wavelengths) < 2):
         raise ValueError("复色 MTF 诊断需要至少两条谱线和正的空间频率 frequency_lp_mm。")
     plan = spec.plan
     progress("像质诊断 · 逐结构复核", 0)
-    base, readings, index = _measure(lens, plan.limits, spec)
+    axis = spec.rms_axis or plan.limits.rms_axis
+    metric = "rms_um" if axis == "radial" else f"rms_{axis}_um"
+    if spec.frequency_lp_mm is not None:
+        metric = "polychromatic_mtf" if spec.polychromatic else "mtf"
+    base, readings, index = _measure(lens, plan.limits, spec, metric)
     worst = readings[index]
     state = next(s for s in base.get("configurations", [base]) if s.get("name", "基准") == worst["configuration"])
     problem = lens if worst["configuration"] == "基准" else Lens.model_validate(state["lens"])
     if spec.polychromatic:
-        metric = "polychromatic_mtf"
         evidence = _spectral_evidence(problem, state["lines"], worst, spec.frequency_lp_mm)
     else:
-        metric = "rms_um" if spec.frequency_lp_mm is None else "mtf"
-        evidence = _surface_evidence(problem, worst)
+        evidence = _surface_evidence(problem, worst, state["lines"])
     report = dict(kind="diagnose", lens_name=lens.name,
                   sampling={**spec.model_dump(exclude={"plan"}), "rings": base["rings"]},
                   min_ray_fraction=state["requirements"]["min_ray_fraction"],
@@ -171,7 +190,7 @@ def diagnose(lens: Lens, spec: Diagnosis):
             point[i] = value
             try:
                 candidate, limits = plan.at_point(lens, point)
-                after, measured, new_index = _measure(candidate, limits, spec)
+                after, measured, new_index = _measure(candidate, limits, spec, metric)
             except (ValueError, ArithmeticError) as exc:
                 trial["error"] = str(exc)
                 continue

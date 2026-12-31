@@ -395,7 +395,8 @@ function openPlan(mode, action = mode, proposal = null, manual = false, appendOp
     $(id).onclick = () => {
       const existing = Array.from($("variables").rows, row => row.parameters());
       current.surfaces.forEach((s,i) => {
-        if(parameter==="radius" && s.radius_x!=null && !existing.some(x=>x.surface===i+1 && x.parameter==="radius_x")){
+        if(parameter==="radius" && s.radius_x!=null && !controlled(i+1,"radius_x") &&
+           !existing.some(x=>x.surface===i+1 && x.parameter==="radius_x")){
           const delta=Math.abs(s.radius_x)*0.1;
           addRow({surface:i+1,parameter:"radius_x",lower:s.radius_x-delta,upper:s.radius_x+delta});
         }

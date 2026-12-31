@@ -44,25 +44,27 @@ function diagnosisDialog(fromMtf=null) {
   const rings=fromMtf?.rings??plan.limits?.verification_rings??$("rings").valueAsNumber,
     grid=fromMtf?.grid??+$("grid").value;
   metric.setAttribute("aria-label","诊断指标");
-  metric.add(new Option("最大 RMS 半径","rms"));
+  metric.add(new Option("最大 RMS 半径","radial"));
+  metric.add(new Option("最大 X 向 RMS","x"));
+  metric.add(new Option("最大 Y 向 RMS","y"));
   if(lens.wavelengths.length>1)metric.add(new Option("最低复色 FFT MTF · T / S","poly"));
   metric.add(new Option("最低单色 FFT MTF · T / S","mtf"));
-  if(fromMtf)metric.value="poly";
+  metric.value=fromMtf?"poly":plan.limits?.rms_axis??"radial";
   Object.assign(frequency,{type:"number",min:0,step:"any",value:fromMtf?.frequency??plan.limits?.frequency_lp_mm??$("frequency").value});
   Object.assign(step,{type:"number",min:0,max:100,step:"any",value:hasDesignVariables(plan)?1:0,
     required:true,disabled:!hasDesignVariables(plan)});
   const freqEntry=document.createElement("label");
   freqEntry.append("频率 ",frequency," lp/mm");
-  metric.onchange=()=>{freqEntry.hidden=metric.value==="rms";};
+  metric.onchange=()=>{freqEntry.hidden=!["mtf","poly"].includes(metric.value);};
   metric.onchange();
   const run=control("开始诊断",()=>guard(async()=>{
     if(!step.reportValidity())return;
     const args={plan,rings,grid,probe_fraction:+step.value/100};
-    if(metric.value!=="rms"){
+    if(!freqEntry.hidden){
       if(!(frequency.valueAsNumber>0))throw Error("请输入正的空间频率。");
       args.frequency_lp_mm=frequency.valueAsNumber;
       args.polychromatic=metric.value==="poly";
-    }
+    }else args.rms_axis=metric.value;
     const body={lens,args};
     $("workspaceInfo").close();
     await queueCalculation("diagnose",body,result=>{
@@ -80,7 +82,7 @@ function diagnosisDialog(fromMtf=null) {
       $("workspaceInfo").close();openPlan("optimize");
     }))),
     reportElement("p",hasDesignVariables(plan)?"仅试调有上下限的变量，填 0 可跳过。每次复算所有工况，保留原镜头。":
-      "未设变量，仅定位最差工况并分析逐面贡献。"),
+      "未设变量，仅定位最差工况并追迹实光线。"),
     reportElement("p","未设评价行默认按加权 RMS² 评价；最低通光默认 100%。"),
     expandable("当前方案与约束",()=>JSON.stringify(plan,null,2)),bar(run));
 }
@@ -115,14 +117,14 @@ function diagnosisPanel(data) {
   const panel=info("像质诊断 · Optiland · "+data.lens_name), sampling=data.sampling, worst=data.worst;
   panel.classList.add("opticalDiagnosis");
   const poly=data.metric==="polychromatic_mtf",mtf=poly||data.metric==="mtf",
-    metric=mtf?(poly?"复色":"单色")+" MTF · "+sampling.frequency_lp_mm+" lp/mm":"逐色质心 RMS μm";
+    metric=mtf?(poly?"复色":"单色")+" MTF · "+sampling.frequency_lp_mm+" lp/mm":
+      (worst.axis?worst.axis+" 向 RMS":"质心 RMS 半径")+" μm";
   const condition=r=>[r.configuration,r.wavelength_nm!=null?textWave(r.wavelength_nm)+" nm":null,
     opticalFieldLabel(r),r.axis].filter(Boolean).join(" · ");
   const num=n=>String(+n.toPrecision(7)),evidence=data.evidence;
   function parameter(t) {
     const surface=t.group_end?"S"+t.surface+"–S"+t.group_end+" 镜组位移 mm":
-      "S"+t.surface+" "+surfaceParams.find(([key])=>key===t.parameter)[1]+
-      (t.parameter.startsWith("a")?" mm^"+(1-Number(t.parameter.slice(1))):"");
+      "S"+t.surface+" "+parameterLabel(t.parameter);
     return (t.configuration?t.configuration+" 增量 · ":"共享 · ")+surface;
   }
   const trial=data.recommended==null?null:data.trials[data.recommended];
@@ -166,9 +168,23 @@ function diagnosisPanel(data) {
     tabs.push(button);nav.append(button);
   }
   if(poly)tab("光谱贡献",()=>spectralDiagnosis(body,evidence));
-  tab("逐面贡献",line=>{
+  const first=poly?evidence.by_wavelength[0]:evidence;
+  tab(first.spot?"双轴像质":"逐面贡献",line=>{
     const at=line.condition??worst;
     body.append(reportElement("strong",condition(at)));
+    if(line.spot){
+      const spot=line.spot;
+      opticalTable(body,"质心 RMS · μm",["径向","X","Y"],[[spot.rms_um,spot.rms_x_um,spot.rms_y_um]]);
+      if(line.paraxial_axes)opticalTable(body,"方向近轴数据 · "+textWave(at.wavelength_nm)+" nm",
+        ["截面","焦距 mm","后焦距 mm","入瞳直径 mm","像距 mm","像方 F/#","工作 F/#"],
+        ["x","y"].map(axis=>{
+          const p=line.paraxial_axes[axis];
+          return [axis.toUpperCase()+"Z",p.efl_mm,p.bfl_mm,p.epd_mm,p.image_distance_mm,p.image_fno,p.paraxial_working_fno];
+        }));
+      else body.append(reportElement("p",line.paraxial_note));
+      if(mtf)body.append(reportElement("p","T 沿像面 Y，S 沿像面 X。"));
+      return;
+    }
     if(line.seidel){
       body.append(reportElement("p",line.seidel.note));
       showSeidelTable(body,line.seidel,textWave(at.wavelength_nm));

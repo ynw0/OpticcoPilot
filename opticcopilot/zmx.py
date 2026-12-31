@@ -12,7 +12,7 @@ from .materials_catalog import C_LINE, D_LINE, F_LINE
 from .model import MAX_WAVELENGTHS, Environment, Lens, Model, glass_indices
 from .zemax_data import BUILTIN_COATING, coating_source, decode, files, film_stack, read
 from .zmx_configurations import import_configurations
-from .zmx_controls import RECORDS, asphere_parameter, bind_variables, glass_tokens, import_controls
+from .zmx_controls import RECORDS, bind_variables, column_parameter, glass_tokens, import_controls, parameter_scale
 from .zmx_merit import MERIT_KEYS, import_merit
 
 
@@ -408,9 +408,8 @@ def _surface(row, sources, primary, previous, archive_id, scale, glass):
             v = _number(record, 1)
             if not v:
                 continue
-            key = asphere_parameter(row, int(record[0]))
-            # z_mm(r) = scale * z_source(r/scale)，A_p 的量纲为长度的 1-p 次方。
-            surface[key] = v / scale**(int(key[1:])-1)
+            key = column_parameter(kind, int(record[0]))
+            surface[key] = v * parameter_scale(key, scale)
     surface["coating"] = "fresnel" if previous != medium else "ideal"
     if row.get("COAT"):
         name = row["COAT"][0]

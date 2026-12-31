@@ -3,7 +3,7 @@
 import math
 
 from .design import Limits, Optimization, resolved_configurations
-from .zmx_controls import asphere_parameter
+from .zmx_controls import TOROIDAL_PARAMS, column_parameter, parameter_scale
 
 
 def _aperture(lens, scale):
@@ -63,16 +63,16 @@ def import_configurations(header, rows, lens, scale):
                 physical = {j: scale/v for j, v in values.items()}
             else:
                 if key == "PRAM":
-                    name = asphere_parameter(rows[face], param)
-                    factor = scale**(1-int(name[1:]))
+                    name = column_parameter(rows[face]["TYPE"][0].upper(), param)
+                    factor = parameter_scale(name, scale)
                 elif key == "THIC":
                     name, factor = "gap", scale
                 else:  # CONN
                     name, factor = "conic", 1
-                reference = getattr(base, name) / factor
+                reference = base.parameter_value(name) / factor
                 physical = {j: v*factor for j, v in values.items()}
             for j, cfg in columns.items():
-                delta = physical[j] - getattr(base, name)
+                delta = physical[j] - base.parameter_value(name)
                 cfg["offsets"].append(dict(surface=face, parameter=name, delta=delta))
         if not math.isclose(reference, values[active], rel_tol=1e-9):
             raise ValueError(f"{target} 在结构 {active} 中为 {values[active]:g}，与镜头记录 {reference:g} 不一致。")
@@ -100,8 +100,8 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
         if all(v == values[0] for v in values):
             return
         if face:
-            power = param * (2 if surfaces[face]["TYPE"] == "EVENASPH" else 1)
-            field = {"THIC": "gap", "CRVT": "radius", "CONN": "conic", "PRAM": f"a{power}"}[key]
+            field = (column_parameter(surfaces[face]["TYPE"], param) if key == "PRAM"
+                     else {"THIC": "gap", "CRVT": "radius", "CONN": "conic"}[key])
             if field in controls[face]:
                 if lens.is_solved(face, field):
                     return  # 已由镜头数据表中的求解联动，不能再由结构表重复控制。
@@ -119,9 +119,11 @@ def export_configurations(lens, configurations, scale, surfaces, controls):
         emit("THIC", i, [s.gap/scale for s in group])
         emit("CRVT", i, [scale/s.radius if s.radius else 0 for s in group])
         emit("CONN", i, [s.conic for s in group])
-        if any(s.asphere != group[0].asphere for s in group):
-            if group[0].is_toroidal:
-                raise ValueError(f"S{i} 的环曲面系数随结构变化，暂不能写入 PRAM。")
+        if group[0].is_toroidal:
+            for column, name in enumerate(TOROIDAL_PARAMS, 1):
+                factor = parameter_scale(name, scale)
+                emit("PRAM", i, [s.parameter_value(name)/factor for s in group], column)
+        elif any(s.asphere != group[0].asphere for s in group):
             surface = surfaces[i]
             step = 1 if surface["TYPE"] == "ODDASPHE" or any(any(s.asphere[::2]) for s in group) else 2
             if step == 1 and any(s.a9 or s.a10 for s in group):

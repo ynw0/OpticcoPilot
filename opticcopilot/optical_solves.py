@@ -119,7 +119,7 @@ def solve_report(lens):
         if key.startswith("a"):
             unit = f"mm^{1-int(key[1:])}"
         row = dict(rule=rule.model_dump(), value=value, unit=unit)
-        if key == "radius":
+        if key in ("radius", "radius_x"):
             row["curvature_per_mm"] = 1/value if value is not None else 0.0
         if isinstance(rule, MaterialPickup):
             source = surfaces[rule.source-1]
@@ -129,8 +129,8 @@ def solve_report(lens):
             continue
         if isinstance(rule, Pickup):
             source = rule.source_parameter or key
-            target = rule.factor*getattr(surfaces[rule.source-1], source)+rule.offset
-            actual, reference = value, f"S{rule.source}.{source}"
+            target = rule.factor*surfaces[rule.source-1].parameter_value(source)+rule.offset
+            actual, reference = surface.parameter_value(key), f"S{rule.source}.{source}"
         elif isinstance(rule, TrackLength):
             target, reference = rule.target_mm, f"S{rule.start} → S{rule.end}"
             actual = math.fsum(s.gap for s in surfaces[rule.start-1:rule.end-1])

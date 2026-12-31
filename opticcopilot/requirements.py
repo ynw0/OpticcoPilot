@@ -421,7 +421,7 @@ def validate_requirements(record: RequirementsRecord):
                 parameter = variable.parameter.strip().lower()
                 specification = (
                     ("mm", _LENGTH)
-                    if parameter in ("radius", "gap", "clear", "object_distance")
+                    if parameter in ("radius", "radius_x", "gap", "clear", "object_distance")
                     else ("1", _RATIO)
                     if parameter == "conic"
                     else None

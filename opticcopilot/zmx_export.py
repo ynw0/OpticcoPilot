@@ -15,7 +15,7 @@ from .model import Lens, glass_indices, require_coaxial, require_transmissive
 from .zemax_data import coatings, film_stack, film_table
 from .zmx import MM_PER_UNIT, XY_POLY_ORDER, ZmxUnit
 from .zmx_configurations import export_aperture, export_configurations
-from .zmx_controls import TOROIDAL_PARAMS, export_controls
+from .zmx_controls import TOROIDAL_PARAMS, export_controls, parameter_scale
 from .zmx_merit import export_merit
 
 
@@ -208,9 +208,8 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
             from optiland.fileio.zemax.surfaces import get_handler
 
             raw = get_handler("TOROIDAL").format(SimpleNamespace(geometry=s.toroidal_geometry()))
-            row["PARM_1"] = raw["PARM_1"]/scale
-            for j in range(2, 9):
-                row[f"PARM_{j}"] = raw[f"PARM_{j}"]*scale**(2*(j-1)-1)
+            for j, parameter in enumerate(TOROIDAL_PARAMS, 1):
+                row[f"PARM_{j}"] = raw[f"PARM_{j}"]/parameter_scale(parameter, scale)
         if s.apertures:
             region = s.apertures[0]
             if len(s.apertures) > 1 or region.shape == "polygon" or (region.rotation_deg and region.shape != "circle"):
@@ -337,7 +336,7 @@ def export_zmx(lens: Lens, line: int, unit: ZmxUnit = "MM", configurations=(), v
                 for slot, val in enumerate(s.zernike_coeffs, 1):
                     lines.append(f"  XDAT {slot + 2} {val / scale:.16E} 0 0 0")
             for parameter, code in face.items():
-                if parameter.startswith("a") and not getattr(s, parameter):
+                if (parameter.startswith("a") or parameter == "radius_x") and not s.parameter_value(parameter):
                     column = TOROIDAL_PARAMS.index(parameter)+1 if s.is_toroidal else int(parameter[1:])//steps[index]
                     lines.extend([f"  PARM {column} 0", "  "+code])
     merit_records, merit_rows = export_merit(

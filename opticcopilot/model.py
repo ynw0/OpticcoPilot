@@ -251,6 +251,19 @@ class Surface(Model):
     def is_toroidal(self):
         return self.surface_type == "toroidal"
 
+    def check_parameter(self, key, number):
+        if key in ("radius_x", "a2", "a12", "a14") and not self.is_toroidal:
+            raise ValueError(f"S{number}.{key} 仅适用于柱面或环曲面。")
+        if self.is_toroidal and key in ("a3", "a5", "a7", "a9"):
+            raise ValueError(f"S{number} 环曲面不含奇次系数。")
+        if (key.startswith("q") and not self.is_q
+                or (self.is_q or self.is_freeform) and key.startswith("a") and key[1:].isdigit()):
+            raise ValueError(f"S{number}.{key} 与当前面型不匹配。")
+
+    def parameter_value(self, key):
+        """TOROIDAL 第 1 列用 0 表示 X 平直。拾取和结构表计算的是该列的数值。"""
+        return (self.radius_x or 0.0) if key == "radius_x" else getattr(self, key)
+
     @property
     def is_polynomial(self):
         return self.surface_type == "polynomial"
@@ -417,7 +430,8 @@ class Surface(Model):
         )
 
 
-SurfaceParameter = Literal["radius", "gap", "clear", "conic", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10"]
+SurfaceParameter = Literal["radius", "radius_x", "gap", "clear", "conic",
+                           "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a12", "a14"]
 
 
 class Pickup(Model):
@@ -592,8 +606,8 @@ def resolve_surfaces(lens):
             if rule.source > n:
                 raise ValueError(f"S{i} 的拾取源 S{rule.source} 超出范围。")
             source = (rule.source_parameter or param) if isinstance(rule, Pickup) else param
-            if param.startswith("a") and (surfaces[i-1].is_q or surfaces[rule.source-1].is_q):
-                raise ValueError(f"S{i} 不能对 Q 型面拾取 A 系数。")
+            surfaces[i-1].check_parameter(param, i)
+            surfaces[rule.source-1].check_parameter(source, rule.source)
             if source != param and not {source, param} <= {"radius", "gap", "clear"}:
                 raise ValueError(f"S{i}.{param} 与源参数 {source} 的量纲不同。")
             deps = [(rule.source, source)]
@@ -654,7 +668,7 @@ def resolve_surfaces(lens):
                 continue
             value = 1/curvature
         elif isinstance(rule, Pickup):
-            source = getattr(result[rule.source-1], rule.source_parameter or param)
+            source = result[rule.source-1].parameter_value(rule.source_parameter or param)
             if source is None:
                 raise ValueError(f"S{rule.source} 是平面，无法拾取有限半径。")
             value = rule.factor*source + rule.offset
@@ -685,7 +699,7 @@ def resolve_surfaces(lens):
         if (not math.isfinite(value) or bad_gap or (param == "clear" and value <= 0)
                 or (param == "radius" and value == 0)):
             raise ValueError(f"S{i}.{param} 求解结果 {value:g} 不满足物理条件。")
-        result[i-1] = surface.model_copy(update={param: value})
+        result[i-1] = surface.model_copy(update={param: None if param == "radius_x" and value == 0 else value})
     return result
 
 

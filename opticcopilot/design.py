@@ -48,7 +48,7 @@ QParameter = Literal["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"]
 
 class Parameter(Model):
     surface: int = Field(ge=1)
-    parameter: SurfaceParameter | QParameter | Literal["radius_x", "a2", "a12", "a14"]
+    parameter: SurfaceParameter | QParameter
 
     def read(self, lens):
         if self.surface > len(lens.surfaces):
@@ -56,14 +56,8 @@ class Parameter(Model):
         if lens.is_solved(self.surface, self.parameter):
             raise ValueError(f"S{self.surface}.{self.parameter} 由求解控制，请改动源参数或解除求解。")
         s = lens.surfaces[self.surface - 1]
-        if (self.parameter.startswith("q") and not s.is_q
-                or s.is_q and self.parameter.startswith("a") and self.parameter[1:].isdigit()):
-            raise ValueError(f"S{self.surface}.{self.parameter} 与当前面型不匹配。")
-        if self.parameter in ("radius_x", "a2", "a12", "a14") and not s.is_toroidal:
-            raise ValueError(f"S{self.surface}.{self.parameter} 仅适用于柱面或环曲面。")
-        if s.is_toroidal and self.parameter in ("a3", "a5", "a7", "a9"):
-            raise ValueError(f"S{self.surface} 环曲面不含奇次系数。")
-        v = getattr(s, self.parameter)
+        s.check_parameter(self.parameter, self.surface)
+        v = s.parameter_value(self.parameter) if isinstance(self, Offset) else getattr(s, self.parameter)
         if v is None:
             raise ValueError("平面没有有限曲率半径。")
         return v
@@ -169,6 +163,9 @@ class Configuration(Model):
             value = start + offset.delta
             if offset.parameter == "radius" and start*value <= 0:
                 raise ValueError(f"面 {offset.surface} 的曲率半径增量跨越零。")
+            if offset.parameter in ("radius", "radius_x") and offset.lower is not None:
+                if start + offset.lower <= 0 <= start + offset.upper:
+                    raise ValueError(f"S{offset.surface}.{offset.parameter} 加上结构增量后的半径区间不能跨越零。")
             data["surfaces"][offset.surface-1][offset.parameter] = value
         for face, delta in motion.items():
             data["surfaces"][face-1]["gap"] += delta
@@ -187,7 +184,7 @@ class Configuration(Model):
             for rule in data["solves"]:
                 if rule["kind"] == "pickup":
                     key = rule["parameter"]
-                    if key in ("gap", "clear", "radius"):
+                    if key in ("gap", "clear", "radius", "radius_x"):
                         rule["offset"] *= scale
                     elif key.startswith("a"):
                         rule["offset"] *= scale**(1-int(key[1:]))
@@ -265,7 +262,6 @@ TIRR_REF_WAVELENGTH_MM = 0.00054607
 ToleranceParameter = (
     SurfaceParameter | QParameter
     | Literal[
-        "radius_x", "a2", "a12", "a14",
         "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg",
         "wedge_x_mm", "wedge_y_mm",
         "element_decenter_x_mm", "element_decenter_y_mm", "element_tilt_x_deg", "element_tilt_y_deg",
@@ -275,7 +271,7 @@ ToleranceParameter = (
 )
 CompensatorParameter = (
     SurfaceParameter | QParameter
-    | Literal["radius_x", "a2", "a12", "a14", "decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg"]
+    | Literal["decenter_x_mm", "decenter_y_mm", "tilt_x_deg", "tilt_y_deg", "tilt_z_deg"]
 )
 
 

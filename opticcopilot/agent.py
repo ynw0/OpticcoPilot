@@ -592,7 +592,7 @@ def extract_requirements(task: str, *, history=(), attachments=(), settings=None
         "只在明确给出两片间空气面号和隔圈内外半径（inner_radius_mm、outer_radius_mm）时映射，厚度要求用下限。axial_span 表示实体镜组轴向包络，不含像距。不确定的装配要求留作文字条件。"
         "镜筒配合用 bore_gap，需明确镜片前面号 surface、毛坯外径 diameter_mm、筒段起止 Z（start_mm、end_mm）、"
         "筒内径 inner_diameter_mm，以上尺寸均换成 mm。单边最小间隙用 >=，不得把直径差直接当单边间隙。"
-        "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。"
+        "不要把全场角当半场角。未明确权重或归一尺度时 weight 和 scale 留空。变量用 radius、gap、clear、conic 或 a3 至 a10。环曲面另有 radius_x，Y 向只用 a2 至 a14 偶次项。"
         "波长或视场集合用 include 和数值数组；文字要求用 text。无量纲仅在明确时用 1。"
         "机械后焦用 IMGDIST，须核实起始面 surface 与像面。BFL 是末面到平行光近轴焦点。"
         "近轴像面相对传感器的偏差用 FOCUS_OFFSET。后焦基准不清时列入 missing，不猜起始面。"
@@ -658,7 +658,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
     tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。仅按用户指定的逐工况 RMS 允许增量设置 max_rms_increase_um，不能另传方案。")
     tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。指定 frequency_lp_mm 和 polychromatic=true 查复色最弱场与各谱线贡献。"
-                         "沿用本轮工作方案及结构，逐面分析最差工况。"
+                         "沿用本轮工作方案及结构。柱面和环曲面按 X、Y 给出焦距、RMS 和实光线。"
                          "只试调已设上下限的变量并复核全部工况。")
     if requirements and requirements.confirmed and "merit" not in options.disabled_tools:
         tools["merit_wizard"] = (WizardSettings, "将已确认需求映射到当前工作方案。evaluate=true 按当前镜头复算草案，保留手写行。")
@@ -1099,22 +1099,29 @@ def tool_content(name, data):
                 field_mtf=[dict(**field_identity(r), T=r["T"], S=r["S"]) for r in data["readings"]
                            if r["configuration"] == data["worst"]["configuration"] and r["axis"] == "T"],
                 spectral_note="field_mtf 属于最弱结构。fraction 是归一化通量权重，aligned_limit 是各色同相时的数学上界。"
-                              "按谱线查阅三级像差和完整光路可用 read_record。",
-                sources=[dict(src, failed_rays=[
+                              "按谱线查阅像质和完整光路可用 read_record。",
+                sources=[],
+            )
+            for src, wave in zip(evidence["sources"], evidence["by_wavelength"], strict=True):
+                row = dict(src, failed_rays=[
                     dict(px=r["px"], py=r["py"], surface=r.get("first_failed_surface"),
                          error=r["error"] if "error" in r else r["path"][-1].get("error"))
                     for r in wave["rays"] if "error" in r or not r["arrived"]
-                ]) for src, wave in zip(evidence["sources"], evidence["by_wavelength"], strict=True)],
-            )
+                ])
+                if "spot" in wave:
+                    row.update(spot=wave["spot"], paraxial_axes=wave["paraxial_axes"], paraxial_note=wave["paraxial_note"])
+                visible["sources"].append(row)
         else:
-            visible.update(
-                rays=[dict(px=r["px"], py=r["py"], error=r.get("error"),
-                           first_failed_surface=r.get("first_failed_surface"), last=r["path"][-1] if "path" in r else None)
-                      for r in evidence["rays"]],
-                seidel=({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
-                        if "seidel" in evidence else evidence["seidel_error"]),
-                max_abs_yni=max(evidence["yni"], key=lambda row: abs(row["yni_mm"])),
-            )
+            visible["rays"] = [dict(px=r["px"], py=r["py"], error=r.get("error"),
+                                    first_failed_surface=r.get("first_failed_surface"),
+                                    last=r["path"][-1] if "path" in r else None) for r in evidence["rays"]]
+            if "spot" in evidence:
+                visible.update(spot=evidence["spot"], paraxial_axes=evidence["paraxial_axes"],
+                               paraxial_note=evidence["paraxial_note"])
+            else:
+                visible["seidel"] = ({k: v for k, v in evidence["seidel"].items() if k != "surfaces"}
+                                     if "seidel" in evidence else evidence["seidel_error"])
+                visible["max_abs_yni"] = max(evidence["yni"], key=lambda row: abs(row["yni_mm"]))
         visible.update(
             violations=data["violations"][:6], violation_count=len(data["violations"]),
             evidence_condition=evidence.get("condition", data["worst"]),

@@ -17,13 +17,23 @@ const engineeringTolParams = [
   ["irregularity_fringes","面形不规则度 光圈 (TIRR)"], ["zernike_mm","Zernike 矢高 mm (TEZI)"],
   ["index_nd","折射率熔炼 Δnd"], ["abbe_vd_pct","阿贝数熔炼 ΔVd %"],
 ];
+function parameterLabel(key) {
+  const names={gap:"面后间隔",conic:"圆锥系数",radius:"曲率半径",radius_x:"X 旋转半径",clear:"通光半径"};
+  const unit=key==="conic"?"":key.startsWith("a")?" mm^"+(1-Number(key.slice(1))):" mm";
+  return (names[key]||key.toUpperCase())+unit;
+}
 function designParams(s) {
   if (["qbfs","qcon"].includes(s?.surface_type)) {
     return [...surfaceParams.slice(0,4),...qKeys.map(k=>[k,k.toUpperCase()+" mm"])];
   }
   if(s?.surface_type!=="toroidal")return surfaceParams;
   return [["radius","Y 基圆半径 mm"],["radius_x","X 旋转半径 mm"],
-    ...surfaceParams.slice(1,4),...[2,4,6,8,10,12,14].map(n=>["a"+n,"Y · A"+n])];
+    ...surfaceParams.slice(1,4),...[2,4,6,8,10,12,14].map(n=>["a"+n,"Y · "+parameterLabel("a"+n)])];
+}
+function linkedParams(s) {
+  if(s?.surface_type==="coordinate_break")return [];
+  if(["qbfs","qcon","polynomial","zernike"].includes(s?.surface_type))return surfaceParams.slice(0,4);
+  return designParams(s);
 }
 function toleranceParams(s) {
   return [...designParams(s), ...engineeringTolParams];
@@ -42,8 +52,8 @@ function toleranceParameter(container,current,surface,value,select,forComp=false
   });
   return key;
 }
-function designParameter(container,current,surface,value,select) {
-  const choices=()=>designParams(current.surfaces[+surface.value-1]);
+function designParameter(container,current,surface,value,select,options=designParams) {
+  const choices=()=>options(current.surfaces[+surface.value-1]);
   const key=select(container,choices(),value,"参数");
   surface.addEventListener("change",()=>{
     const previous=key.value;
@@ -57,7 +67,7 @@ function designParameter(container,current,surface,value,select) {
 function parameterPicker(container,current,item,select,compensator=false) {
   const surface=select(container,current.surfaces.map((_,i)=>[i+1,"面 "+(i+1)]),item.surface,"面号");
   const key=compensator?toleranceParameter(container,current,surface,item.parameter,select,true):
-    select(container,surfaceParams,item.parameter,"参数");
+    designParameter(container,current,surface,item.parameter,select,linkedParams);
   return ()=>({surface:+surface.value,parameter:key.value});
 }
 
@@ -282,9 +292,12 @@ function configurationReport(before,after,panel=$("diagnostic")) {
       limits.max_distortion_pct!=null?"畸变 ≤ "+limits.max_distortion_pct+"%":"",
       limits.min_mtf!=null?"MTF ≥ "+limits.min_mtf+" @ "+limits.frequency_lp_mm+" lp/mm":"",
       s.efl_target!=null?"焦距 "+s.efl_target+" ± "+s.efl_tolerance+" mm":""));
-    if(s.offsets?.length) analysisTable(["参数 / 镜组","原增量","实际增量","下限","上限"],
-      s.offsets.map((o,i)=>[o.group_end?"S"+o.surface+"–S"+o.group_end+" mm":"S"+o.surface+"."+o.parameter,
-        old?.offsets?.[i]?.delta??"—",o.delta,o.lower??"—",o.upper??"—"]),detail);
+    if(s.offsets?.length) analysisTable(["参数 / 镜组","基准值","原增量","实际增量","结构值","下限","上限"],
+      s.offsets.map((o,i)=>{
+        const value=state=>o.group_end?"—":state.lens.surfaces[o.surface-1][o.parameter]??"∞";
+        return [o.group_end?"S"+o.surface+"–S"+o.group_end+" mm":"S"+o.surface+" "+parameterLabel(o.parameter),
+          value(states[0]),old?.offsets?.[i]?.delta??"—",o.delta,value(s),o.lower??"—",o.upper??"—"];
+      }),detail);
     showLines(s,detail);
     if(s.operands.length) operandReport(old,s,detail);
   };

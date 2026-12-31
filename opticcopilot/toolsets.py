@@ -195,7 +195,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "公差与变焦指南："
             "1) 公差分析先冻结名义光学解，再施加制造误差与显式补偿器，保留机械拾取联动；sensitivity 估 ±σ 斜率与主导误差源，inverse_sensitivity 反推允许公差极限，tolerance_wizard 按制造等级生成可编辑公差表；"
             "2) tolerance 支持分组或对称半正定 covariance 协方差矩阵，区分合格/超差/无法判定；tolerance_replay 按序号复算单件样本；"
-            "3) 多重结构在 limits.configurations 指定：variables 为共享变量，offsets 的 delta 为相对基准增量（给 lower/upper 即独立变量），group_end 对 gap 刚性平移，pickup 取另一结构同项增量乘 factor 加 delta。采用含 candidate_plan 候选后沿用该方案，空参数 merit/optimize 沿用该方案；"
+            "3) 多重结构在 limits.configurations 指定，variables 为共享变量，offsets 的 delta 为相对基准增量（给 lower/upper 即独立变量），group_end 对 gap 刚性平移，pickup 取另一结构同项增量乘 factor 加 delta。环曲面拾取和增量可用 radius_x（平直按 0）与 a2 至 a14 偶次项。采用含 candidate_plan 候选后沿用该方案，空参数 merit/optimize 沿用该方案；"
             "4) zoom_sweep 只判定已采样位置，区分未完成加密、超限、无效与未知；未提供外径 blanks 或筒段 bores 时不得宣称装配检查通过。"
         ),
     ),

@@ -50,13 +50,25 @@ let refreshTimer, solveRevision=0;
 function updateSolvedCells(model) {
   for (const r of model.solves??[]) {
     const row=$("rows").rows[r.surface-1];
+    const s=model.surfaces[r.surface-1],kind=row.querySelector(".kind");
+    kind.textContent=surfaceKindLabel(s);
     const input=row.querySelector('[data-param="'+r.parameter+'"]');
+    if(!input){
+      // X 旋转半径、A2、A12、A14 在面属性中编辑，read() 从行数据取值。
+      row.film[r.parameter]=s[r.parameter];
+      kind.classList.add("solved");
+      kind.classList.remove("pending");
+      kind.title=model.solves.filter(rule=>rule.surface===r.surface)
+        .map(rule=>rule.parameter+" · "+ruleTitle(rule)).join("\n");
+      if(r.parameter==="radius_x"&&!ruleFor(model,r.surface,"radius"))
+        row.querySelector('[data-param="radius"]').title="Y 基圆半径 · X 旋转半径 "+(s.radius_x??"∞")+" mm（面属性）";
+      continue;
+    }
     input.readOnly=true;
-    input.value=model.surfaces[r.surface-1][r.parameter];
+    input.value=s[r.parameter];
     input.classList.add("solved");
     input.classList.remove("pending");
     input.title=ruleTitle(r)+" · 右键编辑";
-    row.querySelector(".kind").textContent=asphericKeys.some(k=>Number(row.querySelector('[data-param="'+k+'"]').value))?"非球面":"标准";
   }
 }
 function refreshSolves() {
@@ -82,7 +94,8 @@ function refreshSolves() {
 
 function solveDialog(index,initial="gap",initialMode=null) {
   const original=read(), surface=index+1;
-  const saved=JSON.parse(savedPlans.get("optimize")??'{"variables":[]}');
+  const saved=JSON.parse(savedPlans.get("optimize")??"{}");
+  saved.variables??=[];
   const panel=info("S"+surface+" · 参数拾取与光学求解");
   const form=document.createElement("form");
   form.innerHTML=`<div class="bar"><label>目标参数 <select name="param"></select></label>
@@ -98,7 +111,7 @@ function solveDialog(index,initial="gap",initialMode=null) {
       <label>上限 <input type="number" step="any" required name="upperBound"></label>
     </fieldset>
     <fieldset class="bar" data-rule="pickup material">
-      <label>源面 <select name="source"></select></label>
+      <label>源面 <select name="source" required></select></label>
     </fieldset>
     <fieldset class="bar" data-rule="pickup">
       <label>源参数 <select name="sourceParam"></select></label>
@@ -141,7 +154,9 @@ function solveDialog(index,initial="gap",initialMode=null) {
     <p class="hint"></p><p role="alert" class="error"></p><div class="bar"><button class="primary">应用</button></div>`;
   panel.append(form);
   const f=form.elements, error=form.querySelector(".error"), hint=form.querySelector(".hint");
-  for(const [key,title] of surfaceParams) f.param.add(new Option(title,key));
+  const params=linkedParams(original.surfaces[index]);
+  const pickupOnly=original.surfaces.some(s=>s.surface_type==="toroidal"||isFreeformSurface(s));
+  for(const [key,title] of params) f.param.add(new Option(title,key));
   f.param.add(new Option("面后材料","n"));
   for(const w of original.wavelengths) f.waveRef.add(new Option(w,w));
   for(const a of original.fields) f.fieldRef.add(new Option(a,a));
@@ -157,13 +172,19 @@ function solveDialog(index,initial="gap",initialMode=null) {
     error.textContent="";
     for(const box of form.querySelectorAll("fieldset"))
       box.disabled=box.hidden=!box.dataset.rule.split(" ").includes(f.methodType.value);
-    const self=f.source.options[surface-1];
-    self.disabled=f.methodType.value==="material" || f.sourceParam.value===f.param.value;
-    if(self.disabled && self.selected) f.source.value=surface===1?2:surface-1;
+    const sourceKey=f.methodType.value==="material"?"n":f.sourceParam.value;
+    for(const option of f.source.options){
+      const s=original.surfaces[+option.value-1];
+      option.disabled=(+option.value===surface && sourceKey===f.param.value) ||
+        s.surface_type==="coordinate_break" || (sourceKey!=="n"&&!linkedParams(s).some(([k])=>k===sourceKey));
+    }
+    if(!f.source.selectedOptions.length||f.source.selectedOptions[0].disabled)
+      f.source.value=[...f.source.options].find(o=>!o.disabled)?.value??"";
     hint.textContent={
       fixed:"解除当前求解或移除变量，保留表中最近一次有效值。",
       variable:"当前值须在上下限之间，半径区间不得跨零。与优化表共用变量及评价函数。",
-      pickup:"目标 = 源参数 × 倍率 + 偏移。半径、间隔和通光半径可相互拾取。偏移与目标同单位。",
+      pickup:f.param.value==="radius_x"?"X 旋转半径 = 源面 X 旋转半径 × 倍率 + 偏移（mm）。X 平直按 0 计算。":
+        "目标 = 源参数 × 倍率 + 偏移。偏移与目标同单位。",
       material:"联动源面的牌号或折射率数据。温度、压力与波长变化时按当前系统重新计算目录玻璃。",
       marginal_slope:"近轴边缘光线（F 数对应 −1/(2F)）；有限物距/浮动孔径须在光阑面或其后。",
       paraxial_focus:"按轴上近轴光线求像距。使用当前物距，首面参考高度归一为 1 mm。",
@@ -178,7 +199,7 @@ function solveDialog(index,initial="gap",initialMode=null) {
     const rule=ruleFor(original,surface,f.param.value);
     const key=f.param.value, lengths=["radius","gap","clear"];
     f.sourceParam.replaceChildren();
-    for(const [k,title] of surfaceParams) if(k===key || (lengths.includes(k) && lengths.includes(key)))
+    for(const [k,title] of params) if(k===key || (lengths.includes(k) && lengths.includes(key)))
       f.sourceParam.add(new Option(title,k));
     f.sourceParam.value=rule?.source_parameter??key;
     const allowed=["fixed",key==="n"?"material":"pickup"];
@@ -188,11 +209,11 @@ function solveDialog(index,initial="gap",initialMode=null) {
     const span=!variable && typeof current==="number"?Math.abs(current)*0.2:0;
     f.lowerBound.value=variable?.lower??(span?current-span:"");
     f.upperBound.value=variable?.upper??(span?current+span:"");
-    if(key==="gap") {
+    if(!pickupOnly && key==="gap") {
       allowed.push("length","edge");
       if(surface===original.surfaces.length) allowed.push("paraxial_focus","ray_height");
     }
-    if(key==="radius") allowed.push("power","marginal_slope","ray_angle");
+    if(!pickupOnly && key==="radius") allowed.push("power","marginal_slope","ray_angle");
     for(const op of f.methodType.options) op.disabled=!allowed.includes(op.value);
     f.methodType.value=rule?.kind??(variable?"variable":"fixed");
     f.scope.value=rule?.scope??"surface";

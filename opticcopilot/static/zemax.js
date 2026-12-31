@@ -156,7 +156,7 @@ function reviewZmx(report, name) {
     caption.textContent="多重结构 · "+(limits.configurations.length+1)+" 个位置 · 基准 ZMX "+report.active_configuration;
     group.append(caption);
     analysisTable(["结构","孔径","相对基准的参数增量"],limits.configurations.map(c=>[
-      c.name,c.aperture??"沿用",c.offsets.map(o=>"S"+o.surface+"."+o.parameter+" "+o.delta).join("，")||"无"
+      c.name,c.aperture??"沿用",c.offsets.map(o=>"S"+o.surface+" "+parameterLabel(o.parameter)+" "+o.delta).join("，")||"无"
     ]),group);
     const result=document.createElement("div");
     const compute=control("逐结构复算 · 12 环",()=>guard(async()=>{
@@ -476,12 +476,6 @@ function zosConnectionText(c) {
     : "未连接 OpticStudio"].join(" · ");
 }
 
-function zosParameterLabel(key) {
-  const names={gap:"面后间隔",conic:"圆锥系数",radius:"曲率半径",radius_x:"X 旋转半径",clear:"通光半径"};
-  const unit=key==="conic"?"":key.startsWith("a")?" mm^"+(1-Number(key.slice(1))):" mm";
-  return (names[key]||key.toUpperCase())+unit;
-}
-
 function zosMeritTable(panel,report) {
   const {optimization,dls}=report;
   if("max_rms_increase_um" in optimization)panel.append(reportElement("p","各场各色 RMS 允许增量　"+
@@ -499,7 +493,7 @@ function zosMeritTable(panel,report) {
   if(dls)panel.append(reportElement("p","原生 DLS 评价值 "+fmt(dls.before.merit,8)+" → "+fmt(dls.after.merit,8)));
   analysisTable(header,rows.map(row=>row.map(x=>typeof x==="number"?Number(x.toPrecision(8)):x)),panel);
   panel.append(reportElement("p","回读时检查变量范围　"+optimization.variables.map(v=>
-    "S"+v.surface+" "+zosParameterLabel(v.parameter)+" ["+v.lower+", "+v.upper+"]").join("　")));
+    "S"+v.surface+" "+parameterLabel(v.parameter)+" ["+v.lower+", "+v.upper+"]").join("　")));
 }
 
 const zosFieldColumns=["场号","视场类型","视场 X","视场 Y","单位"];
@@ -732,7 +726,7 @@ function offerLdeReview(panel,report,selection=[]) {
         message.textContent=optimized?"已核对当前优化方案，整组复核 "+result.changes.length+" 处变化。":
           result.changes.length+" 个可识别的几何差异 · 仅修改选中项。材料和光阑保持原值。";
         const output=document.createElement("div");
-        const rows=result.changes.map(x=>["S"+x.surface,zosParameterLabel(x.parameter),x.before??"∞",x.after??"∞"]);
+        const rows=result.changes.map(x=>["S"+x.surface,parameterLabel(x.parameter),x.before??"∞",x.after??"∞"]);
         const columns=["面号","参数","当前值","回读值"];
         if(optimized)analysisTable(columns,rows,view);
         else {

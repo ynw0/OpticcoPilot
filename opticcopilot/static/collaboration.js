@@ -737,7 +737,7 @@ async function reviewCandidate() {
     });
   });
   let structureReport=null;
-  if(candidatePlan?.limits.configurations.length && supportsAxialAnalysis(candidate)){
+  if(candidatePlan?.limits.configurations.length && supportsMerit(candidate)){
     structureReport=await request("tool/merit",{lens:candidate,args:candidatePlan.limits});
     rows.push("候选多重结构 · "+structureReport.rings+" 环复核");
     for(const c of structureReport.configurations)

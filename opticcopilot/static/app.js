@@ -255,6 +255,9 @@ function isFreeformSurface(s) {
 function supportsAxialAnalysis(design) {
   return isLensCoaxial(design) && !design.surfaces.some(s=>s.surface_type==="toroidal" || isFreeformSurface(s));
 }
+function supportsMerit(design) {
+  return isLensCoaxial(design) && !design.surfaces.some(s=>isFreeformSurface(s)||isMirrorSurface(s));
+}
 function surfaceKindLabel(s) {
   if (s.surface_type === "qbfs") return "Qbfs";
   if (s.surface_type === "qcon") return "Qcon";

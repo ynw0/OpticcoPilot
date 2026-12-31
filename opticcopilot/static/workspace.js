@@ -1746,7 +1746,8 @@ function surfaceProperties() {
   <table><thead><tr><th>n 或膜材</th><th>厚度 nm</th><th>k</th><th></th></tr></thead><tbody></tbody></table>
   <button type="button" id="addLayer">添加膜层</button></div>
   <p class="hint">普通面的偏心与倾斜仅作用于当前面；反射面将材料设为 mirror（当前仅支持理想反射），同轴奇数次反射后厚度为负；坐标断点会改变后续全部面的局部坐标系，返回目标面号 0 表示全局基准。机械半直径留空时按所属单片或胶合组最大净半口径自动推导。切换面型并应用将清除不适用参数。</p>
-  <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>`;
+  <p role="alert" class="error"></p><button class="primary">应用到镜头数据</button>
+  <button name="pickup" type="submit">应用并设置拾取</button>`;
   panel.append(form);
   const f = form.elements;
   const regions = surfaceApertureEditor($("surfaceRegions"),s);
@@ -1755,6 +1756,7 @@ function surfaceProperties() {
     asphericKeys.some(k => s[k]) ? "even" : "standard";
   if(!["toroidal", "polynomial", "zernike", "qbfs", "qcon", "coordinate_break"].includes(s.surface_type) && asphericKeys.some(key=>ruleFor(current,selected+1,key))) f.kind.value="odd";
   f.radius_x.value=s.radius_x??"";
+  f.radius_x.readOnly=!!ruleFor(current,selected+1,"radius_x");
   f.norm_radius.value = s.norm_radius ?? "";
   f.zernike_type.value = s.zernike_type ?? "noll";
   f.poly_coeffs.value = Object.entries(s.poly_coeffs ?? {}).map(([k, v]) => `${k}=${v}`).join(", ");
@@ -1784,6 +1786,10 @@ function surfaceProperties() {
     f[key].value = s[key] ?? 0;
     f[key].readOnly=!!ruleFor(current,selected+1,key);
   }
+  for(const key of ["radius_x",...coeffKeys]){
+    const rule=ruleFor(current,selected+1,key);
+    if(rule)f[key].parentNode.append(" · 拾取 S"+rule.source);
+  }
   function addLayer(layer = {}) {
     const row = form.querySelector("tbody").insertRow();
     for (const key of ["n","thickness_nm","k"]) {
@@ -1811,6 +1817,7 @@ function surfaceProperties() {
     const isZernike=f.kind.value==="zernike";
     const isFreeform=isPoly || isZernike;
     f.radius_x.disabled=f.radius_x.parentNode.hidden=$("toroidHint").hidden=!toroidal;
+    f.pickup.hidden=!toroidal;
     const isQ = ["qbfs","qcon"].includes(f.kind.value);
     $("freeformPanel").hidden = f.norm_radius.disabled = !isFreeform && !isQ;
     f.norm_radius.required = isQ;
@@ -1959,6 +1966,7 @@ function surfaceProperties() {
     $("workspaceInfo").close();
     editor();
     resetResults();
+    if(e.submitter===f.pickup)solveDialog(current.surfaces.indexOf(s),"radius_x","pickup");
   };
 }
 

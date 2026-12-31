@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import Field
 
 from .imaging import AutoAperture, compute_apertures, optic, shared_aperture, trace
-from .model import Lens, Model, Surface
+from .model import Lens, Model, Positive, Surface
 
 _ASPHERE_FIELDS: tuple[tuple[str, int], ...] = (
     ("a2", 2),

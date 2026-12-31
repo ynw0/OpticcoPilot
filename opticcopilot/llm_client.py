@@ -396,6 +396,32 @@ def _parse_openai_usage(raw: dict[str, Any] | None) -> TokenUsage:
 # 1. OpenAI Chat Completions 协议（含 DeepSeek / Qwen / vLLM / Ollama）
 # ---------------------------------------------------------------------------
 
+
+_MAX_TOKENS_KEY_ERR = re.compile(r"max_(?:completion_)?tokens", re.I)
+_MAX_TOKENS_CAP_PATTERNS = (
+    re.compile(r"\[\s*\d+\s*,\s*(\d+)\s*\]"),
+    re.compile(r"(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|max(?:imum)?\s+of|not\s+exceed|exceeds?)\s*[:=]?\s*(\d+)", re.I),
+)
+
+
+def _clamped_max_tokens_payload(detail: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    if not detail or not _MAX_TOKENS_KEY_ERR.search(detail):
+        return None
+    key = "max_completion_tokens" if "max_completion_tokens" in payload else ("max_tokens" if "max_tokens" in payload else None)
+    if not key:
+        return None
+    current = payload.get(key)
+    if not isinstance(current, int):
+        return None
+    for pat in _MAX_TOKENS_CAP_PATTERNS:
+        m = pat.search(detail)
+        if m:
+            cap = int(m.group(1))
+            if 1 <= cap < current:
+                return {**payload, key: cap}
+    return None
+
+
 def _openai_chat_complete(
     client: httpx.Client,
     base_url: str,
@@ -431,6 +457,10 @@ def _openai_chat_complete(
 
     if not profile.stream:
         response = client.post(url, json=payload, headers=headers)
+        if response.status_code == 400:
+            retry = _clamped_max_tokens_payload(_upstream_error_detail(response), payload)
+            if retry is not None:
+                response = client.post(url, json=retry, headers=headers)
         _raise_for_status(response)
         return _parse_openai_chat_json(response.json(), profile.model)
 
@@ -445,15 +475,18 @@ def _openai_chat_complete(
     if profile.include_usage:
         stream_payload.setdefault("stream_options", {"include_usage": True})
 
-    def _consume_stream(active_payload: dict[str, Any]) -> LLMResponse | bool:
+    def _consume_stream(active_payload: dict[str, Any]) -> LLMResponse | dict[str, Any] | None:
         nonlocal usage, raw_usage, finish_reason, finished
         with client.stream("POST", url, json=active_payload, headers=headers) as response:
-            if response.status_code == 400 and "stream_options" in active_payload:
+            if response.status_code == 400:
                 with suppress(httpx.HTTPError, httpx.StreamError):
                     response.read()
-                if _STREAM_OPTIONS_ERR.search(_upstream_error_detail(response)):
-                    return True
-                response.raise_for_status()
+                detail = _upstream_error_detail(response)
+                if "stream_options" in active_payload and _STREAM_OPTIONS_ERR.search(detail):
+                    return {k: v for k, v in active_payload.items() if k != "stream_options"}
+                clamped = _clamped_max_tokens_payload(detail, active_payload)
+                if clamped is not None:
+                    return clamped
             _raise_for_status(response)
             if "application/json" in response.headers.get("content-type", ""):
                 response.read()
@@ -513,12 +546,16 @@ def _openai_chat_complete(
                     _check_finish(reason)
                     finish_reason = reason
                     finished = True
-        return False
+        return None
 
-    stream_result = _consume_stream(stream_payload)
-    if stream_result is True:
-        retry_payload = {k: v for k, v in stream_payload.items() if k != "stream_options"}
-        stream_result = _consume_stream(retry_payload)
+    active_payload = stream_payload
+    stream_result: LLMResponse | dict[str, Any] | None = None
+    for _ in range(3):
+        stream_result = _consume_stream(active_payload)
+        if isinstance(stream_result, dict):
+            active_payload = stream_result
+            continue
+        break
     if isinstance(stream_result, LLMResponse):
         return stream_result
     if not finished or any(not c["id"] or not c["function"]["name"] for c in calls.values()):

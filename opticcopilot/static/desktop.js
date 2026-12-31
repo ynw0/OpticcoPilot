@@ -1119,6 +1119,7 @@ function independentRequest(state) {
   if(state.fields.scaleMax&&!state.fields.scaleMax.checkValidity())throw Error("纵轴上限须为非负数。");
   if(state.fields.mtfMode){
     if(!Number.isFinite(display.maximum_frequency)||display.maximum_frequency<0)throw Error("频率上限须为非负数。");
+    if(display.maximum_frequency>0)args.frequency=display.maximum_frequency;
     Object.assign(engine_options,{wavelength:display.mtfMode==="mono"?display.line:null,
       field_number:display.mtfFieldNumber,maximum_frequency:display.maximum_frequency});
   }
@@ -1382,7 +1383,7 @@ function setupWindowSettings(state,details,spec){
     if(fields.mtfMode){
       show("displayLine",fields.mtfMode.value==="mono"||win.dataset.plot==="both"&&engine!=="zemax");
       show("with_distortion",engine!=="zemax");
-      show("frequency",engine!=="zemax");
+      show("frequency",false);
       show("rings",engine!=="zemax"||win.dataset.plot!=="mtf");
     }
     if(state.view==="rms_field"){

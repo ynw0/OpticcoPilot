@@ -1,11 +1,11 @@
-"""高鲁棒性光学建模与结构改造原语。
+"""顺序镜头建模与结构调整。
 
 为“一句话生成光学系统”及迭代设计提供确定性、可追溯的几何操作：
 - scale_lens: 整体按比例或目标焦距缩放到目标 EFL / F/# / 视场 / 波长
-- split_element: 保持光焦度将单片拆分为空气间隔双片或双胶合镜组
-- insert_element: 在指定气隙安全插入单片、双胶合或保护窗
+- split_element: 按薄透镜光焦度初值将单片拆分为空气间隔双片或双胶合镜组
+- insert_element: 在指定气隙插入单片、双胶合或保护窗
 - edit_surface_ops: 翻转镜组、移动/插入光阑、开关非球面项、删除元件
-- quick_focus: 近轴 BFL 或多色全视场加权 RMS 一维黄金分割快速对焦
+- quick_focus: 近轴共轭或多色全视场加权 RMS 有界对焦
 - heal_geometry: 自动修复负/过薄厚度与截光口径并可选重对焦
 """
 
@@ -17,8 +17,8 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import Field
 
-from .imaging import AutoAperture, compute_apertures, optic, shared_aperture, trace
-from .model import Lens, Model, Positive, Surface
+from .imaging import AutoAperture, compute_apertures, optic, trace
+from .model import Lens, Model, Positive, Surface, glass_indices
 
 _ASPHERE_FIELDS: tuple[tuple[str, int], ...] = (
     ("a2", 2),
@@ -71,20 +71,15 @@ def _is_mirror(n: Any) -> bool:
     return n == "mirror"
 
 
-def _surface_index(lens: Lens, surf_idx: int, line: int = 0) -> float:
-    """获取某面后介质在指定谱线处的实折射率。"""
-    s = lens.surfaces[surf_idx]
-    if _is_air(s.n):
-        return 1.0
-    if isinstance(s.n, (int, float)):
-        return float(s.n)
-    if isinstance(s.n, list):
-        return float(s.n[min(line, len(s.n) - 1)])
-    o = optic(lens, line)
-    # Optiland 表面 0 为物面，光学面从 1 起算
-    mat = o.surface_group.surfaces[surf_idx + 1].material_post
-    val = mat.n(lens.wavelengths[line] / 1000.0)
-    return float(np.asarray(val).item())
+def _glass_index(lens: Lens, material: str | float, line: int) -> float:
+    env = lens.environment
+    n = material
+    if isinstance(material, str):
+        n = glass_indices(material, tuple(lens.wavelengths), env.temperature_c if env else None,
+                          env.pressure_atm if env else 1.0)[line]
+    if n <= 1:
+        raise ValueError("薄透镜初始光焦度分配要求玻璃折射率大于 1。")
+    return n
 
 
 def _paraxial_summary(lens: Lens, line: int = 0) -> dict[str, Any]:
@@ -123,7 +118,8 @@ def _weighted_rms_um(lens: Lens, rings: int = 8, *, lines=None) -> tuple[float, 
             launched += int(fld.get("launched", 0))
             rms = fld.get("rms_um")
             if rms is None or not math.isfinite(rms):
-                return math.inf, math.inf, arrived, launched
+                acc = worst = math.inf
+                continue
             fw = float(f_cfg[fi]) if fi < len(f_cfg) else 1.0
             w = max(0.0, ww * fw)
             acc += w * float(rms) * float(rms)
@@ -135,39 +131,20 @@ def _weighted_rms_um(lens: Lens, rings: int = 8, *, lines=None) -> tuple[float, 
 
 
 def _apply_auto_apertures(lens: Lens, margin_pct: float = 5.0, rings: int = 8) -> Lens:
-    try:
-        report = compute_apertures(
-            lens,
-            AutoAperture(
-                rings=rings,
-                clear_margin_pct=margin_pct,
-                scope="all_non_stop",
-                update_mech=True,
-            ),
-        )
-        cand = report.get("lens") or report.get("candidate")
-        if cand:
-            return Lens.model_validate(cand)
-    except Exception:
-        pass
-    return lens
+    spec = AutoAperture(rings=rings, clear_margin_pct=margin_pct, scope="all_non_stop", update_mech=True)
+    return Lens.model_validate(compute_apertures(lens, spec)["lens"])
 
 
 def _set_paraxial_focus(lens: Lens, line: int = 0) -> Lens:
-    if not lens.surfaces:
-        return lens
-    try:
-        o = optic(lens, line)
-        delta_f2 = float(np.asarray(o.paraxial.F2()).item())
-        bfl = float(lens.surfaces[-1].gap) + delta_f2
-        has_mirror = any(_is_mirror(s.n) for s in lens.surfaces)
-        if math.isfinite(bfl) and (has_mirror or bfl > 1e-3):
-            surfs = [s.model_copy() for s in lens.surfaces]
-            surfs[-1] = surfs[-1].model_copy(update={"gap": float(bfl)})
-            return _rebuild(lens, **{"surfaces": surfs})
-    except Exception:
-        pass
-    return lens
+    from .model import ParaxialFocus
+    from .optical_solves import solve_image
+
+    if lens.is_solved(len(lens.surfaces), "gap"):
+        raise ValueError("末面像距已受求解控制，无法独立调焦。")
+    if line >= len(lens.wavelengths):
+        raise ValueError("调焦参考谱线超出波长表。")
+    rule = ParaxialFocus(kind="paraxial_focus", surface=len(lens.surfaces), wavelength_nm=lens.wavelengths[line])
+    return _rebuild(lens, surfaces=[*lens.surfaces[:-1], solve_image(lens, rule)])
 
 
 class ScaleLens(Model):
@@ -179,7 +156,7 @@ class ScaleLens(Model):
     wavelength_weights: list[float] | None = Field(default=None, description="可选：同步替换波长权重")
     fields: list[float] | None = Field(default=None, min_length=1, description="可选：同步替换 Y 视场列表")
     fields_x: list[float] | None = Field(default=None, description="可选：同步替换 X 视场列表")
-    refocus: bool = Field(default=False, description="缩放后是否按近轴后焦重新对焦")
+    refocus: bool = Field(default=False, description="缩放后是否按当前物距近轴对焦")
     line: int = Field(default=0, ge=0, description="计算近轴焦距的参考谱线索引")
     sensor_mm: tuple[Positive, Positive] | None = Field(default=None, description="有效靶面宽、高 mm")
     diagonal_fov_deg: float | None = Field(default=None, gt=0, lt=180, description="对角全视场 °，直线投影")
@@ -331,10 +308,7 @@ def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
                 sum(s.gap for s in lens.surfaces)-sum(s.gap for s in cand.surfaces[:-1]))
         cand, changes = _retarget_focus(cand, line, efl*factor, back)
     elif spec.refocus:
-        from .optical_solves import solve_image
-        from .model import ParaxialFocus
-        focus = solve_image(cand, ParaxialFocus(kind="paraxial_focus", surface=len(cand.surfaces), wavelength_nm=cand.wavelengths[line]))
-        cand = _rebuild(cand, surfaces=[*cand.surfaces[:-1], focus])
+        cand = _set_paraxial_focus(cand, line)
 
     after = _paraxial_summary(cand, line)
     if directed and not math.isclose(after["efl_mm"], efl*factor, abs_tol=1e-6):
@@ -375,12 +349,12 @@ class SplitElement(Model):
         description="第二片玻璃材料；air_spaced 默认沿用原玻璃，doublet 默认 schott:N-SF2",
     )
     power_ratio: float = Field(default=0.5, gt=0.1, lt=0.9, description="air_spaced 模式下第一片分担的光焦度比例")
-    refocus: bool = Field(default=True, description="拆分后是否按近轴后焦重新对焦")
+    refocus: bool = Field(default=True, description="拆分后是否按当前物距近轴对焦")
     line: int = Field(default=0, ge=0, description="参考谱线索引")
 
 
 def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
-    """保持光焦度将单片拆分为空气间隔双片或双胶合镜组。"""
+    """按薄透镜光焦度初值将单片拆分为空气间隔双片或双胶合镜组。"""
     idx = spec.first_surface - 1
     if idx + 1 >= len(lens.surfaces):
         raise ValueError(f"第 {spec.first_surface} 面后没有构成完整单片镜片的后表面。")
@@ -391,9 +365,11 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
     if not _is_air(s2.n):
         raise ValueError(f"第 {spec.first_surface + 1} 面后不是空气（当前为胶合组），请先指定空气中的单片。")
 
-    line = min(spec.line, len(lens.wavelengths) - 1)
+    line = spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
-    n1 = _surface_index(lens, idx, line)
+    n1 = _glass_index(lens, s1.index(line), line)
     c1 = 0.0 if s1.radius is None else 1.0 / float(s1.radius)
     c2 = 0.0 if s2.radius is None else 1.0 / float(s2.radius)
     phi = (n1 - 1.0) * (c1 - c2)
@@ -408,11 +384,10 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         # 用对称弯月/双凸近似分配两片光焦度
         phi1 = phi * spec.power_ratio
         phi2 = phi * (1.0 - spec.power_ratio)
-        # 为第二片估算折射率
-        n2 = n1 if spec.second_glass is None else (float(g2) if isinstance(g2, (int, float)) else 1.62)
+        n2 = n1 if spec.second_glass is None else _glass_index(lens, g2, line)
         t_each = max(1.5, round(orig_t * 0.55, 3))
-        dc1 = phi1 / max(n1 - 1.0, 0.1)
-        dc2 = phi2 / max(n2 - 1.0, 0.1)
+        dc1 = phi1 / (n1 - 1.0)
+        dc2 = phi2 / (n2 - 1.0)
         # 保留原前/后表面弯曲趋势，中间两面设为近似平缓
         r1a = _curv_to_r(c1)
         r1b = _curv_to_r(c1 - dc1)
@@ -434,19 +409,13 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         # 双胶合：第一片取正光焦度主导，第二片补负光焦度消色差
         t1 = max(2.0, round(orig_t * 0.65, 3))
         t2 = max(1.5, round(orig_t * 0.45, 3))
-        # 先用一个临时单面获取 g2 的真实折射率
-        tmp_surf = Surface(radius=None, gap=t2, n=g2, clear=clear, stop=True)
-        tmp_lens = _rebuild(lens, **{"surfaces": [tmp_surf, Surface(radius=None, gap=10.0, n=1.0, clear=clear)]})
-        try:
-            n2 = _surface_index(tmp_lens, 0, line)
-        except Exception:
-            n2 = 1.648
-        # 典型冕/火石光焦度比：phi1 ≈ 1.8 * phi, phi2 ≈ -0.8 * phi（同号时保持稳定）
+        n2 = _glass_index(lens, g2, line)
+        # 仅分配初始薄透镜光焦度，色差仍需多谱线复核。
         phi1 = phi * 1.75
         phi2 = phi - phi1
         # c1 保持原前表面，c_mid 由 phi1 定，c_back 由 phi2 定
-        c_mid = c1 - phi1 / max(n1 - 1.0, 0.1)
-        c_back = c_mid - phi2 / max(n2 - 1.0, 0.1)
+        c_mid = c1 - phi1 / (n1 - 1.0)
+        c_back = c_mid - phi2 / (n2 - 1.0)
         r_front, r_mid, r_back = _curv_to_r(c1), _curv_to_r(c_mid), _curv_to_r(c_back)
         t1 = _safe_thickness(r_front, r_mid, clear, t1)
         t2 = _safe_thickness(r_mid, r_back, clear, t2)
@@ -476,7 +445,6 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
-        "improved": True,
     }
 
 
@@ -487,18 +455,20 @@ class InsertElement(Model):
     second_glass: str | float = Field(default="schott:N-SF2", description="doublet 模式第二片材料")
     focal_length_mm: float | None = Field(
         default=None,
-        description="目标薄透镜焦距 mm；留空时 singlet/doublet 生成近似零光焦度的平缓壳体，便于后续优化",
+        description="非零薄透镜初始焦距 mm；留空时 singlet/doublet 生成近似零光焦度的平缓壳体，便于后续优化",
     )
     thickness_mm: float = Field(default=3.0, gt=0.1, description="主镜片中心厚度 mm")
     second_thickness_mm: float = Field(default=2.0, gt=0.1, description="doublet 第二片中心厚度 mm")
     front_gap_mm: float | None = Field(default=None, gt=0.0, description="前空气间隔 mm，留空则平分原气隙")
     clear_mm: float | None = Field(default=None, gt=0.1, description="净半口径 mm，留空按相邻面推断")
-    refocus: bool = Field(default=True, description="插入后是否按近轴后焦重新对焦")
+    refocus: bool = Field(default=True, description="插入后是否按当前物距近轴对焦")
     line: int = Field(default=0, ge=0, description="参考谱线索引")
 
 
 def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
-    """在指定气隙安全插入单片、双胶合或平面保护窗，自动处理气隙分配与口径。"""
+    """在指定气隙插入单片、双胶合或平面保护窗，自动处理气隙分配与口径。"""
+    if spec.focal_length_mm == 0:
+        raise ValueError("薄透镜焦距不能为零。")
     if spec.after_surface > len(lens.surfaces):
         raise ValueError(f"after_surface={spec.after_surface} 超出当前面数 {len(lens.surfaces)}。")
     if spec.after_surface > 0:
@@ -509,7 +479,9 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
     else:
         clear = float(spec.clear_mm) if spec.clear_mm is not None else (float(lens.surfaces[0].clear) if lens.surfaces else lens.epd * 0.6)
 
-    line = min(spec.line, len(lens.wavelengths) - 1)
+    line = spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
     elem_t = spec.thickness_mm + (spec.second_thickness_mm if spec.kind == "doublet" else 0.0)
 
@@ -541,9 +513,9 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         if spec.focal_length_mm is None:
             r1 = r2 = None
         else:
-            n_est = float(spec.glass) if isinstance(spec.glass, (int, float)) else 1.52
+            n = _glass_index(lens, spec.glass, line)
             phi = 1.0 / float(spec.focal_length_mm)
-            c_half = 0.5 * phi / max(n_est - 1.0, 0.1)
+            c_half = 0.5 * phi / (n - 1.0)
             r1, r2 = _curv_to_r(c_half), _curv_to_r(-c_half)
         inserted = [
             Surface(radius=r1, gap=spec.thickness_mm, n=spec.glass, clear=clear),
@@ -553,14 +525,14 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         if spec.focal_length_mm is None:
             r1 = r2 = r3 = None
         else:
-            n1_est = float(spec.glass) if isinstance(spec.glass, (int, float)) else 1.52
-            n2_est = float(spec.second_glass) if isinstance(spec.second_glass, (int, float)) else 1.65
+            n1 = _glass_index(lens, spec.glass, line)
+            n2 = _glass_index(lens, spec.second_glass, line)
             phi = 1.0 / float(spec.focal_length_mm)
             phi1 = 1.75 * phi
             phi2 = phi - phi1
-            c1 = 0.5 * phi1 / max(n1_est - 1.0, 0.1)
-            c2 = c1 - phi1 / max(n1_est - 1.0, 0.1)
-            c3 = c2 - phi2 / max(n2_est - 1.0, 0.1)
+            c1 = 0.5 * phi1 / (n1 - 1.0)
+            c2 = c1 - phi1 / (n1 - 1.0)
+            c3 = c2 - phi2 / (n2 - 1.0)
             r1, r2, r3 = _curv_to_r(c1), _curv_to_r(c2), _curv_to_r(c3)
         inserted = [
             Surface(radius=r1, gap=spec.thickness_mm, n=spec.glass, clear=clear),
@@ -594,7 +566,6 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
-        "improved": True,
     }
 
 
@@ -609,13 +580,15 @@ class EditSurfaceOps(Model):
     surfaces: list[int] | None = Field(default=None, description="toggle_asphere：目标面号列表（1 起算）")
     enable_asphere: bool = Field(default=True, description="toggle_asphere：true 启用/保留非球面，false 清零圆锥与非球面项")
     init_conic: float | None = Field(default=None, description="toggle_asphere：可选初始圆锥系数")
-    refocus: bool = Field(default=False, description="修改后是否按近轴后焦重新对焦")
+    refocus: bool = Field(default=False, description="修改后是否按当前物距近轴对焦")
     line: int = Field(default=0, ge=0, description="参考谱线索引")
 
 
 def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
     """执行原子级镜头结构编辑（翻转、移光阑、开关非球面、删元件）并生成已追迹候选。"""
-    line = min(spec.line, len(lens.wavelengths) - 1)
+    line = spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
     surfs = [s.model_copy() for s in lens.surfaces]
     note = ""
@@ -733,14 +706,13 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
-        "improved": True,
     }
 
 
 class QuickFocus(Model):
     mode: Literal["paraxial", "rms"] = Field(
         default="rms",
-        description="paraxial 将末面间隔设为近轴 BFL；rms 按多色全视场加权光斑 RMS 搜索最佳像面",
+        description="paraxial 解当前物距的近轴像距；rms 按多色全视场加权光斑 RMS 搜索最佳像面",
     )
     rings: int = Field(default=8, ge=4, le=24, description="RMS 模式瞳面环数")
     update_apertures: bool = Field(default=False, description="对焦后是否顺带按实光线更新净半口径")
@@ -749,73 +721,77 @@ class QuickFocus(Model):
 
 def quick_focus(lens: Lens, spec: QuickFocus) -> dict[str, Any]:
     """快速确定近轴或实光线最佳像面位置。"""
-    if not lens.surfaces:
-        raise ValueError("当前镜头没有光学面。")
-    line = min(spec.line, len(lens.wavelengths) - 1)
+    line = spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("参考谱线超出输入波长表。")
+    if lens.is_solved(len(lens.surfaces), "gap"):
+        raise ValueError("末面像距已受求解控制，无法独立调焦。")
     old_gap = float(lens.surfaces[-1].gap)
-    old_rms, old_worst, _, _ = _weighted_rms_um(lens, rings=spec.rings)
+    cand = _set_paraxial_focus(lens, line) if spec.mode == "paraxial" else lens
+    initial = trace(lens, rings=spec.rings)
+    old_rms, old_worst, old_arrived, old_launched = _weighted_rms_um(lens, lines=initial)
+    if spec.mode == "rms":
+        if not math.isfinite(old_rms):
+            raise ValueError("当前像面有视场或谱线缺少有效 RMS，请先复核光线到达情况。")
+        from scipy.optimize import minimize_scalar
 
-    if spec.mode == "paraxial":
-        cand = _set_paraxial_focus(lens, line)
-    else:
-        # 从近轴 BFL 与当前 gap 的较优者出发做一维黄金分割搜索
-        parax = _set_paraxial_focus(lens, line)
-        p_gap = float(parax.surfaces[-1].gap)
-        p_rms, _, _, _ = _weighted_rms_um(parax, rings=spec.rings)
-        center = p_gap if p_rms < old_rms else old_gap
-        span = max(0.5, min(abs(center) * 0.25, 15.0))
-        lo, hi = center - span, center + span
+        # 近轴共轭只用作搜索起点。无单一近轴焦面时从实际像面出发。
+        center = old_gap
+        if lens.is_coaxial and not lens.has_toroid and not lens.has_freeform:
+            try:
+                parax = _set_paraxial_focus(lens, line)
+            except ValueError:
+                parax = None
+            if parax is not None and _weighted_rms_um(parax, spec.rings)[0] < old_rms:
+                center = parax.surfaces[-1].gap
+        span = min(max(0.5, abs(center)*0.25), 15., abs(center)*0.99)
 
-        def _eval(g: float) -> float:
-            surfs = [s.model_copy() for s in lens.surfaces]
-            surfs[-1] = surfs[-1].model_copy(update={"gap": g})
-            val, _, _, _ = _weighted_rms_um(_rebuild(lens, **{"surfaces": surfs}), rings=spec.rings)
-            return val
+        def at_gap(gap):
+            last = lens.surfaces[-1].model_copy(update={"gap": float(gap)})
+            return _rebuild(lens, surfaces=[*lens.surfaces[:-1], last])
 
-        # 先粗扫 9 点定位包含极小的区间
-        xs = np.linspace(lo, hi, 9)
-        ys = [_eval(float(x)) for x in xs]
-        best_i = int(np.argmin(ys))
-        a = float(xs[max(0, best_i - 1)])
-        b = float(xs[min(len(xs) - 1, best_i + 1)])
-        gr = (math.sqrt(5.0) - 1.0) / 2.0
-        c = b - gr * (b - a)
-        d = a + gr * (b - a)
-        fc, fd = _eval(c), _eval(d)
-        for _ in range(18):
-            if fc < fd:
-                b, d, fd = d, c, fc
-                c = b - gr * (b - a)
-                fc = _eval(c)
-            else:
-                a, c, fc = c, d, fd
-                d = a + gr * (b - a)
-                fd = _eval(d)
-        best_gap = 0.5 * (a + b)
-        surfs = [s.model_copy() for s in lens.surfaces]
-        surfs[-1] = surfs[-1].model_copy(update={"gap": best_gap})
-        cand = _rebuild(lens, **{"surfaces": surfs})
+        def rms(gap):
+            return _weighted_rms_um(at_gap(gap), spec.rings)[0]
+
+        xs = np.linspace(center-span, center+span, 9)
+        ys = [rms(g) for g in xs]
+        i = int(np.argmin(ys))
+        result = minimize_scalar(rms, bounds=(xs[max(0, i-1)], xs[min(8, i+1)]), method="bounded")
+        if not result.success:
+            raise ValueError(f"像距求解未收敛，{result.message}")
+        best, gap = min((ys[i], xs[i]), (result.fun, result.x))
+        cand = at_gap(gap) if best < old_rms else lens
 
     if spec.update_apertures:
         cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=spec.rings)
     new_gap = float(cand.surfaces[-1].gap)
-    new_rms, new_worst, arrived, launched = _weighted_rms_um(cand, rings=spec.rings)
+    final = initial if cand == lens else trace(cand, rings=spec.rings)
+    new_rms, new_worst, arrived, launched = _weighted_rms_um(cand, lines=final)
+    no_loss = all(b["arrived"] >= a["arrived"] for old, new in zip(initial, final, strict=True)
+                  for a, b in zip(old["fields"], new["fields"], strict=True))
+    improved = no_loss and math.isfinite(old_rms) and new_rms < old_rms
     return {
         "mode": spec.mode,
+        "rms_improved": improved,
+        **({"improved": improved} if spec.mode == "rms" else {}),
+        "before_arrived": old_arrived,
+        "before_launched": old_launched,
+        "no_arrival_loss": no_loss,
+        "before_worst_rms_um": round(old_worst, 4) if math.isfinite(old_worst) else None,
         "old_gap_mm": round(old_gap, 6),
         "new_gap_mm": round(new_gap, 6),
         "delta_gap_mm": round(new_gap - old_gap, 6),
-        "before_rms_um": round(old_rms, 4) if math.isfinite(old_rms) else None,
-        "after_rms_um": round(new_rms, 4) if math.isfinite(new_rms) else None,
+        "before_rms_um": old_rms if math.isfinite(old_rms) else None,
+        "after_rms_um": new_rms if math.isfinite(new_rms) else None,
         "after_worst_rms_um": round(new_worst, 4) if math.isfinite(new_worst) else None,
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
-        "improved": True,
     }
 
 
 class HealGeometry(Model):
+    line: int = Field(default=0, ge=0, description="近轴对焦参考谱线索引")
     min_center_mm: float = Field(default=1.2, gt=0.0, description="玻璃片最小中心厚度 mm")
     min_air_mm: float = Field(default=0.2, gt=0.0, description="非末面最小空气间隔 mm")
     clear_margin_pct: float = Field(default=5.0, ge=0.0, le=30.0, description="自动净半口径余量 %")
@@ -824,14 +800,14 @@ class HealGeometry(Model):
 
 
 def heal_geometry(lens: Lens, spec: HealGeometry) -> dict[str, Any]:
-    """自动修复负/过薄厚度、截光净口径并可选对焦，使粗糙初解恢复全视场通光。"""
+    """自动修复负/过薄厚度、截光净口径并可选对焦，复核各视场光线到达情况。"""
     before_rms, _, before_arr, before_lau = _weighted_rms_um(lens, rings=spec.rings)
     surfs = [s.model_copy() for s in lens.surfaces]
     repairs: list[str] = []
 
     has_mirror = any(_is_mirror(s.n) for s in surfs)
     for i, s in enumerate(surfs):
-        if _is_mirror(s.n):
+        if _is_mirror(s.n) or lens.is_solved(i+1, "gap"):
             continue
         is_last = i == len(surfs) - 1
         if not _is_air(s.n):
@@ -844,7 +820,7 @@ def heal_geometry(lens: Lens, spec: HealGeometry) -> dict[str, Any]:
 
     cand = _rebuild(lens, **{"surfaces": surfs})
     if spec.refocus:
-        cand = _set_paraxial_focus(cand, 0)
+        cand = _set_paraxial_focus(cand, spec.line)
     cand_ap = _apply_auto_apertures(cand, margin_pct=spec.clear_margin_pct, rings=spec.rings)
     if cand_ap != cand:
         repairs.append(f"按全视场实光线重算净半口径（余量 {spec.clear_margin_pct:g}%）")
@@ -853,11 +829,11 @@ def heal_geometry(lens: Lens, spec: HealGeometry) -> dict[str, Any]:
     after_rms, after_worst, after_arr, after_lau = _weighted_rms_um(cand, rings=spec.rings)
     return {
         "repairs": repairs,
+        "all_rays_arrived": after_arr == after_lau and after_lau > 0,
         "before_passed": f"{before_arr}/{before_lau}",
         "after_passed": f"{after_arr}/{after_lau}",
         "before_rms_um": round(before_rms, 4) if math.isfinite(before_rms) else None,
         "after_rms_um": round(after_rms, 4) if math.isfinite(after_rms) else None,
         "after_worst_rms_um": round(after_worst, 4) if math.isfinite(after_worst) else None,
         "candidate": cand.model_dump(),
-        "improved": True,
     }

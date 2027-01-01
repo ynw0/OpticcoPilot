@@ -1150,7 +1150,7 @@ function jobContext(target) {
   if(target==="requirements")return JSON.stringify([conversation,requirementsRecord]);
   const inputs=Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
   const design=[inputs,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),
-    candidate,candidatePlan,[...savedPlans],$("lockPlan").checked];
+    candidate,candidatePlan,candidateLine,candidatePlanIssue,[...savedPlans],$("lockPlan").checked];
   if(target==="agent")return JSON.stringify([...design,requirementsRecord,projectMemory,$("line").value]);
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }

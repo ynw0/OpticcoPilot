@@ -633,8 +633,17 @@ HTTP 客户端可向 `POST /api/agent/attachment?filename=table.xlsx` 提交 `ap
 ### 进程隔离并行计算池、工具分层与并行子 Agent
 
 - **进程隔离并行计算池（`compute_pool.py`）**：基于 `spawn` 的常驻多进程计算槽，默认槽数 `min(4, max(2, CPU 核数 // 2))`，可用环境变量 `OPTICCOPILOT_WORKERS` 调整，设 `OPTICCOPILOT_INPROCESS=1` 切回单进程调试模式。每个工作子进程启动时强制设 `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1` 并预热 Optiland 与内置 AGF 目录，消除冷启动竞态与 BLAS 线程超卖。可并行的光学计算（`optimize`、`substitute`、`candidate_study`、`merit`、`diagnose`、点列、波前、公差等）自动进入进程池，同时 `candidate_study`、多起点 `optimize`（`dls`/`orthogonal`/`least_squares`）与带优化的 `substitute` 自动向多槽并发扇出；`zos_*` 与 `illuminate` 保留主进程独占串行锁。导入新 AGF 目录时自动递增 `catalog_revision`，各工作槽自动刷新缓存。取消先发协作退出信号以保活工作进程，卡在底层 C/SciPy 超时未退时仅强杀并重建该故障槽，不影响其余并发任务。
-- **光学工具分层与按需加载（`toolsets.py`）**：默认开启（可在 **系统设置 → 智能体** 关闭），将全部 47 个光学数值工具划分为 4 个常驻核心（`propose`、`analyze`、`merit`、`diagnose`）及 7 个按需领域工具包（`optimization`、`materials`、`aberration_spot`、`wavefront_diffraction`、`tolerance_zoom`、`zemax_interop`、`library_reports`）。系统按当前工程上下文自动预挂载最相关工具包，模型需要细分能力时调用 `load_toolset` 动态挂载完整参数定义与速查说明，初始工具 Schema 体积减少 50% 以上。权限完全正交，仍严格服从只读规划、锁定方案与 `disabled_tools`，并随断点持久化。
-- **原生并行光学子 Agent（`subagents.py`）**：澄光可调用 `spawn_subagents` 一次并行派发 1–6 个独立光学子任务，在进程池上真并行探索不同初始结构、换玻璃方案或优化策略。可在 **系统设置 → 模型** 单独配置子 Agent 的协议、服务地址、模型与独立页面密钥（独立地址通过 `X-Subagent-Key` 传递，绝不把主模型密钥发往不同地址）。每个子任务持有深拷贝的镜头与方案副本，禁止 `ask_user`、`terminal`、`memory`、嵌套派生与 `zos_*` 写操作，中间试算隔离在子日志中（主流程可通过 `read_record(source="subagent", subagent_ref=...)` 回查），实时进度在对话卡片显示且不污染主工作台 LDE 预览。全部子任务结束后由主流程按同一 `verify_rings`、可选 `verify_frequency_lp_mm`、系统工况一致性检查与硬约束统一复算并输出排行榜（逐工况最差 RMS、最低 T/S MTF 与最低通光率），主 Agent 调用 `adopt_subagent_candidate` 升格选中候选后仍须工程师审阅采用。
+- **工具与提示**　默认按需加载。核心工具为 `propose`、`analyze`、`merit`、`diagnose`，其余按建模、优化、材料、几何像差、波前衍射、公差变焦、Zemax 互操作与设计库报告分组。澄光按工程和权限列出可用工具。上下文预览和首轮请求使用相同的工具指南。
+- **并行探索**　`spawn_subagents` 可同时比较 1–6 个分支。各分支独立计算，不能调用终端、写记忆或再派发任务。独立服务地址使用子模型密钥，不继承主模型密钥、全局记忆和项目记忆。分支目标和所需的工程数据仍会发送给该服务。
+- **共同复核**　主任务按共同的孔径、物距、瞄准、X/Y 视场、谱线、权重、环境与偏振检查候选。通过共同评价方案的分支才排名。没有基准或方案、结构无法对应、监测读数缺失时，单凭探索结果不能认定合格。`verify_frequency_lp_mm` 对所有结构取同频 T/S 读数，不替换各结构自己的 MTF 约束。手工调用 `merit` 可用 `observe_frequency_lp_mm` 附加同样的监测。
+
+### 工作镜头与候选
+
+`adopted` 表示澄光切换了任务内的工作版本。需要用户在候选区采用，才会更新编辑器。候选保存工作谱线，继续对话、切换工程、收藏和采用时沿用。旧工程没有候选谱线时按当前波长匹配，找不到时用第一条。
+
+- 调焦、修复或同面号编辑后校验并沿用兼容方案。`merit({})` 和 `optimize({})` 使用当前方案。未锁定时可单独传求解设置。新插入或删除元件等操作使面号失去对应时，候选提示重建方案，空参数评价不再暗中改用默认限值。
+- `quick_focus` 的近轴模式按当前物距解像距。RMS 模式在像面附近作有界搜索，按所有视场和谱线的权重复算，要求各工况到达光线数不减少。`rms_improved` 只表示这项光斑指标改善。拆片与插片的初始曲率按参考谱线的实际材料折射率分配薄透镜光焦度，厚透镜焦距、色差和通光仍需复核。
+- 工具回执给出记录号和输入、输出版本。用 `read_record` 按编号和 `next_offset` 取回长评价表及其超限项。分支日志可按 `subagent_ref` 查看中间评价值和追迹摘要。
 
 ### 长任务中的上下文与回查
 

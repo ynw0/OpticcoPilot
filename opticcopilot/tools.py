@@ -79,6 +79,12 @@ from .reporting import ReportSpec, VersionCompareSpec, professional_report, vers
 from .materials_catalog import GlassCatalog, GlassMatch, glass_catalog, match_glasses
 
 
+class MeritEvaluation(Limits):
+    observe_frequency_lp_mm: Positive | None = Field(
+        default=None, description="附加监测各结构的单色 FFT MTF，单位 lp/mm，不改变评价目标或约束频率。"
+    )
+
+
 class Analysis(Model):
     include_mtf_curves: bool = Field(default=False, description="有 frequency 时一并保存各方向的原始频率与调制度数组")
     with_distortion: bool = False
@@ -204,7 +210,7 @@ TOOLS = {
         ),
     ),
     "merit": (
-        Limits,
+        MeritEvaluation,
         (
             "operands 和 field_rms 使用 field_number 选场（从 1 开始），旧 field_deg 仅匹配唯一 Y。操作数省略视场时逐场展开。"
             "二维场的 CHIEF、CRA 是 Y 分量，MTFS、MTFT 沿固定 X、Y 取样。"
@@ -380,11 +386,11 @@ TOOLS = {
     ),
     "split_element": (
         SplitElement,
-        "保持光焦度将指定单片拆分为空气间隔双片（air_spaced）或双胶合镜组（doublet），自动分配厚度、气隙与口径并可选重对焦，返回已追迹候选。",
+        "按薄透镜光焦度初值将指定单片拆分为空气间隔双片（air_spaced）或双胶合镜组（doublet），自动分配厚度、气隙与口径并可选重对焦，返回已追迹候选。",
     ),
     "insert_element": (
         InsertElement,
-        "在指定气隙安全插入单片（singlet）、双胶合（doublet）或保护窗（window），自动切分气隙与更新口径，返回已追迹候选。",
+        "在指定气隙插入单片（singlet）、双胶合（doublet）或保护窗（window），自动切分气隙与更新口径，返回已追迹候选。",
     ),
     "edit_surface_ops": (
         EditSurfaceOps,
@@ -392,11 +398,11 @@ TOOLS = {
     ),
     "quick_focus": (
         QuickFocus,
-        "快速寻找最佳像面位置：paraxial 设为近轴 BFL，rms 按多色全视场加权 RMS 一维寻优，并可选同步更新净半口径，返回已追迹候选。",
+        "快速寻找最佳像面位置：paraxial 解当前物距的近轴像距，rms 按多色全视场加权 RMS 一维寻优，并可选同步更新净半口径，返回已追迹候选。",
     ),
     "heal_geometry": (
         HealGeometry,
-        "自动修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并可选近轴对焦，使粗糙初解恢复全视场通光，返回已追迹候选。",
+        "自动修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并可选近轴对焦，返回修复前后的实际到达条数和候选。",
     ),
 }
 
@@ -454,7 +460,7 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
     if name == "glass_catalog":
         return glass_catalog(params)
     if name == "merit":
-        return summary(lens, params)
+        return summary(lens, params, observation=params.observe_frequency_lp_mm)
     if name == "professional_report":
         return professional_report(lens, params)
     if name == "version_compare":

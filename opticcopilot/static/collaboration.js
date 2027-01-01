@@ -102,7 +102,7 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
   const timeline=response.timeline??[];
   const process=response.process??timeline.map(t=>t.text??toolLabel(t));
   const attachments=response.attachments??[];
-  const subagentRuns=(response.actions??[]).filter(a=>a.name==="spawn_subagents"&&a.result?.ranked).map(a=>a.result);
+  const subagentRuns=response.subagent_runs??(response.actions??[]).filter(a=>a.name==="spawn_subagents"&&a.result?.ranked).map(a=>a.result);
   history.push({task,attachments,answer:response.answer,mode:response.mode??"design",steps,clarifications,process,
     history_summary:response.history_summary,subagent_runs:subagentRuns.length?subagentRuns:undefined});
   for (const [who, message] of [
@@ -286,7 +286,8 @@ function subagentStudyPanel(data){
   const base=data.baseline;
   const baseText=base?[
     "复算环数 "+data.verify_rings,
-    data.verify_frequency_lp_mm?"监测频率 "+data.verify_frequency_lp_mm+" lp/mm":null,
+    base.error?"基准复算失败 · "+base.error:null,
+    base.verify_frequency_lp_mm?"监测频率 "+base.verify_frequency_lp_mm+" lp/mm":null,
     base.merit!=null?"基准评价 "+Number(base.merit).toPrecision(6):null,
     base.worst_rms_um!=null?"基准最差 RMS "+Number(base.worst_rms_um).toPrecision(6)+" μm":null,
     base.worst_mtf!=null?"基准最低 MTF "+Number(base.worst_mtf).toPrecision(4):null,
@@ -297,18 +298,18 @@ function subagentStudyPanel(data){
   const rows=(data.ranked??[]).map(r=>{
     const v=r.verification||{};
     return [
-      r.rank, r.id, subagentStrategyLabels[r.strategy]??r.strategy, subagentStatusLabels[r.status]??r.status,
-      v.passed_hard_constraints===true?"通过":v.passed_hard_constraints===false?"超限("+v.violations_count+")":"—",
+      r.rank??"—", r.id, subagentStrategyLabels[r.strategy]??r.strategy, subagentStatusLabels[r.status]??r.status,
+      v.passed_hard_constraints===true?"通过":v.passed_hard_constraints===false?"超限("+v.violations_count+")":r.verification?"未判定":"—",
       fmt(v.merit), fmt(r.delta_merit), fmt(v.worst_rms_um), fmt(r.delta_worst_rms_um),
       fmt(v.worst_mtf,4), v.min_ray_fraction!=null?(v.min_ray_fraction*100).toFixed(1)+"%":"—",
-      r.elapsed_s+" s", r.model_requests, r.error||v.first_violation||(r.summary||"").slice(0,120),
+      r.elapsed_s+" s", r.model_requests, r.error||v.first_violation||v.limits_note||(r.summary||"").slice(0,120),
     ];
   });
   const headers=["排名","分支","策略","状态","硬约束","评价值","Δ评价","最差 RMS (μm)","ΔRMS","最低 MTF","最低通光","耗时","请求","说明/首项超限"];
   analysisTable(headers,rows,panel);
   for(const r of data.ranked??[]){
     if(r.summary||r.error)
-      panel.append(expandable("#"+r.rank+" "+r.id+(r.candidate_ref?" ("+r.candidate_ref+")":""),()=>
+      panel.append(expandable((r.rank?"#"+r.rank+" ":"")+r.id+(r.candidate_ref?" ("+r.candidate_ref+")":""),()=>
         (r.error?"错误："+r.error+"\n\n":"")+(r.summary||"")+"\n\n"+JSON.stringify(r.verification??{},null,2)));
   }
   panel.append(bar(
@@ -317,7 +318,7 @@ function subagentStudyPanel(data){
   ));
 }
 
-let candidatePlan=null;
+let candidatePlan=null, candidateLine=null, candidatePlanIssue=null;
 let candidateArchive=[];
 let candidateProvenance=null;
 
@@ -365,11 +366,11 @@ function storeCandidate(name,description,copy){
   candidateArchive.push({id,name,description,saved_at:new Date().toISOString(),...structuredClone(copy)});
 }
 
-function reviewStoredCandidate(name,next,plan,source){
+function reviewStoredCandidate(name,next,plan,source,line=null,issue=null){
   const current=read();
   if(candidate&&!confirm("替换当前待审阅候选？工作镜头保持不变。"))return;
   lens=current;
-  setCandidate(structuredClone(next),structuredClone(plan));
+  setCandidate(structuredClone(next),structuredClone(plan),null,null,line,issue);
   candidateProvenance=structuredClone(source);
   $("workspaceInfo").close();showSide(true);refreshProjectState();
   status("已载入 "+name+" 供审阅，尚未采用。");
@@ -404,7 +405,7 @@ function candidateArchiveDialog(addCurrent=false) {
           if(!next)throw Error("候选名称不能为空。");
           entry.name=next;entry.description=desc.value.trim();refreshProjectState();refresh();
         })),
-        control("载入候选审阅",()=>guard(()=>reviewStoredCandidate(entry.name,entry.lens,entry.plan,entry.source))),
+        control("载入候选审阅",()=>guard(()=>reviewStoredCandidate(entry.name,entry.lens,entry.plan,entry.source,entry.line,entry.plan_issue))),
         control("导出档案 JSON",()=>download({format:"opticcopilot.candidate-archive/1",entries:[entry]},entry.name+"-候选档案")),
         control("删除档案",()=>{
           if(!confirm("删除此候选档案？当前镜头与候选不会更改。"))return;
@@ -425,7 +426,7 @@ function candidateArchiveDialog(addCurrent=false) {
     }
   };
   if(candidate){
-    const copy=structuredClone({lens:candidate,plan:candidatePlan,source:candidateProvenance});
+    const copy=structuredClone({lens:candidate,plan:candidatePlan,line:candidateLine,plan_issue:candidatePlanIssue,source:candidateProvenance});
     const name=document.createElement("input"),desc=document.createElement("textarea");
     name.maxLength=120;name.value=copy.lens.name;name.setAttribute("aria-label","新候选名称");
     desc.rows=3;desc.maxLength=4000;desc.placeholder="设计依据或说明";desc.setAttribute("aria-label","新候选说明");
@@ -551,9 +552,13 @@ function expandCandidate(open){
   $("candidateToggle").setAttribute("aria-expanded",String(open));
   $("candidateDetails").hidden=!open;
 }
-function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
+function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null,line=null,issue=null) {
   expandCandidate(!!next&&!chatModes.includes($("mode").value));
   candidatePlan=next?plan:null;
+  candidatePlanIssue=next&&!plan?(issue??sourceRecord?.result?.plan_issue??null):null;
+  const wave=sourceRecord?.lens?.wavelengths?.[sourceRecord.line]??lens?.wavelengths?.[+$("line").value];
+  const primary=line??sourceRecord?.result?.candidate_line??sourceRecord?.result?.primary_line;
+  candidateLine=next?(next.wavelengths[primary]!=null?primary:Math.max(0,next.wavelengths.indexOf(wave))):null;
   candidateProvenance=next?candidateArchiveSource(next,candidatePlan,sourceRecord,sourceTime):null;
   candidate = next;
   if(!next)refreshLensPreview([]);
@@ -569,7 +574,8 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null) {
     return;
   }
   const summary = document.createElement("strong");
-  summary.textContent = next.name + " · " + next.surfaces.length + " 个面";
+  summary.textContent = next.name + " · " + next.surfaces.length + " 个面 · " + next.wavelengths[candidateLine] + " nm";
+  if(candidatePlanIssue)$("changes").append(reportElement("p",candidatePlanIssue));
   const details = document.createElement("details");
   const title = document.createElement("summary");
   title.textContent = "对比当前设计";
@@ -748,7 +754,7 @@ async function reviewCandidate() {
   panel.textContent = rows.join("\n");
   record = {
     name: "comparison",
-    candidate_plan:candidatePlan, structureReport,
+    candidate_plan:candidatePlan, candidate_line:candidateLine, structureReport,
     lens: baseline,
     candidate,
     args,
@@ -783,11 +789,16 @@ function agentRequest(mode, task, attachments=readyAttachments()) {
     body.lens = read();
     body.line=+$("line").value;
   }
-  if (mode!=="design" && savedPlans.has("zoom")) {
+  if (mode!=="design" && !(mode==="continue"&&candidatePlanIssue) && savedPlans.has("zoom")) {
     const limits=mode==="continue" && candidatePlan ? candidatePlan.limits : handLimits();
     body.zoom={...JSON.parse(savedPlans.get("zoom")),limits};
   }
-  if (mode === "continue") body.lens = candidate;
+  if (mode === "continue") {
+    body.lens=candidate;
+    body.line=candidateLine;
+    if(candidatePlanIssue)body.plan_issue=candidatePlanIssue;
+    if($("lockPlan").checked&&!candidatePlan)throw Error("候选没有可沿用的锁定方案，请先核对候选和手工方案。");
+  }
   if (body.lens && $("lockPlan").checked)
     body.plan = mode==="continue" && candidatePlan ? candidatePlan : JSON.parse(savedPlans.get("optimize"));
   else if(mode==="continue" && candidatePlan) body.working_plan=candidatePlan;

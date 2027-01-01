@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -59,6 +60,12 @@ class ToolsetSpec:
     tools: frozenset[str]
     guide: str
 
+    def guide_for(self, functions):
+        # 指南按编号分条。部分工具被禁用时，只保留当前能执行的条目。
+        disabled = (TOOL_TO_TOOLSET.keys() | CORE_OPTICAL_TOOLS) - functions.keys()
+        clauses = re.split(r"(?=\b\d+\) )", self.guide)
+        return "".join(c for c in clauses if disabled.isdisjoint(re.findall(r"[a-z_]+", c)))
+
 
 TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
     "modeling": ToolsetSpec(
@@ -77,10 +84,10 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "建模与结构改造指南："
             "1) 优先用确定性结构原语修改镜头，避免手写整份 JSON 导致曲率/厚度错乱。"
             "2) scale_lens 按 factor 或 target_efl_mm 整体缩放曲率、间隔、口径与非球面系数（自动按阶次缩放 a2–a14），靶面传 sensor_mm=[宽,高] 和 diagonal_fov_deg 对角全视场或 target_efl_mm。preserve=bfl/ttl 保后焦距或总长，检查实际边场像高、最小片厚及到达率。候选固定原求解。"
-            "3) heal_geometry 修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并近轴对焦；quick_focus 用 paraxial（近轴 BFL）或 rms（多色加权一维寻优）找最佳像面；"
-            "4) split_element 保光焦度把强光焦度单片拆为空气双片（air_spaced）或双胶合（doublet）；insert_element 在指定气隙安全插入单片/双胶合/保护窗；"
-            "5) edit_surface_ops 支持 flip_element（翻转完整镜组）、move_stop（移动或插入光阑）、toggle_asphere（开关非球面项）与 delete_element（删除面/元件）。"
-            "6) 完整镜头字段：radius、gap、n（折射率、目录:牌号如 schott:N-BK7 或 'mirror'）、clear、stop、conic、a3–a10，coating 为 ideal/fresnel/film（film 需 layers 含 n/k/thickness_nm）。保留未授权更改的孔径、物距、环境、偏振与权重。"
+            "3) heal_geometry 修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并近轴对焦。4) quick_focus 用 paraxial（当前物距的近轴像距）或 rms（多色加权一维寻优）找最佳像面；"
+            "5) split_element 按薄透镜光焦度初值拆为空气双片（air_spaced）或双胶合（doublet）。6) insert_element 在指定气隙插入单片/双胶合/保护窗；"
+            "7) edit_surface_ops 支持 flip_element（翻转完整镜组）、move_stop（移动或插入光阑）、toggle_asphere（开关非球面项）与 delete_element（删除面/元件）。"
+            "8) 完整镜头字段：radius、gap、n（折射率、目录:牌号如 schott:N-BK7 或 'mirror'）、clear、stop、conic、a3–a10，coating 为 ideal/fresnel/film（film 需 layers 含 n/k/thickness_nm）。保留未授权更改的孔径、物距、环境、偏振与权重。"
         ),
     ),
     "optimization": ToolsetSpec(
@@ -104,9 +111,9 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "3) 评价操作数与单位：RMS/R80/GEO/RMSX/RMSY 为 μm，DIST 为绝对百分比，PASS 为比例，FLUX 为相对通量，MTFT/MTFS 及多色 POLYT/POLYS 必填频率 lp/mm（多色不指定单谱线），CRA 为度，WFE 为去倾斜活塞后 RMS 波数，STREHL 为比值，MECS/MECT/MECA 为剪切 MTF（填 frequency_lp_mm），FOUC 取实测阴影 RMS 差（图像留本地，传空对象沿用当前方案勿编造图像）；EPD/EFL/BFL/TTL/GAP/EDGE/CHIEF/REAR/EFLX/EFLY/BFLX/BFLY/CHRD 为 mm，CURV 为 mm⁻¹，CONIC/FNO/WFNO/SFNO/TFNO 无量纲，TCOB/TCIM 为 °，YNIP 为 mm（近轴冷反射），AIMERR 为 μm，VCX/VCY/VDX/VDY 与 PUPX/PUPY（%）不自动写入镜头。权重 0 仅监视，hard=true 必须满足；行号从 1 起算且只引用同结构前行，MIN/MAX 取极值，ADD/SUB/MUL/DIV/IF 须保持单位合法（加减与 IF 同单位，乘至少一项无量纲，除同单位或分母无量纲）；"
             "4) 求解器 solves：pickup 从同量纲 source_parameter 拾取（乘 factor 加 offset），material 联动材料，edge 控边厚，length 控面间总长，paraxial_focus/ray_height 控末像距，power/marginal_slope（mode=f_number 控近轴 F/#）/ray_angle 控半径，均指定 wavelength_nm。用 solve_report 复核残差，保留已有求解，受控单元格不得独立优化或偏移；"
             "5) optimize 支持 dls/orthogonal/hammer；快速聚焦只调末面 gap，无评价行时 limits.rms_axis 可选 radial/x/y；优化停滞不能证明结构不可能或片数不足；"
-            "6) candidate_study 同条件并行比较 1–8 个额外起点，从空白开始先用 propose 建基准，best_number 只在通过硬约束方案中排名，complete=false 说明未完成项；"
+            "6) candidate_study 同条件并行比较 1–8 个额外起点，best_number 只在通过硬约束方案中排名，complete=false 说明未完成项；"
             "Q 型面选 surface_type=qbfs 或 qcon，norm_radius≥clear，q0–q7 单位 mm。stages.basis=qcon 可对多面偶次项等价换基，qbfs 从标准圆锥面起步。max_order=4+2n 对应 Qn。分阶段时 Q 系数可留空上下限，按单项峰值自动定界。"
-            "7) optimize.stages 可设 glass_surfaces、catalog 与 asphere_surfaces、max_order、edge_um。由净半径换算边界，禁止模型估填高阶系数范围。模型玻璃只供搜索，吸附实材后复核二级光谱。MAXSLOPE 控斜率，SLOPEREV 连续抑制反弯，INFLECT 控拐点数，BFSDEV/BFSRMS 单位 μm。asphere_study 逐面评估偶次非球面化实算收益，区分拟合误差与矢高变化；reverse_elements 只读试翻完整镜组，不改变原处方。"
+            "7) optimize.stages 可设 glass_surfaces、catalog 与 asphere_surfaces、max_order、edge_um。由净半径换算边界，禁止模型估填高阶系数范围。模型玻璃只供搜索，吸附实材后复核二级光谱。MAXSLOPE 控斜率，SLOPEREV 连续抑制反弯，INFLECT 控拐点数，BFSDEV/BFSRMS 单位 μm。8) asphere_study 逐面评估偶次非球面化实算收益，区分拟合误差与矢高变化。9) reverse_elements 只读试翻完整镜组，不改变原镜头。"
         ),
     ),
     "materials": ToolsetSpec(
@@ -269,7 +276,7 @@ def default_active_toolsets(
     zoom: Any = None,
     requirements: Any = None,
 ) -> set[ToolsetName]:
-    """根据当前工程上下文自动预挂载最相关的 0–2 个工具包，减少首轮无谓加载往返。"""
+    """根据当前工程上下文自动预挂载相关工具包，减少首轮无谓加载往返。"""
     active: set[ToolsetName] = set()
     if lens is None:
         active.add("library_reports")
@@ -316,7 +323,7 @@ def toolset_catalog_prompt(
             continue
         if name in active:
             lines.append(f"- `{name}`（{spec.title}，已加载）：{', '.join(permitted)}")
-            loaded_guides.append(f"- {spec.guide}")
+            loaded_guides.append(f"- {spec.guide_for(all_functions)}")
         else:
             unloaded_any = True
             lines.append(f"- `{name}`（{spec.title}，未加载）：{spec.summary}；含 {', '.join(permitted)}")
@@ -331,7 +338,7 @@ def toolset_catalog_prompt(
 def all_toolset_guides_prompt(all_functions: dict[str, dict[str, Any]]) -> str:
     """非渐进模式下挂载全部已授权工具包的领域细则，确保不丢失任何规则。"""
     guides = [
-        f"- {spec.guide}"
+        f"- {spec.guide_for(all_functions)}"
         for spec in TOOLSETS.values()
         if any(t in all_functions for t in spec.tools)
     ]
@@ -366,7 +373,7 @@ def apply_load_toolset(
             active_toolsets.add(pack_name)
             loaded.append(pack_name)
             newly_available.extend(permitted)
-        guides[pack_name] = spec.guide
+        guides[pack_name] = spec.guide_for(all_functions)
 
     return {
         "loaded": loaded,

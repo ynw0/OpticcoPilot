@@ -261,5 +261,5 @@ def staged_optimize(lens, plan, *, record_trace):
         for point in result.get("trajectory", {}).get("points", []):
             point.pop("selected", None)
     result.update(before=original, feasible=not result["after"]["violations"], improved=accepted,
-                  stages=log, candidate_plan=final.model_dump() if accepted and variables else None)
+                  stages=log, candidate_plan=final.model_dump() if accepted else None)
     return result

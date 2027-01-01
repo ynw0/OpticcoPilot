@@ -1847,8 +1847,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
             if not report["violations"] and (alternative is None or report["merit"] < alternative["merit"]):
                 alternative = dict(index=len(verification), point=check["point"], merit=report["merit"],
                                    rms_um=report["rms_um"], lens=design.model_dump(),
-                                   candidate_plan=plan.model_copy(update={"limits": settings}).model_dump()
-                                   if plan.local_variables else None,
+                                   candidate_plan=plan.model_copy(update={"limits": settings}).model_dump(),
                                    configurations=[dict(name=c["name"], merit=c["merit"], rms_um=c["rms_um"])
                                                    for c in report.get("configurations", [])])
         if not report["violations"] and (
@@ -1873,7 +1872,7 @@ def _solve(lens, plan, x, start, bounds, before, rng, run_number, record_trace):
                 hi = step
     return {
         "candidate": candidate.model_dump(),
-        "candidate_plan": plan.model_copy(update={"limits": chosen}).model_dump() if plan.local_variables else None,
+        "candidate_plan": plan.model_copy(update={"limits": chosen}).model_dump(),
         "points": points,
         "chosen_point": chosen_point,
         "before": before,

@@ -36,6 +36,7 @@ function currentAnalysis() {
 function projectInput() {
   return {
     format:"opticcopilot.project/1", lens:read(), candidate:candidate ?? null, candidate_plan:candidatePlan,
+    candidate_line:candidateLine,candidate_plan_issue:candidatePlanIssue,
     history:conversation, chat_title:chatTitle,saved_chats:savedChats,requirements:requirementsRecord, lock_plan:$("lockPlan").checked && savedPlans.has("optimize"),
     analysis:currentAnalysis(),
     stage3d:projectTabs.get(currentProjectTabId)?.stage3d??null,
@@ -193,7 +194,7 @@ function suspendProjectTab() {
   })):{};
   tab.name=$("name").value;tab.dirty=dirty;
   tab.state={conversation,chatTitle,savedChats,incomplete,controls:captureProjectControls(),nodes,windows,dynamic,tray,canvases,
-    lens,lines,selected,candidate,candidatePlan,candidateArchive,candidateProvenance,projectMemory,requirementsRecord,
+    lens,lines,selected,candidate,candidatePlan,candidateLine,candidatePlanIssue,candidateArchive,candidateProvenance,projectMemory,requirementsRecord,
     record,activeAnalysis,staleLiveAnalysis,liveAnalysisSequence,previous,future,records,offlineCalculationRecords,reportPages,latestJobDetail,
     recordFilters:{...recordFilters},plans:[...savedPlans],sampling:[...windowSampling],
     viewport:{...viewport},camera:{...camera},layoutMeasurement:{...layoutMeasurement},spaceInspection:{...spaceInspection},
@@ -253,7 +254,8 @@ function restoreProjectTabState(tab) {
   savedPlans.clear();for(const [key,value] of state.plans)savedPlans.set(key,value);
   windowSampling.clear();for(const [key,value] of state.sampling)windowSampling.set(key,value);
   lens=state.lens;lines=state.lines;selected=state.selected;
-  candidate=state.candidate;candidatePlan=state.candidatePlan;candidateArchive=state.candidateArchive;candidateProvenance=state.candidateProvenance;
+  candidate=state.candidate;candidatePlan=state.candidatePlan;candidateLine=state.candidateLine;candidatePlanIssue=state.candidatePlanIssue;
+  candidateArchive=state.candidateArchive;candidateProvenance=state.candidateProvenance;
   projectMemory=state.projectMemory;requirementsRecord=state.requirementsRecord;record=state.record;activeAnalysis=state.activeAnalysis;staleLiveAnalysis=state.staleLiveAnalysis;liveAnalysisSequence=state.liveAnalysisSequence;
   Object.assign(viewport,state.viewport);Object.assign(camera,state.camera);
   Object.assign(layoutMeasurement,state.layoutMeasurement);Object.assign(spaceInspection,state.spaceInspection);
@@ -671,7 +673,7 @@ function restoreProject(data,recovered=false) {
   chatTitle=data.chat_title??"";savedChats=structuredClone(data.saved_chats??[]);
   for (const turn of data.history) logTurn(turn.task,{...turn,actions:[]});
   refreshConversationExports();
-  setCandidate(data.candidate,data.candidate_plan);
+  setCandidate(data.candidate,data.candidate_plan,null,null,data.candidate_line,data.candidate_plan_issue);
   $("mode").value = data.candidate ? "continue" : "agent";
   updateMode();
   status("已载入工程 · "+lens.name);

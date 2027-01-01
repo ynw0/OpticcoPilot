@@ -105,7 +105,7 @@ function updateReasoningOptions(){
   field.value=choices.includes(choice)?choice:"auto";
   field.title=model?.source??"尚未探测，可在模型设置中探测思考等级";
 }
-const defaultModelLengths={context_window:1000000,max_output_tokens:16384,compaction_percent:80,
+const defaultModelLengths={context_window:1000000,max_output_tokens:384000,compaction_percent:80,
   summary_tokens:0,keep_recent_tokens:0};
 function limitsFor(key){
   const limits={...defaultModelLengths,output_parameter:"max_tokens"};
@@ -507,7 +507,7 @@ async function settingsDialog(page,initial="") {
       '<label>子 Agent 服务地址<input name="subagent_endpoint" type="url" placeholder="留空沿用主模型地址"></label>'+
       '<label>子 Agent 模型名称<input name="subagent_model" placeholder="留空沿用主模型（建议较快/低价模型）"></label>'+
       '<label>子 Agent API 密钥<input name="subagent_secret" type="password" autocomplete="off" placeholder="独立服务地址时填写，仅当前页面有效"></label>'+
-      '<small>独立地址时主模型密钥不会透传。</small></fieldset>';
+      '<small>独立服务地址不继承主模型密钥、全局记忆和项目记忆。</small></fieldset>';
     const f=form.elements;
     f.provider.value=p.provider||"";
     f.endpoint.value=p.endpoint;
@@ -558,10 +558,10 @@ async function settingsDialog(page,initial="") {
             if(found.context_window>0){drafts[key].context_window=found.context_window;updated=true;}
             if(found.max_output_tokens>0){
               drafts[key].max_output_tokens=found.max_output_tokens;
-              if(drafts[key].context_window<=found.max_output_tokens)
-                drafts[key].context_window=found.max_output_tokens*2;
               updated=true;
             }
+            if(updated&&drafts[key].max_output_tokens>=drafts[key].context_window)
+              drafts[key].max_output_tokens=drafts[key].context_window-1;
             if(updated){showLimits();return;}
             describe();note.textContent+=" · 保存后生效";
           }catch(e){note.textContent=e.message;}

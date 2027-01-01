@@ -12,7 +12,7 @@ from .model import Model
 
 class ModelLimits(Model):
     context_window: int = Field(default=1000000, gt=0)
-    max_output_tokens: int = Field(default=16384, gt=0)
+    max_output_tokens: int = Field(default=384000, gt=0)
     output_parameter: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     compaction_percent: int = Field(default=80, ge=0, le=100)
     summary_tokens: int = Field(default=0, ge=0)
@@ -239,7 +239,9 @@ def action_index(number, action):
     data = action["result"]
     row = {"tool": number, "name": action["name"], "in": action["input_revision"], "out": action["output_revision"]}
     for key in ("error", "timed_out", "exit_code", "adopted", "improved", "feasible", "passed",
-                "solver_status", "reason", "constraints_status", "converged"):
+                "solver_status", "reason", "constraints_status", "converged", "plan_issue", "candidate_line",
+                "rms_improved", "before_rms_um", "after_rms_um", "weighted_rms_um", "worst_rms_um",
+                "arrived", "launched", "all_rays_arrived", "no_arrival_loss"):
         if key in data and isinstance(data[key], (str, int, float, bool)):
             row[key] = data[key]
     for stage in ("before", "after", "result"):

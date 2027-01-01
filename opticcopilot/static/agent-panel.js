@@ -176,7 +176,7 @@ function subagentLiveGrid(list,runData=null){
       s.active_tool?"调用 "+s.active_tool:s.stage,s.elapsed_s?Number(s.elapsed_s).toFixed(1)+" s":null].filter(Boolean).join(" · ");
     card.append(reportElement("small",meta||s.goal||"等待分配任务"));
     if(s.worst_rms_um!=null||s.merit!=null||s.passed!=null){
-      const m=[s.passed===true?"✓ 约束通过":s.passed===false?"⚠ 存在超限":null,
+      const m=[s.passed===true?"✓ 约束通过":s.passed===false?"⚠ 存在超限":s.status==="done"?"未判定":null,
         s.merit!=null?"评价 "+Number(s.merit).toPrecision(5):null,
         s.worst_rms_um!=null?"RMS "+Number(s.worst_rms_um).toPrecision(5)+" μm":null,
         s.worst_mtf!=null?"MTF "+Number(s.worst_mtf).toPrecision(4):null].filter(Boolean).join(" · ");
@@ -1169,7 +1169,7 @@ function subagentCollapsibleSection(list,runData=null,isLive=false){
   summary.className="subagentSectionHead";
   const title=document.createElement("span");
   title.className="subagentSectionTitle";
-  const best=list.find(x=>x.passed===true&&x.worst_rms_um!=null)||list.find(x=>x.worst_rms_um!=null);
+  const best=list.filter(x=>x.passed===true&&x.worst_rms_um!=null).sort((a,b)=>a.worst_rms_um-b.worst_rms_um)[0];
   const parts=[
     "子 Agent ("+(hasActive?activeCount+"/"+list.length+" 运行中":doneCount+"/"+list.length+" 完成")+")",
     passedCount?"通过 "+passedCount:null,
@@ -1352,7 +1352,7 @@ function refreshAgentDrawer(){
           s.elapsed_s?Number(s.elapsed_s).toFixed(1)+" s":null].filter(Boolean).join(" · ");
         card.append(reportElement("small",meta));
         if(s.worst_rms_um!=null||s.merit!=null){
-          const m=[s.passed===true?"✓ 通过":s.passed===false?"⚠ 超限":null,
+          const m=[s.passed===true?"✓ 通过":s.passed===false?"⚠ 超限":s.status==="done"?"未判定":null,
             s.worst_rms_um!=null?"RMS "+Number(s.worst_rms_um).toPrecision(4)+" μm":null,
             s.worst_mtf!=null?"MTF "+Number(s.worst_mtf).toPrecision(3):null].filter(Boolean).join(" · ");
           if(m){const ml=reportElement("small",m);ml.className="subagentMetrics";card.append(ml);}
@@ -1522,6 +1522,8 @@ function renderSubagentCanvas(spec){
     kpis.append(card);
   };
   if(sub.passed!=null)addKpi("硬约束",sub.passed?"通过":"存在超限",sub.passed?"ok":"warn");
+  else if(sub.verification)addKpi("硬约束","未判定");
+  if(sub.verification?.limits_note)wrap.append(reportElement("p",sub.verification.limits_note));
   if(sub.merit!=null)addKpi("评价值",Number(sub.merit).toPrecision(5)+(sub.delta_merit!=null?" ("+(sub.delta_merit>0?"+":"")+Number(sub.delta_merit).toPrecision(3)+")":""));
   if(sub.worst_rms_um!=null)addKpi("最差 RMS",Number(sub.worst_rms_um).toPrecision(5)+" μm");
   if(sub.worst_mtf!=null)addKpi("最低 MTF",Number(sub.worst_mtf).toPrecision(4));

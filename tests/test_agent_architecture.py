@@ -22,6 +22,7 @@ from opticcopilot import (
     design,
     jobs,
     llm_client,
+    modeling,
     subagents,
     toolsets,
 )
@@ -35,6 +36,127 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 def _singlet_lens() -> Lens:
     return Lens.model_validate_json((EXAMPLES / "singlet.json").read_text("utf8"))
+
+
+def test_finite_focus_and_singular_focus():
+    # 物距 100 mm，首面折射力 (1.5-1)/50=0.01/mm，玻璃内平行，第二面后 100 mm 成像。
+    lens = Lens.model_validate(dict(_singlet_lens().model_dump(), object_distance_mm=100))
+    focus = modeling.QuickFocus(mode="paraxial", rings=4)
+    result = modeling.quick_focus(lens, focus)
+    assert result["new_gap_mm"] == pytest.approx(100, abs=1e-6)
+    assert "improved" not in result
+    focused = Lens.model_validate(result["candidate"])
+    assert not modeling.quick_focus(focused, focus)["rms_improved"]
+    assert lens.surfaces[-1].gap == 49
+    # 物在无穷远，平行平板没有有限的近轴像面。
+    flat = _singlet_lens().model_dump()
+    for face in flat["surfaces"]:
+        face["radius"] = None
+    with pytest.raises(ValueError, match="斜率"):
+        modeling.quick_focus(Lens.model_validate(flat), focus)
+
+
+@pytest.mark.parametrize("progressive", [True, False])
+def test_agent_focus_retains_spectrum_constraints_and_exact_prompt(monkeypatch, progressive):
+    monkeypatch.setenv("OPTICCOPILOT_INPROCESS", "1")
+    lens = Lens.model_validate(dict(_singlet_lens().model_dump(), wavelengths=[486.1, 587.6, 656.3]))
+    plan = Optimization(variables=[Variable(surface=2, parameter="gap", lower=40, upper=60)],
+                        limits=Limits(max_rms_um=100, configurations=[{"name": "小孔径", "aperture": 6}]))
+    options = agent.AssistantSettings(endpoint="https://model.test/v1", model="optics", stream=False,
+                                      progressive_tools=progressive, disabled_tools={"spawn_subagents"})
+    task = "近轴调焦两次再复核现有方案"
+    preview = api.agent_context(api.Task(task=task, lens=lens, settings=options, line=1, working_plan=plan))
+    assert ("load_toolset" in preview["system"]) == progressive
+    assert "spawn_subagents" not in preview["system"]
+    calls = [("load_toolset", {"packs": ["modeling"]})] if progressive else []
+    calls += [("quick_focus", {"mode": "paraxial"})] * 2 + [("merit", {})]
+
+    def reply(request):
+        body = json.loads(request.content)
+        replies = [m for m in body["messages"] if m["role"] == "tool"]
+        if not replies:
+            assert body["messages"][0]["content"] == preview["system"]
+            assert [t["function"]["name"] for t in body["tools"]] == [t["name"] for t in preview["tools"]]
+        else:
+            payload = json.loads(replies[-1]["content"])
+            assert payload["record_number"] == len(replies)
+            assert "input_revision" in payload and "output_revision" in payload
+            assert "error" not in payload
+        message = {"role": "assistant", "content": ""}
+        if len(replies) < len(calls):
+            name, args = calls[len(replies)]
+            message["tool_calls"] = [{"id": str(len(replies)), "type": "function",
+                                      "function": {"name": name, "arguments": json.dumps(args)}}]
+        else:
+            message["content"] = "已复核"
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    result = agent.run_agent(lens, task, line=1, working_plan=plan, interactive=True,
+                             settings=options, transport=httpx.MockTransport(reply))
+    first, repeated, merit = result["actions"][-3:]
+    assert json.loads(first["arguments"])["line"] == result["candidate_line"] == 1
+    assert first["result"]["adopted"] and not repeated["result"]["adopted"]
+    assert repeated["output_revision"] == merit["input_revision"] == 1
+    assert result["candidate_plan"] == plan.model_dump(mode="json")
+    assert [c["name"] for c in merit["result"]["configurations"]] == ["基准", "小孔径"]
+    assert merit["result"]["requirements"]["max_rms_um"] == 100
+
+
+def test_surface_reordering_does_not_reuse_old_operand_numbers():
+    lens = _singlet_lens()
+    plan = Optimization(limits=Limits(operands=[{"metric": "GAP", "surface": 1, "target": 5}]))
+    args = {"action": "move_stop", "insert_stop_after": 0}
+    result = modeling.edit_surface_ops(lens, modeling.EditSurfaceOps(**args))
+    candidate = Lens.model_validate(result["candidate"])
+    assert len(candidate.surfaces) == 3
+    assert "improved" not in result
+    assert agent._candidate_plan("edit_surface_ops", args, result, plan, lens, candidate) is None
+    assert "面号" in result["plan_issue"]
+
+
+def test_subagent_common_conditions_and_mtf_monitor(monkeypatch):
+    from opticcopilot.imaging import trace
+
+    monkeypatch.setenv("OPTICCOPILOT_INPROCESS", "1")
+    lens = _singlet_lens()
+    unjudged = subagents._verify_candidate(lens.model_dump(), lens, None, None, 6, None, lambda: None)
+    assert unjudged["passed_hard_constraints"] is None
+    base = Lens.model_validate(dict(lens.model_dump(), aperture_type="imageFNO", aperture_value=2.5))
+    other = Lens.model_validate(dict(base.model_dump(), aperture_value=4, fields_x=[0, 2], field_weights=[1, 2]))
+    mismatches = subagents._system_condition_mismatches(base, other)
+    assert len(mismatches) == 3
+    limits = Limits(frequency_lp_mm=10, min_mtf=0, configurations=[
+        {"name": "离焦", "offsets": [{"surface": 2, "parameter": "gap", "delta": 2}],
+         "frequency_lp_mm": 15, "min_mtf": 0},
+    ])
+    check = subagents._verify_candidate(lens.model_dump(), lens, limits, None, 6, 25, lambda: None)
+    # 独立逐结构追迹 25 lp/mm，核对同次多频读取没有混入 10 或 15 lp/mm 的约束读数。
+    expected = min((field["mtf"][axis]["value"], name) for name, variant in limits.check_configurations(lens)
+                   for wave in trace(variant, rings=6, frequency=25) for field in wave["fields"] for axis in ("T", "S"))
+    assert check["worst_mtf"] == pytest.approx(expected[0], abs=1e-10)
+    assert check["worst_mtf_case"]["configuration"] == expected[1]
+    assert check["worst_mtf_case"]["at_lp_mm"] == 25
+
+
+def test_merit_read_record_preserves_last_operand_and_violation():
+    settings = agent.AssistantSettings()
+    assert (settings.max_output_tokens, settings.summary_limit) == (384000, 160000)
+    limits = Limits(operands=[{"metric": "RMS", "relation": "<=", "target": i/1000, "hard": True}
+                             for i in range(1, 81)])
+    raw = design.summary(_singlet_lens(), limits)
+    assert len(raw["violations"]) > 10
+    actions = [dict(name="merit", input_revision=1, output_revision=1, result=raw)]
+    parts = []
+    offset = 0
+    while offset is not None:
+        spec = agent.ReadRecord(source="tool", number=1, offset=offset)
+        page = agent._read_record(spec, [], settings, actions, {"merit"})
+        parts.append(page["text"])
+        offset = page["next_offset"]
+    recovered = json.loads("".join(parts))
+    assert len(parts) > 1
+    assert recovered["operands"][-1]["number"] == 80
+    assert recovered["violations"][-1] == raw["violations"][-1]
 
 
 def _worker_probe_env(delay_s: float = 0.05) -> dict:
@@ -702,7 +824,7 @@ def test_toolsets_complete_coverage_schema_reduction_and_http_endpoints():
         r_ts = client.get("/api/toolsets")
         assert r_ts.status_code == 200
         ts_data = r_ts.json()
-        assert len(ts_data["toolsets"]) == 7
+        assert set(ts_data["toolsets"]) == set(toolsets.TOOLSETS)
         assert set(ts_data["core_optical"]) == set(toolsets.CORE_OPTICAL_TOOLS)
 
         r_pool = client.get("/api/compute-pool")
@@ -947,6 +1069,8 @@ def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(m
 
         # 子 Agent 独立 endpoint
         if "subagent.test" in url:
+            assert "主模型专用记忆" not in user_text
+            assert "工程专用记忆" not in user_text
             with lock:
                 sub_keys_seen.append(auth)
             if "分支：dls_opt" in user_text:
@@ -1070,6 +1194,8 @@ def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(m
             model="main-model",
             subagent_endpoint="https://subagent.test/v1",
             subagent_model="sub-fast-model",
+            memory=["主模型专用记忆"],
+            project_notes=["工程专用记忆"],
             stream=False,
             progressive_tools=True,
         )
@@ -1111,7 +1237,9 @@ def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(m
         # cheat_epd 必须被捕获并判不通过
         assert by_id["cheat_epd"]["verification"]["passed_hard_constraints"] is False
         assert any("孔径" in v for v in by_id["cheat_epd"]["verification"]["violations"])
-        assert by_id["cheat_epd"]["rank"] > by_id["dls_opt"]["rank"]
+        assert by_id["cheat_epd"]["rank"] is None
+        assert by_id["cheat_epd"]["delta_worst_rms_um"] is None
+        assert by_id["dls_opt"]["rank"] is not None
 
         # 核对真实最差 RMS 与最差 MTF（不是平均值）
         assert by_id["dls_opt"]["verification"]["passed_hard_constraints"] is True
@@ -1128,6 +1256,10 @@ def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(m
         # 4) 验证 adopt_subagent_candidate 升格了最终候选，且初始 lens 未被原地篡改
         adopt_action = next(a for a in result["actions"] if a["name"] == "adopt_subagent_candidate")
         assert adopt_action["result"]["adopted"] is True
+        assert "improved" not in adopt_action["result"]
+        assert result["candidate_line"] == 0
+        turn = agent.Exchange(task="并行优化", answer=result["answer"], subagent_runs=[study])
+        assert api.Task(task="继续", history=[turn.model_dump()]).history[0].subagent_runs == [study]
         assert adopt_action["output_revision"] >= 1
         assert result["candidate"] is not None
         assert lens.surfaces[0].radius == 50.0  # 原始基准镜头未被破坏

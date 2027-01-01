@@ -20,6 +20,7 @@ from .agent import (
     collect_memories,
     extract_requirements,
     model_target,
+    compose_prompt,
     prepare_agent,
     probe_model,
     run_agent,
@@ -90,6 +91,7 @@ class Task(Model):
     attachments: list[Attachment] = Field(default_factory=list)
     plan: Optimization | None = None
     working_plan: Optimization | None = None
+    plan_issue: str | None = None
     zoom: ZoomSweep | None = None
     settings: AssistantSettings | None = None
     requirements: RequirementsRecord | None = None
@@ -128,6 +130,8 @@ class CandidateArchiveEntry(Model):
     saved_at: str = Field(pattern=r"\S", max_length=64)
     lens: Lens
     plan: Optimization | None = None
+    line: int | None = Field(default=None, ge=0)
+    plan_issue: str | None = None
     source: dict | None = None
 
 
@@ -152,6 +156,8 @@ class Project(Model):
     requirements: RequirementsRecord | None = None
     optimize: Optimization | None
     candidate_plan: Optimization | None = None
+    candidate_line: int | None = Field(default=None, ge=0)
+    candidate_plan_issue: str | None = None
     zoom: ZoomSettings | None = None
     tolerance: Tolerance | None
     analysis: Analysis
@@ -168,6 +174,8 @@ class Project(Model):
 def validate_project(project: Project):
     if project.line >= len(project.lens.wavelengths):
         raise HTTPException(422, "工作谱线超出工程波长范围。")
+    if project.candidate_line is not None and (not project.candidate or project.candidate_line >= len(project.candidate.wavelengths)):
+        raise HTTPException(422, "候选工作谱线超出候选波长范围。")
     if project.candidate_plan:
         if not project.candidate:
             raise HTTPException(422, "候选结构缺少对应镜头。")
@@ -179,6 +187,8 @@ def validate_project(project: Project):
     if len({entry.id for entry in project.candidate_archive}) != len(project.candidate_archive):
         raise HTTPException(422, "候选档案标识不能重复。")
     for entry in project.candidate_archive:
+        if entry.line is not None and entry.line >= len(entry.lens.wavelengths):
+            raise HTTPException(422, f"候选档案 {entry.name} 的工作谱线超出波长范围。")
         if entry.plan:
             try:
                 entry.plan.check_variables(entry.lens)
@@ -476,7 +486,7 @@ def agent_context(body: Task):
     try:
         system, context, functions = prepare_agent(
             body.lens, options, line=body.line, plan=body.plan, working_plan=body.working_plan,
-            zoom=body.zoom, requirements=body.requirements, interactive=True,
+            zoom=None if body.plan_issue else body.zoom, requirements=body.requirements, interactive=True,
         )
         with agent_mcp.connections(agent_mcp.selection(options, body.plan)) as (external, notices):
             agent_mcp.register(functions, external)
@@ -487,8 +497,11 @@ def agent_context(body: Task):
     history = history_messages(body.history, options, reused, cached.text if cached else "")
     initial_packs = default_active_toolsets(
         lens=body.lens, plan=body.plan, working_plan=body.working_plan,
-        zoom=body.zoom, requirements=body.requirements,
+        zoom=None if body.plan_issue else body.zoom, requirements=body.requirements,
     )
+    system = compose_prompt(system, functions, initial_packs, body.lens, options.progressive_tools)
+    if body.plan_issue:
+        context += "\n" + body.plan_issue
     active = available_tools(
         functions, body.lens, active_toolsets=initial_packs, progressive=options.progressive_tools,
     )
@@ -632,7 +645,7 @@ def agent(body: Task, x_model_key: str | None = Header(None), x_subagent_key: st
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, zoom=body.zoom,
+        return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom,
                 settings=body.settings, api_key=x_model_key, subagent_api_key=x_subagent_key, requirements=body.requirements, attachments=body.attachments)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -674,7 +687,7 @@ def submit_agent(body, api_key, *, subagent_api_key=None, key=None, state=None):
     def calculate():
         result = run_agent(
             body.lens, body.task, line=body.line, history=body.history, attachments=body.attachments, plan=body.plan,
-            working_plan=body.working_plan, zoom=body.zoom, settings=body.settings,
+            working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom, settings=body.settings,
             api_key=api_key, subagent_api_key=subagent_api_key, requirements=body.requirements, interactive=True, resume=state,
         )
         if isinstance(result, jobs.Checkpoint):

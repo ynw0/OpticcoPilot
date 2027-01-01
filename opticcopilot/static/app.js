@@ -829,22 +829,19 @@ $("apply").onclick = () =>
     lens = read();
     remember();
     const importing = record?.name === "zemax_import" && record.result.candidate === candidate;
-    const primary = importing ? record.result.primary_line : 0;
-    if (importing || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
+    const primary = candidateLine;
+    if (importing || candidatePlanIssue || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
     if(candidatePlan) savedPlans.set("optimize",JSON.stringify(candidatePlan,null,2));
     lens = candidate;
     selected = 0;
     resetResults();
     editor();
+    $("line").value = primary;
     updateMode();
     await run();
+    $("spotRefWave").value = primary;
+    if (importing) $("spotWave").value = $("spotField").value = "";
     openWindow("optics",$("layoutType").selectedOptions[0].text);
-    if (importing) {
-      $("line").value = primary;
-      $("spotRefWave").value = primary;
-      $("spotWave").value = $("spotField").value = "";
-      render();
-    }
   });
 for (const id of ["undo", "redo"])
   $(id).onclick = () =>

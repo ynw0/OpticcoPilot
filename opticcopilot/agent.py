@@ -51,9 +51,11 @@ from .llm_client import (
 )
 from .merit_wizard import WizardSettings, check_agent_plan
 from .model import Lens, Model, field_identity
-from .reverse_elements import ReverseRange
+from .reverse_elements import ReverseRange, reversed_plan
 from .requirements import RequirementsDraft, RequirementsRecord, validate_requirements
-from .subagents import AdoptCandidate, SpawnSubagents, merge_candidate_limits, run_subagents
+from .subagents import (
+    AdoptCandidate, SpawnSubagents, history_candidate, merge_candidate_limits, review_candidate, run_subagents,
+)
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty
 from .toolsets import (
     TOOL_TO_TOOLSET,
@@ -152,7 +154,7 @@ AGENT_TOOLS = {
                  "input 输入，read 查看屏幕，interrupt 发送 Ctrl+C，close 结束会话。"),
     "load_toolset": (LoadToolset, "按需挂载光学领域工具包（modeling/optimization/materials/aberration_spot/wavefront_diffraction/tolerance_zoom/zemax_interop/library_reports），获取完整参数定义与用法速查。"),
     "spawn_subagents": (SpawnSubagents, "并行派发 1–6 个独立光学子 Agent 探索多初始结构、换玻璃或不同优化策略，在进程池中真并行计算并按同一硬约束与采样环数统一复算排名。"),
-    "adopt_subagent_candidate": (AdoptCandidate, "将 spawn_subagents 返回排行榜中的指定 candidate_ref 升格为当前工作副本（仍须用户最终审阅采用）。"),
+    "adopt_subagent_candidate": (AdoptCandidate, "按 candidate_ref 选用本轮或会话中保存的并行候选。跨轮或工作版本改变后按当前条件重新复核，仍须用户最终审阅。"),
 }
 
 
@@ -658,6 +660,8 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
                   interactive=False, is_subagent=False):
     tools = dict(TOOLS)
     tools["reverse_elements"] = (ReverseRange, TOOLS["reverse_elements"][1])
+    tools["substitute"] = (TOOLS["substitute"][0], TOOLS["substitute"][1] +
+                           "有工作方案时默认沿用其评价条件，传 optimization={} 可按该方案重优化。")
     tools["zos_optimize"] = (DlsSettings, "使用当前工作方案生成 ZOS-API 优化包。仅用户要求原生 DLS 时使用 standalone。仅按用户指定的逐工况 RMS 允许增量设置 max_rms_increase_um，不能另传方案。")
     tools["zos_lde"] = (LdeSelection, "仅使用本轮当前版本最近一次 ZOS-API 回读。交互扩展先传空对象列出变化，再按 selected 复算指定项。原生 DLS 传空对象按原方案整组复核。仅供用户审阅。")
     tools["diagnose"] = (DiagnosticSettings, "只读像质诊断。指定 frequency_lp_mm 和 polychromatic=true 查复色最弱场与各谱线贡献。"
@@ -1315,6 +1319,35 @@ def _classify_outcome(actions, candidate, plan, requirements):
     return "completed"
 
 
+def _inherit_search(active, changes):
+    inherited = active.model_dump()
+    if "method" in changes and changes["method"] != active.method:
+        inherited.pop("starts")
+    return {**inherited, **changes}
+
+
+def _substitution_args(args, active, plan_issue):
+    search = args.get("optimization")
+    if search is not None and not isinstance(search, dict):
+        raise ValueError("optimization 应为优化方案对象。")
+    if not active:
+        if plan_issue and not (args.get("limits") or (search or {}).get("limits")):
+            raise ValueError(plan_issue)
+        return args
+
+    def merged(overrides):
+        if not isinstance(overrides, dict):
+            raise ValueError("limits 应为评价条件对象。")
+        return {**active.limits.model_dump(), **overrides}
+
+    nested = (search or {}).get("limits", {})
+    args = dict(args, limits=merged(args.get("limits", nested)))
+    if search is not None:
+        limits = merged(nested) if "limits" in search else args["limits"]
+        args["optimization"] = dict(_inherit_search(active, search), limits=limits)
+    return args
+
+
 def _candidate_plan(name, args, data, active, current, candidate):
     raw = data.get("candidate_plan")
     if raw is not None:
@@ -1324,13 +1357,23 @@ def _candidate_plan(name, args, data, active, current, candidate):
             if issue:
                 data["plan_issue"] = issue
                 return None
+            if data.get("source_turn") and len(current.surfaces) == len(candidate.surfaces):
+                raw = active.model_dump()
             raw = dict(raw, limits=limits.model_dump())
     elif active is None or current is None:
         return None
+    elif name == "edit_surface_ops" and args.get("action") == "flip_element":
+        group = ReverseRange(first=args["first_surface"], last=args["last_surface"])
+        active = reversed_plan(active, group)
+    elif name == "substitute" and "limits" in args:
+        raw = dict(active.model_dump(), limits=args["limits"])
     elif current == candidate:
         return active
+    elif (name == "adopt_subagent_candidate" and data["verification"].get("passed_hard_constraints")
+          and len(current.surfaces) == len(candidate.surfaces)):
+        raw = active.model_dump()
     elif (name not in ("quick_focus", "heal_geometry", "scale_lens", "substitute", "edit_surface_ops")
-          or args.get("action") == "flip_element" or len(current.surfaces) != len(candidate.surfaces)):
+          or len(current.surfaces) != len(candidate.surfaces)):
         data["plan_issue"] = "镜头结构或面号对应关系已变，请按新镜头重建变量、结构与评价约束。"
         return None
     try:
@@ -1394,7 +1437,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
         ))
     subagent_candidates: dict[str, dict] = dict(state.get("subagent_candidates") or {})
     subagent_logs: dict[str, dict] = dict(state.get("subagent_logs") or {})
-    subagent_batch_seq = int(state.get("subagent_batch_seq", 0))
+    subagent_batch_seq = int(state.get("subagent_batch_seq", sum(len(turn.subagent_runs) for turn in history)))
     tracker = BudgetTracker.from_snapshot(options.budget, state.get("budget_usage"))
     if used and tracker.model_requests < used:
         tracker.model_requests = used
@@ -1757,9 +1800,10 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if hooks and hooks.before_tool:
                         hooks.before_tool(name, args, {"revision": revision, "current": current})
                     active_plan = plan or working_plan
-                    if (name == "substitute" and active_plan and args.get("preserve_power_nm") is not None
-                            and "limits" not in args and not args.get("optimization")):
-                        args["limits"] = active_plan.limits.model_dump(mode="json")
+                    if name == "substitute":
+                        args = _substitution_args(args, active_plan, plan_issue)
+                        if args.get("optimization") is not None:
+                            check_agent_plan(current, Optimization.model_validate(args["optimization"]), requirements)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "analyze" and args.get("frequency") and "include_mtf_curves" not in args:
                         args["include_mtf_curves"] = True
@@ -1774,10 +1818,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         args = {**active_plan.limits.model_dump(), **args}
                         raw = json.dumps(args, ensure_ascii=False)
                     if name == "optimize" and active_plan and not plan and args:
-                        inherited = active_plan.model_dump()
-                        if "method" in args and args["method"] != active_plan.method:
-                            inherited.pop("starts")
-                        args = {**inherited, **args}
+                        args = _inherit_search(active_plan, args)
                         raw = json.dumps(args, ensure_ascii=False)
                     if name in ("optimize", "merit") and active_plan and (plan or args == {}):
                         Empty.model_validate(args)
@@ -1886,28 +1927,20 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                             batch_index=subagent_batch_seq,
                             cancel_check=cancel_check,
                         )
+                        data["source_revision"] = source_revision
+                        for entry in new_candidates.values():
+                            entry["source_revision"] = source_revision
+                            entry["verify_frequency_lp_mm"] = spec.verify_frequency_lp_mm
                         subagent_candidates.update(new_candidates)
                         subagent_logs.update(new_logs)
                     elif name == "adopt_subagent_candidate":
                         adopt_spec = AdoptCandidate.model_validate(args)
                         entry = subagent_candidates.get(adopt_spec.candidate_ref)
                         if entry is None:
-                            raise ValueError(f"未找到子 Agent 候选 {adopt_spec.candidate_ref}。")
-                        ver = entry.get("verification") or {}
-                        if plan is not None and not ver.get("passed_hard_constraints"):
-                            raise ValueError(
-                                f"方案已锁定，候选 {adopt_spec.candidate_ref} 未通过锁定硬约束，禁止升格：{ver.get('first_violation') or '存在超限项'}。"
-                            )
-                        data = {
-                            "candidate_ref": adopt_spec.candidate_ref,
-                            "task_id": entry["task_id"],
-                            "strategy": entry["strategy"],
-                            "reason": adopt_spec.reason,
-                            "verification": entry.get("verification"),
-                            "candidate": entry["candidate"],
-                            "candidate_plan": entry.get("candidate_plan"),
-                            "candidate_line": entry.get("candidate_line"),
-                        }
+                            entry = history_candidate(history, history_start(history, options), adopt_spec.candidate_ref)
+                        if entry is None:
+                            raise ValueError(f"当前会话范围内没有保存候选 {adopt_spec.candidate_ref} 的镜头数据。")
+                        data = review_candidate(adopt_spec, entry, current, revision, plan, working_plan, cancel_check)
                     elif name == "read_record":
                         data = _read_record(
                             ReadRecord.model_validate(args), history, options, actions, functions, subagent_logs
@@ -1993,6 +2026,8 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                                 wave = current.wavelengths[line] if current is not None else None
                                 next_line = data.get("primary_line", next_lens.wavelengths.index(wave)
                                                      if wave in next_lens.wavelengths else 0)
+                            if not isinstance(next_line, int) or not 0 <= next_line < len(next_lens.wavelengths):
+                                raise ValueError("候选的工作谱线索引超出波长表。")
                             if next_lens != current or next_plan != active_plan or next_line != line:
                                 current, line, working_plan = next_lens, next_line, next_plan
                                 if plan:

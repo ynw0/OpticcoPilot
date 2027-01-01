@@ -108,7 +108,7 @@ class SpawnSubagents(Model):
         max_length=6,
         description="并行派发的 1–6 个独立光学探索子任务",
     )
-    verify_rings: int = Field(default=12, ge=4, le=64, description="所有候选统一复算使用的瞳面环数")
+    verify_rings: int = Field(default=12, ge=2, le=64, description="所有候选统一复算使用的瞳面环数，方案锁定时沿用锁定值")
     verify_frequency_lp_mm: Positive | None = Field(
         default=None,
         description="可选：统一复算时附带检查的单色 FFT MTF 空间频率（lp/mm），逐视场逐方向取最差值",
@@ -356,6 +356,47 @@ def _verify_candidate(
     }
 
 
+def history_candidate(history, start, ref):
+    for index in range(len(history) - 1, start - 1, -1):
+        for run in history[index].subagent_runs:
+            for row in run.get("ranked", []):
+                if row.get("candidate_ref") == ref and row.get("candidate"):
+                    return dict(row, task_id=row["id"], source_turn=index + 1,
+                                source_revision=run.get("source_revision"),
+                                verify_frequency_lp_mm=run.get("verify_frequency_lp_mm"))
+    return None
+
+
+def review_candidate(spec: AdoptCandidate, entry, current, revision, locked_plan, working_plan, cancel_check):
+    """历史排名留在原批次，切换工作镜头只取当前条件的复核结果。"""
+    active = locked_plan or working_plan
+    ver = entry.get("verification") or {}
+    stale = "source_turn" in entry or entry.get("source_revision") != revision
+    if locked_plan and "source_turn" in entry:
+        # 跨轮可能重新锁定了变量。只允许从当前镜头按锁定变量重建的结果。
+        candidate = Lens.model_validate(entry["candidate"])
+        point = locked_plan.check_variables(candidate, require_bounds=True)
+        rebuilt, _ = locked_plan.at_point(current, point)
+        if rebuilt.model_dump() != candidate.model_dump():
+            raise ValueError("历史候选改动了当前锁定变量以外的参数。")
+    if stale or (locked_plan and ver.get("verify_rings") != locked_plan.limits.verification_rings):
+        ver = _verify_candidate(
+            entry["candidate"], current, active.limits if active else None, entry.get("candidate_plan"),
+            active.limits.verification_rings if active else ver.get("verify_rings", 12),
+            entry.get("verify_frequency_lp_mm", ver.get("verify_frequency_lp_mm")), cancel_check,
+        )
+    result = dict(candidate_ref=spec.candidate_ref, task_id=entry["task_id"], strategy=entry["strategy"],
+                  reason=spec.reason, source_revision=entry.get("source_revision"), verified_revision=revision,
+                  source_turn=entry.get("source_turn"), verification=ver)
+    passed = ver.get("passed_hard_constraints")
+    if (locked_plan or stale) and (passed is False or (active and passed is None)):
+        reason = ver.get("first_violation") or ver.get("limits_note") or "未能判定硬约束"
+        scope = "锁定方案" if locked_plan else "当前工况"
+        return dict(result, adopted=False, error=f"候选 {spec.candidate_ref} 未通过{scope}复核。{reason}")
+    return dict(result, candidate=entry["candidate"], candidate_plan=entry.get("candidate_plan"),
+                candidate_line=entry.get("candidate_line"))
+
+
 def _rank_key(item: dict[str, Any]) -> tuple[int, int, float, float]:
     status_ok = 0 if item["status"] == "done" and item.get("verification") else 1
     ver = item.get("verification") or {}
@@ -414,6 +455,7 @@ def run_subagents(
                     t.plan_override.check_variables(target_lens)
 
     verify_limits = (locked_plan or working_plan).limits if (locked_plan or working_plan) else None
+    verify_rings = locked_plan.limits.verification_rings if locked_plan else spec.verify_rings
     live_lock = Lock()
     live_states: dict[str, dict[str, Any]] = {
         t.id: {
@@ -445,7 +487,7 @@ def run_subagents(
                 base_lens,
                 verify_limits,
                 None,
-                spec.verify_rings,
+                verify_rings,
                 spec.verify_frequency_lp_mm,
                 effective_cancel,
             )
@@ -593,7 +635,7 @@ def run_subagents(
                     base_lens,
                     verify_limits,
                     cand_plan,
-                    spec.verify_rings,
+                    verify_rings,
                     spec.verify_frequency_lp_mm,
                     branch_cancel,
                 )
@@ -775,6 +817,9 @@ def run_subagents(
             "status": out.status,
             "stop_reason": out.stop_reason,
             "candidate_ref": cand_ref,
+            "candidate": out.candidate_lens,
+            "candidate_plan": out.candidate_plan,
+            "candidate_line": out.candidate_line,
             "verification": ver,
             "delta_merit": delta_merit,
             "delta_worst_rms_um": delta_rms,
@@ -800,7 +845,7 @@ def run_subagents(
     )
     report = {
         "kind": "subagent_study",
-        "verify_rings": spec.verify_rings,
+        "verify_rings": verify_rings,
         "verify_frequency_lp_mm": spec.verify_frequency_lp_mm,
         "baseline": baseline_verify,
         "total": len(spec.tasks),

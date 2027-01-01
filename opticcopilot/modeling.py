@@ -19,6 +19,7 @@ from pydantic import Field
 
 from .imaging import AutoAperture, compute_apertures, optic, trace
 from .model import Lens, Model, Positive, Surface, glass_indices
+from .reverse_elements import ReverseRange, flip_group
 
 _ASPHERE_FIELDS: tuple[tuple[str, int], ...] = (
     ("a2", 2),
@@ -43,6 +44,43 @@ def _rebuild(lens: Lens, **updates: Any) -> Lens:
         else:
             data[k] = v
     return Lens.model_validate(data)
+
+
+def _edit_surfaces(lens: Lens, surfaces: list[Surface], after: int, removed: int = 0) -> Lens:
+    """按保留下来的原面重排引用。after 是编辑区前的原面数，像面跟随末面。"""
+    delta = len(surfaces) - len(lens.surfaces)
+
+    def mapped(number):
+        if number <= after:
+            return number
+        if number <= after + removed:
+            raise ValueError(f"删除范围内的 S{number} 仍被求解或坐标返回引用，请先调整引用。")
+        return number + delta
+
+    solves = []
+    for rule in lens.solves:
+        row = rule.model_dump()
+        if rule.kind in ("paraxial_focus", "ray_height"):
+            row["surface"] = len(surfaces)
+        else:
+            for key in ("surface", "source", "start", "end"):
+                if key in row:
+                    row[key] = mapped(row[key])
+            i = rule.surface
+            if rule.kind == "edge" and mapped(i + 1) != row["surface"] + 1:
+                raise ValueError(f"S{i} 的边厚求解需要保留原相邻面 S{i+1}。")
+            if rule.kind == "power" and rule.scope == "element" and mapped(i - 1) != row["surface"] - 1:
+                raise ValueError(f"S{i} 的双面光焦度求解需要保留原前面 S{i-1}。")
+            if rule.kind == "pickup" and (
+                (i == after and rule.parameter == "gap")
+                or (rule.source == after and (rule.source_parameter or rule.parameter) == "gap")
+            ):
+                raise ValueError(f"S{after} 后的间隔将改变，请先调整 S{i} 的间隔拾取。")
+        solves.append(row)
+
+    remapped = [s if s.return_surface is None else s.model_copy(update={"return_surface": mapped(s.return_surface)})
+                for s in surfaces]
+    return _rebuild(lens, surfaces=remapped, solves=solves)
 
 
 def _sphere_sag(r: float | None, h: float) -> float:
@@ -140,7 +178,7 @@ def _set_paraxial_focus(lens: Lens, line: int = 0) -> Lens:
     from .optical_solves import solve_image
 
     if lens.is_solved(len(lens.surfaces), "gap"):
-        raise ValueError("末面像距已受求解控制，无法独立调焦。")
+        return lens  # 结构编辑已经重算像距求解，独立调焦由 quick_focus 检查。
     if line >= len(lens.wavelengths):
         raise ValueError("调焦参考谱线超出波长表。")
     rule = ParaxialFocus(kind="paraxial_focus", surface=len(lens.surfaces), wavelength_nm=lens.wavelengths[line])
@@ -360,6 +398,8 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         raise ValueError(f"第 {spec.first_surface} 面后没有构成完整单片镜片的后表面。")
     s1 = lens.surfaces[idx]
     s2 = lens.surfaces[idx + 1]
+    if idx and not _is_air(lens.surfaces[idx-1].n):
+        raise ValueError(f"第 {spec.first_surface} 面前不是空气，不能从胶合面开始拆片。")
     if _is_air(s1.n) or _is_mirror(s1.n):
         raise ValueError(f"第 {spec.first_surface} 面后不是玻璃介质，不能作为单片前表面拆分。")
     if not _is_air(s2.n):
@@ -399,10 +439,10 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         extra_t = t1_safe + t2_safe + gap_mid - orig_t
         back_gap = max(0.2, float(s2.gap) - max(0.0, extra_t))
         inserted = [
-            Surface(radius=r1a, gap=t1_safe, n=s1.n, clear=clear, stop=s1.stop, coating=s1.coating, layers=s1.layers),
+            s1.model_copy(update={"radius": r1a, "gap": t1_safe}),
             Surface(radius=r1b, gap=gap_mid, n=1.0, clear=clear, coating=s2.coating, layers=s2.layers),
             Surface(radius=r2a, gap=t2_safe, n=g2, clear=clear, coating=s1.coating, layers=s1.layers),
-            Surface(radius=r2b, gap=back_gap, n=1.0, clear=clear, stop=s2.stop, coating=s2.coating, layers=s2.layers),
+            s2.model_copy(update={"radius": r2b, "gap": back_gap}),
         ]
     else:
         g2 = "schott:N-SF2" if spec.second_glass is None else spec.second_glass
@@ -422,13 +462,13 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         extra_t = t1 + t2 - orig_t
         back_gap = max(0.2, float(s2.gap) - max(0.0, extra_t))
         inserted = [
-            Surface(radius=r_front, gap=t1, n=s1.n, clear=clear, stop=s1.stop, coating=s1.coating, layers=s1.layers),
+            s1.model_copy(update={"radius": r_front, "gap": t1}),
             Surface(radius=r_mid, gap=t2, n=g2, clear=clear, coating="ideal"),
-            Surface(radius=r_back, gap=back_gap, n=1.0, clear=clear, stop=s2.stop, coating=s2.coating, layers=s2.layers),
+            s2.model_copy(update={"radius": r_back, "gap": back_gap}),
         ]
 
     new_surfaces = [*lens.surfaces[:idx], *inserted, *lens.surfaces[idx + 2 :]]
-    cand = _rebuild(lens, **{"surfaces": new_surfaces, "solves": []})
+    cand = _edit_surfaces(lens, new_surfaces, spec.first_surface)
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
@@ -550,7 +590,7 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         safe_bg = _safe_thickness(inserted[-1].radius, next_s.radius, min(next_s.clear, clear), inserted[-1].gap, min_edge=0.5)
         inserted[-1] = inserted[-1].model_copy(update={"gap": safe_bg})
     merged = [*new_surfaces[: spec.after_surface], *inserted, *new_surfaces[spec.after_surface :]]
-    cand = _rebuild(lens, **{"surfaces": merged, "solves": []})
+    cand = _edit_surfaces(lens, merged, spec.after_surface)
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
@@ -591,38 +631,13 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
         raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
     surfs = [s.model_copy() for s in lens.surfaces]
-    note = ""
+    details = {}
 
     if spec.action == "flip_element":
         if spec.first_surface is None or spec.last_surface is None:
             raise ValueError("flip_element 需要指定 first_surface 和 last_surface。")
-        i0, i1 = spec.first_surface - 1, spec.last_surface - 1
-        if not (0 <= i0 < i1 < len(surfs)):
-            raise ValueError("镜组首末面号超出范围或顺序无效。")
-        if not _is_air(surfs[i1].n):
-            raise ValueError(f"第 {spec.last_surface} 面后不是空气，不能作为完整镜组末面翻转。")
-        seg = surfs[i0 : i1 + 1]
-        k = len(seg)
-        flipped: list[Surface] = []
-        for pos in range(k):
-            src = seg[k - 1 - pos]
-            next_gap = seg[k - 2 - pos].gap if pos < k - 1 else seg[-1].gap
-            next_n = seg[k - 2 - pos].n if pos < k - 1 else seg[-1].n
-            upd: dict[str, Any] = {
-                "radius": -float(src.radius) if src.radius is not None else None,
-                "radius_x": -float(src.radius_x) if src.radius_x is not None else None,
-                "gap": next_gap,
-                "n": next_n,
-                "stop": src.stop,
-            }
-            if src.is_q:
-                upd.update({f"q{i}": -v for i, v in enumerate(src.q_coefficients)})
-            for fname, _ in _ASPHERE_FIELDS:
-                val = getattr(src, fname, 0.0)
-                if val:
-                    upd[fname] = -float(val)
-            flipped.append(src.model_copy(update=upd))
-        surfs = [*surfs[:i0], *flipped, *surfs[i1 + 1 :]]
+        group = ReverseRange(first=spec.first_surface, last=spec.last_surface)
+        cand, details["mapping"] = flip_group(lens, group)
         note = f"已翻转第 {spec.first_surface}–{spec.last_surface} 面镜组。"
 
     elif spec.action == "move_stop":
@@ -634,6 +649,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
             if not (0 <= idx < len(surfs)):
                 raise ValueError("stop_surface 超出面号范围。")
             surfs[idx] = surfs[idx].model_copy(update={"stop": True})
+            cand = _rebuild(lens, surfaces=surfs)
             note = f"已将光阑移至第 {spec.stop_surface} 面。"
         else:
             pos = int(spec.insert_stop_after)
@@ -651,6 +667,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
                 clear = float(surfs[0].clear) if surfs else lens.epd * 0.5
             stop_s = Surface(radius=None, gap=rem, n=1.0, clear=clear, stop=True, coating="ideal")
             surfs = [*surfs[:pos], stop_s, *surfs[pos:]]
+            cand = _edit_surfaces(lens, surfs, pos)
             note = f"已在第 {pos} 面后插入独立光阑（现第 {pos + 1} 面）。"
 
     elif spec.action == "toggle_asphere":
@@ -670,6 +687,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
                 if surfs[idx].is_q:
                     upd.update({f"q{n}": 0. for n in range(len(surfs[idx].q_coefficients))})
                 surfs[idx] = surfs[idx].model_copy(update=upd)
+        cand = _rebuild(lens, surfaces=surfs)
         note = f"已{'启用' if spec.enable_asphere else '清零'}面 {spec.surfaces} 的非球面项。"
 
     elif spec.action == "delete_element":
@@ -689,15 +707,16 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
         if had_stop and not any(s.stop for s in surfs):
             mid = min(i0, len(surfs) - 1)
             surfs[mid] = surfs[mid].model_copy(update={"stop": True})
+        cand = _edit_surfaces(lens, surfs, i0, removed=i1-i0+1)
         note = f"已删除第 {spec.first_surface}–{i1 + 1} 面。"
 
-    cand = _rebuild(lens, **{"surfaces": surfs, "solves": [] if spec.action in ("flip_element", "delete_element") or spec.insert_stop_after is not None else lens.solves})
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
     after = _paraxial_summary(cand, line)
     rms, worst, arrived, launched = _weighted_rms_um(cand, rings=6)
     return {
         "action": spec.action,
+        **details,
         "note": note,
         "before": before,
         "after": after,

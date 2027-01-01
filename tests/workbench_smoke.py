@@ -523,6 +523,33 @@ def check_chief_operands(page):
     expect(page.locator("#analysisValidity")).to_contain_text("过期")
 
 
+def check_candidate_wavelength_history(page):
+    examples = Path(__file__).parents[1] / "examples"
+    lens = json.loads((examples / "achromatic_doublet.json").read_bytes())
+    candidate = json.loads((examples / "singlet.json").read_bytes())
+    project = {
+        "format": "opticcopilot.project/1", "lens": lens, "line": 1,
+        "candidate": candidate, "candidate_line": 0, "history": [],
+        "analysis": {}, "tolerance": None, "optimize": None,
+    }
+    page.locator("#projectFile").set_input_files({
+        "name": "lines.optic.json", "mimeType": "application/json", "buffer": json.dumps(project).encode(),
+    })
+    expect(page.locator("#name")).to_have_value(lens["name"])
+    expect(page.locator("#line")).to_have_value("1")
+    page.locator("#spotRefWave").evaluate("select => select.value = '2'")
+    for action, name, line, reference in (
+        ("apply", candidate["name"], "0", "0"),
+        ("undo", lens["name"], "1", "2"),
+        ("redo", candidate["name"], "0", "0"),
+    ):
+        page.locator("#" + action).click()
+        page.wait_for_function("!document.querySelector('main').inert")
+        expect(page.locator("#name")).to_have_value(name)
+        expect(page.locator("#line")).to_have_value(line)
+        expect(page.locator("#spotRefWave")).to_have_value(reference)
+
+
 def smoke(url, chromium):
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chromium, headless=True)
@@ -646,6 +673,9 @@ def smoke(url, chromium):
             page.reload()
             expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
             check_requirements_to_targets(page)
+            page.reload()
+            expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
+            check_candidate_wavelength_history(page)
             assert not errors, "\n".join(errors)
             print(
                 "PASS: startup, editing, ZOS-API package, MFE DLS review, full-field spot limits and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass selection and catalog search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"

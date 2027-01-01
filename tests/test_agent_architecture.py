@@ -114,6 +114,81 @@ def test_surface_reordering_does_not_reuse_old_operand_numbers():
     assert "面号" in result["plan_issue"]
 
 
+def test_substitution_inherits_hard_limits_with_and_without_search(monkeypatch):
+    monkeypatch.setenv("OPTICCOPILOT_INPROCESS", "1")
+    lens = _singlet_lens()
+    active = Optimization(variables=[Variable(surface=2, parameter="gap", lower=40, upper=60)],
+                          limits=Limits(efl_mm=100, efl_tolerance_mm=1, verification_rings=8),
+                          method="hammer", starts=3, max_evaluations=6)
+    args = {"surface": 1, "materials": ["schott:N-BK7"]}
+    for changes in ({}, {"optimization": {"method": "dls"}}):
+        request = Substitution.model_validate(agent._substitution_args({**args, **changes}, active, None))
+        assert request.limits == active.limits
+        if changes:
+            assert request.optimization.variables == active.variables
+            assert request.optimization.starts == 1 and request.optimization.max_evaluations == 6
+        else:
+            assert request.optimization is None
+        result = substitute(lens, request)
+        # 移动像面不能把这片约 50 mm 的双凸透镜变为 100 mm。
+        assert result["samples"][0]["state"] == "optical_fail"
+        assert "candidate" not in result
+    assert active.starts == 3 and active.method == "hammer"
+
+
+def test_edit_flip_reverses_layers_and_maps_bounds_without_losing_image_solve():
+    data = _singlet_lens().model_dump()
+    data["polarization"] = "unpolarized"
+    data["surfaces"][0].update(coating="film", layers=[
+        {"n": 1.38, "thickness_nm": 95}, {"n": 2.05, "thickness_nm": 65},
+    ])
+    data["solves"] = [{"kind": "paraxial_focus", "surface": 2, "wavelength_nm": 546}]
+    lens = Lens.model_validate(data)
+    plan = Optimization(variables=[Variable(surface=1, parameter="radius", lower=40, upper=60)])
+    args = dict(action="flip_element", first_surface=1, last_surface=2)
+    result = modeling.edit_surface_ops(lens, modeling.EditSurfaceOps(**args))
+    candidate = Lens.model_validate(result["candidate"])
+    assert [row["original"] for row in result["mapping"]] == [2, 1]
+    assert [x.thickness_nm for x in candidate.surfaces[1].layers] == [65, 95]
+    assert candidate.surfaces[1].stop and candidate.solves == lens.solves
+    mapped = agent._candidate_plan("edit_surface_ops", args, result, plan, lens, candidate)
+    assert mapped.variables == [Variable(surface=2, parameter="radius", lower=-60, upper=-40)]
+    assert plan.variables[0].surface == 1 and lens.surfaces[0].layers[0].thickness_nm == 95
+
+
+def test_insert_split_delete_keep_physical_solve_references():
+    lens = Lens.model_validate(dict(_singlet_lens().model_dump(), solves=[
+        {"kind": "pickup", "surface": 2, "parameter": "clear", "source": 1},
+        {"kind": "paraxial_focus", "surface": 2, "wavelength_nm": 546},
+    ]))
+    window = modeling.InsertElement(after_surface=0, kind="window", glass=1.5)
+    inserted = Lens.model_validate(modeling.insert_element(lens, window)["candidate"])
+    pickup, focus = inserted.solves
+    assert (pickup.source, pickup.surface, focus.surface) == (3, 4, 4)
+    delete = modeling.EditSurfaceOps(action="delete_element", first_surface=1, last_surface=2)
+    restored = Lens.model_validate(modeling.edit_surface_ops(inserted, delete)["candidate"])
+    assert restored.solves == lens.solves
+    split = modeling.split_element(lens, modeling.SplitElement(first_surface=1))
+    pickup, focus = Lens.model_validate(split["candidate"]).solves
+    assert (pickup.source, pickup.surface, focus.surface) == (1, 4, 4)
+    with pytest.raises(ValueError, match="S3"):
+        modeling.edit_surface_ops(inserted, modeling.EditSurfaceOps(action="delete_element", first_surface=3))
+
+
+def test_new_stop_moves_track_endpoint_and_rejects_broken_edge_solve():
+    base = _singlet_lens().model_dump()
+    stop = modeling.EditSurfaceOps(action="move_stop", insert_stop_after=2)
+    lens = Lens.model_validate(dict(base, solves=[
+        {"kind": "length", "surface": 2, "start": 1, "end": 3, "target_mm": 54},
+    ]))
+    result = Lens.model_validate(modeling.edit_surface_ops(lens, stop)["candidate"])
+    assert result.solves[0].end == 4
+    assert sum(s.gap for s in result.surfaces) == pytest.approx(54, abs=1e-10)
+    edge = Lens.model_validate(dict(base, solves=[{"kind": "edge", "surface": 1, "target_mm": 3}]))
+    with pytest.raises(ValueError, match="边厚"):
+        modeling.split_element(edge, modeling.SplitElement(first_surface=1))
+
+
 def test_subagent_common_conditions_and_mtf_monitor(monkeypatch):
     from opticcopilot.imaging import trace
 
@@ -1029,6 +1104,44 @@ def test_subagents_fail_before_spawn_and_locked_plan_guards():
             batch_index=1,
         )
     assert called["n"] == 0
+
+
+def test_locked_sampling_and_saved_branch_reverification(monkeypatch):
+    monkeypatch.setenv("OPTICCOPILOT_INPROCESS", "1")
+    lens = _singlet_lens()
+    locked = Optimization(variables=[Variable(surface=2, parameter="gap", lower=40, upper=60)],
+                          limits=Limits(verification_rings=9))
+    spec = subagents.SpawnSubagents(tasks=[{"id": "focus", "goal": "近轴调焦"}], verify_rings=4)
+
+    def focus_branch(branch, task, **kwargs):
+        return modeling.quick_focus(branch, modeling.QuickFocus(mode="paraxial"))
+
+    report, store, _ = subagents.run_subagents(
+        spec, base_lens=lens, line=0, locked_plan=locked, working_plan=None, zoom=None, requirements=None,
+        parent_options=agent.AssistantSettings(endpoint="https://model.test/v1", model="optics"),
+        api_key=None, transport=None, run_agent_fn=focus_branch, batch_index=1,
+    )
+    row = report["ranked"][0]
+    assert report["verify_rings"] == report["baseline"]["verify_rings"] == row["verification"]["verify_rings"] == 9
+    assert row["verification"]["passed_hard_constraints"] is True
+    selection = subagents.AdoptCandidate(candidate_ref=row["candidate_ref"], reason="采用近轴焦面")
+    assert "candidate" not in json.loads(agent.tool_content("spawn_subagents", report))["ranked"][0]
+    turn = agent.Exchange(task="调焦", answer="已计算", subagent_runs=[report])
+    history = [agent.Exchange.model_validate_json(turn.model_dump_json())]
+    saved = subagents.history_candidate(history, 0, selection.candidate_ref)
+    assert saved["candidate"] == store[selection.candidate_ref]["candidate"]
+    assert subagents.history_candidate(history, 1, selection.candidate_ref) is None
+    accepted = subagents.review_candidate(selection, saved, lens, 0, locked, None, lambda: None)
+    assert accepted["source_turn"] == 1 and accepted["candidate"] == saved["candidate"]
+    tight = Optimization(limits=Limits(verification_rings=7, max_rms_um=0.001))
+    for old in (saved, dict(store[selection.candidate_ref], source_revision=0)):
+        denied = subagents.review_candidate(selection, old, lens, 1, None, tight, lambda: None)
+        assert not denied["adopted"] and "candidate" not in denied
+        assert denied["verification"]["verify_rings"] == 7
+        assert denied["verification"]["passed_hard_constraints"] is False
+        assert old["verification"]["passed_hard_constraints"] is True
+    with pytest.raises(ValueError, match="锁定变量"):
+        subagents.review_candidate(selection, saved, lens, 0, Optimization(), None, lambda: None)
 
 
 def test_subagents_parallel_real_optiland_ranking_logs_adopt_and_key_isolation(monkeypatch):

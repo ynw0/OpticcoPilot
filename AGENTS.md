@@ -490,6 +490,13 @@ ruff format --check opticcopilot tests
 
 ### 澄光长任务、记忆与扩展工具
 
+- [x] 普通换材及换材重优化沿用当前评价方案。（agent.py · _substitution_args，未运行测试，待核对焦距超限、结构增量和切换搜索方法）
+- [x] 锁定方案的并行复核使用锁定采样，基准与候选报告实际环数。（subagents.py · run_subagents、static/agent-panel.js，未运行测试，待核对请求 4 环、锁定 9 环）
+- [x] 保存并行分支镜头、方案和谱线，工作版本改变或跨轮选用时重新复核。（subagents.py · review_candidate / history_candidate、agent.py · run_agent，未运行测试，待核对跨轮收紧约束、锁定变量和历史范围）
+- [x] 工作镜头翻转和试翻共用 Optiland 翻转、膜序和逐面核对，映射变量范围。（reverse_elements.py · flip_group / reversed_plan、modeling.py，未运行测试，待核对多层膜、Q 型面与像距求解）
+- [x] 拆片、插片、插光阑和删面按新面号保留可对应求解，指出失去对应的引用。（modeling.py · _edit_surfaces，未运行测试，待核对拾取、边厚、总长、坐标返回及末面求解）
+- [x] 采用候选后的撤销与重做恢复工作谱线、点列图参考谱线。（static/app.js · historyEntry / undoChanges，未运行测试，待核对不同波长表之间的采用、撤销和重做）
+
 - [x] 区分建模、工作版本切换和同条件改善。调焦复用近轴共轭与实光线，拆片和插片按材料实际折射率起算。共享变量优化和玻璃分阶段优化返回方案。（modeling.py · quick_focus / _glass_index、design.py、stages.py、agent.py · _candidate_plan，未运行测试，待核对有限物距、无焦和重复调焦）
 - [x] 并行候选按共同工况、结构及监测频率复核。区分通过、超限与未判定，仅通过者排名。（subagents.py · _verify_candidate、tools.py · MeritEvaluation、static/agent-panel.js，未运行测试，待核对分结构多频 FFT MTF、改变 F/# 和空基准）
 - [x] 候选继续、采用、工程和档案存取保持工作谱线与方案状态。面号失去对应时提示重建，保留并行任务历史。（agent.py · run_agent / Exchange、api.py · Project、static/collaboration.js / app.js / project.js，未运行测试，待核对三色 d 线跨轮、归档与重新打开工程）

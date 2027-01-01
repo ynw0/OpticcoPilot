@@ -165,7 +165,7 @@ function refreshSystem() {
   $("workingFnoLabel").hidden=!usesFno;
   $("fnoAxisLabel").hidden=!usesFno || !Array.from($("rows").rows).some(tr=>tr.film.surface_type==="toroidal");
   $("coneLabel").hidden=$("apertureType").value!=="objectCone";
-  for(const select of [reference,$("fieldReferenceLine"),$("line")]){
+  for(const select of [reference,$("fieldReferenceLine"),$("line"),$("spotRefWave")]){
     const prior=select.value;
     select.replaceChildren(...list($("waves").value).map((v,i)=>new Option(Number.isFinite(v)?v+" nm":"—",i)));
     if(prior && +prior<select.length)select.value=prior;
@@ -527,7 +527,8 @@ function read() {
   return result;
 }
 function historyEntry(snapshot,surfaceOrder) {
-  return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked,surfaceOrder};
+  return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked,surfaceOrder,
+    line:+$("line").value,spotRefWave:+$("spotRefWave").value};
 }
 function remember(snapshot = lens,surfaceOrder) {
   future = [];
@@ -550,6 +551,10 @@ function undoChanges(before, after) {
   }
   const {surfaces:a,...systemA}=before.design, {surfaces:b,...systemB}=after.design;
   compare("系统",systemA,systemB);
+  for(const [key,title] of [["line","工作谱线"],["spotRefWave","点列图参考谱线"]]){
+    const label=entry=>"第 "+(entry[key]+1)+" 条 · "+entry.design.wavelengths[entry[key]]+" nm";
+    compare(title,label(before),label(after));
+  }
   for(let i=0;i<Math.max(a.length,b.length);i++){
     if(i>=a.length)rows.push(["第 "+(i+1)+" 面 · 新增","未存在",value(b[i])]);
     else if(i>=b.length)rows.push(["第 "+(i+1)+" 面 · 删除",value(a[i]),"未存在"]);
@@ -578,7 +583,8 @@ function showUndoHistory() {
     else if(changes)detail.append("已记录的镜头、方案和锁定状态无差异。");
     else {
       const pre=document.createElement("pre");
-      pre.textContent=JSON.stringify({lens:entry.design,plans:Object.fromEntries(entry.plans),lock:entry.lock},null,2);
+      pre.textContent=JSON.stringify({lens:entry.design,plans:Object.fromEntries(entry.plans),lock:entry.lock,
+        line:entry.line,spotRefWave:entry.spotRefWave},null,2);
       detail.append(pre);
     }
     panel.append(detail);
@@ -836,10 +842,10 @@ $("apply").onclick = () =>
     selected = 0;
     resetResults();
     editor();
-    $("line").value = primary;
+    updateSelectors(lens);
+    $("line").value = $("spotRefWave").value = primary;
     updateMode();
     await run();
-    $("spotRefWave").value = primary;
     if (importing) $("spotWave").value = $("spotField").value = "";
     openWindow("optics",$("layoutType").selectedOptions[0].text);
   });
@@ -866,6 +872,9 @@ for (const id of ["undo", "redo"])
       selected = 0;
       resetResults();
       editor();
+      updateSelectors(lens);
+      $("line").value=entry.line;
+      $("spotRefWave").value=entry.spotRefWave;
       updateMode();
     });
 $("new").onclick = () => guard(()=>openProjectInTab(initialTabData()));

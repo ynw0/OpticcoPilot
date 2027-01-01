@@ -1528,17 +1528,21 @@ function renderSubagentCanvas(spec){
   if(sub.worst_rms_um!=null)addKpi("最差 RMS",Number(sub.worst_rms_um).toPrecision(5)+" μm");
   if(sub.worst_mtf!=null)addKpi("最低 MTF",Number(sub.worst_mtf).toPrecision(4));
   if(sub.verification?.min_ray_fraction!=null)addKpi("最低通光",(sub.verification.min_ray_fraction*100).toFixed(1)+"%");
+  if(sub.verification?.verify_rings)addKpi("复核采样",sub.verification.verify_rings+" 环");
   if(kpis.childElementCount)wrap.append(kpis);
 
-  if(sub.candidate_ref){
+  const saved=spec.runData?.ranked?.find(row=>row.candidate_ref===sub.candidate_ref);
+  if(sub.candidate_ref&&saved?.candidate){
     const refBar=bar(
       reportElement("code",sub.candidate_ref),
-      control("在对话中采用此候选",()=>{
-        composeAgent("请调用 adopt_subagent_candidate 升格并复核子 Agent 候选 "+sub.candidate_ref+"。");
+      control("复核并选用候选",()=>{
+        composeAgent("请调用 adopt_subagent_candidate，按当前条件复核并选用候选 "+sub.candidate_ref+"。");
       })
     );
     refBar.className="canvasRefBar";
     wrap.append(refBar);
+  }else if(sub.candidate_ref){
+    wrap.append(reportElement("small","此记录未保存分支镜头，仅可查看原报告。"));
   }
   if(sub.goal){
     wrap.append(reportElement("h4","探索目标"),reportElement("p",sub.goal));

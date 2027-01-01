@@ -20,42 +20,35 @@ class ReverseRange(Model):
     first: int = Field(ge=1, description="第一片的前面号，从 1 开始")
     last: int = Field(ge=2, description="最后一片的后面号，包含此面")
 
+    def affected(self, number, parameter):
+        return self.first <= number <= self.last and not (number == self.last and parameter == "gap")
+
 
 class ReverseElements(ReverseRange):
     plan: Optimization = Field(default_factory=Optimization, description="当前工作方案，仅复核，不启动优化")
 
 
-def _reversed_plan(lens, spec):
+def reversed_plan(plan: Optimization, spec: ReverseRange):
     first, last = spec.first, spec.last
-    plan = spec.plan.model_copy(deep=True)
-
-    def affected(number, parameter):
-        return first <= number <= last and not (number == last and parameter == "gap")
-
-    for rule in lens.solves:
-        source = getattr(rule, "source", None)
-        if (affected(rule.surface, rule.parameter)
-                or source and affected(source, getattr(rule, "source_parameter", None) or rule.parameter)
-                or rule.kind == "length" and (first < rule.start < last or first < rule.end < last)):
-            raise ValueError(f"S{rule.surface}.{rule.parameter} 的 {rule.kind} 求解涉及翻转区域，请先调整求解。")
+    plan = plan.model_copy(deep=True)
     for i, op in enumerate(plan.limits.operands, 1):
-        if op.surface and affected(op.surface, "gap" if op.metric == "GAP" else None):
+        if op.surface and spec.affected(op.surface, "gap" if op.metric == "GAP" else None):
             raise ValueError(f"评价第 {i} 行 {op.metric} 指定了翻转区域 S{op.surface}，请先确认并调整目标。")
     for state in plan.limits.configurations:
         for offset in state.offsets:
             if offset.group_end is None:
-                conflict = affected(offset.surface, offset.parameter)
+                conflict = spec.affected(offset.surface, offset.parameter)
             else:
                 # 整段随刚性镜组移动时，组边界不变。
                 conflict = first < offset.surface <= last or first <= offset.group_end < last
             if conflict:
                 raise ValueError(f"结构「{state.name}」的 S{offset.surface} 增量或镜组边界位于翻转区域内。")
     for v in plan.variables:
-        if not affected(v.surface, v.parameter):
+        if not spec.affected(v.surface, v.parameter):
             continue
         # 面参数随镜面移动，内部间隔随两面之间的介质层移动。
         v.surface = first + last - v.surface - int(v.parameter == "gap")
-        if isinstance(v, Variable) and (v.parameter == "radius" or v.parameter.startswith("a")):
+        if isinstance(v, Variable) and (v.parameter == "radius" or v.parameter.startswith(("a", "q"))):
             v.lower, v.upper = -v.upper, -v.lower
     return plan
 
@@ -126,7 +119,7 @@ def _verified_summary(lens, limits, stage):
     return report
 
 
-def reverse_elements(lens: Lens, spec: ReverseElements):
+def flip_group(lens: Lens, spec: ReverseRange):
     require_coaxial(lens, "镜组翻转")
     require_transmissive(lens, "镜组翻转")
     first, last = spec.first, spec.last
@@ -135,10 +128,21 @@ def reverse_elements(lens: Lens, spec: ReverseElements):
         raise ValueError(f"翻转至少需要两个光学面，首末面有效范围为 S1 至 S{len(lens.surfaces)}。")
     if first-1 in glass or first not in glass or last-1 not in glass or last in glass:
         raise ValueError("请选择完整镜片或镜组，首面前与末面后须为空气，不能在玻璃或胶合面处截断。")
-    plan = _reversed_plan(lens, spec)
-    spec.plan.check_variables(lens)
+    for rule in lens.solves:
+        source = getattr(rule, "source", None)
+        if (spec.affected(rule.surface, rule.parameter)
+                or source and spec.affected(source, getattr(rule, "source_parameter", None) or rule.parameter)
+                or rule.kind == "length" and (first < rule.start < last or first < rule.end < last)):
+            raise ValueError(f"S{rule.surface}.{rule.parameter} 的 {rule.kind} 求解涉及翻转区域，请先调整求解。")
+    return _flip(lens, first, last)
+
+
+def reverse_elements(lens: Lens, spec: ReverseElements):
+    first, last = spec.first, spec.last
     progress("Optiland 翻转与逐面核对", 0, 3)
-    reversed_lens, mapping = _flip(lens, first, last)
+    spec.plan.check_variables(lens)
+    reversed_lens, mapping = flip_group(lens, spec)
+    plan = reversed_plan(spec.plan, spec)
     plan.check_variables(reversed_lens)
     progress("复核原处方", 1, 3)
     before = _verified_summary(lens, spec.plan.limits, "翻转前")

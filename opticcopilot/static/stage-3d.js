@@ -184,6 +184,138 @@ const STAGE3D_PRESETS=[
       {type:"watchtower",x:-16,y:0,z:36,yaw:15,scale:1.0},
       {type:"fixed_wing_uav",x:-6,y:36,z:95,yaw:25,scale:1.0},
     ]
+  },
+  {
+    id:"optical_lab_chart",group:"光学测试与标定",name:"光学暗室 · 多距靶板分辨力",
+    camHeight:2.8,camPitch:-2,camYaw:0,ground:"road",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
+    items:[
+      {type:"chart",x:-2.8,y:0,z:18,yaw:0,scale:1.8},
+      {type:"chart",x:0.6,y:0,z:28,yaw:0,scale:2.2},
+      {type:"chart",x:4.4,y:0,z:40,yaw:0,scale:2.8},
+      {type:"chart",x:-5.6,y:0,z:56,yaw:0,scale:3.4},
+    ]
+  },
+  {
+    id:"distortion_corridor",group:"光学测试与标定",name:"建筑与围栏 · 畸变评估走廊",
+    camHeight:10.5,camPitch:-7,camYaw:0,ground:"road",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
+    items:[
+      {type:"building",x:-11,y:0,z:30,yaw:0,scale:1.05},
+      {type:"building",x:11,y:0,z:30,yaw:0,scale:1.05},
+      {type:"building",x:-11,y:0,z:54,yaw:0,scale:1.1},
+      {type:"building",x:11,y:0,z:54,yaw:0,scale:1.1},
+      {type:"fence",x:-5.5,y:0,z:26,yaw:90,scale:1.0},
+      {type:"fence",x:5.5,y:0,z:26,yaw:90,scale:1.0},
+      {type:"bus",x:-2.3,y:0,z:38,yaw:0,scale:1.0},
+      {type:"car",x:2.5,y:0,z:32,yaw:180,scale:1.0},
+    ]
+  },
+  {
+    id:"adas_highway",group:"智慧交通与车载 ADAS",name:"车载前视 ADAS · 高速车流",
+    camHeight:10.0,camPitch:-7,camYaw:0,ground:"road",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
+    exposureMs:5,motionSpeedMps:18,jitterUrad:15,
+    items:[
+      {type:"car",x:0,y:0,z:30,yaw:0,scale:1.0},
+      {type:"bus",x:-3.8,y:0,z:44,yaw:0,scale:1.0},
+      {type:"truck",x:4.0,y:0,z:58,yaw:0,scale:1.0},
+      {type:"suv_patrol",x:-3.6,y:0,z:27,yaw:2,scale:1.0},
+      {type:"car",x:3.8,y:0,z:36,yaw:-2,scale:1.0},
+      {type:"tree",x:-11,y:0,z:38,yaw:15,scale:1.1},
+      {type:"tree",x:11,y:0,z:42,yaw:60,scale:1.15},
+    ]
+  },
+  {
+    id:"urban_crosswalk_night",group:"智慧交通与车载 ADAS",name:"城市夜间路口 · 公交与行人微光",
+    camHeight:10.5,camPitch:-8,camYaw:0,ground:"road",fog:"mist",rain:"none",snow:"none",illumination:"urban_night",
+    spectralMode:"lltv",exposureMs:33.3,
+    items:[
+      {type:"bus",x:-3.4,y:0,z:34,yaw:8,scale:1.0},
+      {type:"car",x:3.6,y:0,z:28,yaw:-12,scale:1.0},
+      {type:"person",x:-1.0,y:0,z:26,yaw:85,scale:1.0},
+      {type:"person",x:1.6,y:0,z:27,yaw:-75,scale:1.0},
+      {type:"person",x:-3.0,y:0,z:28,yaw:60,scale:1.0},
+      {type:"building",x:-11,y:0,z:40,yaw:0,scale:1.1},
+      {type:"building",x:11,y:0,z:42,yaw:0,scale:1.1},
+    ]
+  },
+  {
+    id:"tunnel_fog_highway",group:"智慧交通与车载 ADAS",name:"高速浓雾 · 150m 能见度探测",
+    camHeight:10.0,camPitch:-7,camYaw:0,ground:"road",fog:"fog_dense",rain:"none",snow:"none",illumination:"overcast",
+    items:[
+      {type:"car",x:0.2,y:0,z:28,yaw:0,scale:1.0},
+      {type:"bus",x:-3.5,y:0,z:44,yaw:0,scale:1.0},
+      {type:"truck",x:3.6,y:0,z:62,yaw:0,scale:1.0},
+      {type:"car",x:-0.4,y:0,z:80,yaw:0,scale:1.0},
+      {type:"fence",x:-7.5,y:0,z:32,yaw:90,scale:1.0},
+      {type:"fence",x:7.5,y:0,z:32,yaw:90,scale:1.0},
+    ]
+  },
+  {
+    id:"counter_uav_swarm",group:"安防与低空反无人机",name:"低空反无人机 · 蜂群仰拍监测",
+    camHeight:3.5,camPitch:18,camYaw:0,ground:"desert",fog:"clear",rain:"none",snow:"none",illumination:"daylight",
+    exposureMs:8,motionSpeedMps:10,
+    items:[
+      {type:"drone",x:-3.5,y:14,z:28,yaw:20,scale:1.0},
+      {type:"drone",x:2.2,y:16,z:34,yaw:-15,scale:1.0},
+      {type:"drone",x:0.4,y:19,z:46,yaw:35,scale:1.0},
+      {type:"fixed_wing_uav",x:-8,y:26,z:65,yaw:28,scale:1.0},
+      {type:"helicopter",x:12,y:32,z:85,yaw:-30,scale:1.0},
+      {type:"radar_station",x:-14,y:0,z:44,yaw:15,scale:1.0},
+    ]
+  },
+  {
+    id:"industrial_perimeter",group:"安防与低空反无人机",name:"重点设施周界 · 光电与突击防护",
+    camHeight:9.0,camPitch:-9,camYaw:0,ground:"desert",fog:"clear",rain:"none",snow:"none",illumination:"twilight",
+    items:[
+      {type:"radar_station",x:0,y:0,z:58,yaw:0,scale:1.0},
+      {type:"watchtower",x:-14,y:0,z:46,yaw:22,scale:1.0},
+      {type:"building",x:15,y:0,z:52,yaw:-10,scale:1.1},
+      {type:"fence",x:-8,y:0,z:32,yaw:0,scale:1.0},
+      {type:"fence",x:0,y:0,z:32,yaw:0,scale:1.0},
+      {type:"fence",x:8,y:0,z:32,yaw:0,scale:1.0},
+      {type:"combat_vehicle",x:4.5,y:0,z:40,yaw:-20,scale:1.0},
+      {type:"patrol_person",x:-3.5,y:0,z:36,yaw:15,scale:1.0},
+      {type:"prone_person",x:1.5,y:0,z:28,yaw:-10,scale:1.0},
+    ]
+  },
+  {
+    id:"thermal_night_ambush",group:"特种热像与极端气象",name:"夜间林地热像 · 隐蔽人员与突击车",
+    camHeight:6.5,camPitch:-8,camYaw:0,ground:"forest",fog:"mist",rain:"none",snow:"none",illumination:"twilight",
+    spectralMode:"lwir_ironbow",
+    items:[
+      {type:"combat_vehicle",x:0.6,y:0,z:36,yaw:16,scale:1.0},
+      {type:"prone_person",x:-1.8,y:0,z:24,yaw:10,scale:1.0},
+      {type:"camo_person",x:2.4,y:0,z:28,yaw:-20,scale:1.0},
+      {type:"tree",x:-6.0,y:0,z:26,yaw:12,scale:1.15},
+      {type:"tree",x:6.2,y:0,z:29,yaw:50,scale:1.2},
+      {type:"tree",x:-3.5,y:0,z:44,yaw:30,scale:1.25},
+      {type:"bush",x:-3.0,y:0,z:23,yaw:25,scale:1.1},
+      {type:"bush",x:3.5,y:0,z:27,yaw:80,scale:1.15},
+    ]
+  },
+  {
+    id:"harbor_storm_intercept",group:"特种热像与极端气象",name:"港湾暴雨 · 舰船与快艇拦截",
+    camHeight:12.0,camPitch:-8,camYaw:0,ground:"sea",fog:"mist",rain:"storm",snow:"none",illumination:"overcast",
+    exposureMs:12,motionSpeedMps:12,jitterUrad:40,
+    items:[
+      {type:"speedboat",x:-5,y:0,z:36,yaw:28,scale:1.0},
+      {type:"speedboat",x:7,y:0,z:54,yaw:-32,scale:1.0},
+      {type:"ship",x:2,y:0,z:105,yaw:-18,scale:1.1},
+      {type:"helicopter",x:-10,y:26,z:68,yaw:25,scale:1.0},
+      {type:"watchtower",x:-18,y:0,z:42,yaw:18,scale:1.0},
+    ]
+  },
+  {
+    id:"blizzard_rescue",group:"特种热像与极端气象",name:"极寒暴雪 · 高原装甲与直升机搜救",
+    camHeight:10.5,camPitch:-8,camYaw:0,ground:"snow",fog:"fog_moderate",rain:"none",snow:"blizzard",illumination:"overcast",
+    items:[
+      {type:"combat_vehicle",x:-3.5,y:0,z:32,yaw:18,scale:1.0},
+      {type:"armored",x:4.5,y:0,z:46,yaw:-12,scale:1.0},
+      {type:"helicopter",x:0,y:18,z:58,yaw:15,scale:1.0},
+      {type:"patrol_person",x:-1.0,y:0,z:27,yaw:10,scale:1.0},
+      {type:"patrol_person",x:2.2,y:0,z:30,yaw:-20,scale:1.0},
+      {type:"watchtower",x:-13,y:0,z:50,yaw:15,scale:1.0},
+      {type:"rock",x:10,y:0,z:36,yaw:45,scale:1.6},
+    ]
   }
 ];
 
@@ -428,7 +560,12 @@ function mountDirectorStage3D(container,state,options={}){
   const presetSel=document.createElement("select");
   presetSel.title="一键切换 3D 仿真场景预设";
   presetSel.add(new Option("场景预设…",""));
-  for(const pr of STAGE3D_PRESETS)presetSel.add(new Option(pr.name,pr.id));
+  const presetGroups=[...new Set(STAGE3D_PRESETS.map(p=>p.group||"经典战术与侦察"))];
+  for(const g of presetGroups){
+    const og=document.createElement("optgroup");og.label=g;
+    for(const pr of STAGE3D_PRESETS.filter(p=>(p.group||"经典战术与侦察")===g))og.append(new Option(pr.name,pr.id));
+    presetSel.append(og);
+  }
 
   const addSel=document.createElement("select");
   addSel.title="向 3D 空间添加模型";
@@ -1423,7 +1560,15 @@ function mountDirectorStage3D(container,state,options={}){
     state.camHeight=pr.camHeight;state.camPitch=pr.camPitch;state.camYaw=pr.camYaw;
     state.ground=pr.ground;state.fog=pr.fog||"clear";state.rain=pr.rain||"none";state.snow=pr.snow||"none";
     state.illumination=pr.illumination||"daylight";
-    groundSel.value=state.ground;fogSel.value=state.fog;rainSel.value=state.rain;snowSel.value=state.snow;illumSel.value=state.illumination;
+    state.spectralMode=pr.spectralMode||"visible";
+    state.exposureMs=pr.exposureMs??33.3;
+    state.motionSpeedMps=pr.motionSpeedMps??0;
+    state.jitterUrad=pr.jitterUrad??0;
+    groundSel.value=state.ground;fogSel.value=state.fog;rainSel.value=state.rain;snowSel.value=state.snow;illumSel.value=state.illumination;specSel.value=state.spectralMode;
+    expCtl.inp.value=String(state.exposureMs);
+    spdCtl.inp.value=String(state.motionSpeedMps);
+    jitCtl.inp.value=String(state.jitterUrad);
+    netdCtl.lb.hidden=!(state.spectralMode.startsWith("lwir")||state.spectralMode.startsWith("mwir"));
     state.items=pr.items.map(it=>({id:nid++,...it}));
     state.nextId=nid;state.selectedId=state.items[0]?.id??null;
     presetSel.value="";

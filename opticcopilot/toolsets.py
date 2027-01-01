@@ -75,6 +75,7 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
         tools=frozenset({
             "scale_lens",
             "split_element",
+            "merge_element",
             "insert_element",
             "edit_surface_ops",
             "quick_focus",
@@ -85,8 +86,9 @@ TOOLSETS: dict[ToolsetName, ToolsetSpec] = {
             "1) 优先用确定性结构原语修改镜头，避免手写整份 JSON 导致曲率/厚度错乱。"
             "2) scale_lens 按 factor 或 target_efl_mm 整体缩放曲率、间隔、口径与非球面系数（自动按阶次缩放 a2–a14），靶面传 sensor_mm=[宽,高] 和 diagonal_fov_deg 对角全视场或 target_efl_mm。preserve=bfl/ttl 保后焦距或总长，检查实际边场像高、最小片厚及到达率。候选固定原求解。"
             "3) heal_geometry 修复负/过薄中心厚与气隙、按全视场实光线扩展截光净口径并近轴对焦。4) quick_focus 用 paraxial（当前物距的近轴像距）或 rms（多色加权一维寻优）找最佳像面；"
-            "5) split_element 按薄透镜光焦度初值拆为空气双片（air_spaced）或双胶合（doublet）。6) insert_element 在指定气隙插入单片/双胶合/保护窗；"
+            "5) split_element 按薄透镜光焦度初值拆为空气双片（air_spaced）或双胶合（doublet）。merge_element 将完整双片合为指定材料的单片并核对参考色光焦度。6) insert_element 在指定气隙插入单片/双胶合/保护窗；"
             "7) edit_surface_ops 支持 flip_element（翻转完整镜组）、move_stop（移动或插入光阑）、toggle_asphere（开关非球面项）与 delete_element（删除面/元件）。"
+            "结构操作会迁移原方案。conflicts 非空时交工程师指定新引用，禁止自行删除约束。reoptimize=true 对原结构和改后结构执行同预算优化。"
             "8) 完整镜头字段：radius、gap、n（折射率、目录:牌号如 schott:N-BK7 或 'mirror'）、clear、stop、conic、a3–a10，coating 为 ideal/fresnel/film（film 需 layers 含 n/k/thickness_nm）。保留未授权更改的孔径、物距、环境、偏振与权重。"
         ),
     ),

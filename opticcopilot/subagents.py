@@ -154,6 +154,7 @@ class SubagentOutcome:
     error: str | None = None
     actions: list[dict[str, Any]] | None = None
     candidate_line: int | None = None
+    candidate_context: dict | None = None
 
 
 def _system_condition_mismatches(base_lens: Lens | None, cand_lens: Lens) -> list[str]:
@@ -394,7 +395,8 @@ def review_candidate(spec: AdoptCandidate, entry, current, revision, locked_plan
         scope = "锁定方案" if locked_plan else "当前工况"
         return dict(result, adopted=False, error=f"候选 {spec.candidate_ref} 未通过{scope}复核。{reason}")
     return dict(result, candidate=entry["candidate"], candidate_plan=entry.get("candidate_plan"),
-                candidate_line=entry.get("candidate_line"))
+                candidate_line=entry.get("candidate_line"),
+                candidate_context=None if locked_plan else entry.get("candidate_context"))
 
 
 def _rank_key(item: dict[str, Any]) -> tuple[int, int, float, float]:
@@ -424,6 +426,7 @@ def run_subagents(
     transport: Any,
     run_agent_fn: Callable[..., dict[str, Any]],
     batch_index: int,
+    tolerance=None,
     cancel_check: Callable[[], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """并行执行多个子 Agent 并在相同条件下统一复算排名。
@@ -608,7 +611,7 @@ def run_subagents(
                 transport=transport,
                 working_plan=branch_working_plan,
                 zoom=zoom,
-                requirements=requirements,
+                requirements=requirements, tolerance=tolerance,
                 interactive=False,
                 subagent_context={
                     "id": task.id,
@@ -665,7 +668,7 @@ def run_subagents(
                 stop_reason=res.get("stop_reason", "completed"),
                 candidate_lens=cand_lens,
                 candidate_plan=cand_plan,
-                candidate_line=cand_line,
+                candidate_line=cand_line, candidate_context=res.get("candidate_context"),
                 verification=verification,
                 actions=res.get("actions") or [],
             )
@@ -790,7 +793,7 @@ def run_subagents(
                 "goal": task.goal,
                 "candidate": out.candidate_lens,
                 "candidate_plan": out.candidate_plan,
-                "candidate_line": out.candidate_line,
+                "candidate_line": out.candidate_line, "candidate_context": out.candidate_context,
                 "verification": out.verification,
                 "answer": out.answer,
                 "actions_count": out.actions_count,
@@ -819,7 +822,7 @@ def run_subagents(
             "candidate_ref": cand_ref,
             "candidate": out.candidate_lens,
             "candidate_plan": out.candidate_plan,
-            "candidate_line": out.candidate_line,
+            "candidate_line": out.candidate_line, "candidate_context": out.candidate_context,
             "verification": ver,
             "delta_merit": delta_merit,
             "delta_worst_rms_um": delta_rms,

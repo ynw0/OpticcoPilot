@@ -56,6 +56,9 @@ from .requirements import RequirementsDraft, RequirementsRecord, validate_requir
 from .subagents import (
     AdoptCandidate, SpawnSubagents, history_candidate, merge_candidate_limits, review_candidate, run_subagents,
 )
+from .structure import STRUCTURE_TOOLS
+from .surface_edit import EditContext
+from .zoom import ZoomSweep
 from .tools import INDEPENDENT_TOOLS, TOOLS, Empty
 from .toolsets import (
     TOOL_TO_TOOLSET,
@@ -659,6 +662,8 @@ def _without_shadow_pixels(text):
 def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=None, requirements=None,
                   interactive=False, is_subagent=False):
     tools = dict(TOOLS)
+    for key, (params, _) in STRUCTURE_TOOLS.items():
+        tools[key] = (params, TOOLS[key][1])
     tools["reverse_elements"] = (ReverseRange, TOOLS["reverse_elements"][1])
     tools["substitute"] = (TOOLS["substitute"][0], TOOLS["substitute"][1] +
                            "有工作方案时默认沿用其评价条件，传 optimization={} 可按该方案重优化。")
@@ -725,7 +730,7 @@ def prepare_agent(lens, options, *, line=0, plan=None, working_plan=None, zoom=N
         # 锁定后模型只能发起已定义的优化，禁止另提镜头数据或改造结构绕过变量边界。
         for _locked_out in (
             "propose", "substitute", "optimization_targets", "zemax_sample", "tolerance_replay",
-            "scale_lens", "split_element", "insert_element", "edit_surface_ops", "quick_focus", "heal_geometry",
+            "scale_lens", "split_element", "merge_element", "insert_element", "edit_surface_ops", "quick_focus", "heal_geometry",
         ):
             functions.pop(_locked_out, None)
         functions["optimize"]["function"].update(
@@ -929,6 +934,19 @@ def _json_default(obj):
 
 
 def tool_content(name, data):
+    if name in STRUCTURE_TOOLS and data.get("kind") == "structure_edit":
+        visible = {k: data[k] for k in ("operation", "conflicts", "moved", "surface_order", "space_order",
+                   "power", "improved", "adopted", "adoptable", "search", "plan_issue") if k in data}
+        if data["conflicts"]:
+            visible["notice"] = "原方案未改动。请工程师在结构编辑中指定面号。"
+        else:
+            for side in ("reference", "changed"):
+                report = data["comparison"][side]
+                visible[side] = {k: report[k] for k in ("merit", "complete", "sampling", "violations", "fno_missing",
+                                                       "worst", "constraints_status", "mtf_coverage")}
+            if data.get("adopted"):
+                visible["working_lens"] = data["candidate"]
+        return json.dumps(visible, ensure_ascii=False, allow_nan=False, default=_json_default)
     if name == "reverse_elements" and "reversed_lens" in data:
         visible = {k: data[k] for k in ("first", "last", "condition_count", "increased_count",
                                          "worst_rms", "largest_rms_increase")}
@@ -1252,7 +1270,7 @@ def _read_record(spec, history, options, actions, allowed_tools, subagent_logs=N
         if name not in allowed_tools or name in ("terminal", "memory", "read_record"):
             raise ValueError("不回读终端、记忆、回查记录或当前无权限的工具。")
         result = action["result"]
-        full = ("mcp" in result or name in ("analyze", "diagnose", "full_field", "optimize", "asphere_study",
+        full = ("mcp" in result or name in STRUCTURE_TOOLS or name in ("analyze", "diagnose", "full_field", "optimize", "asphere_study",
                                             "merit", "optimization_targets", "reverse_elements")
                 or (name == "engineering" and result.get("kind") in ("object_cone", "working_fno", "huygens_mtf")))
         if name == "merit_wizard" and "links" in result:
@@ -1388,7 +1406,7 @@ def _candidate_plan(name, args, data, active, current, candidate):
 
 def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(), plan: Optimization | None = None,
               settings: AssistantSettings | None = None, api_key=None, subagent_api_key=None, transport=None,
-              working_plan=None, plan_issue=None, zoom=None, requirements: RequirementsRecord | None = None, interactive=False,
+              working_plan=None, plan_issue=None, zoom=None, tolerance=None, requirements: RequirementsRecord | None = None, interactive=False,
               resume=None, subagent_context: dict | None = None, hooks: AgentHooks | None = None):
     options = settings or AssistantSettings()
     url, model, api_key = _model_connection(options, api_key)
@@ -1415,6 +1433,11 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
         excluded = (TOOLS.keys() | AGENT_TOOLS.keys()) - set(state["tools"])
         options = options.model_copy(update={"disabled_tools": options.disabled_tools | excluded})
 
+    candidate_context = state.get("candidate_context")
+    if candidate_context is not None:
+        restored = EditContext.model_validate(candidate_context)
+        requirements, tolerance = restored.requirements, restored.tolerance
+        zoom = ZoomSweep(**restored.zoom.model_dump(), limits=working_plan.limits) if restored.zoom and working_plan else None
     actions = state.get("actions", [])
     plan_issue = next((a["result"].get("plan_issue") for a in reversed(actions) if a["result"].get("adopted")), plan_issue)
     if plan_issue:
@@ -1603,6 +1626,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
             target=model_target(options, api_key), tools=list(functions), used=used,
             actions=actions, timeline=timeline, guidance=guidance, steps=steps, clarifications=clarifications,
             current=current.model_dump(mode="json") if revision else None, candidate_plan=candidate_plan,
+            candidate_context=candidate_context,
             line=line, revision=revision, pending=calls,
             active_toolsets=sorted(active_toolsets),
             subagent_candidates=subagent_candidates,
@@ -1626,6 +1650,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
             "candidate": cand,
             "candidate_line": line if cand is not None else None,
             "candidate_plan": candidate_plan,
+            "candidate_context": candidate_context,
             "plan_issue": plan_issue,
         }
 
@@ -1800,6 +1825,16 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                     if hooks and hooks.before_tool:
                         hooks.before_tool(name, args, {"revision": revision, "current": current})
                     active_plan = plan or working_plan
+                    if name in STRUCTURE_TOOLS:
+                        STRUCTURE_TOOLS[name][0].model_validate(args)
+                        if plan_issue:
+                            raise ValueError(plan_issue)
+                        if args.get("reoptimize") and "optimize" not in functions:
+                            raise ValueError("未启用优化工具，不能请求结构再优化。")
+                        args["context"] = EditContext(
+                            optimize=active_plan, requirements=requirements, tolerance=tolerance,
+                            zoom=zoom.model_dump(exclude={"limits"}) if zoom else None,
+                        ).model_dump(mode="json", exclude_none=True)
                     if name == "substitute":
                         args = _substitution_args(args, active_plan, plan_issue)
                         if args.get("optimization") is not None:
@@ -1866,7 +1901,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         args.setdefault("reference_line", line if args.get("line") is None else args["line"])
                         raw = json.dumps(args, ensure_ascii=False)
                     if name in ("full_field", "footprint", "spot_matrix", "through_focus", "aberrations",
-                                "scale_lens", "split_element", "insert_element", "edit_surface_ops", "quick_focus",
+                                "scale_lens", "split_element", "merge_element", "insert_element", "edit_surface_ops", "quick_focus",
                                 "heal_geometry") or (
                         name == "engineering" and args.get("kind") in ("object_cone", "cardinal_points", "working_fno", "huygens_mtf")
                     ):
@@ -1918,7 +1953,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                             locked_plan=plan,
                             working_plan=working_plan,
                             zoom=zoom,
-                            requirements=requirements,
+                            requirements=requirements, tolerance=tolerance,
                             parent_options=options,
                             api_key=api_key,
                             subagent_api_key=subagent_api_key,
@@ -1986,7 +2021,7 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                         if current is not None and name in ("optimize", "candidate_study", "asphere_study", "zos_optimize"):
                             payload = args if name == "optimize" else args.get("plan", {})
                             proposed = Optimization.model_validate(payload)
-                            if name != "candidate_study" or proposed.variables or proposed.local_variables:
+                            if name != "candidate_study" or proposed.variables or proposed.local_variables or proposed.stages:
                                 check_agent_plan(current, proposed, requirements)
 
                         # 子 Agent 预览与进度仅回传至自身状态卡片，不污染主工作台 LDE。
@@ -2029,6 +2064,14 @@ def run_agent(lens: Lens | None, task: str, *, line=0, history=(), attachments=(
                             if not isinstance(next_line, int) or not 0 <= next_line < len(next_lens.wavelengths):
                                 raise ValueError("候选的工作谱线索引超出波长表。")
                             if next_lens != current or next_plan != active_plan or next_line != line:
+                                if data.get("candidate_context") is not None:
+                                    candidate_context = data["candidate_context"]
+                                    edited = EditContext.model_validate(candidate_context)
+                                    tolerance, requirements = edited.tolerance, edited.requirements
+                                    zoom = ZoomSweep(**edited.zoom.model_dump(), limits=next_plan.limits) if edited.zoom and next_plan else None
+                                elif current is None or len(current.surfaces) != len(next_lens.surfaces):
+                                    candidate_context = None
+                                    tolerance = None
                                 current, line, working_plan = next_lens, next_line, next_plan
                                 if plan:
                                     plan = working_plan

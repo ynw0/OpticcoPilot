@@ -528,6 +528,7 @@ function read() {
 }
 function historyEntry(snapshot,surfaceOrder) {
   return {design:structuredClone(snapshot),plans:new Map(savedPlans),lock:$("lockPlan").checked,surfaceOrder,
+    requirements:surfaceOrder?requirementsRecord:undefined,
     line:+$("line").value,spotRefWave:+$("spotRefWave").value};
 }
 function remember(snapshot = lens,surfaceOrder) {
@@ -832,11 +833,17 @@ $("save").onclick = () =>
 $("download").onclick = () => download(record, record.name);
 $("apply").onclick = () =>
   guard(async () => {
+    if(candidateContext&&$("lockPlan").checked)throw Error("方案已锁定，不能采用结构变更。");
     lens = read();
-    remember();
+    remember(lens,!!candidateContext);
     const importing = record?.name === "zemax_import" && record.result.candidate === candidate;
     const primary = candidateLine;
-    if (importing || candidatePlanIssue || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
+    if (importing || candidateContext || candidatePlanIssue || lens.surfaces.length !== candidate.surfaces.length) clearPlans();
+    if(candidateContext){
+      for(const key of ["zoom","tolerance"])if(candidateContext[key])savedPlans.set(key,JSON.stringify(candidateContext[key],null,2));
+      requirementsRecord=withRequirementPictures(candidateContext.requirements??null);
+      refreshRequirementsState();
+    }
     if(candidatePlan) savedPlans.set("optimize",JSON.stringify(candidatePlan,null,2));
     lens = candidate;
     selected = 0;
@@ -856,9 +863,9 @@ for (const id of ["undo", "redo"])
         id === "undo" ? [previous, future] : [future, previous];
       const entry=from.at(-1);
       const order=entry.surfaceOrder;
-      const requirements=order ? mappedRequirements(order) : requirementsRecord;
+      const requirements=order ? entry.requirements : requirementsRecord;
       try {
-        to.push(historyEntry(read(),order && inverseSurfaceOrder(order,entry.design.surfaces.length)));
+        to.push(historyEntry(read(),order));
       } catch {
         status("当前输入未完成，撤销后无法重做该次输入。");
       }

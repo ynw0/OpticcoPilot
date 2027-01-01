@@ -228,7 +228,7 @@ async function rerunHistoricalCalculation(item,time) {
   if(item.engine)body.engine=item.engine;
   if(item.engine_options)body.engine_options=structuredClone(item.engine_options);
   const replay={time,name:item.name,lens_name:item.lens?.name??null};
-  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","polarization_pupil_map","polarization_transmission","image_simulation","fiber_coupling","element_drawing","sag_table","export_dxf","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","inverse_sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","engineering","professional_report","version_compare"].includes(item.name);
+  const background=["analyze","aberrations","diffraction","wavefront","field_survey","footprint","single_ray","polarization_ray","polarization_pupil_map","polarization_transmission","image_simulation","fiber_coupling","element_drawing","sag_table","export_dxf","merit_wizard","diagnose","reverse_elements","candidate_study","asphere_study","optimize","tolerance","scan","zoom_sweep","sensitivity","inverse_sensitivity","merit","tolerance_replay","spot_matrix","standard_spot","through_focus","zernike","full_field","wave_optics","substitute","split_element","merge_element","insert_element","edit_surface_ops","engineering","professional_report","version_compare"].includes(item.name);
   if(!background&&anyPendingJobs())throw Error("此工具为同步计算，请先等待后台队列结束。");
   $("workspaceInfo").close();
   status("正在按历史输入重新计算 · "+item.name);
@@ -466,6 +466,7 @@ function showRecords() {
         row.append(control("查看优化向导",()=>meritWizardPanel(item.result)));
       if (item.name==="diagnose"&&item.result?.worst)
         row.append(control("查看像质诊断",()=>diagnosisPanel(item.result)));
+      if(item.result?.kind==="structure_edit")row.append(control("结构复核",()=>structurePanel(item.result,item)));
       if (item.name==="reverse_elements"&&item.result?.reversed_lens)
         row.append(control("镜组翻转复核",()=>reversePanel(item.result)));
       if (item.name==="substitute")
@@ -491,6 +492,8 @@ function showRecords() {
           row.append(control("像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
         if(action.name==="reverse_elements"&&action.result?.reversed_lens)
           row.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
+        if(action.result?.kind==="structure_edit")
+          row.append(control("结构复核 · v"+action.input_revision,()=>structurePanel(action.result,null,action)));
         if(action.name==="optimize"&&action.result?.trajectory)
           row.append(trajectoryButton(action));
         if(action.name==="substitute"&&action.result?.samples)
@@ -1150,12 +1153,12 @@ function jobContext(target) {
   if(target==="requirements")return JSON.stringify([conversation,requirementsRecord]);
   const inputs=Array.from($("editor").querySelectorAll("#system input,#system select,#rows input:not(.solved)"),el=>[el.value,el.checked]);
   const design=[inputs,$("rows").solves,$("name").value,Array.from($("rows").rows,tr=>tr.film),
-    candidate,candidatePlan,candidateLine,candidatePlanIssue,[...savedPlans],$("lockPlan").checked];
-  if(target==="agent")return JSON.stringify([...design,requirementsRecord,projectMemory,$("line").value]);
+    candidate,candidatePlan,candidateLine,candidatePlanIssue,candidateContext,requirementsRecord,[...savedPlans],$("lockPlan").checked];
+  if(target==="agent")return JSON.stringify([...design,projectMemory,$("line").value]);
   return JSON.stringify([...design,$("args").value,$("mode").value]);
 }
 
-const jobNames={scale_lens:"镜头缩放",merit_wizard:"优化向导",diagnose:"像质诊断",reverse_elements:"镜组翻转复核",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
+const jobNames={split_element:"拆片",merge_element:"合片",insert_element:"插片",edit_surface_ops:"结构编辑",scale_lens:"镜头缩放",merit_wizard:"优化向导",diagnose:"像质诊断",reverse_elements:"镜组翻转复核",candidate_study:"多方案比较",asphere_study:"非球面化收益",terminal:"本机终端",standard_spot:"标准点列图 / 同瞳对照",spot_matrix:"点列图矩阵",optimize:"优化",tolerance:"公差",
   agent:"设计对话",requirements:"需求整理",tolerance_replay:"公差复算",zoom_sweep:"变焦行程",sensitivity:"灵敏度/RSS",inverse_sensitivity:"逆灵敏度",tolerance_wizard:"公差向导",
   scan:"变量扫描",merit:"评价函数",through_focus:"离焦扫描",zernike:"Zernike 系数",full_field:"全视场像差",wave_optics:"波前分析",engineering:"工程分析",match_glasses:"相近玻璃",substitute:"玻璃替换",
   professional_report:"专业工程报告",version_compare:"同条件版本复算"};

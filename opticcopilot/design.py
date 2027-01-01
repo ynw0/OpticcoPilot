@@ -1207,13 +1207,13 @@ class TrialReplay(Model):
     sample: int = Field(ge=1)
 
 
-def _evaluate(lens, limits, ops, rings, observation=None, *, grid=128, report=False):
+def _evaluate(lens, limits, ops, rings, observation=None, *, grid=128, report=False, check_tir=False):
     freqs = sorted({o.frequency_lp_mm for o in ops if o.metric in ("MTFT", "MTFS")})
     if observation is not None and observation not in freqs:
         freqs.append(observation)
     coaxial = lens.is_coaxial and not lens.has_toroid and not lens.has_freeform
     return trace(
-        lens, rings=rings, grid=grid,
+        lens, rings=rings, grid=grid, check_tir=check_tir,
         frequency=limits.frequency_lp_mm or observation or (freqs[0] if freqs else None),
         extra_frequencies=freqs,
         with_chief=report or any(o.metric in ("CHIEF", "CRA", "GEO", "R80") for o in ops),
@@ -1415,11 +1415,11 @@ def summary(lens, limits, rings=None, *, observation=None, grid=128, report=Fals
                 violations=[r["name"]+" · "+v for r in states for v in r["violations"]])
 
 
-def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False, configuration="基准"):
+def _single_summary(lens, limits, rings, observation=None, *, grid=128, report=False, configuration="基准", check_tir=False):
     limits.check_fields(lens, configuration)
     lens = shared_aperture(lens)
     active = {i: op for i, op in enumerate(limits.operands, 1) if op.configuration in (None, configuration)}
-    values = _evaluate(lens, limits, active.values(), rings, observation, grid=grid, report=report)
+    values = _evaluate(lens, limits, active.values(), rings, observation, grid=grid, report=report, check_tir=check_tir)
     operands = _operand_report(lens, values, active, rings, grid)
     fields = [f for v in values for f in v["fields"]]
     rms = [f["rms_um"] for f in fields]

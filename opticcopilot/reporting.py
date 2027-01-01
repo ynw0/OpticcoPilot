@@ -117,7 +117,7 @@ def _worst(rows):
     return worst
 
 
-def professional_report(lens: Lens, spec: ReportSpec):
+def professional_report(lens: Lens, spec: ReportSpec, *, check_tir=False):
     """同一采样条件下逐结构追迹、评价函数、约束核算与最差工况汇总。"""
     require_coaxial(lens, "同轴专业多图报告")
     require_transmissive(lens, "专业多图报告")
@@ -144,7 +144,7 @@ def professional_report(lens: Lens, spec: ReportSpec):
                 observation=spec.frequency_lp_mm,
                 grid=spec.grid,
                 report=True,
-                configuration=name.strip(),
+                configuration=name.strip(), check_tir=check_tir,
             )
             if spec.limits is None:
                 # 缺少验收规范时保留实测量，不把优化器默认门限当作用户要求。

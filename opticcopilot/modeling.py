@@ -3,6 +3,7 @@
 为“一句话生成光学系统”及迭代设计提供确定性、可追溯的几何操作：
 - scale_lens: 整体按比例或目标焦距缩放到目标 EFL / F/# / 视场 / 波长
 - split_element: 按薄透镜光焦度初值将单片拆分为空气间隔双片或双胶合镜组
+- merge_element: 按参考色近轴光焦度和外顶点将双片合为指定玻璃的单片
 - insert_element: 在指定气隙插入单片、双胶合或保护窗
 - edit_surface_ops: 翻转镜组、移动/插入光阑、开关非球面项、删除元件
 - quick_focus: 近轴共轭或多色全视场加权 RMS 有界对焦
@@ -17,8 +18,10 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import Field
 
-from .imaging import AutoAperture, compute_apertures, optic, trace
-from .model import Lens, Model, Positive, Surface, glass_indices
+from .imaging import AutoAperture, cardinal_points, compute_apertures, optic, trace
+from .model import Lens, Model, Positive, Surface, element_power_terms, glass_indices, require_coaxial, require_transmissive
+from .assembly import glass_surfaces, minimum_thickness
+from .surface_edit import SurfaceMap, insertion_order
 from .reverse_elements import ReverseRange, flip_group
 
 _ASPHERE_FIELDS: tuple[tuple[str, int], ...] = (
@@ -47,40 +50,9 @@ def _rebuild(lens: Lens, **updates: Any) -> Lens:
 
 
 def _edit_surfaces(lens: Lens, surfaces: list[Surface], after: int, removed: int = 0) -> Lens:
-    """按保留下来的原面重排引用。after 是编辑区前的原面数，像面跟随末面。"""
-    delta = len(surfaces) - len(lens.surfaces)
-
-    def mapped(number):
-        if number <= after:
-            return number
-        if number <= after + removed:
-            raise ValueError(f"删除范围内的 S{number} 仍被求解或坐标返回引用，请先调整引用。")
-        return number + delta
-
-    solves = []
-    for rule in lens.solves:
-        row = rule.model_dump()
-        if rule.kind in ("paraxial_focus", "ray_height"):
-            row["surface"] = len(surfaces)
-        else:
-            for key in ("surface", "source", "start", "end"):
-                if key in row:
-                    row[key] = mapped(row[key])
-            i = rule.surface
-            if rule.kind == "edge" and mapped(i + 1) != row["surface"] + 1:
-                raise ValueError(f"S{i} 的边厚求解需要保留原相邻面 S{i+1}。")
-            if rule.kind == "power" and rule.scope == "element" and mapped(i - 1) != row["surface"] - 1:
-                raise ValueError(f"S{i} 的双面光焦度求解需要保留原前面 S{i-1}。")
-            if rule.kind == "pickup" and (
-                (i == after and rule.parameter == "gap")
-                or (rule.source == after and (rule.source_parameter or rule.parameter) == "gap")
-            ):
-                raise ValueError(f"S{after} 后的间隔将改变，请先调整 S{i} 的间隔拾取。")
-        solves.append(row)
-
-    remapped = [s if s.return_surface is None else s.model_copy(update={"return_surface": mapped(s.return_surface)})
-                for s in surfaces]
-    return _rebuild(lens, surfaces=remapped, solves=solves)
+    count = len(lens.surfaces)
+    order = insertion_order(count, after, len(surfaces)-count+removed, removed)
+    return SurfaceMap(lens, order).rebuild(surfaces)
 
 
 def _sphere_sag(r: float | None, h: float) -> float:
@@ -173,6 +145,19 @@ def _apply_auto_apertures(lens: Lens, margin_pct: float = 5.0, rings: int = 8) -
     return Lens.model_validate(compute_apertures(lens, spec)["lens"])
 
 
+def _size_new_faces(lens, indices):
+    if not indices:
+        return lens
+    data = lens.model_dump()
+    for index in indices:
+        data["surfaces"][index]["clear_mode"] = "auto"
+    auto = compute_apertures(Lens.model_validate(data), AutoAperture(
+        scope="auto_only", rings=6, clear_margin_pct=5, update_mech=False))["lens"]
+    for index in indices:
+        data["surfaces"][index] = auto["surfaces"][index]
+    return Lens.model_validate(data)
+
+
 def _set_paraxial_focus(lens: Lens, line: int = 0) -> Lens:
     from .model import ParaxialFocus
     from .optical_solves import solve_image
@@ -247,7 +232,6 @@ def _scaled_region(region, factor):
 
 
 def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
-    from .assembly import glass_surfaces, minimum_thickness
     from .model import first_order, require_coaxial, require_transmissive
 
     line = spec.line
@@ -375,7 +359,74 @@ def scale_lens(lens: Lens, spec: ScaleLens) -> dict[str, Any]:
                 worst_rms_um=worst, arrived=arrived, launched=launched, candidate=cand.model_dump(), primary_line=line)
 
 
-class SplitElement(Model):
+class StructureSettings(Model):
+    reoptimize: bool = Field(default=False, description="按原工作方案和映射后的方案同预算分别优化，再复核")
+    frequency_lp_mm: Positive | None = Field(default=None, description="MTF 监测频率，留空按当前方案或 50 lp/mm")
+    grid: Literal[64, 128, 256, 512] = 128
+
+
+class MergeElement(StructureSettings):
+    first_surface: int = Field(ge=1, description="完整双片的首面")
+    last_surface: int = Field(ge=3, description="末面，胶合双片共三面，空气双片共四面")
+    glass: str | float = Field(description="合片后的目录玻璃牌号或明确指定的常折射率")
+    line: int = Field(default=0, ge=0, description="保光焦度的参考谱线索引")
+
+
+def structure_thickness(lens):
+    rows = [minimum_thickness(lens, i) for i in glass_surfaces(lens)]
+    for row in rows:
+        if row["mm"] <= 0:
+            raise ValueError(f"S{row['surface']} 玻璃在半径 {row['height_mm']:.6g} mm 处片厚非正。")
+    return rows
+
+
+def merge_element(lens: Lens, spec: MergeElement):
+    """保留首末顶点、前面和后面高阶项，以后面顶点曲率匹配参考色光焦度。"""
+    require_coaxial(lens, "合片")
+    require_transmissive(lens, "合片")
+    first, last, line = spec.first_surface, spec.last_surface, spec.line
+    if line >= len(lens.wavelengths):
+        raise ValueError("保光焦度参考谱线超出波长表。")
+    glass = set(glass_surfaces(lens))
+    if (last > len(lens.surfaces) or last-first not in (2, 3) or first-1 in glass or last in glass
+            or glass.intersection(range(first, last)) != {first, last-1}):
+        raise ValueError("请选择空气中两片相邻单片的全部四面，或一组完整的三面胶合双片。")
+    for i in range(first+1, last):
+        if lens.surfaces[i-1].stop:
+            raise ValueError(f"合片将移除光阑 S{i}，请先指定保留的光阑面。")
+    if lens.is_solved(first, "n") or lens.is_solved(last, "radius"):
+        raise ValueError(f"合片需要独立设置 S{first} 的材料与 S{last} 的曲率。")
+    front, back = lens.surfaces[first-1], lens.surfaces[last-1]
+    thickness = math.fsum(s.gap for s in lens.surfaces[first-1:last-1])
+    n = _glass_index(lens, spec.glass, line)
+    target = cardinal_points(lens, line, first, last)["axes"]["y"]["power_dpt"]
+    base, factor = element_power_terms((n-1)*front.vertex_curvature, 1-n, thickness, n)
+    if abs(factor) < 1e-14:
+        raise ValueError(f"S{last} 无法独立控制合片光焦度。")
+    c = (target/1000-base)/factor - back.curvature_offset
+    new = [*lens.surfaces[:first-1], front.model_copy(update={"gap": thickness, "n": spec.glass}),
+           back.model_copy(update={"radius": 1/c if c else None}), *lens.surfaces[last:]]
+    order = insertion_order(len(lens.surfaces), first, 0, last-first-1)
+    candidate = SurfaceMap(lens, order).rebuild(new)
+    actual = cardinal_points(candidate, line, first, first+1)["axes"]["y"]["power_dpt"]
+    vertex = math.fsum(s.gap for s in lens.surfaces[:first-1])
+    new_vertex = math.fsum(s.gap for s in candidate.surfaces[:first-1])
+    if (not math.isclose(vertex, new_vertex, rel_tol=0, abs_tol=1e-10)
+            or not math.isclose(candidate.surfaces[first-1].gap, thickness, rel_tol=0, abs_tol=1e-10)):
+        raise ValueError("原有间隔求解改变了合片位置或厚度，无法保留外顶点。")
+    if not math.isclose(actual, target, rel_tol=0, abs_tol=1e-8):
+        raise ValueError(f"合片光焦度复核失败，目标 {target:.12g} D，实际 {actual:.12g} D。")
+    lines = trace(candidate, rings=6, check_tir=True)
+    rms, worst, arrived, launched = _weighted_rms_um(candidate, lines=lines)
+    return dict(surface_order=order, merged_range=[first, last], glass=spec.glass,
+                power=dict(wavelength_nm=lens.wavelengths[line], target_dpt=target, front_vertex_mm=vertex,
+                           actual_dpt=actual, error_dpt=actual-target, thickness_mm=thickness),
+                thickness=structure_thickness(candidate), before=_paraxial_summary(lens, line),
+                after=_paraxial_summary(candidate, line), weighted_rms_um=rms, worst_rms_um=worst,
+                arrived=arrived, launched=launched, candidate=candidate.model_dump())
+
+
+class SplitElement(StructureSettings):
     first_surface: int = Field(ge=1, description="待拆分单片镜片的前表面编号（从 1 开始）")
     mode: Literal["air_spaced", "doublet"] = Field(
         default="air_spaced",
@@ -393,16 +444,18 @@ class SplitElement(Model):
 
 def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
     """按薄透镜光焦度初值将单片拆分为空气间隔双片或双胶合镜组。"""
+    require_coaxial(lens, "拆片")
+    require_transmissive(lens, "拆片")
     idx = spec.first_surface - 1
     if idx + 1 >= len(lens.surfaces):
         raise ValueError(f"第 {spec.first_surface} 面后没有构成完整单片镜片的后表面。")
     s1 = lens.surfaces[idx]
     s2 = lens.surfaces[idx + 1]
-    if idx and not _is_air(lens.surfaces[idx-1].n):
+    if idx and idx in glass_surfaces(lens):
         raise ValueError(f"第 {spec.first_surface} 面前不是空气，不能从胶合面开始拆片。")
-    if _is_air(s1.n) or _is_mirror(s1.n):
+    if idx+1 not in glass_surfaces(lens) or _is_mirror(s1.n):
         raise ValueError(f"第 {spec.first_surface} 面后不是玻璃介质，不能作为单片前表面拆分。")
-    if not _is_air(s2.n):
+    if idx+2 in glass_surfaces(lens):
         raise ValueError(f"第 {spec.first_surface + 1} 面后不是空气（当前为胶合组），请先指定空气中的单片。")
 
     line = spec.line
@@ -410,10 +463,9 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
     n1 = _glass_index(lens, s1.index(line), line)
-    c1 = 0.0 if s1.radius is None else 1.0 / float(s1.radius)
-    c2 = 0.0 if s2.radius is None else 1.0 / float(s2.radius)
+    c1, c2 = s1.vertex_curvature, s2.vertex_curvature
     phi = (n1 - 1.0) * (c1 - c2)
-    orig_t = max(float(s1.gap), 2.0)
+    orig_t = float(s1.gap)
     clear = max(float(s1.clear), float(s2.clear))
 
     def _curv_to_r(c: float) -> float | None:
@@ -429,19 +481,19 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         dc1 = phi1 / (n1 - 1.0)
         dc2 = phi2 / (n2 - 1.0)
         # 保留原前/后表面弯曲趋势，中间两面设为近似平缓
-        r1a = _curv_to_r(c1)
+        r1a = s1.radius
         r1b = _curv_to_r(c1 - dc1)
         r2a = _curv_to_r(c2 + dc2)
-        r2b = _curv_to_r(c2)
+        r2b = s2.radius
         t1_safe = _safe_thickness(r1a, r1b, clear, t_each)
         t2_safe = _safe_thickness(r2a, r2b, clear, t_each)
-        gap_mid = _safe_thickness(r1b, r2a, clear, spec.air_gap_mm, min_edge=0.3)
+        gap_mid = spec.air_gap_mm
         extra_t = t1_safe + t2_safe + gap_mid - orig_t
         back_gap = max(0.2, float(s2.gap) - max(0.0, extra_t))
         inserted = [
             s1.model_copy(update={"radius": r1a, "gap": t1_safe}),
-            Surface(radius=r1b, gap=gap_mid, n=1.0, clear=clear, coating=s2.coating, layers=s2.layers),
-            Surface(radius=r2a, gap=t2_safe, n=g2, clear=clear, coating=s1.coating, layers=s1.layers),
+            Surface(radius=r1b, gap=gap_mid, n=1.0, clear=clear),
+            Surface(radius=r2a, gap=t2_safe, n=g2, clear=clear),
             s2.model_copy(update={"radius": r2b, "gap": back_gap}),
         ]
     else:
@@ -456,7 +508,7 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         # c1 保持原前表面，c_mid 由 phi1 定，c_back 由 phi2 定
         c_mid = c1 - phi1 / (n1 - 1.0)
         c_back = c_mid - phi2 / (n2 - 1.0)
-        r_front, r_mid, r_back = _curv_to_r(c1), _curv_to_r(c_mid), _curv_to_r(c_back)
+        r_front, r_mid, r_back = s1.radius, _curv_to_r(c_mid), _curv_to_r(c_back - s2.curvature_offset)
         t1 = _safe_thickness(r_front, r_mid, clear, t1)
         t2 = _safe_thickness(r_mid, r_back, clear, t2)
         extra_t = t1 + t2 - orig_t
@@ -467,15 +519,18 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
             s2.model_copy(update={"radius": r_back, "gap": back_gap}),
         ]
 
+    new_faces = range(idx+1, idx+len(inserted)-1)
     new_surfaces = [*lens.surfaces[:idx], *inserted, *lens.surfaces[idx + 2 :]]
     cand = _edit_surfaces(lens, new_surfaces, spec.first_surface)
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
-    cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
+    cand = _size_new_faces(cand, new_faces)
     after = _paraxial_summary(cand, line)
-    rms, worst, arrived, launched = _weighted_rms_um(cand, rings=6)
+    lines = trace(cand, rings=6, check_tir=True)
+    rms, worst, arrived, launched = _weighted_rms_um(cand, lines=lines)
     return {
         "mode": spec.mode,
+        "surface_order": insertion_order(len(lens.surfaces), spec.first_surface, len(inserted)-2),
         "split_surfaces": [spec.first_surface, spec.first_surface + 1],
         "new_surface_range": [spec.first_surface, spec.first_surface + len(inserted) - 1],
         "before": before,
@@ -485,10 +540,11 @@ def split_element(lens: Lens, spec: SplitElement) -> dict[str, Any]:
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
+        "thickness": structure_thickness(cand),
     }
 
 
-class InsertElement(Model):
+class InsertElement(StructureSettings):
     after_surface: int = Field(ge=0, description="插入位置：0 表示插在第一面前，k 表示插在第 k 面后的气隙中")
     kind: Literal["singlet", "doublet", "window"] = Field(default="singlet", description="插入元件类型")
     glass: str | float = Field(default="schott:N-BK7", description="主镜片或窗口材料")
@@ -507,13 +563,15 @@ class InsertElement(Model):
 
 def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
     """在指定气隙插入单片、双胶合或平面保护窗，自动处理气隙分配与口径。"""
+    require_coaxial(lens, "插片")
+    require_transmissive(lens, "插片")
     if spec.focal_length_mm == 0:
         raise ValueError("薄透镜焦距不能为零。")
     if spec.after_surface > len(lens.surfaces):
         raise ValueError(f"after_surface={spec.after_surface} 超出当前面数 {len(lens.surfaces)}。")
     if spec.after_surface > 0:
         host = lens.surfaces[spec.after_surface - 1]
-        if not _is_air(host.n):
+        if spec.after_surface in glass_surfaces(lens):
             raise ValueError(f"第 {spec.after_surface} 面后不是空气间隙，无法插入新元件。")
         clear = float(spec.clear_mm) if spec.clear_mm is not None else float(host.clear)
     else:
@@ -523,6 +581,9 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
     if line >= len(lens.wavelengths):
         raise ValueError("参考谱线超出输入波长表。")
     before = _paraxial_summary(lens, line)
+    _glass_index(lens, spec.glass, line)
+    if spec.kind == "doublet":
+        _glass_index(lens, spec.second_glass, line)
     elem_t = spec.thickness_mm + (spec.second_thickness_mm if spec.kind == "doublet" else 0.0)
 
     # 确定前后空气间隙
@@ -532,13 +593,8 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
     else:
         host_gap = float(new_surfaces[spec.after_surface - 1].gap)
         rem = host_gap - elem_t
-        if rem >= 0.4:
-            fg = spec.front_gap_mm if spec.front_gap_mm is not None else round(rem * 0.5, 3)
-            fg = max(0.2, min(fg, rem - 0.2))
-            back_gap = max(0.2, rem - fg)
-        else:
-            fg = spec.front_gap_mm if spec.front_gap_mm is not None else 0.5
-            back_gap = 0.5
+        fg = spec.front_gap_mm if spec.front_gap_mm is not None else (rem/2 if rem > 0 else 0.5)
+        back_gap = rem - fg if rem > fg else 0.5
         new_surfaces[spec.after_surface - 1] = new_surfaces[spec.after_surface - 1].model_copy(update={"gap": fg})
 
     def _curv_to_r(c: float) -> float | None:
@@ -581,23 +637,30 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         ]
 
     # 保障插入元件与前后曲面在边缘口径处不发生矢高干涉
-    if spec.after_surface > 0:
+    if spec.after_surface > 0 and spec.front_gap_mm is None:
         prev_s = new_surfaces[spec.after_surface - 1]
         safe_fg = _safe_thickness(prev_s.radius, inserted[0].radius, min(prev_s.clear, clear), prev_s.gap, min_edge=0.5)
         new_surfaces[spec.after_surface - 1] = prev_s.model_copy(update={"gap": safe_fg})
-    if spec.after_surface < len(new_surfaces):
+    if spec.after_surface < len(new_surfaces) and (spec.after_surface or spec.front_gap_mm is None):
         next_s = new_surfaces[spec.after_surface]
         safe_bg = _safe_thickness(inserted[-1].radius, next_s.radius, min(next_s.clear, clear), inserted[-1].gap, min_edge=0.5)
         inserted[-1] = inserted[-1].model_copy(update={"gap": safe_bg})
+    new_faces = range(spec.after_surface, spec.after_surface+len(inserted)) if spec.clear_mm is None else ()
     merged = [*new_surfaces[: spec.after_surface], *inserted, *new_surfaces[spec.after_surface :]]
     cand = _edit_surfaces(lens, merged, spec.after_surface)
+    if spec.front_gap_mm is not None:
+        actual_gap = cand.surfaces[spec.after_surface-1 if spec.after_surface else len(inserted)-1].gap
+        if not math.isclose(actual_gap, spec.front_gap_mm, abs_tol=1e-10):
+            raise ValueError("现有求解改变了插入元件的指定空气间隔。")
     if spec.refocus:
         cand = _set_paraxial_focus(cand, line)
-    cand = _apply_auto_apertures(cand, margin_pct=5.0, rings=6)
+    cand = _size_new_faces(cand, new_faces)
     after = _paraxial_summary(cand, line)
-    rms, worst, arrived, launched = _weighted_rms_um(cand, rings=6)
+    lines = trace(cand, rings=6, check_tir=True)
+    rms, worst, arrived, launched = _weighted_rms_um(cand, lines=lines)
     return {
         "kind": spec.kind,
+        "surface_order": insertion_order(len(lens.surfaces), spec.after_surface, len(inserted)),
         "inserted_range": [spec.after_surface + 1, spec.after_surface + len(inserted)],
         "before": before,
         "after": after,
@@ -606,10 +669,11 @@ def insert_element(lens: Lens, spec: InsertElement) -> dict[str, Any]:
         "arrived": arrived,
         "launched": launched,
         "candidate": cand.model_dump(),
+        "thickness": structure_thickness(cand),
     }
 
 
-class EditSurfaceOps(Model):
+class EditSurfaceOps(StructureSettings):
     action: Literal["flip_element", "move_stop", "toggle_asphere", "delete_element"] = Field(
         description="结构编辑动作：flip_element 翻转镜组，move_stop 移动或插入光阑，toggle_asphere 开关非球面，delete_element 删除面/元件"
     )
@@ -632,12 +696,18 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
     before = _paraxial_summary(lens, line)
     surfs = [s.model_copy() for s in lens.surfaces]
     details = {}
+    order = list(range(1, len(surfs)+1))
 
     if spec.action == "flip_element":
         if spec.first_surface is None or spec.last_surface is None:
             raise ValueError("flip_element 需要指定 first_surface 和 last_surface。")
         group = ReverseRange(first=spec.first_surface, last=spec.last_surface)
         cand, details["mapping"] = flip_group(lens, group)
+        spaces = order.copy()
+        for pair in details["mapping"]:
+            order[pair["surface"]-1] = pair["original"]
+            spaces[pair["surface"]-1] = pair["space"]
+        details["space_order"] = spaces
         note = f"已翻转第 {spec.first_surface}–{spec.last_surface} 面镜组。"
 
     elif spec.action == "move_stop":
@@ -667,6 +737,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
                 clear = float(surfs[0].clear) if surfs else lens.epd * 0.5
             stop_s = Surface(radius=None, gap=rem, n=1.0, clear=clear, stop=True, coating="ideal")
             surfs = [*surfs[:pos], stop_s, *surfs[pos:]]
+            order.insert(pos, 0)
             cand = _edit_surfaces(lens, surfs, pos)
             note = f"已在第 {pos} 面后插入独立光阑（现第 {pos + 1} 面）。"
 
@@ -707,6 +778,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
         if had_stop and not any(s.stop for s in surfs):
             mid = min(i0, len(surfs) - 1)
             surfs[mid] = surfs[mid].model_copy(update={"stop": True})
+        del order[i0:i1+1]
         cand = _edit_surfaces(lens, surfs, i0, removed=i1-i0+1)
         note = f"已删除第 {spec.first_surface}–{i1 + 1} 面。"
 
@@ -717,6 +789,7 @@ def edit_surface_ops(lens: Lens, spec: EditSurfaceOps) -> dict[str, Any]:
     return {
         "action": spec.action,
         **details,
+        "surface_order": order,
         "note": note,
         "before": before,
         "after": after,

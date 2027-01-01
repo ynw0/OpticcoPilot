@@ -316,102 +316,41 @@ function solveDialog(index,initial="gap",initialMode=null) {
 }
 
 // order[newIndex] 是原面号，0 表示新插入的面。像面只作为总长求解的终点。
-function inverseSurfaceOrder(order, oldCount) {
-  return Array.from({length:oldCount},(_,i)=>order.indexOf(i+1)+1);
+function structureContext(){
+  const result={};
+  if(requirementsRecord)result.requirements=requirementsRecord;
+  for(const [name,raw] of savedPlans){
+    try{result[name]=JSON.parse(raw);}
+    catch{throw Error("请先补全"+({optimize:"优化",tolerance:"公差",zoom:"变焦"})[name]+"方案。");}
+  }
+  return result;
 }
 
-function mappedSurface(numbers, number, owner) {
-  const target=numbers[number-1];
-  if(target===undefined) throw Error(owner+"引用的 S"+number+" 超出了原镜头的面号范围。");
-  if(!target) throw Error("S"+number+" 仍被"+owner+"引用，请先调整该引用。");
-  return target;
-}
-
-function mappedRequirements(numbers) {
-  if(!requirementsRecord) return null;
-  const {draft}=requirementsRecord;
-  const change=(row,label)=>{
-    if(row.surface==null || row.surface>numbers.length) return row;
-    return {...row,surface:mappedSurface(numbers,row.surface,label)};
-  };
-  const updated={...requirementsRecord,draft:{...draft,
-    requirements:draft.requirements.map((r,i)=>change(r,"需求第 "+(i+1)+" 行")),
-    variables:draft.variables.map((r,i)=>change(r,"需求变量第 "+(i+1)+" 行")),
-  }};
+function withRequirementPictures(updated){
   const pictures=requirementPictures.get(requirementsRecord);
-  if(pictures) requirementPictures.set(updated,pictures);
+  if(updated&&pictures)requirementPictures.set(updated,pictures);
   return updated;
 }
 
-const surfacePlanNames={optimize:"优化",tolerance:"公差",zoom:"变焦"};
-function mappedPlans(numbers) {
-  const plans={};
-  for(const [name,raw] of savedPlans){
-    const title=surfacePlanNames[name];
-    let plan;
-    try { plan=JSON.parse(raw); }
-    catch { throw Error(title+"方案的 JSON 尚未填写完整，请先修正后再编辑面序。"); }
-    const move=(item,owner)=>{
-      if(item?.surface!=null) item.surface=mappedSurface(numbers,item.surface,title+owner);
-    };
-    plan.variables?.forEach((v,i)=>move(v,"变量第 "+(i+1)+" 行"));
-    plan.deviations?.forEach((v,i)=>move(v,"偏差第 "+(i+1)+" 行"));
-    move(plan.compensator,"补偿器");
-    plan.blanks?.forEach((v,i)=>move(v,"毛坯第 "+(i+1)+" 行"));
-    // 只改面号，保留评价行间的引用、偏差与协方差矩阵的顺序。
-    plan.limits?.operands?.forEach((op,i)=>move(op,"评价第 "+(i+1)+" 行 "+op.metric));
-    for(const config of plan.limits?.configurations??[]){
-      for(const offset of config.offsets??[]){
-        const first=offset.surface, label="结构「"+config.name+"」";
-        move(offset,label+"的增量");
-        if(offset.group_end==null) continue;
-        const group=numbers.slice(first-1,offset.group_end);
-        if(group.some((n,i)=>n!==offset.surface+i))
-          throw Error(title+label+"的刚性镜组 S"+first+"–S"+offset.group_end+" 会改变成员或顺序，请先调整镜组。");
-        offset.group_end=mappedSurface(numbers,offset.group_end,title+label+"的镜组末面");
-      }
-    }
-    plans[name]=plan;
+async function prepareSurfaceEdit(original,order,surfaces,validate=true,reverse=null) {
+  const context=structureContext();
+  if(!validate&&!original.solves?.length&&!Object.keys(context).length&&!surfaces.some(s=>s.return_surface!=null))
+    return {design:{...original,surfaces},plans:{},requirements:null,order};
+  const body={lens:original,order,surfaces,context,reverse};
+  let edit=await request("surface-edit",body);
+  if(edit.conflicts.length){
+    body.assignments=await chooseSurfaceReferences(edit);
+    edit=await request("surface-edit",body);
+    if(edit.conflicts.length)throw Error("仍有未指定的面号。");
   }
-  return plans;
-}
-
-async function prepareSurfaceEdit(original,order,surfaces,validate=true) {
-  const numbers=inverseSurfaceOrder(order,original.surfaces.length);
-  const solves=structuredClone(original.solves);
-  for(const rule of solves){
-    const owner="S"+rule.surface+"."+rule.parameter+" 的求解";
-    rule.surface=mappedSurface(numbers,rule.surface,owner);
-    if(rule.source!=null) rule.source=mappedSurface(numbers,rule.source,owner);
-    if(rule.kind==="length"){
-      rule.start=mappedSurface(numbers,rule.start,owner);
-      rule.end=rule.end===numbers.length+1 ? order.length+1 : mappedSurface(numbers,rule.end,owner);
-    }
-  }
-  surfaces.forEach((s,i)=>{
-    if(s.return_surface>0) s.return_surface=mappedSurface(numbers,s.return_surface,"S"+order[i]+" 的坐标返回");
-  });
-  const plans=mappedPlans(numbers),requirements=mappedRequirements(numbers);
-  const draft={...original,surfaces,solves};
-  const design=validate || solves.length || savedPlans.size || surfaces.some(s=>s.return_surface!=null)
-    ? await request("validate",draft) : draft;
-  await validateSurfacePlans(design,plans);
-  return {design,plans,requirements,order};
-}
-
-async function validateSurfacePlans(design,plans) {
-  for(const [name,plan] of Object.entries(plans)){
-    const zoom=name==="zoom";
-    const args=zoom ? {...plan,limits:plans.optimize?.limits??{}} : plan;
-    try { await request("plan/"+(zoom?"zoom_sweep":name),{lens:design,args}); }
-    catch(e){ throw Error(surfacePlanNames[name]+"方案无法沿用。"+e.message); }
-  }
+  const {requirements=null,...plans}=edit.context;
+  return {design:edit.design,plans,requirements,order};
 }
 
 function applySurfaceEdit(original,edit,index,message) {
   remember(original,edit.order);
   for(const [key,plan] of Object.entries(edit.plans)) savedPlans.set(key,JSON.stringify(plan,null,2));
-  requirementsRecord=edit.requirements;
+  requirementsRecord=withRequirementPictures(edit.requirements);
   lens=edit.design;
   selected=index;
   switchSheet("surfaces");

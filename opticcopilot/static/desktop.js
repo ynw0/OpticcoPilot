@@ -1928,7 +1928,7 @@ function parameterContextMenu(input,index) {
   panel.append(reportElement("p","前插和后插会创建参与追迹的平面，面后为空气，初始间隔 1 mm。"),
     bar(control("前插一面 · Insert",edit("insertBefore")),
     control("后插一面 · Ctrl+Insert",edit("add")),
-    control("插入镜头…",()=>guard(insertLensDialog)),control("翻转镜组…",()=>guard(()=>reverseDialog())),
+    control("结构编辑…",()=>guard(()=>structureDialog())),control("插入镜头…",()=>guard(insertLensDialog)),control("翻转镜组…",()=>guard(()=>reverseDialog())),
     control("删除此面",edit("remove"))));
 }
 function locateSurface(number) {

@@ -49,7 +49,7 @@ def _score(trial):
 def _run_trial_worker(start_dict: dict, plan_dict: dict) -> dict:
     start = Lens.model_validate(start_dict)
     local = Optimization.model_validate(plan_dict)
-    if local.variables or local.local_variables:
+    if local.variables or local.local_variables or local.stages:
         outcome = optimize(start, local, record_trace=False)
         if outcome["candidate_plan"] is None:
             outcome["candidate_plan"] = plan_dict
@@ -59,7 +59,7 @@ def _run_trial_worker(start_dict: dict, plan_dict: dict) -> dict:
 
 def candidate_study(lens: Lens, spec: CandidateStudy):
     plan = spec.plan
-    refine = bool(plan.variables or plan.local_variables)
+    refine = bool(plan.variables or plan.local_variables or plan.stages)
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
         raise ValueError("评价表只有监视行，比较前请设置正权重目标。")
     trials = [dict(number=1, name=lens.name, origin="reference")]

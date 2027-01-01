@@ -43,6 +43,7 @@ from .exchange import NativeSettings, _zemax_lock, evaluate_upload
 from .model import Lens, Model
 from .image_fiber import Detector, stage_projection
 from .requirements import RequirementsRecord
+from .surface_edit import EditContext, SurfaceEdit, edit_order, validate_context
 from .tools import INDEPENDENT_TOOLS, TOOLS, Analysis, execute
 from .toolsets import TOOL_TO_TOOLSET, default_active_toolsets, tools_catalog_metadata
 from .zoom import ZoomSettings, ZoomSweep, prepare_path
@@ -91,6 +92,7 @@ class Task(Model):
     attachments: list[Attachment] = Field(default_factory=list)
     plan: Optimization | None = None
     working_plan: Optimization | None = None
+    tolerance: Tolerance | None = None
     plan_issue: str | None = None
     zoom: ZoomSweep | None = None
     settings: AssistantSettings | None = None
@@ -132,6 +134,7 @@ class CandidateArchiveEntry(Model):
     plan: Optimization | None = None
     line: int | None = Field(default=None, ge=0)
     plan_issue: str | None = None
+    context: EditContext | None = None
     source: dict | None = None
 
 
@@ -156,6 +159,7 @@ class Project(Model):
     requirements: RequirementsRecord | None = None
     optimize: Optimization | None
     candidate_plan: Optimization | None = None
+    candidate_context: EditContext | None = None
     candidate_line: int | None = Field(default=None, ge=0)
     candidate_plan_issue: str | None = None
     zoom: ZoomSettings | None = None
@@ -176,7 +180,14 @@ def validate_project(project: Project):
         raise HTTPException(422, "工作谱线超出工程波长范围。")
     if project.candidate_line is not None and (not project.candidate or project.candidate_line >= len(project.candidate.wavelengths)):
         raise HTTPException(422, "候选工作谱线超出候选波长范围。")
-    if project.candidate_plan:
+    if project.candidate_context is not None:
+        if not project.candidate:
+            raise HTTPException(422, "结构编辑方案缺少候选镜头。")
+        try:
+            validate_context(project.candidate, project.candidate_context.model_copy(update={"optimize": project.candidate_plan}))
+        except (ValueError, ArithmeticError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+    elif project.candidate_plan:
         if not project.candidate:
             raise HTTPException(422, "候选结构缺少对应镜头。")
         try:
@@ -189,11 +200,11 @@ def validate_project(project: Project):
     for entry in project.candidate_archive:
         if entry.line is not None and entry.line >= len(entry.lens.wavelengths):
             raise HTTPException(422, f"候选档案 {entry.name} 的工作谱线超出波长范围。")
-        if entry.plan:
+        if entry.plan or entry.context:
             try:
-                entry.plan.check_variables(entry.lens)
-                entry.plan.limits.check_configurations(entry.lens)
-            except ValueError as exc:
+                state = entry.context or EditContext()
+                validate_context(entry.lens, state.model_copy(update={"optimize": entry.plan}))
+            except (ValueError, ArithmeticError) as exc:
                 raise HTTPException(422, f"候选档案 {entry.name}：{exc}") from exc
     return project
 
@@ -232,6 +243,14 @@ def import_project_package(content: bytes = Body(media_type="application/octet-s
         return inspect_package(content, restore=restore, expected_package=expected_package,
                                expected_plan=expected_plan, validate=validate)
     except (ValueError, OSError, ArithmeticError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/surface-edit")
+def surface_edit(body: SurfaceEdit):
+    try:
+        return edit_order(body)
+    except (ValueError, ArithmeticError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
@@ -645,7 +664,7 @@ def agent(body: Task, x_model_key: str | None = Header(None), x_subagent_key: st
     import httpx
 
     try:
-        return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom,
+        return run_agent(body.lens, body.task, line=body.line, history=body.history, plan=body.plan, working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom, tolerance=body.tolerance,
                 settings=body.settings, api_key=x_model_key, subagent_api_key=x_subagent_key, requirements=body.requirements, attachments=body.attachments)
     except httpx.HTTPError as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -687,7 +706,7 @@ def submit_agent(body, api_key, *, subagent_api_key=None, key=None, state=None):
     def calculate():
         result = run_agent(
             body.lens, body.task, line=body.line, history=body.history, attachments=body.attachments, plan=body.plan,
-            working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom, settings=body.settings,
+            working_plan=body.working_plan, plan_issue=body.plan_issue, zoom=body.zoom, tolerance=body.tolerance, settings=body.settings,
             api_key=api_key, subagent_api_key=subagent_api_key, requirements=body.requirements, interactive=True, resume=state,
         )
         if isinstance(result, jobs.Checkpoint):
@@ -773,7 +792,7 @@ def delete_checkpoint(key: str):
 @app.post("/api/jobs/{name}")
 def start_job(name: Literal["analyze", "aberrations", "diffraction", "wavefront", "field_survey", "footprint", "single_ray", "polarization_ray", "polarization_pupil_map", "polarization_transmission", "image_simulation", "fiber_coupling", "element_drawing", "sag_table", "export_dxf",
                             "merit_wizard", "diagnose", "reverse_elements", "candidate_study", "asphere_study", "optimize", "tolerance", "scan", "zoom_sweep", "sensitivity", "inverse_sensitivity", "tolerance_wizard", "merit", "tolerance_replay", "spot_matrix", "standard_spot",
-                            "through_focus", "zernike", "full_field", "wave_optics", "substitute", "scale_lens", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
+                            "through_focus", "zernike", "full_field", "wave_optics", "substitute", "scale_lens", "split_element", "merge_element", "insert_element", "edit_surface_ops", "engineering", "professional_report", "version_compare", "agent", "requirements"], body: Request | Task,
               x_model_key: str | None = Header(None), x_subagent_key: str | None = Header(None)):
     try:
         if name == "agent" and isinstance(body, Task):

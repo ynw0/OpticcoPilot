@@ -105,7 +105,7 @@ def asphere_study(lens: Lens, spec: AsphereStudy):
     if plan.limits.operands and not any(op.weight for op in plan.limits.operands):
         raise ValueError("评价表只有监视行，请先设置正权重目标。")
     plan.check_variables(lens, require_bounds=True)
-    refine = bool(plan.variables or plan.local_variables)
+    refine = bool(plan.variables or plan.local_variables or plan.stages)
     trials = [dict(number=1, name="原结构重优化" if refine else "原结构", origin="reference",
                    initial=lens.model_dump(mode="json"), initial_plan=plan.model_dump(mode="json"))]
     for number in dict.fromkeys(spec.surfaces):

@@ -218,6 +218,8 @@ function logTurn(task, response, notes, history=conversation, target=$("chat"), 
         target.append(control("查看需求与评价行 · v"+action.input_revision,()=>meritWizardPanel(action.result)));
       if(action.name==="diagnose"&&action.result.worst)
         target.append(control("查看像质诊断 · v"+action.input_revision,()=>diagnosisPanel(action.result)));
+      if(action.result.kind==="structure_edit")
+        target.append(control("结构复核 · v"+action.input_revision,()=>structurePanel(action.result,null,action)));
       if(action.name==="reverse_elements"&&action.result.reversed_lens)
         target.append(control("镜组翻转复核 · v"+action.input_revision,()=>reversePanel(action.result)));
       if(action.name==="engineering"&&action.result.kind==="huygens_mtf")
@@ -318,7 +320,7 @@ function subagentStudyPanel(data){
   ));
 }
 
-let candidatePlan=null, candidateLine=null, candidatePlanIssue=null;
+let candidatePlan=null, candidateLine=null, candidatePlanIssue=null, candidateContext=null;
 let candidateArchive=[];
 let candidateProvenance=null;
 
@@ -366,11 +368,11 @@ function storeCandidate(name,description,copy){
   candidateArchive.push({id,name,description,saved_at:new Date().toISOString(),...structuredClone(copy)});
 }
 
-function reviewStoredCandidate(name,next,plan,source,line=null,issue=null){
+function reviewStoredCandidate(name,next,plan,source,line=null,issue=null,context=null){
   const current=read();
   if(candidate&&!confirm("替换当前待审阅候选？工作镜头保持不变。"))return;
   lens=current;
-  setCandidate(structuredClone(next),structuredClone(plan),null,null,line,issue);
+  setCandidate(structuredClone(next),structuredClone(plan),null,null,line,issue,structuredClone(context));
   candidateProvenance=structuredClone(source);
   $("workspaceInfo").close();showSide(true);refreshProjectState();
   status("已载入 "+name+" 供审阅，尚未采用。");
@@ -405,7 +407,7 @@ function candidateArchiveDialog(addCurrent=false) {
           if(!next)throw Error("候选名称不能为空。");
           entry.name=next;entry.description=desc.value.trim();refreshProjectState();refresh();
         })),
-        control("载入候选审阅",()=>guard(()=>reviewStoredCandidate(entry.name,entry.lens,entry.plan,entry.source,entry.line,entry.plan_issue))),
+        control("载入候选审阅",()=>guard(()=>reviewStoredCandidate(entry.name,entry.lens,entry.plan,entry.source,entry.line,entry.plan_issue,entry.context))),
         control("导出档案 JSON",()=>download({format:"opticcopilot.candidate-archive/1",entries:[entry]},entry.name+"-候选档案")),
         control("删除档案",()=>{
           if(!confirm("删除此候选档案？当前镜头与候选不会更改。"))return;
@@ -426,7 +428,7 @@ function candidateArchiveDialog(addCurrent=false) {
     }
   };
   if(candidate){
-    const copy=structuredClone({lens:candidate,plan:candidatePlan,line:candidateLine,plan_issue:candidatePlanIssue,source:candidateProvenance});
+    const copy=structuredClone({lens:candidate,plan:candidatePlan,line:candidateLine,plan_issue:candidatePlanIssue,context:candidateContext,source:candidateProvenance});
     const name=document.createElement("input"),desc=document.createElement("textarea");
     name.maxLength=120;name.value=copy.lens.name;name.setAttribute("aria-label","新候选名称");
     desc.rows=3;desc.maxLength=4000;desc.placeholder="设计依据或说明";desc.setAttribute("aria-label","新候选说明");
@@ -552,7 +554,8 @@ function expandCandidate(open){
   $("candidateToggle").setAttribute("aria-expanded",String(open));
   $("candidateDetails").hidden=!open;
 }
-function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null,line=null,issue=null) {
+function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null,line=null,issue=null,context=null) {
+  candidateContext=next?(context??sourceRecord?.result?.candidate_context??null):null;
   expandCandidate(!!next&&!chatModes.includes($("mode").value));
   candidatePlan=next?plan:null;
   candidatePlanIssue=next&&!plan?(issue??sourceRecord?.result?.plan_issue??null):null;
@@ -608,6 +611,19 @@ function setCandidate(next,plan=null,sourceRecord=null,sourceTime=null,line=null
     }
     for(const [key,label] of Object.entries(names))
       change("surface","面 "+face+" · "+label,key,a?.[key],b?.[key],face);
+  }
+  if(candidateContext){
+    const labels={tolerance:"公差",zoom:"变焦",requirements:"需求"};
+    const affected=Object.keys(labels).filter(k=>candidateContext[k]||
+      (k==="requirements"?requirementsRecord:savedPlans.has(k)));
+    if(affected.length)summary.append(" · 同步"+affected.map(k=>labels[k]).join("、"));
+    for(const key of affected){
+      const label=labels[key],data=candidateContext[key];
+      let value="采用后清除";
+      if(data)value=key==="tolerance"?data.deviations.length+" 项偏差":
+        key==="zoom"?data.blanks.length+" 片毛坯":data.draft.requirements.length+" 条要求";
+      rows.push({category:"structure",label,key,face:null,text:label+" · "+value});
+    }
   }
   if(candidatePlan) {
     summary.append(" · 采用时同步更新优化方案及结构增量");
@@ -784,14 +800,20 @@ function setupAgentGuidance() {
 
 function agentRequest(mode, task, attachments=readyAttachments()) {
   const body = { task, attachments, history: conversation.slice() };
-  if (requirementsRecord?.confirmed) body.requirements = requirementsRecord;
+  const editing=mode==="continue"&&candidateContext;
+  const requirements=editing?candidateContext.requirements:requirementsRecord;
+  if(requirements&&(mode!=="design"||requirements.confirmed))body.requirements=requirements;
+  if(mode!=="design"){
+    const tolerance=editing?candidateContext.tolerance:savedPlans.has("tolerance")?JSON.parse(savedPlans.get("tolerance")):null;
+    if(tolerance)body.tolerance=tolerance;
+  }
   if (mode === "agent") {
     body.lens = read();
     body.line=+$("line").value;
   }
-  if (mode!=="design" && !(mode==="continue"&&candidatePlanIssue) && savedPlans.has("zoom")) {
+  if (mode!=="design" && !(mode==="continue"&&candidatePlanIssue) && (editing?candidateContext.zoom:savedPlans.has("zoom"))) {
     const limits=mode==="continue" && candidatePlan ? candidatePlan.limits : handLimits();
-    body.zoom={...JSON.parse(savedPlans.get("zoom")),limits};
+    body.zoom={...(editing?candidateContext.zoom:JSON.parse(savedPlans.get("zoom"))),limits};
   }
   if (mode === "continue") {
     body.lens=candidate;
@@ -827,7 +849,8 @@ function finishChat(mode, body, response, notes) {
 
   if (response.candidate) {
     if (mode === "agent") lens = body.lens;
-    setCandidate(response.candidate,response.candidate_plan,record);
+    const carried=mode==="continue"&&candidate?.surfaces.length===response.candidate.surfaces.length?candidateContext:null;
+    setCandidate(response.candidate,response.candidate_plan,record,null,null,null,response.candidate_context??carried);
     const latest=response.actions.findLast(action=>action.result.adopted);
     const after=latest?.name==="optimize"?latest.result.after:null;
     const metrics=after?{merit:after.merit,rms_um:after.weighted_rms_um,violations:after.violations.length}:{};

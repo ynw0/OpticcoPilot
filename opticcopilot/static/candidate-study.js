@@ -381,30 +381,6 @@ async function reverseDialog(prior=null){
     reportElement("p","沿光轴反转面序和面型，薄膜改按反向入射排列。按当前方案复核全部结构，不重新优化。"),bar(run));
 }
 
-// 公差偏差和加工要求可能带有方向、相关性或装配语义，不能仅靠重排面号迁移。
-function reverseConflicts(data,plans){
-  const {first,last}=data, conflicts=[];
-  const check=(row,name)=>{
-    if(row?.surface>=first && row.surface<=last && !(row.surface===last&&row.parameter==="gap"))
-      conflicts.push(name+"引用 S"+row.surface);
-  };
-  const tolerance=plans.tolerance;
-  tolerance?.deviations?.forEach((r,i)=>check(r,"公差偏差第 "+(i+1)+" 行"));
-  check(tolerance?.compensator,"公差补偿器");
-  tolerance?.limits?.operands?.forEach((r,i)=>check(r,"公差评价第 "+(i+1)+" 行"));
-  for(const cfg of tolerance?.limits?.configurations??[]){
-    for(const r of cfg.offsets??[]){
-      if(r.group_end>=last&&r.surface<=first)continue;
-      if(r.group_end>=first&&r.surface<=last)conflicts.push("公差结构「"+cfg.name+"」的镜组边界");
-      else check(r,"公差结构「"+cfg.name+"」");
-    }
-  }
-  plans.zoom?.blanks?.forEach((r,i)=>check(r,"变焦毛坯第 "+(i+1)+" 行"));
-  requirementsRecord?.draft.requirements.forEach((r,i)=>check(r,"需求第 "+(i+1)+" 行"));
-  requirementsRecord?.draft.variables.forEach((r,i)=>check(r,"需求变量第 "+(i+1)+" 行"));
-  return conflicts;
-}
-
 function reversePanel(data,body=null){
   const {first,last,before,after,mapping,input_lens:original,reversed_lens:design}=data;
   const panel=info("镜组翻转 · 本地 Optiland · S"+first+"–S"+last+" · "+original.name);
@@ -418,14 +394,12 @@ function reversePanel(data,body=null){
         if(JSON.stringify(read())!==JSON.stringify(body.lens)||
             JSON.stringify(JSON.parse(savedPlans.get("optimize")??"{}"))!==JSON.stringify(body.args.plan))
           throw Error("镜头或方案已经改变，请重新复核。");
-        const plans=mappedPlans(original.surfaces.map((_,i)=>i+1));
-        const conflicts=reverseConflicts(data,plans);
-        if(conflicts.length)throw Error("请先调整相关引用。"+conflicts.join("，"));
-        if(plans.optimize)plans.optimize.variables=data.reversed_plan.variables;
-        await validateSurfacePlans(design,plans);
+        const order=original.surfaces.map((_,i)=>i+1);
+        for(const row of mapping)order[row.surface-1]=row.original;
+        const edit=await prepareSurfaceEdit(original,order,design.surfaces,true,{first,last});
         if(!apply.isConnected||!$("workspaceInfo").open)return;
         $("workspaceInfo").close();
-        applySurfaceEdit(body.lens,{design,plans,requirements:requirementsRecord},first-1,"已翻转 S"+first+"–S"+last+"。");
+        applySurfaceEdit(body.lens,edit,first-1,"已翻转 S"+first+"–S"+last+"。");
       }catch(e){error.textContent=e.message;}
     }));
     apply.className="primary";

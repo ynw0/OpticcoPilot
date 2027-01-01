@@ -43,6 +43,11 @@ def reversed_plan(plan: Optimization, spec: ReverseRange):
                 conflict = first < offset.surface <= last or first <= offset.group_end < last
             if conflict:
                 raise ValueError(f"结构「{state.name}」的 S{offset.surface} 增量或镜组边界位于翻转区域内。")
+    if plan.stages:
+        plan.stages.glass_surfaces = [first+last-i-1 if first <= i < last else i
+                                      for i in plan.stages.glass_surfaces]
+        plan.stages.asphere_surfaces = [first+last-i if first <= i <= last else i
+                                         for i in plan.stages.asphere_surfaces]
     for v in plan.variables:
         if not spec.affected(v.surface, v.parameter):
             continue

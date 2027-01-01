@@ -550,6 +550,37 @@ def check_candidate_wavelength_history(page):
         expect(page.locator("#spotRefWave")).to_have_value(reference)
 
 
+def check_structure_review(page):
+    lens = json.loads((Path(__file__).parents[1] / "examples/singlet.json").read_bytes())
+    project = {
+        "format": "opticcopilot.project/1", "lens": lens, "candidate": None, "history": [],
+        "analysis": {}, "tolerance": None,
+        "optimize": {"limits": {"operands": [{"metric": "GAP", "surface": 1, "target": 5}]}},
+    }
+    page.locator("#projectFile").set_input_files({
+        "name": "split.optic.json", "mimeType": "application/json", "buffer": json.dumps(project).encode(),
+    })
+    expect(page.locator("#name")).to_have_value(lens["name"])
+    page.get_by_role("button", name="设置", exact=True).click()
+    page.locator("#structureEdit").click()
+    form = page.locator("#workspaceInfo")
+    form.get_by_label("首面", exact=True).select_option("1")
+    form.get_by_label("MTF 观察频率 lp/mm").fill("10")
+    form.get_by_text("生成并复核", exact=True).click()
+    form.get_by_text("指定新面并复算", exact=True).click(timeout=90000)
+    dialog = page.locator(".structureReferences")
+    dialog.get_by_label("optimize.operands[1]").select_option("3")
+    dialog.get_by_text("按指定面复核", exact=True).click()
+    form.get_by_text("送入候选审阅", exact=True).click(timeout=90000)
+    expect(page.locator("#rows tr")).to_have_count(2)
+    assert page.evaluate("projectInput().candidate_plan.limits.operands[0].surface") == 3
+    for action, count, face in [("apply", 4, 3), ("undo", 2, 1), ("redo", 4, 3)]:
+        page.locator("#" + action).click()
+        page.wait_for_function("!document.querySelector('main').inert")
+        expect(page.locator("#rows tr")).to_have_count(count)
+        assert page.evaluate("projectInput().optimize.limits.operands[0].surface") == face
+
+
 def smoke(url, chromium):
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chromium, headless=True)
@@ -676,6 +707,9 @@ def smoke(url, chromium):
             page.reload()
             expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
             check_candidate_wavelength_history(page)
+            page.reload()
+            expect(page.locator("#status")).to_have_text("就绪", timeout=30000)
+            check_structure_review(page)
             assert not errors, "\n".join(errors)
             print(
                 "PASS: startup, editing, ZOS-API package, MFE DLS review, full-field spot limits and CSV, LDE review and undo, trace, standard spot, OPD CSV, independent sampling/window, actual task failure/retry, glass selection and catalog search, spacer profile and TSV, optimization wizard, chief ray operands, confirmed requirements, stale draft"

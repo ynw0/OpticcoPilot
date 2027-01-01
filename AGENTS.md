@@ -301,7 +301,13 @@ ruff format --check opticcopilot tests
 - [x] 镜头数据编辑器增删、移动和粘贴新增面时同步求解、坐标返回、需求和已有方案面号。支持从 JSON、顺序 ZMX 及工程收藏插入同轴纯透射镜头，同工况复算、逐场对照、CSV 和撤销重做。（static/solves.js · prepareSurfaceEdit、applySurfaceEdit，desktop.js · insertLensDialog、pasteSurfaces，zemax.js · readZmxFiles，candidate-study.js · studyCurves，app.js · historyEntry。复用现有方案校验、design.py · summary 和 Optiland。按用户要求未运行测试，待核对含坐标返回与拾取的增删、多重结构和公差引用、变焦镜组冲突、ZMX 附件、组合孔径与物方光锥逐场对照、撤销重做及工程重开。）
 - [x] 按首末面翻转同轴透射镜片、胶合件或镜组，核对材料、面型和间隔，按当前方案复算并在工作台预览、采用与撤销，澄光与 HTTP/MCP 共用翻转入口。（reverse_elements.py · reverse_elements、engines.py · optiland_first_order、design.py · compare_fields、static/candidate-study.js · reverseDialog、reversePanel。使用 Optiland 0.7.0 SurfaceGroup.flip。按用户要求未运行测试，待实测胶合双片和非球面双次翻转、薄膜反序、焦面求解、多结构逐色近轴差值、变量边界、冲突提示、撤销重做与澄光只读回看。）
 - [x] 在玻璃替换复核中按指定波长保持单片近轴光焦度，区分空气单片和单侧胶合，显示前后半径、Optiland 复核残差及重优化结果，支持 CSV、澄光与 HTTP/MCP。（model.py · element_power_terms、design.py · substitute、_match_element_power、_element_reading、static/manual.js · replaceGlass、studies.js · glassPowerTable。按用户要求未运行测试，待验证平凸、双凸、两侧胶合边界、解不可用、目录温压、多谱线、重优化和候选回看。）
-- [ ] 按设计指标生成初始结构，支持镜片拆分、合并、增删后的约束重建和复算。
+- [ ] 按设计指标生成初始结构。
+- [x] 手工编辑与澄光共用面序、间隔和镜组引用迁移，列出需指定的冲突。（surface_edit.py · SurfaceMap，未运行测试，待核对求解、分阶段面号、多重结构、刚体公差、补偿器、变焦毛坯与需求。）
+- [x] 将空气双片或胶合双片合并为指定材料的单片，保持外顶点及参考色近轴光焦度。（modeling.py · merge_element，imaging.py · cardinal_points，未运行测试，待用 tests/test_structure.py 的单位高度近轴光线核对 10⁻⁸ D 残差及内部光阑拒绝。）
+- [x] 拆片和插片检查外表面、全径厚度、各工况截光和全反射。（modeling.py · split_element、insert_element、structure_thickness，未运行测试，待核对膜层、用户气隙、自动半口径、边缘干涉和全反射面号。）
+- [x] 按同工况复核结构变化前后的几何、像质及制造指标。（structure.py · _report，reporting.py · professional_report，未运行测试，待核对多结构逐色逐场、工作 F/#、畸变参考、FFT MTF 缺测和硬约束。）
+- [x] 原结构与改后结构在各自映射的方案下同预算再优化。（structure.py · _optimize_pair，candidate_study.py · evaluate_trials，未运行测试，待核对种子、起点、采样、分阶段预算与失败结果。）
+- [x] 工作台结构编辑与澄光接通冲突处理、审阅、采用、撤销及工程恢复。（static/structure.js · structurePanel、solves.js · prepareSurfaceEdit，agent.py · run_agent，api.py · validate_project，未运行测试，待核对锁定、冲突取消、历史回看、工程重开及 tests/workbench_smoke.py 的采用与撤销。）
 - [ ] 多目标优化输出 Pareto 候选，展示像质、尺寸、成本和良率的取舍。
 - [x] 可视化本地 optimize 过程。手动优化和澄光主任务按起点、试算与复核显示评价值、最差 RMS 工况和全部变量，保留失败原因，支持停止、逐步回放和 CSV。（design.py · _optimization_point、_solve、optimize，jobs.py · publish_raw_preview，static/optimization-trajectory.js、agent-panel.js、workspace.js，agent.py · tool_content、_read_record。按用户要求未运行测试。待验证串行与并行多起点、无效点、结构增量、取消与切换任务、入选点对应关系、历史回放和 CSV。）
 

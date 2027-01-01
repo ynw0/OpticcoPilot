@@ -33,20 +33,8 @@ from .design import (
     inverse_sensitivity, optimize, scan, sensitivity, summary, tolerance, tolerance_wizard,
 )
 from .diagnosis import Diagnosis, diagnose
-from .modeling import (
-    EditSurfaceOps,
-    HealGeometry,
-    InsertElement,
-    QuickFocus,
-    ScaleLens,
-    SplitElement,
-    edit_surface_ops,
-    heal_geometry,
-    insert_element,
-    quick_focus,
-    scale_lens,
-    split_element,
-)
+from .modeling import HealGeometry, QuickFocus, ScaleLens, heal_geometry, quick_focus, scale_lens
+from .structure import STRUCTURE_TOOLS, EditRequest, InsertRequest, MergeRequest, SplitRequest, structure_review
 from .engines import (
     compare,
     ghosts,
@@ -385,15 +373,19 @@ TOOLS = {
         "镜头定标。factor、target_efl_mm 或 sensor_mm=[宽,高] 配 diagonal_fov_deg 对角全视场。保留后焦距或总长用 preserve=bfl/ttl。可设 target_fno、min_edge_mm 和 min_ray_fraction，检查逐场实光线。候选固定原求解。",
     ),
     "split_element": (
-        SplitElement,
+        SplitRequest,
         "按薄透镜光焦度初值将指定单片拆分为空气间隔双片（air_spaced）或双胶合镜组（doublet），自动分配厚度、气隙与口径并可选重对焦，返回已追迹候选。",
     ),
+    "merge_element": (
+        MergeRequest,
+        "把完整空气双片或胶合双片合为指定材料的单片，保持外顶点和参考色光焦度，复核全视场像质。内部光阑须先移到保留面。",
+    ),
     "insert_element": (
-        InsertElement,
+        InsertRequest,
         "在指定气隙插入单片（singlet）、双胶合（doublet）或保护窗（window），自动切分气隙与更新口径，返回已追迹候选。",
     ),
     "edit_surface_ops": (
-        EditSurfaceOps,
+        EditRequest,
         "原子级镜头结构编辑：flip_element 翻转完整镜组、move_stop 移动或插入光阑、toggle_asphere 开关非球面项、delete_element 删除面或元件，返回已追迹候选。",
     ),
     "quick_focus": (
@@ -551,12 +543,8 @@ def execute(name: str, args: dict, lens: Lens | None, detail=False):
         return {"candidate": params.model_dump(), "lines": trace(params)}
     if name == "scale_lens":
         return scale_lens(lens, params)
-    if name == "split_element":
-        return split_element(lens, params)
-    if name == "insert_element":
-        return insert_element(lens, params)
-    if name == "edit_surface_ops":
-        return edit_surface_ops(lens, params)
+    if name in STRUCTURE_TOOLS:
+        return structure_review(name, lens, params)
     if name == "quick_focus":
         return quick_focus(lens, params)
     if name == "heal_geometry":
